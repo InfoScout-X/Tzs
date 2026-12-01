@@ -295,6 +295,11 @@ export class SettingsForms extends Service {
    */
   prepareDocument(): Promise<string> { return Promise.resolve(this.documentPath) }
 
+  /** Read a fresh descriptor for an active namespace, redacted by default. */
+  get(ns: SettingsNamespace, options?: SettingsDescribeOptions): SettingsDescriptor | undefined {
+    return this.describe({ redactSecrets: options?.redactSecrets ?? true }).find(row => row.ns === ns)
+  }
+
   /** Read active plugin schemas and their live values.
    * @param options Redaction required for remote callers.
    * @returns Forms keyed by unique profile entry ids.

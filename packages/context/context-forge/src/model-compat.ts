@@ -13,10 +13,12 @@ import { assertTokenCount } from '@tzs/contracts'
 import {
   classifyLlmError,
   computeModelContextProfile,
+  createUserMessage,
   normalizeMessagesForModel,
   normalizeReasoningEffort,
   normalizeToolChoiceForModel,
   normalizeUsage,
+  projectCanonicalMessage,
   type CanonicalEffort,
   type ContextProfileOptions,
   type LlmContentPart,
@@ -31,6 +33,7 @@ import {
   type NormalizedToolConfig,
   type NormalizedTokenUsage,
   type RawTokenUsage,
+  type RequestMessage,
 } from '@tzs/llm'
 import {
   planBudget,
@@ -60,6 +63,7 @@ import {
   type ContextCandidate,
 } from './types.ts'
 import {
+  normalizeCompactionSnapshot,
   validateSnapshot,
   type CompactionSnapshot,
 } from './validator.ts'
@@ -367,6 +371,8 @@ export interface OverflowCompactionInput {
   readonly maxRounds?: number
   /** Number of most recent non-system messages to keep intact when possible (default `2`). */
   readonly preserveRecentMessages?: number
+  /** Compact the whole selected span before its caller can replace that span durably. */
+  readonly compactEntireSpan?: boolean
 }
 
 /** Complete outcome returned by {@link compactForOverflow}. */
@@ -1302,7 +1308,7 @@ export async function compactForOverflow(
       'INVALID_CONFIG',
     )
   }
-  const preserveRecentMessages = input.preserveRecentMessages ?? 2
+  const preserveRecentMessages = input.compactEntireSpan ? 0 : input.preserveRecentMessages ?? 2
   validateNonNegativeInt(preserveRecentMessages, 'preserveRecentMessages', 'INVALID_CONFIG')
 
   const profile = computeModelContextProfile(input.model, input.budgetOptions)
@@ -1341,7 +1347,7 @@ export async function compactForOverflow(
     }
   }
 
-  if (initialTokens <= targetTokens) {
+  if (!input.compactEntireSpan && initialTokens <= targetTokens) {
     const normalizedInitial = normalizeMessagesForModel(sanitizedInputMessages, input.model).map(
       coerceNoDeveloperRole,
     )
@@ -1398,11 +1404,12 @@ export async function compactForOverflow(
 
   let roundsExecuted = 0
   let status: OverflowCompactionStatus = 'max-rounds-exhausted'
+  const coverageComplete = () => !input.compactEntireSpan || remainingCompactable.length === 0
 
   for (let round = 1; round <= maxRounds; round += 1) {
     const currentMessages = buildWorkingMessages()
     const currentTokens = estimateMessagesTokens(currentMessages, input.calibrator)
-    if (currentTokens <= targetTokens) {
+    if (currentTokens <= targetTokens && coverageComplete()) {
       status = 'target-reached'
       break
     }
@@ -1472,7 +1479,7 @@ export async function compactForOverflow(
     }
 
     const postTokens = estimateMessagesTokens(buildWorkingMessages(), input.calibrator)
-    if (postTokens <= targetTokens) {
+    if (postTokens <= targetTokens && coverageComplete()) {
       status = 'target-reached'
       break
     }
@@ -1481,7 +1488,7 @@ export async function compactForOverflow(
   const finalWorking = committedSnapshots.length > 0 ? buildWorkingMessages() : sanitizedInputMessages
   const normalizedFinal = normalizeMessagesForModel(finalWorking, input.model).map(coerceNoDeveloperRole)
   const finalTokens = estimateMessagesTokens(normalizedFinal, input.calibrator)
-  const reachedTarget = finalTokens <= targetTokens
+  const reachedTarget = finalTokens <= targetTokens && coverageComplete()
   if (reachedTarget && status === 'max-rounds-exhausted') {
     status = 'target-reached'
   }
@@ -1502,5 +1509,47 @@ export async function compactForOverflow(
     initialTokens,
     finalTokens,
     profile,
+  }
+}
+
+/** Summarize a replay span in validated chunks while leaving its durable replacement to the caller. */
+async function summarizeCompactionOverflow(
+  input: {
+    model: ModelDescriptor
+    messages: readonly RequestMessage[]
+    summarize(messages: readonly RequestMessage[], effort: CanonicalEffort): Promise<string>
+  },
+  calibrator: TokenCalibrator,
+): Promise<string> {
+  const replay = new Map<LlmMessage, RequestMessage>()
+  for (const message of input.messages) replay.set(projectCanonicalMessage(message), message)
+  const system = input.messages[0]?.role === 'system' ? input.messages[0] : undefined
+  const result = await compactForOverflow({
+    model: input.model, messages: [...replay.keys()], calibrator, compactEntireSpan: true,
+    async summarizer({ chunk, reasoningEffort }) {
+      const originals = chunk.map(message => {
+        const original = replay.get(message)
+        if (original !== undefined) return original
+        // The helper may consolidate earlier validated snapshots into a synthetic text message.
+        if (message.role !== 'system' || typeof message.content !== 'string') {
+          throw new Error('Compaction could not preserve the replay span.')
+        }
+        return createUserMessage({ content: [{ type: 'text', text: message.content }], source: { kind: 'user' } })
+      })
+      const raw = await input.summarize(system === undefined ? originals : [system, ...originals], reasoningEffort)
+      return JSON.parse(raw) as unknown
+    },
+  })
+  if (result.status !== 'target-reached' || !result.compacted) {
+    throw new Error('Compaction could not validate a smaller snapshot for the complete replay span.')
+  }
+  return result.snapshots.map(snapshot => JSON.stringify(snapshot)).join('\n')
+}
+
+/** Bind manual snapshot validation and overflow rescue to one runtime calibrator. */
+export function createCompactionSnapshotPolicy(calibrator: TokenCalibrator) {
+  return {
+    normalize: normalizeCompactionSnapshot,
+    compactOverflow: (input: Parameters<typeof summarizeCompactionOverflow>[0]) => summarizeCompactionOverflow(input, calibrator),
   }
 }

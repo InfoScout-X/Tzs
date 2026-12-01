@@ -4,6 +4,7 @@
  * @module @tzs/worker-runtime/tools/registry
  */
 
+import { dirname } from 'node:path'
 import type { LlmToolDefinition } from '@tzs/llm'
 import { redactSecrets } from '@tzs/outbound-guard'
 import {
@@ -59,6 +60,8 @@ export interface CodingToolExecuteOptions {
 /** Options accepted by {@link CodingToolExecutor}. */
 export interface CodingToolExecutorOptions {
   readonly extraToolchainDirs?: readonly string[]
+  /** Permit a read-only lookup of spill locators bound to the current session. */
+  readonly resolveSpillReadPath?: (locator: string) => Promise<string | undefined> | undefined
 }
 
 function parseToolArguments(rawArgs: string | Readonly<Record<string, unknown>>): Record<string, unknown> {
@@ -85,10 +88,12 @@ function parseToolArguments(rawArgs: string | Readonly<Record<string, unknown>>)
 export class CodingToolExecutor {
   readonly guard: WorkspaceGuard
   private readonly extraToolchainDirs: readonly string[] | undefined
+  private readonly resolveSpillReadPath: CodingToolExecutorOptions['resolveSpillReadPath']
 
   constructor(workspaceRoot: string, options: CodingToolExecutorOptions = {}) {
     this.guard = new WorkspaceGuard(workspaceRoot)
     this.extraToolchainDirs = options.extraToolchainDirs
+    this.resolveSpillReadPath = options.resolveSpillReadPath
   }
 
   /**
@@ -131,7 +136,10 @@ export class CodingToolExecutor {
       const args = parseToolArguments(rawArgs)
       switch (toolName) {
         case 'read_file': {
-          const output = redactSecrets(await runReadFileTool(this.guard, args))
+          const path = typeof args['path'] === 'string' ? await this.resolveSpillReadPath?.(args['path']) : undefined
+          const output = redactSecrets(await (path === undefined
+            ? runReadFileTool(this.guard, args)
+            : runReadFileTool(new WorkspaceGuard(dirname(path)), { ...args, path })))
           return { ok: true, toolName, output, durationMs: Date.now() - startedAt }
         }
         case 'write_file': {

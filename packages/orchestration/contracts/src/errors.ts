@@ -39,6 +39,7 @@ export const ERROR_CODES = [
   'plugin-host-load-failed',
   // Bundle management (Spec §6.5)
   'bundle-management-unavailable',
+  'compaction-unavailable',
 ] as const
 
 /** One of the codes in {@link ERROR_CODES}. */
@@ -94,6 +95,7 @@ export const ERROR_TABLE = {
   'plugin-host-load-failed': { status: 422, message: 'External plugin failed to load on the host', retry: { retryable: false } },
   // "恢复后" — the executor is restarting or compensating, so a later attempt can succeed.
   'bundle-management-unavailable': { status: 503, message: 'Bundle management is unavailable', retry: { retryable: true } },
+  'compaction-unavailable': { status: 503, message: 'Context compaction is unavailable', retry: { retryable: false } },
 } as const satisfies Record<ErrorCode, ErrorDescriptor>
 
 /** The error envelope `§8.0` requires for every failed request. */

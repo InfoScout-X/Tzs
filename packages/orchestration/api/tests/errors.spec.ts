@@ -159,6 +159,7 @@ const REACHABLE: readonly ErrorCode[] = [
   'stale-revision',
   'lease-epoch-mismatch',
   'conflict',
+  'compaction-unavailable',
   'intervention-expired',
   'queue-full',
   'rate-limited',

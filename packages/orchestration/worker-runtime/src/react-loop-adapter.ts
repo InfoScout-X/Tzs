@@ -20,7 +20,7 @@ import {
   type AgentHandle,
   type AssistantStreamFrame,
 } from '@tzs/agent'
-import { AgentLoop } from '@tzs/agent-loop'
+import { AgentLoop, reconcileContextCheckpoints, type ContextForgeBridgeState } from '@tzs/agent-loop'
 import {
   LlmService,
   createUserMessage,
@@ -46,7 +46,7 @@ import {
   type ToolDefinition,
 } from '@tzs/tools'
 import * as nativeToolExecutor from '@tzs/tool-executor-native'
-import { TokenCalibrator } from '@tzs/context-forge'
+import { TokenCalibrator, createCompactionSnapshotPolicy } from '@tzs/context-forge'
 import type { AmeMemoryStore, MemorySearchable } from '@tzs/ame-memory'
 import type { AgentRunStore } from './run-store.ts'
 import type {
@@ -80,6 +80,11 @@ export interface ReactLoopWorkerAdapterOptions {
   readonly runStore?: AgentRunStore
   /** Optional AME memory store mounted onto `ctx.ameMemory` and used for episode capture. */
   readonly memory?: AmeMemoryStore
+  readonly contextForge?: ContextForgeBridgeState
+  /** Shared host service for adapters that own their own Cordis context. */
+  readonly llmService?: LlmService
+  /** Mount optional host-owned runtime plugins on the owned session context. */
+  readonly configureContext?: (context: Context) => Promise<void>
   /**
    * Optional pre-booted Cordis `Context` already providing `sessions`,
    * `sessionProjections`, `sessionPersistence`, `llm`, `systemPrompt`, `tools`,
@@ -375,9 +380,10 @@ export class ReactLoopWorkerAdapter implements WorkerSessionAdapter {
       abortController: new AbortController(),
       toolExecutor: new CodingToolExecutor(
         workspaceRoot,
-        this.options.extraToolchainDirs !== undefined
-          ? { extraToolchainDirs: this.options.extraToolchainDirs }
-          : undefined,
+        {
+          ...(this.options.extraToolchainDirs === undefined ? {} : { extraToolchainDirs: this.options.extraToolchainDirs }),
+          resolveSpillReadPath: path => runtimeCtx.get('spillStore')?.resolveReadPath?.({ sessionId: SessionId(ctx.sessionId) }, path),
+        },
       ),
       textChunks: [],
       reasoningChunks: [],
@@ -778,10 +784,21 @@ export class ReactLoopWorkerAdapter implements WorkerSessionAdapter {
 
       const ctx = new Context()
       if (this.options.memory !== undefined) {
-        ;(ctx as unknown as { ameMemory?: MemorySearchable }).ameMemory = this.options.memory
+        ctx.provide('ameMemory', this.options.memory)
+        ctx.provide('ameScopes', (session: import('@tzs/session').Session) => {
+          const turn = this.sessions.get(session.id)?.activeTurn
+          if (turn === undefined || session.header.ownerKind !== 'superagent-worker') return []
+          const workspace = this.options.runStore?.getTicketConfig(turn.ticketId)?.workspaceDir
+          if (workspace === undefined || resolve(workspace) !== session.header.cwd) return []
+          return [`workspace:${session.header.cwd}`, `session:${session.id}`]
+        })
       }
-      ;(ctx as unknown as { contextForge?: { readonly calibrator: TokenCalibrator } }).contextForge = {
-        calibrator: new TokenCalibrator(),
+      ctx.provide('contextForge', this.options.contextForge ?? { calibrator: new TokenCalibrator() })
+      if (this.options.contextForge !== undefined) {
+        ctx.provide('compactionSnapshot', {
+          ...createCompactionSnapshotPolicy(this.options.contextForge.calibrator),
+          onCommitted: (session: import('@tzs/session').Session) => reconcileContextCheckpoints(ctx, session),
+        })
       }
 
       await ctx.plugin(SessionStore)
@@ -792,13 +809,15 @@ export class ReactLoopWorkerAdapter implements WorkerSessionAdapter {
         listConcurrency: 2,
         frameEvents: 64,
       })
-      await ctx.plugin(LlmService)
+      if (this.options.llmService === undefined) await ctx.plugin(LlmService)
+      else ctx.provide('llm', this.options.llmService)
       await ctx.plugin(SystemPrompt)
       await ctx.plugin(ToolsService)
       await ctx.plugin(nativeToolExecutor)
       await ctx.plugin(TokenMeter)
       await ctx.plugin(AgentRegistry)
       await ctx.plugin(AgentLoop)
+      await this.options.configureContext?.(ctx)
       await ctx.plugin(llmRetry)
 
       this.ownedContext = ctx
@@ -879,6 +898,12 @@ export class ReactLoopWorkerAdapter implements WorkerSessionAdapter {
           agentOptions: { provider, model },
         })
 
+    try {
+      reconcileContextCheckpoints(runtimeCtx, handle.agent.session)
+    } catch (error: unknown) {
+      await handle.dispose()
+      throw error
+    }
     const live: LiveWorkerSession = {
       handle,
       sessionId: ctx.sessionId,

@@ -17,7 +17,7 @@ import {
 } from '@tzs/compaction'
 import type { CompactionResult } from '@tzs/compaction'
 import type { CommandId } from '@tzs/commands/types'
-import { createUserMessage, errorChain } from '@tzs/llm'
+import { createUserMessage } from '@tzs/llm'
 import type { Message, UserMessage } from '@tzs/llm'
 import type { TokenMeasurement, TokenMeter } from '@tzs/token-meter'
 import { SessionSeq, type Session, type SessionEvent } from '@tzs/session'
@@ -237,7 +237,7 @@ export async function compactSurfaceRegion(
     if (!closing) {
       closing = true
       try {
-        session.append('compaction/end', { ...lifecycle, error: errorChain(error) })
+        session.append('compaction/end', { ...lifecycle, error: `Compaction failed during ${stage}.` })
         closed = true
       } catch (closeError: unknown) {
         failure = { error: closeError, stage: 'commit' }

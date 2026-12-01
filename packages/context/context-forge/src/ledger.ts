@@ -198,6 +198,7 @@ export class SelectionLedger {
       this.ownsDb = true
       try {
         if (targetPath !== ':memory:') this.db.exec('PRAGMA journal_mode = WAL')
+        this.db.exec('PRAGMA busy_timeout = 5000')
         this.db.exec(SELECTION_LEDGER_DDL)
       } catch (error) {
         this.db.close()

@@ -83,6 +83,25 @@ function convertContentBlock(block: ContentBlock): LlmContentPart {
   }
 }
 
+/** Project a request message without reading attachment bytes. */
+export function projectCanonicalMessage(
+  message: RequestMessage,
+  parts: LlmContentPart[] = message.content.map(convertContentBlock),
+): LlmMessage {
+  if (message.role !== 'tool') return { role: message.role, content: parts }
+  const toolCallId = String(message.toolCallId)
+  return {
+    role: 'tool',
+    toolCallId,
+    content: [{
+      type: 'tool-result',
+      toolCallId,
+      content: parts,
+      ...(message.isError === true ? { isError: true } : {}),
+    }],
+  }
+}
+
 async function toCanonicalMessages(options: GenerateOptions, readImage?: AttachmentStore['readImage']): Promise<LlmMessage[]> {
   const out: LlmMessage[] = []
   if (typeof options.system === 'string' && options.system.length > 0) {
@@ -98,25 +117,7 @@ async function toCanonicalMessages(options: GenerateOptions, readImage?: Attachm
         parts.push(convertContentBlock(block))
       }
     }
-    if (msg.role === 'tool') {
-      out.push({
-        role: 'tool',
-        toolCallId: String(msg.toolCallId),
-        content: [
-          {
-            type: 'tool-result',
-            toolCallId: String(msg.toolCallId),
-            content: parts,
-            ...(msg.isError === true ? { isError: true } : {}),
-          },
-        ],
-      })
-      continue
-    }
-    out.push({
-      role: msg.role,
-      content: parts,
-    })
+    out.push(projectCanonicalMessage(msg, parts))
   }
   return out
 }

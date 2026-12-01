@@ -36,10 +36,10 @@ import { ReactLoopAgent } from './agent.ts'
 import { inboxProjectionDefinition } from './inbox.ts'
 import { DEFAULT_MAX_PARALLEL_TOOL_CALLS } from './constants.ts'
 import type {} from './runtime-context.ts'
-import { installAmeMemoryContext } from './context-ame-bridge.ts'
 import { installSecurityAndDlpBridge } from './security-bridge.ts'
 export {
   ContextForgeCalibratorBridge,
+  reconcileContextCheckpoints,
   installAmeMemoryContext,
   type ContextForgeBridgeState,
 } from './context-ame-bridge.ts'
@@ -347,7 +347,6 @@ export class AgentLoop extends Service implements AgentFactory {
     this.modelProjectionHandle = await ctx.sessionProjections.register(modelSelectionProjectionDefinition)
     this.inboxProjectionHandle = await ctx.sessionProjections.register(inboxProjectionDefinition)
     ctx.effect(() => ctx.agents.setFactory(this), 'agentLoop.setFactory()')
-    ctx.effect(() => installAmeMemoryContext(ctx), 'agentLoop.ameMemoryContext()')
     ctx.effect(() => installSecurityAndDlpBridge(ctx), 'agentLoop.securityAndDlpBridge()')
     ctx.systemPrompt.variable('provider', context => context.modelSelection?.provider ?? context.agent?.options.provider)
     ctx.systemPrompt.variable('model', context => context.modelSelection?.model ?? context.agent?.options.model)
