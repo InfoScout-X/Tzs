@@ -73,6 +73,17 @@ export function utf8Bytes(text: string): number {
 }
 
 /**
+ * Drops the YAML frontmatter the skill loader needs. The file has to carry
+ * `name` and `description` to load as a skill, but the rules injected into the
+ * prompt must be the body only (appendix D.1), and the frontmatter also holds
+ * the reuse-evidence comment that is not for the model.
+ */
+function stripFrontmatter(text: string): string {
+  const match = /^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/u.exec(text)
+  return match === null ? text : text.slice(match[0].length)
+}
+
+/**
  * The external rules when they are usable, the built-in copy otherwise: a
  * missing, empty, unreadable or oversized file must not stop a session.
  * @param read reads a file relative to the working directory.
@@ -82,7 +93,7 @@ export async function loadPonytailRules(
 ): Promise<string> {
   let text: string
   try {
-    text = await read(PONYTAIL_RULES_PATH)
+    text = stripFrontmatter(await read(PONYTAIL_RULES_PATH))
   } catch {
     return PONYTAIL_FULL_RULES
   }

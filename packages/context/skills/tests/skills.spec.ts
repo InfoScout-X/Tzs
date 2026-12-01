@@ -146,7 +146,7 @@ describe('SkillRegistry', () => {
     const registry = new SkillRegistry()
     const summary = registry.discover(PRESETS_SKILLS_DIR)
 
-    // 25 MS + 8 EGM + 3 Thermos + 4 CP + 3 ponytail 子命令 = 44 skills；13 personas；5 EGM doc standards。
+    // 25 MS + 8 EGM + 3 Thermos + 4 CP + 1 ponytail 主技能 + 3 ponytail 子命令 = 44 skills；13 personas；5 EGM doc standards。
     expect(summary).toEqual({
       skills: 44,
       personas: 13,

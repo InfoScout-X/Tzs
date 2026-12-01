@@ -16,6 +16,7 @@ import {
   isExcludedPath,
   parseDeclaration,
   runCheck,
+  skipReuseNotice,
 } from './check-reuse-evidence.ts'
 
 const roots: string[] = []
@@ -126,6 +127,7 @@ describe('declaration parsing (附录 E.1)', () => {
       path: 'packages/context/context-forge/src/budget.ts',
       startLine: 112,
       endLine: 112,
+      upstream: false,
     })
   })
 
@@ -133,18 +135,54 @@ describe('declaration parsing (附录 E.1)', () => {
     const decl = parseDeclaration('/* 复用形态: F5 | 来源: tools/identity/gate.mjs:120-145 */')
     expect(decl.kind).toBe('form')
     if (decl.kind !== 'form') return
-    expect(decl.source).toEqual({ path: 'tools/identity/gate.mjs', startLine: 120, endLine: 145 })
+    expect(decl.source).toEqual({
+      path: 'tools/identity/gate.mjs',
+      startLine: 120,
+      endLine: 145,
+      upstream: false,
+    })
   })
 
   it('parses F4 with a leading version and commit prefix', () => {
     const decl = parseDeclaration(
-      '// 复用形态: F4 | 来源: DSH 0.2.2-rc.5 @01b3962 packages/client/ui-conversation:src/skeleton/InputBar.tsx:540',
+      '// 复用形态: F4 | 来源: DSH 0.2.2-rc.5 @01b3962 packages/client/ui-conversation:src/skeleton/InputBar.tsx:540\n// sync-upstream: no',
     )
     expect(decl.kind).toBe('form')
     if (decl.kind !== 'form') return
     expect(decl.form).toBe('F4')
     expect(decl.source?.path).toBe('packages/client/ui-conversation/src/skeleton/InputBar.tsx')
     expect(decl.source?.startLine).toBe(540)
+    expect(decl.source?.upstream).toBe(true)
+  })
+
+  it('rejects F4 without an explicit sync-upstream verdict', () => {
+    const decl = parseDeclaration('// 复用形态: F4 | 来源: packages/credentials/credentials:src/api-key.ts:37')
+    expect(decl.kind).toBe('invalid')
+    if (decl.kind !== 'invalid') return
+    expect(decl.reason).toContain('sync-upstream')
+  })
+
+  it('marks a source outside the repo as upstream, not as a missing file', () => {
+    const decl = parseDeclaration('// 复用形态: F5 | 来源: SA 原型 src/core/stage.ts:9-21（仅取分类表，代码全新）')
+    expect(decl.kind).toBe('form')
+    if (decl.kind !== 'form') return
+    expect(decl.source?.upstream).toBe(true)
+  })
+
+  it('reads Q1–Q4 inside a multi-line block comment', () => {
+    const block = [
+      '/**',
+      ' * 复用形态: F6 | 四问全否：',
+      ' * Q1 语义不同：上游按流式分片，这里按整轮。',
+      ' * Q2 依赖方向相反：这里是被依赖方。',
+      ' * Q3 实例唯一：不涉及。',
+      ' * Q4 不跟随上游：契约不同。',
+      ' */',
+    ].join('\n')
+    const decl = parseDeclaration(block)
+    expect(decl.kind).toBe('form')
+    if (decl.kind !== 'form') return
+    expect(Object.keys(decl.questions ?? {}).sort()).toEqual(['Q1', 'Q2', 'Q3', 'Q4'])
   })
 
   it('accepts F6 only when Q1–Q4 all carry a non-empty reason', () => {
@@ -366,5 +404,37 @@ describe('runCheck verdicts', () => {
     const report = runCheck({ root, files: [] })
     expect(report.issues.map((issue) => issue.file)).toEqual(['packages/x/y/src/a.ts'])
     expect(report.exitCode).toBe(1)
+  })
+
+  it('rejects a reversed line range that would otherwise pass the bounds check', () => {
+    const root = fixture({
+      'tools/identity/gate.mjs': body(145),
+      'packages/x/y/src/a.ts': checked('// 复用形态: F2 | 来源: tools/identity/gate.mjs:50-10'),
+    })
+    const [message] = messagesOf(root, ['packages/x/y/src/a.ts'])
+    expect(message).toContain('来源行号倒序')
+  })
+
+  it('does not resolve a source outside the repo against the working tree', () => {
+    const root = fixture({
+      'packages/x/y/src/a.ts': checked(
+        '// 复用形态: F4 | 来源: 上游 0.2.2-rc.5 @01b3962 packages/client/ui:src/InputBar.tsx:540\n// sync-upstream: no',
+      ),
+    })
+    expect(messagesOf(root, ['packages/x/y/src/a.ts'])).toEqual([])
+  })
+})
+
+describe('SKIP_REUSE 说明（§7 R8）', () => {
+  it('stays silent when the variable is absent or blank', () => {
+    expect(skipReuseNotice(undefined)).toBeUndefined()
+    expect(skipReuseNotice('  ')).toBeUndefined()
+  })
+
+  it('explains that the exemption covers only the two already-excluded trees', () => {
+    const notice = skipReuseNotice('1')
+    expect(notice).toContain('SKIP_REUSE=1')
+    expect(notice).toContain('feasibility-study/')
+    expect(notice).toContain('tools/')
   })
 })

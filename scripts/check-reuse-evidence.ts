@@ -46,6 +46,8 @@ export interface SourceRef {
   path: string
   startLine: number
   endLine: number
+  /** F4/F5 声明的仓外上游：带 `@<commit>` 或来源名前缀，仓内查不到也不算错。 */
+  upstream: boolean
 }
 
 export type Declaration =
@@ -172,7 +174,22 @@ function parseSourceRef(raw: string): SourceRef | undefined {
   const colon = location.indexOf(':')
   const path = colon === -1 ? location : `${location.slice(0, colon)}/${location.slice(colon + 1)}`
   if (path === '') return undefined
-  return { path: toPosix(path), startLine, endLine }
+  // F4 范例自带版本与提交、F5 范例带来源名：那不是仓内路径，逐个断言存在会把
+  // 规格自己的示例判红。只有落在本仓顶层目录下的才算仓内。
+  const upstream = /@[0-9a-f]{7,40}\b/u.test(withoutNote) || !isRepoPath(path)
+  return { path: toPosix(path), startLine, endLine, upstream }
+}
+
+/** 本仓的顶层目录，用来区分仓内路径与上游引用。 */
+const REPO_TOP = /^(?:apps|docs|mods|native|packages|presets|scripts|tools|vendor|types)\//u
+
+function isRepoPath(path: string): boolean {
+  return REPO_TOP.test(toPosix(path))
+}
+
+/** 逐行剥掉注释前缀，让多行块注释里的 Q1..Q4 与 `复用形态` 行读得出来。 */
+function stripCommentPrefix(line: string): string {
+  return line.replace(/^\s*(?:\/\/+|\/\*+|\*+)\s?/u, '')
 }
 
 function parseQuestions(block: string): Record<Question, string> | undefined {
@@ -182,6 +199,7 @@ function parseQuestions(block: string): Record<Question, string> | undefined {
     .slice(marker + '四问全否'.length)
     .replace(/^[\s:：]+/u, '')
     .split(/\s*(?:\/|；|;|\n)\s*/u)
+    .map((answer) => stripCommentPrefix(answer).replace(/\*\/\s*$/u, ''))
   const found: Partial<Record<Question, string>> = {}
   for (const answer of answers) {
     const matched = /^(Q[1-4])[\s:：]*(.*)$/u.exec(answer)
@@ -216,6 +234,10 @@ export function parseDeclaration(block: string): Declaration {
     const ref = parseSourceRef(source[1] ?? '')
     if (ref === undefined) {
       return { kind: 'invalid', reason: `来源无法解析成 <path>:<file>:<line>：${(source[1] ?? '').trim()}` }
+    }
+    // 附录 E.1 的 Q4：抄写适配必须表态跟不跟上游，否则下一次上游变更没人知道要不要跟。
+    if (name === 'F4' && !/sync-upstream:\s*(?:yes|no)\b/u.test(block)) {
+      return { kind: 'invalid', reason: 'F4 必须在同一注释块写「sync-upstream: yes」或「sync-upstream: no」' }
     }
     return { kind: 'form', form: name, source: ref }
   }
@@ -327,6 +349,13 @@ function reverseFlow(file: string, target: string): string | undefined {
 }
 
 function checkSource(root: string, file: string, form: Form, source: SourceRef): string | undefined {
+  if (source.endLine < source.startLine) {
+    return `来源行号倒序：${source.path}:${String(source.startLine)}-${String(source.endLine)} —— 起行必须不大于止行`
+  }
+  if (source.upstream) {
+    // 仓外上游无从核对，只查 F2 的逆流（F2 的来源本就该是仓内工作区包）。
+    return form === 'F2' ? reverseFlow(file, source.path) : undefined
+  }
   const abs = join(root, source.path)
   const text = readText(abs)
   if (text === undefined) {
@@ -392,6 +421,17 @@ export function runCheck(options: CheckOptions): CheckReport {
   return report
 }
 
+/**
+ * §7 R8 只让 `SKIP_REUSE=1` 在 feasibility-study/ 与 tools/ 生效，而这两处本就在
+ * 附录 E.2 的免检清单里 —— 所以它永远不减少一个受检文件，设了也只是被说明一句。
+ * 仓内业务目录拿它绕过门禁时，门禁照查，并把这件事说出来。
+ * @param value the environment variable as read.
+ */
+export function skipReuseNotice(value: string | undefined): string | undefined {
+  if (value === undefined || value.trim() === '') return undefined
+  return `check:reuse: SKIP_REUSE=${value.trim()} 只在 feasibility-study/ 与 tools/ 生效（§7 R8），这两处已由附录 E.2 免检；其余受检文件照常检查。`
+}
+
 /** CLI 输出：失败详单逐文件给修复提示，成功时汇总豁免清单。 */
 export function renderReport(report: CheckReport): string[] {
   if (report.issues.length > 0) {
@@ -429,6 +469,8 @@ function parseArgv(argv: readonly string[]): { root: string; files: string[]; si
 
 async function main(): Promise<void> {
   const options = parseArgv(process.argv.slice(2))
+  const notice = skipReuseNotice(process.env.SKIP_REUSE)
+  if (notice !== undefined) console.log(notice)
   const report = runCheck(options)
   for (const line of renderReport(report)) console.log(line)
   process.exit(report.exitCode)

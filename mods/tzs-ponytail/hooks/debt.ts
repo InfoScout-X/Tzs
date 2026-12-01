@@ -15,9 +15,30 @@ export interface ShortcutHit {
 /** `shortcut:` today, `ponytail:` in older code; both count as debt. */
 const MARKER = /(?:\/\/|#|\/\*)\s*(?:shortcut|ponytail):\s*(.+?)(?:\s*\*\/)?$/u
 
-/** The argv the ledger runs; the marker word may be replaced on request. */
-export function grepArgv(marker = 'shortcut|ponytail'): readonly string[] {
-  return ['git', 'grep', '--no-index', '--exclude-standard', '-nE', `(#|//|/\\*) ?(${marker}):`]
+/** The two marker words the ledger looks for when the caller names none. */
+const DEFAULT_MARKERS = 'shortcut|ponytail'
+
+/** How many rows the ledger prints before it truncates. */
+export const MAX_LEDGER_ROWS = 500
+
+/**
+ * Escapes a word so `git grep -E` reads it literally. A caller-supplied marker
+ * is a word, not an expression: `(` or `[` in it must not become pattern syntax.
+ */
+function escapeEre(word: string): string {
+  return word.replace(/[\\.+*?()[\]{}|^$]/gu, (char) => `\\${char}`)
+}
+
+/**
+ * The argv the ledger runs.
+ * @param marker the word to look for; the default `shortcut|ponytail` is the
+ *   only value that stays an alternation, because it is ours, not the caller's.
+ */
+export function grepArgv(marker?: string): readonly string[] {
+  const word = marker === undefined || marker.trim().length === 0
+    ? DEFAULT_MARKERS
+    : escapeEre(marker.trim())
+  return ['git', 'grep', '--no-index', '--exclude-standard', '-nE', `(#|//|/\\*) ?(${word}):`]
 }
 
 /**
@@ -65,22 +86,36 @@ export function parseGrepOutput(stdout: string): ShortcutHit[] {
 /**
  * The ledger: one row per marker, the ceiling and the upgrade path pulled
  * straight from the comment, and a count so a deferral cannot rot silently.
+ *
+ * Rows come out in a fixed order — normalised relative path, then line, then
+ * text — so two runs over the same tree print the same bytes. Long ledgers stop
+ * at {@link MAX_LEDGER_ROWS}; the count still reports every marker found.
  */
 export function renderDebtLedger(hits: readonly ShortcutHit[]): string {
   if (hits.length === 0) return 'No shortcut debt. Clean ledger.'
+  const ordered = [...hits].sort(
+    (left, right) =>
+      left.file.localeCompare(right.file) ||
+      left.line - right.line ||
+      left.text.localeCompare(right.text),
+  )
   const rows: string[] = []
   let noTrigger = 0
-  for (const hit of hits) {
+  for (const hit of ordered) {
     const comma = hit.text.indexOf(',')
     const ceiling = comma < 0 ? hit.text : hit.text.slice(0, comma).trim()
     const upgrade = comma < 0 ? undefined : hit.text.slice(comma + 1).trim()
     if (upgrade === undefined || upgrade.length === 0) noTrigger += 1
+    if (rows.length >= MAX_LEDGER_ROWS) continue
     const tail =
       upgrade === undefined || upgrade.length === 0
         ? 'no-trigger'
         : `upgrade: ${upgrade}.`
     rows.push(`${hit.file}:${hit.line}, ${ceiling}. ceiling: ${ceiling}. ${tail}`)
   }
-  rows.push(`${hits.length} markers, ${noTrigger} with no trigger.`)
+  if (ordered.length > MAX_LEDGER_ROWS) {
+    rows.push(`… ${ordered.length - MAX_LEDGER_ROWS} more not shown.`)
+  }
+  rows.push(`${ordered.length} markers, ${noTrigger} with no trigger.`)
   return rows.join('\n')
 }

@@ -33,6 +33,8 @@ interface HarnessOptions {
   /** Absent means the file is not there; empty means it is there and blank. */
   readonly rulesText?: string
   readonly options?: Record<string, string>
+  /** What `git grep` prints; the argv it was called with lands in `ranArgv`. */
+  readonly grep?: string
 }
 
 /**
@@ -44,6 +46,7 @@ function harness(init: HarnessOptions = {}) {
   const store = init.store ?? new Map<string, unknown>()
   const hooks = new Map<string, Hook[]>()
   const registered: string[] = []
+  const ranArgv: string[][] = []
   let sessionId = 'A'
 
   const on = (pattern: string, matcherOrHook: unknown, maybeHook?: Hook): void => {
@@ -84,7 +87,10 @@ function harness(init: HarnessOptions = {}) {
       },
     },
     process: {
-      run: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
+      run: async (argv: readonly string[]) => {
+        ranArgv.push([...argv])
+        return { exitCode: 0, stdout: init.grep ?? '', stderr: '' }
+      },
     },
     ui: { log: () => undefined },
     settings: { read: async () => ({}) },
@@ -102,6 +108,7 @@ function harness(init: HarnessOptions = {}) {
   return {
     store,
     registered,
+    ranArgv,
     setSession: (id: string) => {
       sessionId = id
     },
@@ -253,6 +260,32 @@ describe('rules', () => {
 
     expect(huge).toBe(PONYTAIL_RULES_FALLBACK)
   })
+
+  it('injects the body only, never the loader frontmatter', async () => {
+    const file = [
+      '---',
+      'name: ponytail',
+      'description: lazy senior dev mode',
+      '# 复用形态: F4 | 来源: presets/skills/ponytail/skills/ponytail/SKILL.md:15-46',
+      '---',
+      '# Ponytail',
+      'body rules',
+      '',
+    ].join('\n')
+
+    const loaded = await loadPonytailRules(async () => file)
+
+    expect(loaded).toBe('# Ponytail\nbody rules\n')
+    expect(loaded).not.toContain('---')
+    expect(loaded).not.toContain('复用形态')
+  })
+
+  it('counts the byte budget after the frontmatter is gone', async () => {
+    const padding = `---\nname: ponytail\ndescription: ${'x'.repeat(2000)}\n---\n`
+    const loaded = await loadPonytailRules(async () => `${padding}small body\n`)
+
+    expect(loaded).toBe('small body\n')
+  })
 })
 
 describe('level parsing', () => {
@@ -304,11 +337,55 @@ describe('debt', () => {
     expect(ledger).toContain('2 markers, 1 with no trigger')
   })
 
-  it('the debt command answers with the ledger of the files it was given', async () => {
+  it('the debt command renders what git grep printed', async () => {
+    const app = await live({
+      grep: [
+        'src/b.ts:9:  // shortcut: single file only',
+        'src/a.ts:2:  // shortcut: no retry, add when stable',
+      ].join('\n'),
+    })
+
+    const answer = await app.run('ponytail-debt', '')
+
+    expect(answer.text).toContain('src/a.ts:2')
+    expect(answer.text).toContain('src/b.ts:9')
+    expect(answer.text).toContain('2 markers, 1 with no trigger')
+  })
+
+  it('escapes the marker the user typed so it cannot become a regex', async () => {
     const app = await live()
 
-    const answer = await app.run('ponytail-debt', 'src/a.ts:3 // shortcut: no retry, add when stable')
+    await app.run('ponytail-debt', '(a[bc')
 
-    expect(answer.text).toContain('No shortcut debt')
+    expect(app.ranArgv).toHaveLength(1)
+    expect(app.ranArgv[0]?.at(-1)).toBe('(#|//|/\\*) ?(\\(a\\[bc):')
+  })
+
+  it('sorts the ledger by path and line no matter what grep printed', () => {
+    const ledger = renderDebtLedger([
+      { file: 'src/b.ts', line: 2, text: 'second, when the API lands' },
+      { file: 'src/a.ts', line: 9, text: 'later, when the API lands' },
+      { file: 'src/a.ts', line: 2, text: 'first, when the API lands' },
+    ])
+
+    expect(ledger.split('\n').slice(0, 3)).toEqual([
+      'src/a.ts:2, first. ceiling: first. upgrade: when the API lands.',
+      'src/a.ts:9, later. ceiling: later. upgrade: when the API lands.',
+      'src/b.ts:2, second. ceiling: second. upgrade: when the API lands.',
+    ])
+  })
+
+  it('caps the ledger at 500 rows and says how many it hid', () => {
+    const hits = Array.from({ length: 502 }, (_, index) => ({
+      file: 'src/a.ts',
+      line: index + 1,
+      text: 'deferred, revisit later',
+    }))
+
+    const ledger = renderDebtLedger(hits)
+
+    expect(ledger).toContain('… 2 more not shown')
+    expect(ledger).toContain('502 markers, 0 with no trigger')
+    expect(ledger.split('\n').filter(line => line.startsWith('src/a.ts:'))).toHaveLength(500)
   })
 })
