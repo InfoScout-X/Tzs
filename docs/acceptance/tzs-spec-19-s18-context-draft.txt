@@ -1,0 +1,63 @@
+TZS-SPEC-19 v1.4 · S18.2–S18.5 开发分支验证
+日期 2026-12-01（Asia/Shanghai）
+基线 50faad5c8ebbac6d11efc1a33f56bc615abc705c
+分支 feat/s18-context
+
+覆盖
+S18.2：Direct Chat 和实际 ReactLoopWorkerAdapter 经同一 Agent Loop 选择出站消息。
+测试截获最终模型适配器入参，验证等于预算的请求保留、超限裁历史整轮、
+活动轮不可发送时拒绝、工具调用配对，以及出站、校准与同一 SQLite 账本的对账。
+S18.3：可信 scope 在 SQL 查询前应用，整句与关键词回退共用过滤条件。测试覆盖
+跨工作区/私有会话隔离、撤回授权、冲突标记与引用，未授权内容未进入模型或选入账本。
+S18.4：调用现有 /compact 命令。无引擎返回 compaction-unavailable（503），空会话
+无模型请求，压缩期间普通 prompt 排队。T4 截获下一轮请求，出站估算 6376 → 215
+token（约 96.6%），关键标记保留。模拟 checkpoint 已落盘但账本缺失，重启补账一次。
+另测摘要失败不覆盖旧 checkpoint，诊断不回传注入标记。
+S18.5：实际 Direct Chat 和 Worker 工具输出验证外置。内联阈值边界保留原工具文本，
+首次写入成功后才发 locator。所有者经 read_file 读取，另一 session 拒绝。
+存储失败或缺后端保留内联，Unicode 裁剪用例覆盖代理对和单省略标记。
+SettingsForms.get(ns)：查询活跃描述符，默认脱敏，未知命名空间返回 undefined。
+
+红灯记录
+s18.2-red.log：账本零记录及出站装配入口缺失，共 2 个失败，退出 1。
+s18.3-red.log：异域 AME 记录在真实出站请求中出现，退出 1。
+s18.4-red.log：无引擎、空会话均误报压缩成功，退出 1。
+s18.5-red.log：本地存储缺少所有者读取授权入口，退出 1。
+
+Windows 核验
+NODE_OPTIONS=--max-old-space-size=8192
+RAYON_NUM_THREADS=1
+TOKIO_WORKER_THREADS=1
+pnpm exec vitest run --config s18-source.vitest.config.ts `
+  apps/desktop-host/tests/s13-cf-direct-chat.spec.ts `
+  apps/desktop-host/tests/s13-compaction-wired.spec.ts `
+  apps/desktop-host/tests/s10-direct-chat-fullstack.spec.ts `
+  apps/desktop-host/tests/s11-dual-mode-and-settings.spec.ts `
+  apps/desktop-host/tests/s16-shared-llm-catalog.host.spec.ts `
+  packages/agent/agent-loop/tests/s3-react-loop-integration.spec.ts `
+  packages/agent/agent-loop/tests/s4-engineering-tools.spec.ts `
+  packages/context/ame-memory/tests/memory.spec.ts `
+  packages/context/context-forge/tests/context-forge.spec.ts `
+  packages/context/context-forge/tests/model-compat.spec.ts `
+  packages/orchestration/worker-runtime/tests/s8-unified-engine-and-dual-mode.spec.ts `
+  packages/api/settings-controller/tests/settings-controller.host.spec.ts `
+  packages/spill/spill-local/tests/spill-local.spec.ts `
+  --maxWorkers 1 --reporter=verbose
+退出 0，13 文件、110 例通过，0 跳过。
+
+验证在独立的 Tzs-s18-context-validation 目录完成。远端锁文件缺失尾部三个快照。
+用本机已有同版本完整锁文件在验证目录执行 pnpm install --frozen-lockfile --offline
+（退出 0）。开发分支锁文件无改动。验证配置基于仓库 Vitest 配置，将 tsconfig.base.json
+的精确包别名绑定到对应源码，以免受基线完整打包失败影响。原始日志保存在验证目录。
+
+node --experimental-strip-types scripts/build.ts --scope typecheck --serial
+退出 1。Host 引用阶段为基线 bundle-installer.ts:604–606 的 5 条 TS18048。
+node --experimental-strip-types scripts/build.ts --scope check --serial
+退出 1。Host 聚合检查仍有 13 条基线测试类型错误，未报告本次改动文件的错误。
+git diff --check 通过，用户列出的禁区全量 diff 为空。
+
+合并前待验
+等 S17 合并后再 rebase 与接线。生产入口仍需注入同一 LlmService、持久 ledger、
+压缩和外置服务，并接上健康与诊断验证。现有 BasicCompactionEngine 的压缩和
+溢出钩子已由隔离装配覆盖相关测试，ContextForge 的 M5 结构化快照及分块救援
+仍需与生产压缩事务统一取证。此记录为开发分支证据，未签收 S18 全片。

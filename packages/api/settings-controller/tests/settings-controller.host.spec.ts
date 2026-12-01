@@ -37,6 +37,17 @@ describe('settings Remote', () => {
     expect((await controller.replace('default-model', {}, undefined)).value).toEqual({ provider: 'test', model: 'original' })
   })
 
+  it('looks up a fresh, redacted SettingsForms descriptor by namespace', async () => {
+    const { ctx } = await boot()
+    expect(ctx.settings.get('missing')).toBeUndefined()
+    const initial = ctx.settings.get('default-model')!
+    expect(initial.value).toEqual({ provider: 'test', model: 'original' })
+    expect(JSON.stringify(ctx.settings.get('first'))).not.toContain('private')
+    await ctx.settings.update(initial.ns, { model: 'next' }, initial.revision)
+    expect(ctx.settings.get(initial.ns)?.value).toEqual({ provider: 'test', model: 'next' })
+    expect(initial.value).toEqual({ provider: 'test', model: 'original' })
+  })
+
   it('reports an absent Config form service', async () => {
     const ctx = new Context()
     onTestFinished(() => ctx.fiber.dispose())

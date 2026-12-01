@@ -1,0 +1,239 @@
+// 复用形态: F2 | 来源: apps/desktop-host/tests/s10-direct-chat-fullstack.spec.ts:113
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { expect, it, onTestFinished } from 'vitest'
+import { Context } from '@tzs/cordis'
+import ToolResultPruner, { PRUNE_MARKER } from '@tzs/compaction-tool-result-pruner'
+import { SelectionLedger, TokenCalibrator, estimateMessagesTokens, planModelContextBudget } from '@tzs/context-forge'
+import { LlmService, type LlmRequest, type ModelDescriptor } from '@tzs/llm'
+import LocalSpillStore from '@tzs/spill-local'
+import * as spillPolicy from '@tzs/spill-policy'
+import SessionProjectionRegistry from '@tzs/session-projection'
+import { estimateContent } from '@tzs/token-meter/estimate'
+import TokenMeter from '@tzs/token-meter'
+import { AgentRunStore, CodingToolExecutor, ReactLoopWorkerAdapter } from '@tzs/worker-runtime'
+import { DirectChatService } from '../src/direct-chat.ts'
+
+const model: ModelDescriptor = {
+  id: 'budget-test',
+  provider: 'workbuddy',
+  displayName: 'Budget test',
+  wire: 'openai-chat',
+  contextWindow: 8192,
+  maxOutputTokens: 1024,
+  wireOverheadTokens: 16,
+  vision: false,
+  isFree: true,
+  reasoning: {
+    supported: false,
+    canDisable: true,
+    efforts: ['off'],
+    defaultEffort: 'off',
+    dialect: 'reasoning_effort',
+    alwaysThinkingFactor: 1,
+  },
+  caching: { mode: 'none', accounting: 'inclusive', perAccountIsolated: false },
+  pricing: { kind: 'free' },
+  quirks: {
+    disallowDeveloperRole: false,
+    requireSystemHead: false,
+    disallowToolChoiceNone: false,
+    dsmlRecovery: false,
+    requiresStreamIncludeUsage: false,
+  },
+}
+
+async function launchWorker(
+  worker: ReactLoopWorkerAdapter,
+  runStore: AgentRunStore,
+  workspaceDir: string,
+  toolSurface: readonly string[] = [],
+) {
+  const id = randomUUID()
+  const originId = randomUUID()
+  const timestamp = new Date().toISOString()
+  const workerId = `worker-${id}`
+  runStore.setTicketConfig({ ticketId: id, workspaceDir, provider: model.provider, modelId: model.id })
+  const result = await worker.launchTurn({
+    ticketId: id, sessionId: workerId, attempt: 1, assignmentId: randomUUID(), leaseEpoch: 1,
+    inputs: [], toolSurface,
+    ticket: {
+      id, title: 'Worker budget test', decisionId: randomUUID(),
+      origin: { triggerId: originId, triggerIds: [originId] },
+      channels: [], assignments: [], createdAt: timestamp, updatedAt: timestamp, revision: 1,
+      mandate: {
+        strength: 'explicit', policyVersion: 'test', basis: { via: 'addressed', addressed: 'direct' },
+        actor: { id: 'test', source: 'local' }, scope: 'workspace',
+      },
+    },
+  })
+  expect(result.report, result.summary).toBe('ready')
+  return workerId
+}
+
+it('T5 sends Direct Chat and real Worker requests through the shared ContextForge runtime', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'tzs-s18-outbound-'))
+  const context = new Context()
+  const runStore = new AgentRunStore(join(root, 'runs.sqlite'))
+  const ledger = new SelectionLedger({ dbPath: join(root, 'context-ledger.sqlite') })
+  const calibrator = new TokenCalibrator()
+  const contextForge = { ledger, calibrator }
+  const selectedRequests: LlmRequest[] = []
+  await context.plugin(LlmService)
+  const llm = context.llm
+  llm.registerProvider({
+    id: model.provider,
+    displayName: model.displayName,
+    routes: [model.provider],
+    listModels: () => [model],
+    resolveModel: id => id === model.id ? model : undefined,
+    complete: async () => { throw new Error('Expected a streamed request') },
+    async * stream(request) {
+      selectedRequests.push(request)
+      yield { type: 'text-delta', text: 'Confirmed.' }
+      yield {
+        type: 'finish', finishReason: 'stop',
+        usage: {
+          inputTokens: 50, outputTokens: 3, totalPromptTokens: 50, totalTokens: 53,
+          cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0,
+        },
+      }
+    },
+  })
+  const direct = new DirectChatService({ stateDir: root, spillDir: join(root, 'spill'), runStore, llm, llmService: llm, contextForge })
+  const worker = new ReactLoopWorkerAdapter({ stateDir: root, runStore, llm, llmService: llm, contextForge })
+  try {
+    const created = await direct.port.createSession({
+      title: 'Direct budget test', workspaceDir: root, provider: model.provider, modelId: model.id,
+    })
+    await direct.port.sendMessage(created.sessionId, { text: 'Direct test work item' })
+    await expect.poll(async () => (await direct.port.getSession(created.sessionId)).turnState).toBe('idle')
+    const workerId = await launchWorker(worker, runStore, root)
+    expect(ledger.count(created.sessionId)).toBe(1)
+    expect(ledger.count(workerId)).toBe(1)
+    expect(selectedRequests).toHaveLength(2)
+    for (const request of selectedRequests) {
+      const tokens = estimateMessagesTokens(request.messages)
+      expect(tokens).toBeGreaterThan(0)
+      expect(tokens).toBeLessThanOrEqual(planModelContextBudget(model).totalBudget)
+    }
+    const stats = calibrator.getAllStats()
+    expect(stats.ascii.sampleCount + stats.cjk.sampleCount + stats.json.sampleCount).toBe(2)
+  } finally {
+    await worker.dispose()
+    await direct.dispose()
+    await context.fiber.dispose()
+    ledger.close()
+    runStore.close()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+it.each(['below', 'exact', 'above', 'failed', 'absent', 'worker-above'] as const)(
+  'F-3 / G-2 handles the %s spill policy case on the product tool path',
+  async testCase => {
+    const root = mkdtempSync(join(tmpdir(), 'tzs-s18-spill-'))
+    const workspace = join(root, 'workspace')
+    const spill = join(root, 'spill')
+    mkdirSync(workspace)
+    mkdirSync(spill)
+    const path = 'sample.txt'
+    writeFileSync(join(workspace, path), `  ${'spill marker 🚀 quoted content\n'.repeat(50)}  `, 'utf8')
+    const args = { query: 'spill marker', path }
+    const expected = (await new CodingToolExecutor(workspace).execute('search_text', args)).output
+    const priced = estimateContent([{ type: 'text', text: expected }])
+    const cap = testCase === 'below' ? priced + 1 : testCase === 'exact' ? priced : priced - 1
+    const shouldSpill = testCase === 'above' || testCase === 'worker-above'
+    class FailedSpillStore extends LocalSpillStore {
+      override async saveText(): Promise<never> { throw new Error('untrusted-diagnostic-marker') }
+    }
+    const runStore = new AgentRunStore(join(root, 'runs.sqlite'))
+    const context = new Context()
+    await context.plugin(LlmService)
+    const llm = context.llm
+    const observed: LlmRequest[] = []
+    let locator: string | undefined
+    llm.registerProvider({
+      id: model.provider, displayName: model.displayName, routes: [model.provider],
+      listModels: () => [model],
+      resolveModel: id => id === model.id ? model : undefined,
+      complete: async () => { throw new Error('Expected streaming') },
+      async * stream(request) {
+        observed.push(request)
+        if (observed.length === 1) {
+          yield { type: 'tool-call', id: 'search', name: 'search_text', arguments: JSON.stringify(args) }
+          yield { type: 'finish', finishReason: 'tool-calls' }
+          return
+        }
+        const latest = request.messages.findLast(message => message.role === 'tool')
+        if (observed.length === 2 && shouldSpill && latest !== undefined) {
+          const blocks = latest.content
+          const tool = typeof blocks === 'string' ? undefined : blocks.find(block => block.type === 'tool-result')
+          const result = tool?.content
+          const response = typeof result === 'string' ? result : result?.map(block => block.type === 'text' ? block.text : '').join('')
+          locator = response?.match(/Full formatted result stored at: (.+?)\. Use/u)?.[1]
+          if (locator !== undefined) {
+            yield { type: 'tool-call', id: 'read-spill', name: 'read_file', arguments: JSON.stringify({ path: locator, endLine: 3 }) }
+            yield { type: 'finish', finishReason: 'tool-calls' }
+            return
+          }
+        }
+        yield { type: 'text-delta', text: 'Done.' }
+        yield { type: 'finish', finishReason: 'stop' }
+      },
+    })
+    const configureContext = async (ctx: Context) => {
+      if (testCase !== 'absent') {
+        await ctx.plugin(testCase === 'failed' ? FailedSpillStore : LocalSpillStore, { root: spill, cleanupPeriodDays: 0 })
+      }
+      await ctx.plugin(spillPolicy, { maxInlineTokens: cap })
+      await ctx.plugin(ToolResultPruner)
+    }
+    const options = { stateDir: root, runStore, llm, llmService: llm, configureContext }
+    const service = new DirectChatService({ ...options, spillDir: spill })
+    const worker = new ReactLoopWorkerAdapter(options)
+    onTestFinished(async () => {
+      await worker.dispose()
+      await service.dispose()
+      await context.fiber.dispose()
+      runStore.close()
+      rmSync(root, { recursive: true, force: true })
+    })
+    if (testCase === 'worker-above') {
+      await launchWorker(worker, runStore, workspace, ['search_text', 'read_file'])
+    } else {
+      const session = await service.port.createSession({
+        title: 'Spill fixture', workspaceDir: workspace, provider: model.provider, modelId: model.id, permissionPreset: 'read-only',
+      })
+      await service.port.sendMessage(session.sessionId, { text: 'Find the spill markers.' })
+      await expect.poll(async () => (await service.port.getSession(session.sessionId)).turnState).toBe('idle')
+    }
+    const second = JSON.stringify(observed[1]?.messages)
+    expect(second).not.toContain('untrusted-diagnostic-marker')
+    if (shouldSpill) {
+      expect(locator).toBeDefined()
+      expect(readFileSync(locator!, 'utf8')).toBe(expected)
+      expect(JSON.stringify(observed[2]?.messages)).toContain('spill marker 🚀')
+      expect(JSON.stringify(observed[2]?.messages)).not.toContain('Spill is not owned')
+    } else {
+      expect(second).toContain(JSON.stringify(expected))
+      expect(second).not.toContain('Full formatted result stored at:')
+      expect(readdirSync(spill).filter(name => name.startsWith('session-'))).toEqual([])
+    }
+  },
+)
+
+it('F-4 preserves exact code points at the prune threshold and both ends above it', async () => {
+  const ctx = new Context()
+  onTestFinished(() => ctx.fiber.dispose())
+  await ctx.plugin(SessionProjectionRegistry)
+  await ctx.plugin(TokenMeter)
+  await ctx.plugin(ToolResultPruner, { thresholdChars: 60, headChars: 5, tailChars: 5 })
+  const atLimit = [{ type: 'text' as const, text: '𠮷'.repeat(60) }]
+  const overLimit = [{ type: 'text' as const, text: '𠮷'.repeat(61) }]
+  expect(ctx.toolResultPruner.pruneContent(atLimit)).toBeNull()
+  expect(ctx.toolResultPruner.pruneContent(overLimit))
+    .toEqual([{ type: 'text', text: `${'𠮷'.repeat(5)}${PRUNE_MARKER}${'𠮷'.repeat(5)}` }])
+})

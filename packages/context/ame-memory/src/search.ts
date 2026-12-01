@@ -34,6 +34,8 @@ export type MemorySearchEngine = 'fts5-trigram' | 'like'
 export interface MemorySearchParams {
   readonly q: string | undefined
   readonly scope?: string | undefined
+  /** Explicit authorized scopes. An empty list matches no rows. */
+  readonly scopes?: readonly string[]
   readonly limit?: number | undefined
   readonly cursor?: string | undefined
 }
@@ -159,6 +161,11 @@ export function searchMemoryWithDiagnostics(
   if (scope !== undefined) {
     whereClauses.push('m.scope = ?')
     sqlParams.push(scope)
+  }
+  if (params.scopes !== undefined) {
+    const scopes = [...new Set(params.scopes.map(value => resolveScope(value)!))]
+    whereClauses.push(scopes.length > 0 ? `m.scope IN (${scopes.map(() => '?').join(', ')})` : '0')
+    sqlParams.push(...scopes)
   }
 
   if (cursor !== undefined) {

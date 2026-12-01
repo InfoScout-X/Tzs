@@ -182,8 +182,7 @@ export class BasicCompactionEngine extends CompactionEngine {
             if (this.warnedPressureConfigTargets.has(error.targetKey)) return next()
             this.warnedPressureConfigTargets.add(error.targetKey)
           }
-          const message = error instanceof Error ? error.message : String(error)
-          ctx.logger.warn(`step compaction failed: ${message}; continuing the turn`)
+          ctx.logger.warn('Step compaction failed; continuing the turn')
         }
       }
       return next()
@@ -206,9 +205,8 @@ export class BasicCompactionEngine extends CompactionEngine {
         if (result !== null) logResult(result, 'model switch')
       } catch (error: unknown) {
         signal.throwIfAborted()
-        const message = error instanceof Error ? error.message : String(error)
         throw new LlmError(
-          `Cannot switch to ${config.provider}/${config.model}: context compaction failed: ${message}. `
+          `Cannot switch to ${config.provider}/${config.model}: context compaction failed. `
           + 'The previous request model is preserved; retry or select a model with a larger context window.',
           'MODEL_SWITCH_COMPACTION_FAILED',
           { cause: error },
@@ -241,23 +239,21 @@ export class BasicCompactionEngine extends CompactionEngine {
       let result: CompactionResult | null
       try {
         result = await this.compactIfNeeded(agent, 'context-overflow', signal)
-      } catch (recoveryError: unknown) {
-        const message = recoveryError instanceof Error ? recoveryError.message : String(recoveryError)
+      } catch {
         // A model-free prune can land before later summary work fails. That
         // durable reduction is sufficient retry proof; do not discard it just
         // because the optional second phase threw. Cancellation still wins.
         // oxlint-disable-next-line typescript/no-unnecessary-condition -- the signal can abort while recovery is awaited.
         if (!signal.aborted && agent.session.surface.replaceGeneration > generation) {
           ctx.logger.warn(
-            `context-overflow compaction failed after durable surface progress: ${message}; `
-            + 'retrying from the replacement surface',
+            'Context-overflow compaction failed after durable surface progress; retrying from the replacement surface',
           )
           this.overflowRetries.set(agent, retries + 1)
           return { kind: 'retry' }
         }
         ctx.logger.warn(
           // oxlint-disable-next-line typescript/no-unnecessary-condition -- the signal can abort while recovery is awaited.
-          `context-overflow compaction failed: ${message}; ${signal.aborted
+          `Context-overflow compaction failed; ${signal.aborted
             ? 'cancellation prevents retry'
             : 'preserving the original request error'}`,
         )

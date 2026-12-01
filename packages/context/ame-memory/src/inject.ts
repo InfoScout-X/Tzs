@@ -17,6 +17,7 @@ export interface SelectForContextOptions {
   readonly q: string
   /** Optional SQL hard scope filter. */
   readonly scope?: string
+  readonly scopes?: readonly string[]
   /** Hard token budget ceiling for the selected snippets. */
   readonly maxTokens: number
   /** Opt-in / opt-out toggle; returns `[]` immediately when `false`. */
@@ -98,6 +99,7 @@ export function selectForContext(
   const page = store.search({
     q: trimmedQuery,
     ...(options.scope === undefined ? {} : { scope: options.scope }),
+    ...(options.scopes === undefined ? {} : { scopes: options.scopes }),
     limit: scanLimit,
   })
 

@@ -4,14 +4,15 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@tzs/cordis'
 import AgentRegistry from '@tzs/agent'
-import AgentLoop from '@tzs/agent-loop'
+import AgentLoop, { ContextForgeCalibratorBridge } from '@tzs/agent-loop'
 import AgentDefaultModelConfig from '@tzs/agent-default-model'
 import { AmeMemoryStore } from '@tzs/ame-memory'
-import { TokenCalibrator } from '@tzs/context-forge'
+import { SelectionLedger, TokenCalibrator, estimateMessagesTokens, planModelContextBudget } from '@tzs/context-forge'
 import BasicCompactionEngine from '@tzs/compaction-basic'
 import LlmService, {
   LlmAdapter,
   LlmError,
+  createSystemMessage,
   createUserMessage,
   resolveDualSourceModelSelection,
   type GenerateOptions,
@@ -72,10 +73,10 @@ function makeDescriptor(
   }
 }
 
-async function setupLoopStack(rootDir: string, options: { compactionAuto?: boolean } = {}) {
+async function setupLoopStack(rootDir: string, options: { compactionAuto?: boolean; ledger?: SelectionLedger } = {}) {
   const ctx = new Context()
   const calibrator = new TokenCalibrator()
-  ctx.provide('contextForge', { calibrator })
+  ctx.provide('contextForge', { calibrator, ...options.ledger && { ledger: options.ledger } })
 
   await ctx.plugin(SessionStore)
   await ctx.plugin(SessionProjectionRegistry)
@@ -113,7 +114,7 @@ describe('Slice S3: Unified ReactLoopAgent + Tool Pipeline + ContextForge / AME 
 
     const ame = new AmeMemoryStore(join(dir, 'ame.sqlite'))
     cleanups.push(() => ame.close())
-    ame.applyOperation({
+    const scopedMemory = ame.applyOperation({
       opType: 'create',
       candidate: {
         type: 'fact',
@@ -124,10 +125,33 @@ describe('Slice S3: Unified ReactLoopAgent + Tool Pipeline + ContextForge / AME 
       actor: 'consolidator',
       reason: 'Seed deployment WAL convention',
     })
+    ame.applyOperation({
+      opType: 'conflict',
+      memoryId: scopedMemory.entry.id,
+      expectedVersion: scopedMemory.entry.version,
+      actor: 'consolidator',
+      reason: 'Exercise a disputed fact',
+    })
+    for (const scope of ['workspace:other', 'session:other']) {
+      ame.applyOperation({
+        opType: 'create',
+        candidate: {
+          type: 'fact', scope,
+          excerpt: `Unauthorized ${scope} journaling concurrency policy`,
+          evidenceRefs: [{ sessionId: 'unauthorized-evidence', seqRange: [0, 1] }],
+        },
+        actor: 'consolidator',
+        reason: 'Seed unrelated recall',
+      })
+    }
 
-    const { ctx, calibrator } = await setupLoopStack(dir)
+    const ledger = new SelectionLedger()
+    cleanups.push(() => ledger.close())
+    const { ctx, calibrator } = await setupLoopStack(dir, { ledger })
     cleanups.push(() => ctx.fiber.dispose())
     ctx.provide('ameMemory', ame)
+    let canRecall = true
+    ctx.provide('ameScopes', () => canRecall ? ['workspace:demo', 'session:sess-s3-direct-1'] : [])
 
     const observedRequests: LlmRequest[] = []
     let turnCall = 0
@@ -144,6 +168,7 @@ describe('Slice S3: Unified ReactLoopAgent + Tool Pipeline + ContextForge / AME 
         observedRequests.push(req)
         turnCall += 1
         if (turnCall === 1) {
+          canRecall = false
           yield { type: 'reasoning-delta', text: 'Need to inspect WAL setting via lookup_config tool.' }
           yield {
             type: 'tool-call',
@@ -226,10 +251,20 @@ describe('Slice S3: Unified ReactLoopAgent + Tool Pipeline + ContextForge / AME 
 
     expect(turnCall).toBe(2)
     expect(observedRequests).toHaveLength(2)
+    expect(ledger.queryBySession(sessionId)).toHaveLength(2)
+    expect(observedRequests[1]!.messages.map(message => message.role)).toContain('tool')
 
     // Verify AME memory recall reached the model via runtime context
     const serializedFirst = JSON.stringify(observedRequests[0]!.messages)
     expect(serializedFirst).toContain('Production deployment uses SQLite WAL journaling mode')
+    expect(serializedFirst).toContain('CONFLICTED')
+    expect(serializedFirst).not.toContain('Unauthorized')
+    expect(serializedFirst).not.toContain('unauthorized-evidence')
+    expect(JSON.stringify(observedRequests[1]!.messages)).not.toContain('Production deployment uses SQLite WAL journaling mode')
+    const memoryCandidates = ledger.queryBySession(sessionId).flatMap(row =>
+      row.candidates.filter(candidate => candidate.category === 'memory'),
+    )
+    expect(memoryCandidates.length).toBeGreaterThan(0)
 
     // Verify ContextForge TokenCalibrator recorded live prompt usage empirically
     const allStats = calibrator.getAllStats()
@@ -251,6 +286,52 @@ describe('Slice S3: Unified ReactLoopAgent + Tool Pipeline + ContextForge / AME 
       ),
     ).toBe(true)
   })
+
+  it('F-1 keeps a prompt that fits, excludes complete old turns over budget, and refuses unsendable anchors', () => {
+    const ctx = new Context()
+    const ledger = new SelectionLedger()
+    cleanups.push(() => ledger.close())
+    ctx.provide('contextForge', { calibrator: new TokenCalibrator(), ledger })
+    const bridge = new ContextForgeCalibratorBridge(ctx)
+    const model = makeDescriptor('workbuddy', 'boundary', {
+      contextWindow: 1024,
+      maxOutputTokens: 128,
+      wireOverheadTokens: 16,
+    })
+    const sessionId = SessionId('s18-f1-boundary')
+    const system = createSystemMessage('System instructions')
+    const current = createUserMessage({ content: [{ type: 'text', text: 'Current request' }], source: { kind: 'user' } })
+    const old = (text: string) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
+    const budget = planModelContextBudget(model).totalBudget
+    const anchors = estimateMessagesTokens([
+      { role: 'system', content: 'System instructions' },
+      { role: 'user', content: 'Current request' },
+      { role: 'user', content: '' },
+    ])
+    const exact = old('a'.repeat(4 * (budget - anchors)))
+    const request = { provider: model.provider, model: model.id, sessionId, messages: [system, exact, current] }
+    expect(bridge.assembleOutboundContext(request, model).messages).toEqual(request.messages)
+    const oversized = old('a'.repeat(4 * (budget - anchors + 1)))
+    expect(bridge.assembleOutboundContext({ ...request, messages: [system, oversized, current] }, model).messages)
+      .toEqual([system, current])
+    expect(ledger.replaySession(sessionId)).toHaveLength(2)
+    const unsendable = old('a'.repeat(4 * (budget + 1)))
+    expect(() => bridge.assembleOutboundContext({ ...request, messages: [system, unsendable] }, model)).toThrow()
+    expect(ledger.replaySession(sessionId)).toHaveLength(2)
+  })
+
+  it.each([undefined, 0, -1, Number.NaN, Number.POSITIVE_INFINITY, 1.5])(
+    'does not calibrate a request with invalid input usage %s',
+    (inputTokens) => {
+      const ctx = new Context()
+      const calibrator = new TokenCalibrator()
+      ctx.provide('contextForge', { calibrator })
+      const bridge = new ContextForgeCalibratorBridge(ctx)
+      const request = { provider: 'test', model: 'test', messages: [createSystemMessage('Test budget')] }
+      bridge.observeAssistantUsage(request, inputTokens === undefined ? undefined : { inputTokens, outputTokens: 1 })
+      expect(calibrator.getStats('ascii').sampleCount).toBe(0)
+    },
+  )
 
   it('enforces §7.3 dual-source fallback priority across WorkBuddy CN, WorkBuddy Global, and Our-Free-Model and retries transient RATE_LIMIT', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'tzs-s3-dual-'))

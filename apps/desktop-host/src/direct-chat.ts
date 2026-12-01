@@ -22,8 +22,8 @@ import { join, resolve } from 'node:path'
 import { WebSocketServer, type WebSocket } from 'ws'
 import { Context } from '@tzs/cordis'
 import { AgentRegistry, type Agent, type AgentHandle, type AssistantStreamFrame } from '@tzs/agent'
-import { AgentLoop } from '@tzs/agent-loop'
-import type { AmeMemoryStore, MemorySearchable } from '@tzs/ame-memory'
+import { AgentLoop, reconcileContextCheckpoints, type ContextForgeBridgeState } from '@tzs/agent-loop'
+import type { AmeMemoryStore } from '@tzs/ame-memory'
 import {
   ApiSessionAgentController, ApiSessionList, buildModelCatalogForRegistry, canOpenNativePath, HistoryController, history, listSessionSkills,
   nativeFileApplications, openNativeAssociatedPath, openNativeFileApplication, readSessionImage, rejectNotFound,
@@ -375,6 +375,11 @@ export interface DirectChatServiceOptions {
   readonly runStore: AgentRunStore
   readonly llm?: CodingAgentLlmPort
   readonly memory?: AmeMemoryStore
+  readonly contextForge?: ContextForgeBridgeState
+  /** Shared host service. Its owning context must provide attachment access. */
+  readonly llmService?: LlmService
+  /** Mount optional host-owned runtime plugins on this session context. */
+  readonly configureContext?: (context: Context) => Promise<void>
   readonly approvalTimeoutMs?: number
 }
 
@@ -2251,13 +2256,7 @@ export class DirectChatService {
     }
 
     if (cmd === '/compact') {
-      this.setTurnState(live, 'compacting')
-      this.appendEvent(live, 'compaction', 0, {
-        initialTokens: Math.max(128, live.record.events.length * 42),
-        finalTokens: Math.max(64, Math.floor(live.record.events.length * 16)),
-      })
-      this.setTurnState(live, 'idle')
-      return 'Session context compacted.'
+      return this.compactSession(live, trimmed)
     }
 
     if (cmd === '/permission' && arg.length > 0) {
@@ -2281,6 +2280,57 @@ export class DirectChatService {
     }
 
     return undefined
+  }
+
+  private async compactSession(live: LiveDirectSession, text: string): Promise<string> {
+    this.assertTurnCapacity()
+    const abort = new AbortController()
+    const turn: DirectTurn = { ready: Promise.withResolvers<void>(), accepting: false }
+    turn.ready.resolve()
+    live.running = true
+    live.turn = turn
+    live.activeAbort = abort
+    this.setTurnState(live, 'compacting')
+    const execution = this.executeCompaction(live, text, abort.signal)
+    turn.done = execution.then(() => {}, () => {})
+    try {
+      return await execution
+    } finally {
+      live.running = false
+      live.turn = undefined
+      live.activeAbort = undefined
+      if (!live.deleting) {
+        this.setTurnState(live, 'idle')
+        this.startNextDirectTurn(live)
+      }
+    }
+  }
+
+  private async executeCompaction(live: LiveDirectSession, text: string, signal: AbortSignal): Promise<string> {
+    const ctx = await this.ensureCordisContext()
+    if (ctx.get('compaction') === undefined) {
+      throw new ApiError('compaction-unavailable', 'Context compaction is unavailable')
+    }
+    const { provider, modelId } = live.record
+    this.syncProviders(ctx)
+    this.ensureProviderRegistered(ctx, provider)
+    const { agent } = await this.acquireAgentHandle(ctx, live, provider, modelId, signal)
+    const before = ctx.tokenMeter.measure(agent.session).totalTokens
+    const execution = await ctx.commands.execute(agent, text, [], signal)
+    if (execution === undefined) throw new ApiError('compaction-unavailable', 'Compaction command is unavailable')
+    if (execution.result.kind !== 'success') {
+      this.appendEvent(live, 'system-notice', 0, { command: '/compact', text: 'Context compaction failed.' })
+      throw new ApiError('conflict', 'Context compaction did not complete')
+    }
+    if (execution.result.sourceEventSeq !== undefined) {
+      await ctx.sessionPersistence.flush()
+      reconcileContextCheckpoints(ctx, agent.session)
+      this.appendEvent(live, 'compaction', 0, {
+        initialTokens: before,
+        finalTokens: ctx.tokenMeter.measure(agent.session).totalTokens,
+      })
+    }
+    return execution.result.text ?? 'No compactable history yet.'
   }
 
   private async executeTurn(
@@ -2385,7 +2435,9 @@ export class DirectChatService {
       this.selectTurnModel(agent, rec, selection.provider, selection.model.id)
 
       const disposers: Array<() => void> = []
-      const toolExecutor = new CodingToolExecutor(rec.workspaceDir)
+      const toolExecutor = new CodingToolExecutor(rec.workspaceDir, {
+        resolveSpillReadPath: path => runtimeCtx.get('spillStore')?.resolveReadPath?.({ sessionId: agent.session.id }, path),
+      })
       let turnError: string | undefined
       let turnEndEvent: Extract<SessionEvent, { type: 'turn/end' }> | undefined
 
@@ -2787,11 +2839,15 @@ export class DirectChatService {
       const ctx = new Context()
       try {
         if (this.options.memory !== undefined) {
-          ;(ctx as unknown as { ameMemory?: MemorySearchable }).ameMemory = this.options.memory
+          ctx.provide('ameMemory', this.options.memory)
+          ctx.provide('ameScopes', (session: import('@tzs/session').Session) => {
+            const live = this.sessions.get(session.id)
+            if (live === undefined || live.deleting || session.header.cwd !== live.record.workspaceDir
+              || session.header.ownerKind !== 'direct') return []
+            return [`workspace:${live.record.workspaceDir}`, `session:${session.id}`]
+          })
         }
-        ;(ctx as unknown as { contextForge?: { readonly calibrator: TokenCalibrator } }).contextForge = {
-          calibrator: new TokenCalibrator(),
-        }
+        ctx.provide('contextForge', this.options.contextForge ?? { calibrator: new TokenCalibrator() })
         await ctx.plugin(SessionStore)
         await ctx.plugin(SessionProjectionRegistry)
         await ctx.plugin(sessionPersistenceSqlite, {
@@ -2804,7 +2860,8 @@ export class DirectChatService {
         await ctx.plugin(LocalAttachmentStore, { dshHome: resolve(this.options.spillDir) })
         ctx.provide('attachmentReadPath', ref => ATTACHMENT_PATH_PREFIX + ref.attachmentId)
         await ctx.plugin(clientConnection)
-        await ctx.plugin(LlmService)
+        if (this.options.llmService === undefined) await ctx.plugin(LlmService)
+        else ctx.provide('llm', this.options.llmService)
         await ctx.plugin(SystemPrompt)
         await ctx.plugin(ToolsService)
         await ctx.plugin(nativeToolExecutor)
@@ -2812,6 +2869,7 @@ export class DirectChatService {
         await ctx.plugin(CommandRuntime)
         await ctx.plugin(AgentRegistry)
         await ctx.plugin(AgentLoop)
+        await this.options.configureContext?.(ctx)
         await ctx.plugin(SessionTitleService, SESSION_TITLE_CONFIG)
         await ctx.plugin(FileUploads)
         await ctx.plugin(SkillService)
@@ -2933,6 +2991,12 @@ export class DirectChatService {
       await handle.dispose()
       signal.throwIfAborted()
       throw new ApiError('not-found', 'Direct Chat session not found')
+    }
+    try {
+      reconcileContextCheckpoints(runtimeCtx, handle.agent.session)
+    } catch (error: unknown) {
+      await handle.dispose()
+      throw error
     }
     live.handle = handle
     return handle
