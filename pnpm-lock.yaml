@@ -8928,6 +8928,9 @@ importers:
       '@tzs/error':
         specifier: workspace:*
         version: link:../error
+      '@tzs/outbound-guard':
+        specifier: workspace:*
+        version: link:../outbound-guard
       '@tzs/package-manifest':
         specifier: workspace:*
         version: link:../package-manifest
@@ -9069,6 +9072,9 @@ importers:
 
   packages/platform/settings:
     dependencies:
+      '@tzs/app-boot':
+        specifier: workspace:*
+        version: link:../app-boot
       '@tzs/config-editor':
         specifier: workspace:*
         version: link:../config-editor
@@ -9091,9 +9097,6 @@ importers:
       '@tzs/agent-default-model':
         specifier: workspace:*
         version: link:../../agent/agent-default-model
-      '@tzs/app-boot':
-        specifier: workspace:*
-        version: link:../app-boot
       '@tzs/brand':
         specifier: workspace:*
         version: link:../../util/brand

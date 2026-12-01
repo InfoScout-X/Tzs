@@ -19,7 +19,14 @@ import {
   createMemorySearchHandler,
 } from '@tzs/ame-memory'
 import { startHost, type NonApiFallbackHandler, type RunningHost, type TaskRuntimePort } from '@tzs/api'
-import { PluginInstaller, createPluginInstallHandler } from '@tzs/compat'
+import { initProfile } from '@tzs/app-boot'
+import {
+  BundleInstaller,
+  PluginInstaller,
+  assertCompatible,
+  buildCompatCandidate,
+  createPluginInstallHandler,
+} from '@tzs/compat'
 import { ApiError } from '@tzs/contracts'
 import { WorkerSlots } from '@tzs/core'
 import {
@@ -342,7 +349,6 @@ export async function main(argv: readonly string[]): Promise<number> {
       join(args.stateDir, 'plugins'),
     ])
     const installer = new PluginInstaller({ resolver })
-
     const activeMemory = memory
     const activeRunStore = runStore
     const activeLlm = llmRuntime
@@ -541,6 +547,46 @@ export async function main(argv: readonly string[]): Promise<number> {
     )
     pluginHost = activePluginHost
 
+    // §8.1 row 1: reconcile before the first write is accepted, so a crash mid-install is
+    // compensated (or reported as `recovery_required`) rather than stacked under a new one.
+    const profileDir = join(args.stateDir, 'profiles', 'desktop')
+    // `initProfile` is idempotent and only fills in what is missing, so a cold state directory gets
+    // a manifest before `recover()` takes the profile lock — `recover()` asserts the manifest first
+    // and would otherwise abort the whole host start with `not-found`.
+    initProfile(profileDir, [])
+    // One list, two readers: the transaction layer's compatibility gate and the legacy installer
+    // must agree on what this Host offers, or a package could pass one and fail the other.
+    const hostServices = [
+      'commands',
+      'agents',
+      'tools',
+      'llm',
+      'webServer',
+      'typert',
+      'remoteAccess',
+      'typertGateway',
+      'settings',
+    ] as const
+    const bundles = new BundleInstaller({
+      profileDir,
+      availableServices: hostServices,
+      // §8.10: a staged manifest that already fails preflight is refused before the child runs.
+      // A package that is not staged locally has no manifest to judge, so it reaches `pnpm`
+      // untouched — staying silent there is what keeps registry-only installs working.
+      preflight: async (name, version) => {
+        const spec = version === undefined ? name : `${name}@${version}`
+        const staged = await resolver.resolve(spec).catch((error: unknown) => {
+          if (error instanceof ApiError && error.code === 'not-found') return undefined
+          throw error
+        })
+        if (staged !== undefined) assertCompatible(buildCompatCandidate(staged, hostServices))
+      },
+      onDiagnostic: event => {
+        process.stderr.write(`${HOST_PROGRAM_NAME}: bundle ${JSON.stringify(event)}\n`)
+      },
+    })
+    await bundles.recover()
+
     const workbench = createDesktopWorkbench({
       stateDir: args.stateDir,
       runStore: activeRunStore,
@@ -578,6 +624,24 @@ export async function main(argv: readonly string[]): Promise<number> {
       spillDirectory: args.spillDir,
       memorySearch: createMemorySearchHandler(activeMemory),
       pluginInstaller: createPluginInstallHandler(installer),
+      pluginBundles: {
+        listBundles: async () => await bundles.list(),
+        installBundle: async (request, context) =>
+          await bundles.install(request, {
+            principal: context.principal,
+            traceId: context.traceId,
+            ...(context.idempotencyKey === undefined ? {} : { idempotencyKey: context.idempotencyKey }),
+            ...(context.ifMatch === undefined ? {} : { ifMatch: context.ifMatch }),
+          }),
+        removeBundle: async (name, context) =>
+          await bundles.remove(name, {
+            principal: context.principal,
+            traceId: context.traceId,
+            ...(context.idempotencyKey === undefined ? {} : { idempotencyKey: context.idempotencyKey }),
+            ...(context.ifMatch === undefined ? {} : { ifMatch: context.ifMatch }),
+          }),
+        bundleHealth: async () => await bundles.summary(),
+      },
       ...(activeLlm === undefined ? {} : { llm: activeLlm.port }),
       taskRuntime,
       workbench,

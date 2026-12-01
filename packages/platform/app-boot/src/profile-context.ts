@@ -25,6 +25,10 @@ export interface ProfileContext {
   readonly startedBundles: readonly string[]
   /** Absolute command-line overlay files in argv order, read on every composition and applied above profile and home patches. */
   readonly overlayPaths: readonly string[]
+  /** In-memory rows owned by the launcher, composed above every file layer on each read.
+   * A row that only ever lives in one composition would vanish on the next reload, taking its
+   * plugin's settings namespace with it. */
+  readonly launcherPatches?: readonly PatchOptions[]
   /** Launch-time TZS_TELEMETRY_DISABLED value; any non-empty value opts out. */
   readonly telemetryDisabledEnv: string | undefined
 }
@@ -75,6 +79,9 @@ export function readBundlePatches(binName: string, context: ProfileContext, init
 export function readProfilePatches(binName: string, context: ProfileContext, initialProfile?: Profile): PatchOptions[] {
   const patches = structuredClone([
     ...readBundlePatches(binName, context, initialProfile),
+    // Launcher rows mount before the file layers so an operator patch that targets the same id
+    // can still configure them; inserting them last would shadow every later edit.
+    ...context.launcherPatches ?? [],
     ...(initialProfile?.patches ?? loadOptionalPatches(binName, context.patchPath) ?? []),
     ...(loadOptionalPatches(binName, join(context.home, PROFILE_PATCH_FILENAME)) ?? []),
     ...context.overlayPaths.flatMap(path => loadOverlayPatches(binName, path)),

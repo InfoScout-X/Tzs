@@ -1,0 +1,94 @@
+# S17.5 M1 / M3 真机实测原始证据（2026-12-02）
+# 来源：.tmp-qa/m1-m3-evidence.txt（M1 全路径 + M3 首轮探针口径错误）
+#       .tmp-qa/m3-evidence.txt（M3-A 杀 pnpm 自身、M3-B 硬杀驱动进程）
+#       .tmp-qa/m3-evidence-b.txt（M3 冷 store 分支：窗口错过，记录现场状况）
+# .tmp-qa/ 已按手册要求在测后删除；探针源码为一次性脚本，不入库。
+
+=== m1-m3-evidence.txt ===
+M1 before.manifest: eb52937591d7dfed4be7ddbca3fc3b78bc67617a081f469ee0b49faa676115e1
+M1 before.lockfile: absent
+M1 install.httpStatus: 200
+M1 install.status: restart-required
+M1 install.restartReason: no-hmr
+M1 install.installId: fd0ede3c-e74c-477f-8a84-57c04939728d
+M1 install.row: {"id":"dsh-connect-workbuddy","name":"dsh-connect-workbuddy","packageName":"dsh-connect-workbuddy","version":"5.18.2","selected":true,"active":true,"source":"installed","patchPath":null,"rows":1,"lastError":null,"skipped":false}
+M1 install.revision: 2
+M1 dependency: 5.18.2
+M1 selection: ["dsh-connect-workbuddy"]
+M1 node_modules: true
+M1 landed.version: 5.18.2
+M1 landed.declaresBundle: true
+M1 list.revision: 2
+M1 list.active: ["dsh-connect-workbuddy@5.18.2"]
+M1 list.source: ["dsh-connect-workbuddy:installed"]
+M1 operation.phase: committed
+M1 operation.logRef: .plugin-manager/logs/operation-70fj8E/pnpm.log
+M1 pnpm.log.bytes: 666
+M1 pnpm.log.hasTrace: true
+M1 pnpm.log.hasInstallId: true
+M1 pnpm.log.registryRedacted: true
+M1 health: {"available":true,"revision":2,"total":1,"active":1,"selected":1,"failed":0,"recoveryRequired":false}
+M1 remove.httpStatus: 200
+M1 remove.body: {"status":"removed"}
+M1 remove.revision: 3
+M1 remove.dependency: null
+M1 remove.selection: []
+M1 remove.node_modules: false
+M1 remove.list: []
+M3 before.manifest: eb52937591d7dfed4be7ddbca3fc3b78bc67617a081f469ee0b49faa676115e1
+M3 before.lockfile: absent
+M3 driver.pid: 27524
+M3 saw.installing: true
+M3 saw.lockfileBytes: false
+M3 preKill.manifest: e1dc2db887d15a14d5e8accbc5c42870f1e4b0560de1f362491f74fb12a04d25
+M3 preKill.lockfile: d30137b49ef306ac5a02ef61117fbe5067f920626c1bc0a6bfc8a488749c7885
+M3 driver.done: ["DONE 200"]
+M3 postKill.phase: committed
+M3 postKill.manifest: e1dc2db887d15a14d5e8accbc5c42870f1e4b0560de1f362491f74fb12a04d25
+M3 postKill.lockfile: d30137b49ef306ac5a02ef61117fbe5067f920626c1bc0a6bfc8a488749c7885
+M3 recovered: []
+M3 restored.manifest: e1dc2db887d15a14d5e8accbc5c42870f1e4b0560de1f362491f74fb12a04d25
+M3 restored.lockfile: d30137b49ef306ac5a02ef61117fbe5067f920626c1bc0a6bfc8a488749c7885
+M3 restored.manifestBytes: false
+M3 restored.lockfileBytes: false
+M3 terminal.phase: committed
+M3 terminal.revision: 2
+M3 terminal.snapshotCleared: true
+M3 replay.first: 200
+M3 pnpm.calls: ["operation-WvDQ5v"]
+
+=== m3-evidence.txt ===
+A before manifest=3d2931a1b9cd4c9a4a1412003eba03426678f51049254dfdf40b7437721f642d lockfile=23d6fe06eb2df8c40742a0f75cd4d6ae0493b56528d4d1415d5a79b6f8501862
+A pnpm_pids=32896,45740 mutated=true at_kill manifest=152a06bb93e8203c065842725378e66d3aee38ddc065c44cb7357ec5936e5e84 lockfile=7928a844fda17dbb89e27ed75921f64db70b0040667e693d4eb2973fbf5b5c97
+A driver_exit=0 phase=rolled_back revision=1
+A after manifest=3d2931a1b9cd4c9a4a1412003eba03426678f51049254dfdf40b7437721f642d restored=true
+A after lockfile=23d6fe06eb2df8c40742a0f75cd4d6ae0493b56528d4d1415d5a79b6f8501862 restored=true
+A logRef=.plugin-manager/logs/operation-hHzwZH/pnpm.log error=pnpm exited with 1.
+A replay status=422 same_install=true
+A same_key_other_version=conflict final_revision=1
+B before manifest=648f3dcead165ab59c43b3376a6585511f8bc2c91d25ffdbb3ae513fe40d83e6 lockfile=23d6fe06eb2df8c40742a0f75cd4d6ae0493b56528d4d1415d5a79b6f8501862
+B pnpm_pids=25976,42152 mutated=true at_kill manifest=648f3dcead165ab59c43b3376a6585511f8bc2c91d25ffdbb3ae513fe40d83e6 lockfile=7928a844fda17dbb89e27ed75921f64db70b0040667e693d4eb2973fbf5b5c97
+B driver_alive_after_kill=no
+B residue manifest=648f3dcead165ab59c43b3376a6585511f8bc2c91d25ffdbb3ae513fe40d83e6 lockfile=23d6fe06eb2df8c40742a0f75cd4d6ae0493b56528d4d1415d5a79b6f8501862
+B recovered=[]
+B after manifest=648f3dcead165ab59c43b3376a6585511f8bc2c91d25ffdbb3ae513fe40d83e6 restored=true
+B after lockfile=23d6fe06eb2df8c40742a0f75cd4d6ae0493b56528d4d1415d5a79b6f8501862 restored=true
+B phase=rolled_back revision=1 installId=4c202a66-350d-4909-8066-f3b9c2760384
+B replay status=422 same_install=true
+B same_key_other_version=conflict final_revision=1
+B selection=[] dependencies={"is-number":"7.0.0"}
+
+=== m3-evidence-b.txt ===
+before manifest=8389b2cd2fda3be13e9231055cffa9c2e57096c2c3428b7fcd4ff9e00cb8dcc6 lockfile=absent
+window_missed=the driver reached a terminal phase before the kill landed
+recovered=[]
+after manifest=8389b2cd2fda3be13e9231055cffa9c2e57096c2c3428b7fcd4ff9e00cb8dcc6 restored=true
+after lockfile=absent restored=true
+selection="eslint" phase=rolled_back revision=1
+selection_after=[] dependencies={}
+
+=== R15 前后快照（Compare-Object 差异 0 行，两份 SHA-256 相同）===
+before sha256 0A107C7CD7946236A368F747F9BCD8AC174ACBF396A2B6491700DC13B2846264 (61 行)
+after  sha256 0A107C7CD7946236A368F747F9BCD8AC174ACBF396A2B6491700DC13B2846264 (61 行)
+覆盖 D:\DeepSeek_Harness 顶层 25 项、D:\DeepSeek_Harness_tools 顶层 36 项；本次全部实测未复制这两个目录。
+
