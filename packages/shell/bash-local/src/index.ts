@@ -272,7 +272,6 @@ export class LocalBashExecutor extends ShellExecutor {
       ? Promise.resolve({ exitCode: null, signal: null })
       : running !== undefined ? running.done
       // The original throw is preserved for callers even when it was not an Error.
-      // eslint-disable-next-line prefer-promise-reject-errors
         : Promise.reject(spawnThrow())
 
     // A provider rejection produces no process output, so the subprocess

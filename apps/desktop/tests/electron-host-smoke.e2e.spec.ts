@@ -1,7 +1,8 @@
 /**
  * Standalone packaged-Host smoke test: copies the self-contained `primary-runtime/index.mjs`
  * into an isolated temp directory with ZERO `node_modules` and spawns it via
- * `ELECTRON_RUN_AS_NODE=1 D:\PATH\electron\electron.exe` to verify §8.13 IPC handshake,
+ * `ELECTRON_RUN_AS_NODE=1` through the Electron binary named by `TZS_ELECTRON_PATH` (falling back
+ * to `process.execPath`) to verify §8.13 IPC handshake,
  * `/api/v1/health`, `/api/v1/llm/models`, `/api/v1/llm/defaults`, and graceful shutdown.
  * The image check supplies only the packaged native dependencies after the zero-module smoke.
  */
@@ -16,7 +17,9 @@ import { afterEach, describe, expect, it } from 'vitest'
 const REPO_ROOT = resolve(import.meta.dirname, '../../..')
 const BUNDLED_HOST = resolve(REPO_ROOT, 'apps/desktop/dist-runtime/primary-runtime/index.mjs')
 const WEB_DIST = resolve(REPO_ROOT, 'apps/web/dist')
-const ELECTRON_EXE = 'D:\\PATH\\electron\\electron.exe'
+const ELECTRON_EXE = process.env['TZS_ELECTRON_PATH'] === undefined
+  ? undefined
+  : join(process.env['TZS_ELECTRON_PATH'], 'electron.exe')
 
 const tempDirs: string[] = []
 
@@ -41,7 +44,7 @@ describe('Packaged Electron Host standalone smoke', () => {
     })
     expect(expectedModules).toHaveLength(77) // §13 S14 and appendix A require 74 packages and three RPC foundations.
     expect(new Set(expectedModules.map(row => row.id)).size).toBe(77)
-    const runner = existsSync(ELECTRON_EXE) ? ELECTRON_EXE : process.execPath
+    const runner = ELECTRON_EXE !== undefined && existsSync(ELECTRON_EXE) ? ELECTRON_EXE : process.execPath
     const isolatedDir = mkdtempSync(join(tmpdir(), 'tzs-isolated-host-'))
     const stateDir = join(isolatedDir, 'state')
     tempDirs.push(isolatedDir)

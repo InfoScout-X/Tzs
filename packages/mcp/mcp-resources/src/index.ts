@@ -97,12 +97,10 @@ export class McpResourceRuntime extends Service {
         }
         return () => {
           remove()
-          // oxlint-disable-next-line typescript/no-non-null-assertion -- successful provider registration owns the shared tools
           if (layer.servers.isEmpty()) disposal = layer.disposeTools!()
         }
       }, { label: `mcpResources.provider(${server})` })
     }.bind(this), `mcpResources.register(${server})`)
-    // oxlint-disable-next-line typescript/no-misused-promises -- visibility cleanup is synchronous; Cordis retains pending fiber disposal
     return dispose
   }
 

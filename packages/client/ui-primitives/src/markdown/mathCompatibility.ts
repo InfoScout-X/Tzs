@@ -6,7 +6,6 @@ import { markdownLineEnding } from 'micromark-util-character'
 import { codes, constants, types } from 'micromark-util-symbol'
 import type { Construct, Extension, Previous, State, Tokenizer } from 'micromark-util-types'
 
-// oxlint-disable typescript/no-this-alias -- micromark binds tokenizer context only on the outer callback.
 
 const previousBackslash: Previous = function (code) {
   if (code !== codes.backslash) return true

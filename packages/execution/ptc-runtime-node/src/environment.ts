@@ -32,7 +32,6 @@ export function filterRuntimeWarnings(state: { emitWarning?: typeof process.emit
  * @returns The call's result; `process.emitWarning` is restored before returning or rethrowing.
  */
 export function quietRuntimeCall<T>(call: () => T): T {
-  // oxlint-disable-next-line typescript/unbound-method -- The original method is restored unchanged after the call.
   const emitWarning = process.emitWarning
   // The replacement exists only during this synchronous call, so no other code observes it.
   process.emitWarning = withoutRuntimeWarning(emitWarning)

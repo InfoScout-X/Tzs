@@ -63,7 +63,6 @@ export function priceSurface(
     if (pricing !== undefined && node.images.length > 0) {
       tokens -= node.imageStructuralTokens
       for (let occurrence = 0; occurrence < node.images.length; occurrence += 1) {
-        // oxlint-disable-next-line typescript/no-non-null-assertion -- length equality is asserted above
         const price = prices[cursor]!
         cursor += 1
         tokens += price.visualTokens + estimateContent([{ type: 'text', text: price.text }])

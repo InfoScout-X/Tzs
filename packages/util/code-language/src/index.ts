@@ -205,7 +205,7 @@ function extensionForPath(path: string): string | undefined {
  * segment; a leading dot is still the separator, so `.env` resolves to `dotenv`
  * while an unlisted dotfile (`.gitignore`) and an extensionless name return
  * `undefined`. Both path separators are recognized, so
- * `C:\\dir\\main.PS1` resolves like `dir/main.ps1`.
+ * `X:\\dir\\main.PS1` resolves like `dir/main.ps1`.
  * @param path - decoded filename or path.
  * @returns the canonical language id, or `undefined` for an unrecognized or absent suffix.
  */

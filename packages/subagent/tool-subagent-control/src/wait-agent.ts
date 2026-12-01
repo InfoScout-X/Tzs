@@ -54,9 +54,7 @@ function waitForInput(
         finish(() => { resolve({ timedOut: false }) })
       }
     }
-    // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- Cancellation preserves the caller's exact AbortSignal reason.
     const onAbort = (): void => { finish(() => { reject(signal.reason) }) }
-    // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- This plugin aborts its lifetime only with AgentWaitError.
     const onUnload = (): void => { finish(() => { reject(lifetime.reason) }) }
     const offInbox = ctx.on('agent/inbox/inserted', ({ agent: recipient }) => {
       if (recipient === agent) onInput()

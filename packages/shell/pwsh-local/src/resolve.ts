@@ -19,11 +19,10 @@ import { join } from 'node:path'
  * @returns candidate `pwsh` executable paths in resolution order.
  */
 export function candidatePwshPaths(env: NodeJS.ProcessEnv = process.env): string[] {
-  const programFiles = env.ProgramFiles ?? 'C:\\Program Files'
-  const systemRoot = env.SystemRoot ?? 'C:\\Windows'
-  const candidates = [
-    join(programFiles, 'PowerShell', '7', 'pwsh.exe'),
-  ]
+  const candidates: string[] = []
+  // Roots come from the platform environment only: this module never assumes a drive letter.
+  const programFiles = env.ProgramFiles?.trim()
+  if (programFiles) candidates.push(join(programFiles, 'PowerShell', '7', 'pwsh.exe'))
   // Microsoft Store installs (and any user-added location) live on PATH;
   // entries may carry surrounding quotes from `setx`-style definitions.
   for (const entry of (env.PATH ?? '').split(';')) {
@@ -32,7 +31,8 @@ export function candidatePwshPaths(env: NodeJS.ProcessEnv = process.env): string
     candidates.push(join(trimmed, 'pwsh.exe'))
   }
   // Windows PowerShell 5.1 remains the last-resort fallback on legacy hosts.
-  candidates.push(join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'))
+  const systemRoot = env.SystemRoot?.trim()
+  if (systemRoot) candidates.push(join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'))
   return candidates
 }
 

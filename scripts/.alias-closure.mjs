@@ -1,5 +1,5 @@
 // Measure what it costs to ship every `@tzs/*` target the compat alias table can produce.
-// The alias hook rewrites `@deepseek-ai/*` -> `@tzs/*` for external plugin code, so those targets
+// The alias hook rewrites legacy foreign-scope package names to `@tzs/*` for external plugin code, so those targets
 // are the resolution surface a packaged Host must satisfy on disk. Dry-run only.
 import { readFileSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { findPackageJSON } from 'node:module'

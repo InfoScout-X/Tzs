@@ -28,7 +28,7 @@ import * as ClientUiTheme from '@tzs/client-ui-theme/client'
 import * as ClientModules from '@tzs/client-modules/client'
 import * as ClientConnection from '@tzs/client-connection/client'
 import * as TypertProtocol from '@tzs/typert-protocol'
-import { installClientCompatAliases, resolveClientDshAlias } from './compat-aliases.ts'
+import { installClientCompatAliases, installLegacyBootAlias, resolveClientDshAlias } from './compat-aliases.ts'
 import { PLATFORM_MODULES, type PlatformModule } from './platform.ts'
 
 export { DSH_CLIENT_MODULE_ALIASES, installClientCompatAliases, resolveClientDshAlias } from './compat-aliases.ts'
@@ -355,7 +355,6 @@ export interface PreparedDesktopClientModules {
 export async function prepareDesktopClientModules(): Promise<PreparedDesktopClientModules | undefined> {
   const globals = globalThis as unknown as ClientModules.TzsWindow & {
     __TZS_MODULE_LOADER__?: ClientModuleLoaderFacade
-    __DSH_BOOT__?: unknown
   }
   const facade = globals.__ModuleLoader__
   if (facade?.mode !== 'queue') {
@@ -372,7 +371,7 @@ export async function prepareDesktopClientModules(): Promise<PreparedDesktopClie
   })
   const legacy = createClientModuleLoader({ resolveAsset: (ref) => `./assets/${ref}` })
   globals.__TZS_MODULE_LOADER__ = legacy
-  globals.__DSH_BOOT__ ??= globals.__TZS_BOOT__
+  installLegacyBootAlias()
   const register = facade.load
   facade.load = (registration) => {
     const script = document.currentScript

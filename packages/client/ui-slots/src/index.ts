@@ -8,11 +8,6 @@
  * consumer `declare module` augmentation merges with declarations lexically in
  * the augmented module, not with re-exports.
  */
-/* oxlint-disable typescript/no-redundant-type-constituents --
- * `keyof SlotMap & string` is the declare-merge key pattern: SlotMap is empty
- * in THIS compilation unit (so the intersection reads as `never`), but every
- * consumer merges keys in and the intersection is what keeps them string-typed.
- * The rule fires on the empty-map view, not on real redundancy. */
 import type { ReactNode } from 'react'
 import type {
   BoundActions, HandleOf, PropsStore, SnapshotSelectorHook, StoreDecl,
@@ -949,10 +944,6 @@ interface ErasedOptions {
   children?: Record<string, SlotSpec<SlotEntryDef>> | undefined
   store?: StoreDecl | undefined
   locale?: string | undefined
-  /* oxlint-disable-next-line typescript/no-explicit-any --
-   * implementation-signature position only (both public overloads type inject
-   * exactly); `never[]` would fail overload-to-implementation compatibility
-   * against the per-declaration InjectParams tuples. */
   inject?: ((...args: any) => Record<string, unknown>) | undefined
   registrant?: string | undefined
   module?: string | undefined

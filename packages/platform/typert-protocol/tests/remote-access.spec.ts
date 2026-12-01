@@ -175,27 +175,22 @@ describe('@Remote resources', () => {
       fewer(request: { readonly roomId: WireSessionId }, signal: AbortSignal): void { void request; void signal }
 
       // @ts-expect-error -- `nope` is not a field of the decorated method's request.
-      // oxlint-disable-next-line typescript/no-unsafe-return -- the compile error above is the assertion.
       @Remote({ resources: { 'test-room': request => request.nope } })
       missing(request: { readonly roomId: WireSessionId }): void { void request }
 
       // @ts-expect-error -- the decorated method has no second argument.
-      // oxlint-disable-next-line typescript/no-confusing-void-expression -- the failed overload resolution above is the assertion.
       @Remote({ resources: { 'test-room': (request, extra: WireSessionId) => extra } })
       outOfRange(request: { readonly roomId: WireSessionId }): void { void request }
 
       // @ts-expect-error -- the decorated method has no parameter after its signal.
-      // oxlint-disable-next-line typescript/no-confusing-void-expression -- the failed overload resolution above is the assertion.
       @Remote({ resources: { 'test-room': (request, signal, extra: WireSessionId) => extra } })
       afterSignal(request: { readonly roomId: WireSessionId }, signal: AbortSignal): void { void request; void signal }
 
       // @ts-expect-error -- a reader for this kind returns its identity type, not a number.
-      // oxlint-disable-next-line typescript/no-confusing-void-expression -- the failed overload resolution above is the assertion.
       @Remote({ resources: { 'test-room': () => 7 } })
       wrongIdentity(): void {}
 
       // @ts-expect-error -- `global` is a built-in resource with no identity, not a declared kind.
-      // oxlint-disable-next-line typescript/no-confusing-void-expression -- the failed overload resolution above is the assertion.
       @Remote({ resources: { global: () => undefined } })
       globalReader(): void {}
     }
@@ -225,7 +220,6 @@ describe('@RemoteScope resources', () => {
     relocate(request: { readonly targetRoomId: WireSessionId }): void { void request }
 
     // @ts-expect-error -- `nope` is not a field of the decorated method's request.
-    // oxlint-disable-next-line typescript/no-unsafe-return -- the compile error above is the assertion.
     @RemoteScope('protocolAccessRoom', { resources: { 'test-room': request => request.nope } })
     missing(request: { readonly roomId: WireSessionId }): void { void request }
 

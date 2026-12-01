@@ -22,7 +22,6 @@ export function buildForkSeed(events: readonly SessionEvent[], boundary: Session
   const prefix = events.slice(0, boundary + 1)
   prefix.push({
     type: 'session/end-seed', seq: SessionSeq(boundary + 1),
-    // oxlint-disable-next-line typescript/no-non-null-assertion -- the caller validated this exact source event.
     time: events[boundary]!.time,
     data: { inherited: true },
   })

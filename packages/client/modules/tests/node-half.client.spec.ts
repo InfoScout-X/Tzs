@@ -366,7 +366,7 @@ describe('client bundle activation', () => {
     const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }
     const mount = async (commit?: string) => {
       if (commit === undefined) vi.unstubAllEnvs()
-      else vi.stubEnv('DSH_CLIENT_COMMIT_HASH', commit)
+      else vi.stubEnv('TZS_CLIENT_COMMIT_HASH', commit)
       const ctx = new Context()
       const owned: { ctx: Context } = { ctx }
       contexts.push(owned)

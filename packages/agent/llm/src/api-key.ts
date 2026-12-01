@@ -2,7 +2,7 @@
  * API-key admission for adapter packages that put a key in an HTTP header.
  *
  * 复用形态: F4 | 来源: packages/credentials/credentials:src/api-key.ts:37
- * 同步: 与 node_modules/@deepseek-ai/dsh-llm/src/api-key.ts (0.2.2-rc.5) 逐字相同
+ * 同步: 与上游 dsh-llm/src/api-key.ts (0.2.2-rc.5) 逐字相同
  * sync-upstream: yes | 上游 dsh-llm 与仓内 @tzs/credentials 各存一份同一实现，
  * 三者归一后本文件可改为再导出；在此之前保持本包零 peer 依赖（见下）。
  *

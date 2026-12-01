@@ -14,7 +14,6 @@ export async function readSessionFile(
   signal: AbortSignal,
 ): Promise<string> {
   const id = path.slice(ATTACHMENT_PATH_PREFIX.length)
-  // oxlint-disable-next-line typescript/no-deprecated -- Session history establishes attachment ownership.
   const ref = session.snapshotEvents().flatMap(event => event.type === 'user/message'
     ? event.data.content.flatMap(part => part.type === 'file' ? [part.attachment] : [])
     : []).find(attachment => attachment.attachmentId === id)

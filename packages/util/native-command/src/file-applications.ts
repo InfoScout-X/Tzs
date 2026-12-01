@@ -100,7 +100,6 @@ function parseMacApplications(value: unknown): readonly MacApplication[] {
     const bundle = macField('bundle' in entry ? entry.bundle : null)
     const version = macField('version' in entry ? entry.version : null)
     const [base] = parseNativeFileApplications([entry])
-    // oxlint-disable-next-line typescript/no-non-null-assertion -- a one-entry input parses to one entry
     return { ...base!, bundle, version }
   })
 }
@@ -139,7 +138,6 @@ function dedupeMacApplications(applications: readonly MacApplication[]): readonl
       order.push(app)
       continue
     }
-    // oxlint-disable-next-line typescript/no-non-null-assertion -- group indices point at pushed entries
     const held = order[index]!
     if (held.default) continue
     if (app.default || compareVersions(app.version, held.version) > 0) order[index] = app

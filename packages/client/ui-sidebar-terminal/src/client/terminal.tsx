@@ -79,7 +79,6 @@ const INPUT_GESTURES = ['keydown', 'beforeinput', 'paste', 'compositionend', 'dr
 /** Focus-in and focus-out reports (DECSET 1004) that xterm.js sends when a click focuses the screen. */
 const FOCUS_REPORTS = new Set(['\x1b[I', '\x1b[O'])
 
-/* oxlint-disable typescript/no-non-null-assertion -- React sets the DOM ref, then these effects initialize and use the emulator. */
 function TerminalScreen({ state, model, visible, label, theme }: {
   state: TerminalViewState
   model: TerminalView
@@ -179,7 +178,6 @@ function TerminalScreen({ state, model, visible, label, theme }: {
   useEffect(() => { if (visible && state.writable) terminal.current!.focus() }, [visible, state.writable])
   return <div className={css.screen} ref={element} />
 }
-/* oxlint-enable typescript/no-non-null-assertion */
 
 /** Built-in terminal stack placed after the user's normalized list. */
 const TERMINAL_FONT_STACK = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'

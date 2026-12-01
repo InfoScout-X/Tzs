@@ -8,7 +8,7 @@
  * The command string is passed as ONE argv element to `-Command`: PowerShell
  * itself parses the text, and no intermediate shell exists, so there is no
  * shell-quoting layer to escape (the `bash -c` string domain has no
- * equivalent here). Native Win32 paths (`C:\...`) pass through unchanged.
+ * equivalent here). Native Win32 paths (`X:\...`) pass through unchanged.
  *
  * @module @tzs/pwsh-local
  */
@@ -316,7 +316,6 @@ export class PwshLocalExecutor extends ShellExecutor {
       ? Promise.resolve({ exitCode: null, signal: null })
       : running !== undefined ? running.done
       // The original throw is preserved for callers even when it was not an Error.
-      // eslint-disable-next-line prefer-promise-reject-errors
         : Promise.reject(spawnThrow())
 
     // A provider rejection produces no process output, so the subprocess

@@ -29,13 +29,11 @@ async function writeWithClipboardApi(text: string): Promise<boolean> {
 export async function writeClipboard(text: string): Promise<boolean> {
   // lib.dom types clipboard non-optional, but insecure contexts omit it —
   // that runtime gap is exactly what this guard detects.
-  /* oxlint-disable-next-line typescript/no-unnecessary-condition */
   if (typeof navigator.clipboard?.writeText === 'function') {
     if (await writeWithClipboardApi(text)) return true
   }
   // execCommand('copy') is the only clipboard fallback where the async API
   // is missing or refused; deprecated but deliberately retained.
-  /* oxlint-disable typescript/no-deprecated */
   const exec = typeof document.execCommand === 'function'
     ? document.execCommand.bind(document)
     : undefined
@@ -57,5 +55,4 @@ export async function writeClipboard(text: string): Promise<boolean> {
     el.remove()
     if (focused instanceof HTMLElement) focused.focus({ preventScroll: true })
   }
-  /* oxlint-enable typescript/no-deprecated */
 }

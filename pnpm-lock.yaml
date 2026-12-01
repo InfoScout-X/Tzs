@@ -6833,9 +6833,6 @@ importers:
       '@tzs/home-paths':
         specifier: workspace:*
         version: link:../../platform/home-paths
-      '@tzs/libreoffice-kit':
-        specifier: npm:@deepseek-ai/libreoffice-kit@0.2.4
-        version: '@deepseek-ai/libreoffice-kit@0.2.4'
       '@tzs/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -6852,6 +6849,9 @@ importers:
       '@tzs/cordis':
         specifier: workspace:~
         version: link:../../../vendor/cordis
+      '@tzs/libreoffice-kit':
+        specifier: npm:@deepseek-ai/libreoffice-kit@0.2.4
+        version: '@deepseek-ai/libreoffice-kit@0.2.4'
 
   packages/execution/attachment:
     devDependencies:
@@ -20281,3 +20281,14 @@ snapshots:
       compress-commons: 4.1.2
       readable-stream: 3.6.2
 
+  zod@4.6.6: {}
+
+  zustand@4.5.7(@types/react@18.3.32)(immer@10.2.0)(react@18.3.1):
+    dependencies:
+      use-sync-external-store: 1.6.0(react@18.3.1)
+    optionalDependencies:
+      '@types/react': 18.3.32
+      immer: 10.2.0
+      react: 18.3.1
+
+  zwitch@2.0.4: {}

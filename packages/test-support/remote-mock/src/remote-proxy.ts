@@ -6,7 +6,6 @@ import type { TypertRemoteNamespaceMap } from '@tzs/typert-protocol'
  * Native mocks for every generated Remote namespace, or an unrestricted local proxy without generated types.
  * @template Api - generated namespace map available in the caller's TypeScript program.
  */
-// oxlint-disable-next-line typescript/no-explicit-any -- An unbuilt namespace map has neither method names nor signatures.
 export type MockedRemote<Api = TypertRemoteNamespaceMap> = keyof Api extends never ? any : MaybeMockedDeep<Api>
 
 /**

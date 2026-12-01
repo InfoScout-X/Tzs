@@ -149,8 +149,8 @@ export async function bundleDesktopHost(): Promise<string> {
   copyKoffiNativeAddon()
   const runtimeModules = join(OUT_DIR, 'node_modules')
   copyRuntimePackage('sharp', resolve(REPO_ROOT, 'packages/execution/attachment-local/package.json'), runtimeModules)
-  // External DSH plugins import legacy `@deepseek-ai/*` names; the compat alias hook rewrites them to
-  // `@tzs/*` and resolves from disk, so the runtime needs real `@tzs/*` packages beside index.mjs.
+  // External plugins written against the legacy foreign scope import those names; the compat alias hook rewrites
+  // them to `@tzs/*` and resolves from disk, so the runtime needs real `@tzs/*` packages beside index.mjs.
   // esbuild inlines the Host's own copy, but nothing on disk satisfies the alias for plugin code.
   // Copy every host-side alias target, not just the ones this plugin imports: the alias table is the
   // published plugin surface and an unknown plugin may reach any entry of it.

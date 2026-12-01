@@ -36,7 +36,6 @@
   },
   "license": "MIT",
   "dependencies": {
-    "@tzs/libreoffice-kit": "npm:@deepseek-ai/libreoffice-kit@0.2.4",
     "@tzs/schemastery": "workspace:*",
     "@tzs/brand": "workspace:*",
     "@tzs/typert-protocol": "workspace:*",
@@ -49,7 +48,13 @@
     "@tzs/session": "workspace:*"
   },
   "peerDependencies": {
-    "@tzs/cordis": "workspace:~"
+    "@tzs/cordis": "workspace:~",
+    "@tzs/libreoffice-kit": "npm:@deepseek-ai/libreoffice-kit@0.2.4"
+  },
+  "peerDependenciesMeta": {
+    "@tzs/libreoffice-kit": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@tzs/cordis": "workspace:~",

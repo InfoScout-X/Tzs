@@ -456,7 +456,6 @@ export class SessionCommandController {
       this.promptReceipts.set(session, receipts)
     }
     if (receipts.offset !== session.seq) {
-      // oxlint-disable-next-line typescript/no-deprecated -- Existing prompt retry history read, retained for acceptance recovery.
       for (const event of session.snapshotEvents(receipts.offset)) {
         if (event.type !== 'agent/inbox/spliced' && event.type !== 'user/message') continue
         const messages = event.type === 'agent/inbox/spliced' ? event.data.inserted : [event.data]
@@ -498,7 +497,6 @@ export class SessionCommandController {
    */
   async updateQueue(request: SessionUpdateQueueRequest, ownedAgent?: Agent): Promise<SessionUpdateQueueValue> {
     if (request.action.kind === 'edit') {
-      // oxlint-disable-next-line typescript/no-unnecessary-condition -- Remote callers can submit untyped JSON.
       if (request.action.content.some(block => block.type !== 'text')) {
         throw new RemoteError(
           'session/attachment-invalid',

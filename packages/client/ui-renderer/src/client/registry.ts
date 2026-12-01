@@ -9,11 +9,6 @@
  * key -> create/cache, dropped with the last holding entry, and in-memory
  * session instances released without clearing persisted state on scope death.
  */
-/* oxlint-disable typescript/no-redundant-type-constituents --
- * `keyof SlotMap & string` is the declare-merge key pattern: SlotMap only
- * holds this package's 'root' row in this compilation unit, but consumers
- * merge keys in; the rule fires on the narrow-map view, not on real
- * redundancy. */
 import { Service } from '@tzs/cordis'
 import type { Context } from '@tzs/cordis'
 import { SlotCore, StaleAuthorizationError, standardHookPropName } from '@tzs/client-ui-slots'
@@ -563,7 +558,6 @@ export class SlotRegistry extends Service {
     // on the locale plugin's own fiber lifetime, while this host object is
     // built once — a captured value would strand renders on a dead face. The
     // alias is required: `this` inside the getter is the host literal.
-    // oxlint-disable-next-line typescript/no-this-alias
     const service = this
     this._host = {
       subscribe: (key, fn) => this._core.subscribe(key, fn),
@@ -768,14 +762,12 @@ function copyUnique<T>(
     // The core's overloads proved the shares; the implementation works on
     // the erased view (same pattern as the core's own implementation arm).
     const options = rawOptions as ErasedRegisterOptions
-    // oxlint-disable-next-line typescript/no-misused-promises -- synchronous cleanup; direct return preserves disposer identity
     return this.ctx.effect(() => this['_register'](options, component), 'slots.register()')
   }
 
 ;(SlotRegistry.prototype as { registerFactory: (options: object, component: unknown) => () => void }).registerFactory
   = function registerFactory(this: SlotRegistry, rawOptions: object, component: unknown): () => void {
     const options = rawOptions as ErasedFactoryOptions
-    // oxlint-disable-next-line typescript/no-misused-promises -- synchronous cleanup; direct return preserves disposer identity
     return this.ctx.effect(() => this['_registerFactory'](options, component), 'slots.registerFactory()')
   }
 

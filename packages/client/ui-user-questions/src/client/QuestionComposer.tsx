@@ -250,9 +250,7 @@ function QuestionFlow({ pending, t, useStore, useQuestionCard, actions }: Questi
   const focusedQuestions = useRef(new Set<number>())
   const answerSurface = useRef<HTMLDivElement>(null)
   // Every navigation write stays in bounds and drafts mirrors questions 1:1.
-  // oxlint-disable-next-line typescript/no-non-null-assertion
   const question = questions[index]!
-  // oxlint-disable-next-line typescript/no-non-null-assertion
   const draft = drafts[index]!
   const hasOptions = (question.options?.length ?? 0) > 0
   // CSS decides which copy is clipped; only the user's expansions are state,

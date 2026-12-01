@@ -13,8 +13,7 @@
  */
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { delimiter, join, resolve } from 'node:path'
 import { Context } from '@tzs/cordis'
 import { createLlmManagementPort, type LlmDefaultSelection, type LlmManagementPort } from '@tzs/api'
 import { planModelContextBudget } from '@tzs/context-forge'
@@ -41,6 +40,31 @@ export interface DesktopLlmRuntimeOptions {
   readonly stateDir: string
   /** Optional persistent run store used to read/write default LLM selection. */
   readonly runStore?: AgentRunStore
+  /**
+   * Directories scanned by `importExistingPools`. Nothing is scanned by default:
+   * an operator names the sources explicitly here or through `TZS_IMPORT_POOLS_DIRS`.
+   */
+  readonly importPoolDirs?: readonly string[]
+}
+
+/** Environment variable listing import sources, separated by `path.delimiter`. */
+export const IMPORT_POOLS_DIRS_ENV = 'TZS_IMPORT_POOLS_DIRS'
+
+/**
+ * Resolve the read-only import sources for `importExistingPools`.
+ *
+ * Explicit options win over the environment; an absent configuration yields an
+ * empty list so the runtime never reaches into an operator's home or a fixed
+ * drive on its own.
+ */
+export function resolveImportPoolDirs(
+  configured: readonly string[] | undefined,
+  env: NodeJS.ProcessEnv,
+): readonly string[] {
+  if (configured !== undefined) return configured
+  const raw = env[IMPORT_POOLS_DIRS_ENV]
+  if (raw === undefined) return []
+  return raw.split(delimiter).map(part => part.trim()).filter(part => part.length > 0)
 }
 
 /** Running LLM subsystem owned by the desktop Host process. */
@@ -216,16 +240,7 @@ export async function startDesktopLlmRuntime(
         return Object.fromEntries(resolvedEntries)
       },
       importExistingPools: async () => {
-        const home = homedir()
-        const appData = process.env['APPDATA'] ?? join(home, 'AppData', 'Roaming')
-        const localAppData = process.env['LOCALAPPDATA'] ?? join(home, 'AppData', 'Local')
-        const candidateBases = [
-          join(home, '.dsh'),
-          join(home, '.workbuddy'),
-          join(appData, 'dsh'),
-          join(localAppData, 'dsh'),
-          'D:\\DeepSeek_Harness_tools',
-        ]
+        const candidateBases = resolveImportPoolDirs(options.importPoolDirs, process.env)
         let importedWorkBuddy = 0
         let importedChannelPack = 0
         const seenDirs = new Set<string>()
