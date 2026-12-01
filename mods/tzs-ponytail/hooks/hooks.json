@@ -1,0 +1,4 @@
+{
+  "description": "The ponytail rules in every turn, by one option, level: under full (the default) a prompt.context hook adds one block carrying the rules, read from presets/skills/ponytail/skills/ponytail/SKILL.md when the file is usable and from the copy inside hooks/rules.ts when it is missing, empty or over 4096 bytes; under off the block is not added. A session.start hook registers /ponytail off|full, which writes this session's level to tzs.session.<id>, and /ponytail-review, /ponytail-audit and /ponytail-debt, of which the last runs the shortcut: scan and answers with the ledger. The level is per session, so a superagent worker starts at full instead of inheriting a parent's off.",
+  "modules": ["./register.ts"]
+}

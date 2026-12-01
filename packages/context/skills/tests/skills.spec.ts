@@ -100,7 +100,7 @@ describe('lintSkillDirectory', () => {
     const result = lintSkillDirectory(PRESETS_SKILLS_DIR)
     expect(result.errors).toEqual([])
     expect(result.ok).toBe(true)
-    expect(result.skillCount).toBe(40)
+    expect(result.skillCount).toBe(44)
   })
 
   it('detects missing frontmatter, invalid names, missing description, empty body, and duplicate names', () => {
@@ -146,9 +146,9 @@ describe('SkillRegistry', () => {
     const registry = new SkillRegistry()
     const summary = registry.discover(PRESETS_SKILLS_DIR)
 
-    // 25 MS + 8 EGM + 3 Thermos + 4 CP = 40 skills; 10 EGM + 2 Thermos + 1 CP = 13 personas; 5 EGM doc standards.
+    // 25 MS + 8 EGM + 3 Thermos + 4 CP + 1 ponytail 主技能 + 3 ponytail 子命令 = 44 skills；13 personas；5 EGM doc standards。
     expect(summary).toEqual({
-      skills: 40,
+      skills: 44,
       personas: 13,
       standards: 5,
     })
@@ -256,7 +256,7 @@ describe('SkillRegistry', () => {
     expect(existsSync(join(PRESETS_SKILLS_DIR, 'cp', 'LICENSE'))).toBe(true)
     expect(existsSync(join(PRESETS_SKILLS_DIR, 'egm', 'resources', 'execution_instructions.md'))).toBe(true)
 
-    expect(registry.listSkills()).toHaveLength(40)
+    expect(registry.listSkills()).toHaveLength(44)
     expect(registry.listPersonas()).toHaveLength(13)
     expect(registry.listStandards()).toHaveLength(5)
   })

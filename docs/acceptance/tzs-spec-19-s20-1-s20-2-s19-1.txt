@@ -1,0 +1,94 @@
+S20.1 · D14 复用证据门禁的文件发现层与解析器
+规格 TZS-SPEC-19 v1.4，SHA-256 F626F4C777F85FCD7BB178F00C776928F6B7F13A0E7ECBEFE30A116D5EEDD6D4。
+施工手册 06-SLICES-S20-TO-S22.md，SHA-256 FFDBB63BE314F95E5B6DB7F42A8E0FFD958DA3AE4467AE4A56AAB88F13849080。
+基线 50faad5c8ebbac6d11efc1a33f56bc615abc705c。
+最终源码 SHA-256
+scripts/check-reuse-evidence.ts 85F830CDB4815675C51544ADFD2C315F9361D9D7BB792138A1CCD0A5510B48FD，18801 字节
+scripts/check-reuse-evidence.spec.ts 8C87410403F67D882EB6619ADC10033DB63D0E7F66D88D92785DCC54E8DB9DDF，18080 字节
+
+发现层三模式按手册优先级实现：显式 --files 优先；其次仓库内有 .git 时取 git diff --cached --diff-filter=A 与 git ls-files --others --exclude-standard 的并集；再次无 .git 时用 --since 的 ISO-UTC 时刻或默认 mtime 窗口递归。
+解析器只读文件顶部首个非空注释块，剥 shebang、剥 UTF-8 BOM，按 /\r?\n/ 计行，因此 CRLF 与 LF 得出同一物理行数与同一证据行命中。三类声明：F1–F5 的「复用形态: F<n> | 来源: <path>:<file>:<line>」，F6 的「四问全否：Q1..Q4」要求同块内四条理由都非空，以及「reuse-exempt: <理由>」要求理由去空白后不少于 10 字符。F1/F2/F4/F5 的来源行必须落地：文件真实存在，且物理总行数不小于起始行、结束行不越过末行。
+来源分两类。落在本仓顶层目录（apps、docs、mods、native、packages、presets、scripts、tools、vendor、types）下的算仓内，逐个核对存在与行号；带 @<commit> 前缀或在顶层目录之外的是上游引用，只在 F2 上查逆流，不拿工作树去断言它存在，否则 TZS.md 与规格里的 F4/F5 范例会被自己的门禁判红。
+F4 除来源外还要求同一注释块写 sync-upstream: yes 或 no（§7 R7 的 Q4），缺了就报「F4 必须在同一注释块写 sync-upstream」。行号倒序（如 foo.ts:50-10）单独拦截，避免它绕过上限检查。Q1–Q4 的解析先剥行首注释符号，多行块注释写法（每行以 * 开头）与单行斜杠分隔写法得同一结果。SKIP_REUSE 设了不减少受检文件：§7 R8 只在 feasibility-study/ 与 tools/ 生效，而这两处本就由附录 E.2 免检，所以它只打印一句说明，门禁照跑。
+<20 物理有效行（剥离空行与纯注释行后）的文件跳过，附录 E.2 的 feasibility-study/、tools/、docs/、**/tests/、**/*.spec.ts(x)、lib/、*.d.ts、docs/cordis-api/catalog.txt 一律不检查。显式 --files 与发现层共用同一套过滤，避免命令行绕过排除清单。
+
+node node_modules/vitest/vitest.mjs run scripts/check-reuse-evidence.spec.ts --maxWorkers 1
+退出码 0。1 个文件通过，52 例通过。
+
+node node_modules/tsx/dist/cli.mjs scripts/check-reuse-evidence.ts
+退出码 0。「check:reuse PASS — 检查 4 个新文件，跳过 0 个，豁免 0 个。」
+首版此处有一处真实缺陷：parseArgv 在缺 --files 时返回空数组，而 runCheck 以 undefined 判断是否走发现层，于是空数组被当作「显式给了空清单」，CLI 默认盘点退化为检查 0 个文件。已加 normalizeFiles 归一，空 --files 等同未给，并补用例「falls back to discovery when --files is empty instead of checking nothing」。
+
+S20.2 · F3 白名单、Q2 四条逆流、F6 四问完整性
+F3 仅在 packages/platform/compat/** 与 packages/client/web/src/compat-aliases.ts 合法，越界时报「别名不是移植，见 §7 R7 假复用第 3 条」。
+Q2 只比对证据行声明的来源，四条逆流各有用例：packages/util/** 不得指向 packages/{agent,orchestration,client,host,session}/**；packages/{agent,orchestration,client,host,session}/** 不得指向 apps/**；packages/** 不得指向 apps/**；packages/platform/** 不得指向 packages/agent/**。命中报「F2 形态非法：<from> → <to> 为逆流复用，改用 F4/F5 或调整分层」。同层前向 F2 仍通过。
+缺证据的失败文案同时点名 F1–F6 与 Q1–Q4，并给出 TZS.md §复用优先与 TZS-SPEC-19 §7 R7 的出处。汇总行始终列出豁免清单，不隐藏豁免条目。
+根 TZS.md 落地复用优先、单切片施工、R15 本机目录只读三节，SHA-256 C7D856AAD13F8EF96CA9AA54B6FAE328C2D016363B6BFA4D05B069CD6E42DFCA，4413 字节。
+check:reuse 的 package.json 注册与 ci.yml 第 13 步按用户分工边界留到 S17 合入 main 后的 rebase 接线步，本分支不动根 package.json。
+
+S19.1 · D12 mod 与 D13 preset 的 ponytail 移植
+施工手册 05-SLICES-S18-TO-S19.md，SHA-256 B0ACC12EB48DB2398582A989FF9C050BDEF1CEB1EA32A1466A115BEDEDAA2ADE。
+presets/skills/ponytail/ 取上游 ponytail 的四个技能与 MIT 许可证，取用比 16 KB / 11.7 MB。
+presets/skills/ponytail/LICENSE FB1BC6909AC3EF82D5C22106E32EF682B0CFF66788FA915FB9B53B15C9D2F3AB，1071 字节
+presets/skills/ponytail/skills/ponytail/SKILL.md AC4AF9EC0FEE453747FF5736E27C309086447BD7B9BF1BDCF0078CE057E69AEC，3602 字节
+presets/skills/ponytail/skills/ponytail-review/SKILL.md 273D985B4810323DE01AC75D0B0E7229B3C91B229DDE619C4ECA4F3E4BE15B63，5354 字节
+presets/skills/ponytail/skills/ponytail-audit/SKILL.md F6E9FCC99A941FA38DE4942F51CF884812608771BDF74BB8A90E4F734A2D6344，5626 字节
+presets/skills/ponytail/skills/ponytail-debt/SKILL.md A601F9C127D56D9DC3F465AA891271A0C8095158735B3508086480702E4ED2C6，2007 字节
+主技能去掉 Levels 三档表只留 off 与 full，档位切换句改为 /ponytail off|full，末尾按 D.4 增「复用判定」段，全文 3602 字节，在 4096 字节预算内。
+手册要求「去除 frontmatter」，但 packages/skill/skill-filesystem/src/index.ts 要求 YAML frontmatter 含 name 与 description，否则技能不被加载。处置为保留最小 name/description/argument-hint/license 四键，并把复用形态 F4 与 sync-upstream: no 写在 frontmatter 内，避免加载器丢技能。这是与手册字面表述的已知偏离，理由记录在此。
+
+mods/tzs-ponytail/ 结构按 D.2：.tzs-plugin/plugin.json 声明 userConfig.level 为字符串枚举 [off, full] 默认 full；hooks/hooks.json 挂载 ./register.ts；hooks/rules.ts 持规则正本与回退常量；hooks/mode.ts 持档位解析与键名；hooks/debt.ts 持 shortcut: 台账；hooks/register.ts 持钩子注册；tests/mode.spec.ts 为 T8。
+.tzs-plugin/plugin.json 667469E4FCC9FBF592FC779E48F48A163F12A3E2BA5A822908AE7A71C98A75B1，1613 字节
+hooks/hooks.json 1CE6EBB8D604B5461706657F86181F44C97458F8EE690125D96E70F1712D59CB，733 字节
+hooks/mode.ts 47DB692CC439162A7E5448ED77E33DC9D57BC08DE3A47B994767E9D2B4C56DF5，1660 字节
+hooks/rules.ts 72D60CA91D31188FE0108CD9B498E0FD2DF37663F11045A9568A1C03CFEB24F5，5467 字节
+hooks/debt.ts 9113FE99730687163CB8FB87076F0761C78C4D2A0BE39A59851E9E06348DFAF7，4717 字节
+hooks/register.ts 8D4525B6089F4FDB3C22850E971D2110AB5421F5C604B4A439968075B36F2BE7，3831 字节
+tests/mode.spec.ts 3425306CD79317834AF5F5CF4CB21AEAC7CDB0D956B1985B8AE10E60137DAEF1，12842 字节
+vitest.config.ts 5F518574CE8CB849D214BCFCE35F72531631E512CA3D65E3E643488651F2CD19，1103 字节
+README.md 39410DCB04F7C3C889DD00B24C8E7ACBBB612D766F40F6E41A08520997E0C5D3，1848 字节
+
+D.3 的三处重写都落到位。档位存 tzs.session.<sessionId> 于 $.store，不写进程级 flag 文件，因此 superagent worker 不继承档位；重开实例后读同一键仍是原档位。结尾三行由呈现层渲染的约定写入规则正文，不在提示词里靠模型自觉。shortcut: 台账改由 /ponytail-debt 调 $.process.run 跑 git grep 收集并渲染成台账，不再靠模型扫仓。
+注入前先剥 YAML frontmatter：技能文件必须带 name 与 description 才能被 skill-filesystem 加载，但那十二行是给加载器的，不是给模型的，其中还含复用形态与 sync-upstream 的中文开发注释。loadPonytailRules 先按 ^---\r?\n[\s\S]*?\r?\n--- 剥掉首块，再判空与判 4096 字节，因此字节预算量的是正文，注入的提示词里不出现 --- 与复用形态。
+台账按规范化相对路径、行号、正文三段确定性排序后渲染，最多 500 行，超出部分只报「… N more not shown」，计数行仍报总命中数。用户给的标记词先经 ERE 元字符转义再拼进 git grep -nE，遇到 ( 或 [ 不会让 grep 报正则错误，缺省仍用 shortcut|ponytail。
+非法档位（lite、ultra、空串）抛 invalid-params 并在文案里点名字段。mods 不在 pnpm-workspace.yaml 内，故只用 @tzs/plugin-api 的类型与钩子注入的 $ 能力对象，不跨包硬引业务源码；utf8Bytes 手写码点循环，因为 mods/tsconfig.json 的 types 为空数组、拿不到 Buffer。
+E14 回退：规则文件缺失、空白或超过 4096 字节时回落内置常量 PONYTAIL_RULES_FALLBACK，启动不因规则文件丢失而失败。
+
+node node_modules/typescript/bin/tsc -p mods/tsconfig.json
+退出码 0，无诊断。
+
+node node_modules/vitest/vitest.mjs run --config mods/tzs-ponytail/vitest.config.ts --maxWorkers 1
+退出码 0。1 个文件通过，28 例通过。
+
+node node_modules/vitest/vitest.mjs run --config mods/tzs-ponytail/vitest.config.ts --pool=threads --maxWorkers=2
+退出码 0。1 个文件通过，28 例通过。
+
+node node_modules/vitest/vitest.mjs list --config mods/tzs-ponytail/vitest.config.ts
+退出码 0，列出 28 个用例名，证明收集到而非零用例空跑。
+覆盖：新会话默认 full；四条命令注册齐；/ponytail off 只写会话键；重复设置幂等；lite、ultra、空串被拒并报 invalid-params；会话 B 不受 A 影响；重启后仍 off；规则文件空或缺失回退；读到自定义规则；plugin options 改默认档位；规则在 4096 字节内；保留 D.4 必用文案与 shortcut 注释格式与 Never cut 句；无 lite/ultra 档位表；超预算回退；注入前剥掉 frontmatter 且字节预算按正文算；档位解析只收两值；键名按会话命名空间；shortcut 四种注释形式；空台账；计数与 no-trigger；debt 命令把 git grep 的 stdout 渲染成台账；用户标记词按 ERE 转义；台账按路径与行号排序；500 行截断并报被隐藏的条数。
+
+mods/ 在工作区外，根 vitest.config.ts 的 glob 收不到它。按分工边界不动根配置，改为在 mods/tzs-ponytail/vitest.config.ts 落一条本地 lane，插件、pool、超时与根 lane 一致，只把 include 收窄到本 mod。S19.2 把该 spec 登记进根 include 后，删除这个文件即可。除本 lane 与 skills 计数外，本分支不改任何既有配置。
+
+S19.1 引发的既有断言更新
+新增 4 个技能使技能总数从 40 变 44（1 个 ponytail 主技能 + 3 个子命令）。packages/context/skills/tests/skills.spec.ts 的三处期望与一处注释同步更新为 44，并写明 25 MS + 8 EGM + 3 Thermos + 4 CP + 1 ponytail 主技能 + 3 ponytail 子命令的构成。这是新增技能带来的正当计数漂移，非降低验收标准。
+node node_modules/vitest/vitest.mjs run packages/context/skills/tests/skills.spec.ts --maxWorkers 1
+退出码 0。1 个文件通过，11 例通过。
+
+全量回归
+先补齐 artifact plane：generate-typert 产出 34 份工件，按 tsconfig.host.json 的 242 条与 tsconfig.client.json 的 98 条 references 分批 tsc -b，再以 tsdown 打包，packages/*/*/lib/index.js 达 287 个，与 S16 基线一致的规模。
+node node_modules/vitest/vitest.mjs run --maxWorkers 1 --reporter=dot
+退出码 1。「Test Files 1 failed | 240 passed | 1 skipped (242)」「Tests 1 failed | 4038 passed | 43 skipped (4082)」，耗时 298.11 秒。
+唯一失败为 scripts/gen-third-party-notices.spec.ts 的「commits exactly what the generator renders」，原因是 runtime @tzs/libreoffice-kit (MPL-2.0) 非宽松许可，拒绝重新生成。这是 PRE-01 基线红，属 S20.3 与许可复核范畴，本切片不动。
+补齐 artifact 之前同一命令为「Test Files 30 failed | 207 passed | 1 skipped (243)」「Tests 20 failed | 3790 passed | 43 skipped (3943)」，失败主因是 26 个测试文件依赖尚未构建的 lib/index.js。
+根 lane 不含 mods，故全量回归里的文件数比含 mods 那版少一个；mod spec 由 mods/tzs-ponytail/vitest.config.ts 单独跑，两种泳道合计 28 例。
+
+基线上已存在的类型错，与本分支改动无关，登记备查
+packages/platform/compat/src/bundle-installer.ts 第 604 至 606 行的 details 可能为 undefined（TS18048）。该文件属 S17 分工禁区，本分支 git diff 为空。
+apps/desktop-host/tests/s10-direct-chat-fullstack.spec.ts 的 Buffer 与 BodyInit 不兼容（TS2769），以及 throughSeq 与 exactOptionalPropertyTypes 冲突（TS2379）。
+packages/api/session-controller/tests 下三份 host 用例分别报 TS6307 未列入文件表、TS2339 成员不存在、TS2307 找不到 @tzs/skill。
+
+未做与遗留
+package.json 的 check:reuse 注册与 ci.yml 第 13 步按用户分工边界留到 S17 合入后的 rebase 接线步；本分支不动根 package.json。
+apps/desktop-host/src/direct-chat.ts 的斜杠命令直通未改，四个命令已由 mod 通过 $.command.register 注册，direct-chat 的改动同样留到接线步与 index.ts 一并处理。
+S19.1 的钩子范围只含 session.start、command.run、prompt.context 三类。agent.spawn（子代理显式透传档位）与 tool.run（附录 D.2 写作 tools.post-execute，用于执行后刷新台账）属 S19.2 与 S19.3，本切片不注册。
+S20.3 的 PRE-02 至 PRE-04 未开始。
