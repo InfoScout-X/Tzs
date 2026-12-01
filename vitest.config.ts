@@ -22,6 +22,9 @@ export default defineConfig({
       'apps/*/tests/**/*.spec.ts',
       'apps/*/tests/**/*.spec.tsx',
       'scripts/**/*.spec.ts',
+      // The mods tree is outside the workspace, so its tests only run when named
+      // here one by one.
+      'mods/tzs-ponytail/tests/mode.spec.ts',
     ],
     // The contract, conformance and e2e lanes own these; running them here too
     // would report one broken contract twice, would let a real-composition boot
