@@ -58,7 +58,6 @@ export function TerminalTitle({ useTabInfo, useTerminal, view, t }: PropsRuntime
       }}
       onKeyDown={(event) => {
         event.stopPropagation()
-        // oxlint-disable-next-line typescript/no-deprecated -- Some IMEs report composition only through keyCode 229.
         if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
         if (event.key === 'Escape') {
           cancelled.current = true

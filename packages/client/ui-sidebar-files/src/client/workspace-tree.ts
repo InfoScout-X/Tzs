@@ -6,7 +6,7 @@
  * joins the parent with `/` after dropping its trailing separators, so every
  * key below the root is already a tree key. Only the root differs: its tree
  * key drops its trailing separators too, so `/` becomes the empty key and a
- * Windows drive root `C:\` becomes `C:`, and a top-level child's key still
+ * Windows drive root `X:\` becomes `C:`, and a top-level child's key still
  * ends at its parent's last `/`.
  *
  * Unless the reader shows them, hidden entries are left out, and a directory

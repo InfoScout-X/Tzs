@@ -288,7 +288,6 @@ export class SubagentRuntime extends TypertRemoteService {
         return prepare(request)
       })
     }
-    // oxlint-disable-next-line typescript/no-non-null-assertion -- registerProvider requires start when prepareContinuable is absent.
     const start = provider.start!.bind(provider)
     return manager.startExternal(spec, (request) => {
       this.assertProviderCurrent(provider)
@@ -529,7 +528,6 @@ export class SubagentRuntime extends TypertRemoteService {
     if (provider.start === undefined && provider.prepareContinuable === undefined) {
       throw new SubagentError(`subagent provider "${name}" must implement start or prepareContinuable`, 'UNSUPPORTED_CAPABILITY')
     }
-    // oxlint-disable-next-line typescript/no-misused-promises -- synchronous disposer
     return this.ctx.effect(function* (this: SubagentRuntime) {
       if (this.providers.has(name)) {
         throw new SubagentError(`a subagent provider named "${name}" is already registered`, 'DUPLICATE_PROVIDER')

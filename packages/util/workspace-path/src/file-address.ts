@@ -16,7 +16,7 @@
  *   Host resolves it against the root it holds for the Session.
  * - `dsh-resource://file/absolute/<path>` names a file by its absolute path with
  *   the leading `/` dropped (`dsh-resource://file/absolute/home/ys/notes.txt`;
- *   Windows `dsh-resource://file/absolute/C:/x/y.txt`; a UNC path keeps an empty
+ *   Windows `dsh-resource://file/absolute/X:/x/y.txt`; a UNC path keeps an empty
  *   first segment, `dsh-resource://file/absolute//server/share/x.txt`). It carries
  *   no Session.
  *
@@ -34,7 +34,7 @@ export type FileAddress =
   }
   | {
     readonly scope: 'absolute'
-    /** Absolute `/`-separated path: `/a/b` on POSIX, `C:/a/b` for a Windows drive, `//server/share/a` for a UNC path. */
+    /** Absolute `/`-separated path: `/a/b` on POSIX, `X:/a/b` for a Windows drive, `//server/share/a` for a UNC path. */
     readonly path: string
   }
 

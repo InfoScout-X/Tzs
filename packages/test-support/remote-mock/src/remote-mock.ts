@@ -128,7 +128,6 @@ export class RemoteMock {
    * Native overrides belong to this instance; `mockReset()` restores the implementation reading current defaults.
    * Generated declarations provide exact signatures; absent declarations weaken only this test-owned proxy.
    */
-  // oxlint-disable-next-line typescript/no-unsafe-assignment -- Only this test proxy becomes any without generated namespaces.
   readonly remote: MockedRemote = this.proxy as MockedRemote
 
   /** Everything observed so far. */

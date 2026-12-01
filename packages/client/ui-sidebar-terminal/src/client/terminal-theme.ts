@@ -1,7 +1,6 @@
 /** DSH defaults and application OSC colors for one xterm screen. */
 import type { IDisposable, ITheme, Terminal } from '@xterm/xterm'
 
-/* oxlint-disable typescript/no-non-null-assertion -- OSC widths/indices are checked; DSH defaults precede cursor reads. */
 const ansiKeys = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white', 'brightBlack', 'brightRed', 'brightGreen', 'brightYellow', 'brightBlue', 'brightMagenta', 'brightCyan', 'brightWhite'] as const
 const specialKeys = ['foreground', 'background', 'cursor'] as const
 

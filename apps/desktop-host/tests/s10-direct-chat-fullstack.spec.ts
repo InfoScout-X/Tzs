@@ -635,7 +635,7 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
       url.searchParams.set('name', options.mediaType === undefined ? 'file.txt' : 'logo.png')
       if (options.mediaType !== undefined) url.searchParams.set('mediaType', options.mediaType)
       return fetch(url, {
-        method: 'POST', body,
+        method: 'POST', body: new Uint8Array(body),
         headers: {
           authorization: 'Bearer ' + (options.token ?? harness.token), 'x-tzs-request': '1',
           'content-type': options.contentType ?? 'application/octet-stream',
@@ -867,8 +867,8 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
     expect(childId).not.toBe(sessionId)
     const child = { kind: 'session', sessionId: SessionId(childId) } as const
     const childEvents = await harness.directChat.rpcEvents({ address: child }, signal)
-    expect(await harness.directChat.rpcEvents({ address: child, throughSeq: cut }, signal)).toEqual(
-      await harness.directChat.rpcEvents({ address: parent, throughSeq: cut }, signal),
+    expect(await harness.directChat.rpcEvents({ address: child, throughSeq: cut! }, signal)).toEqual(
+      await harness.directChat.rpcEvents({ address: parent, throughSeq: cut! }, signal),
     )
     expect(childEvents.records).toEqual(expect.arrayContaining([
       expect.objectContaining({ event: expect.objectContaining({ type: 'session/end-seed' }) }),

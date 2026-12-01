@@ -7,7 +7,7 @@ import { Context, Service } from '@tzs/cordis'
 import type { BrowserUseProviderName } from './types.ts'
 
 export {
-  DEFAULT_WINDOWS_BROWSER_CANDIDATES,
+  defaultWindowsBrowserCandidates,
   discoverBrowserExecutable,
   type BrowserChannel,
   type BrowserDiscoveryOptions,

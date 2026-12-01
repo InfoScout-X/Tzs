@@ -1,7 +1,6 @@
 /** Contrast-aware styling for xterm's DOM cursor, independent of its ANSI palette. */
 import type { IDisposable, Terminal } from '@xterm/xterm'
 
-/* oxlint-disable typescript/no-non-null-assertion -- The mounted xterm DOM supplies elements and sRGB channels. */
 
 /**
  * Keep the cursor visible on default, indexed, true-color and inverse cell backgrounds.

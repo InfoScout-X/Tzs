@@ -80,7 +80,6 @@ export class McpOAuthAuthorization {
       if (['starting', 'waiting-browser', 'exchanging', 'committing'].includes(previous.view.phase)) return { ...previous.view }
       await withDeadline(previous.done, this.config.closeTimeoutMs, CLEANUP_UNSETTLED)
         .catch((error: unknown) => { throw safeOAuthError(error) })
-      // oxlint-disable-next-line typescript/no-unnecessary-condition -- Retirement can occur while previous cleanup is awaited.
       if (this.closed) throw new McpLocalError('MCP OAuth authorization owner is closed', 'MCP_OAUTH_FAILED')
       if (this.attempt !== undefined && this.attempt !== previous) return { ...this.attempt.view }
     }

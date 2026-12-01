@@ -6,7 +6,6 @@
  * (`declaredIn` empty) is rendered somewhere but never typed upstream, so it
  * takes the conservative single/root defaults and still must be renderable.
  */
-/* oxlint-disable typescript/no-redundant-type-constituents -- see index.ts */
 export interface GeneratedSlotMap {
   'contextMenu.content': { kind: 'keyed'; scope: 'root'; owner: object }
   'contextMenu.icon': { kind: 'keyed'; scope: 'root'; inline: true; owner: object }

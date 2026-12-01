@@ -140,7 +140,6 @@ export class McpToolLoader {
     const loaded: string[] = []
     const present: string[] = []
     for (const name of new Set(requested)) {
-      // oxlint-disable-next-line typescript/no-non-null-assertion -- every requested name is offered
       const definition = this.offered.get(name)!
       if (loads.registered.has(name)) {
         present.push(definition.name)

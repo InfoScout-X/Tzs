@@ -38,16 +38,28 @@ export type BrowserDiscoveryResult =
       readonly checkedPaths: readonly string[]
     }
 
-/** Standard system-wide Chrome and Edge executable paths on Windows. */
-export const DEFAULT_WINDOWS_BROWSER_CANDIDATES: readonly {
+/**
+ * Standard system-wide Chrome and Edge executable paths, resolved from the platform
+ * environment's `ProgramFiles` / `ProgramFiles(x86)` rather than a fixed drive letter.
+ */
+export function defaultWindowsBrowserCandidates(
+  env: Readonly<Record<string, string | undefined>>,
+): readonly {
   readonly path: string
   readonly channel: Exclude<BrowserChannel, 'custom'>
-}[] = [
-  { path: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', channel: 'chrome' },
-  { path: 'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe', channel: 'chrome' },
-  { path: 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', channel: 'edge' },
-  { path: 'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe', channel: 'edge' },
-]
+}[] {
+  const roots = [env['ProgramFiles'], env['ProgramFiles(x86)']]
+  const candidates: Array<{ path: string; channel: Exclude<BrowserChannel, 'custom'> }> = []
+  for (const root of roots) {
+    const trimmed = root?.trim()
+    if (!trimmed) continue
+    candidates.push(
+      { path: join(trimmed, 'Google', 'Chrome', 'Application', 'chrome.exe'), channel: 'chrome' },
+      { path: join(trimmed, 'Microsoft', 'Edge', 'Application', 'msedge.exe'), channel: 'edge' },
+    )
+  }
+  return candidates
+}
 
 const POSIX_BROWSER_CANDIDATES: readonly {
   readonly path: string
@@ -111,7 +123,7 @@ export function discoverBrowserExecutable(options: BrowserDiscoveryOptions = {})
 
   if (!options.skipDefaultCandidates) {
     if (platform === 'win32') {
-      for (const candidate of DEFAULT_WINDOWS_BROWSER_CANDIDATES) {
+      for (const candidate of defaultWindowsBrowserCandidates(env)) {
         candidates.push(candidate)
       }
       const localAppData = env['LOCALAPPDATA']?.trim()

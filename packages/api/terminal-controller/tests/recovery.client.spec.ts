@@ -814,7 +814,6 @@ it('keeps other holds usable when releasing one transport fails', async () => {
   service.retainTabs([{ sessionId, tabId: 'a', contentId: 'a' }])
   await expect.poll(() => h.remote.retain).toHaveBeenCalledOnce()
   const { TerminalWindowHold } = await import('../src/client/retention.ts')
-  // oxlint-disable-next-line typescript/unbound-method -- Preserve the real disposer while injecting one failure after it settles.
   const original = TerminalWindowHold.prototype.dispose
   const failure = vi.spyOn(TerminalWindowHold.prototype, 'dispose')
   failure.mockImplementationOnce(async function (this: InstanceType<typeof TerminalWindowHold>) {

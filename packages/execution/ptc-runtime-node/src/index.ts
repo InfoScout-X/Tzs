@@ -134,7 +134,6 @@ export class NodePtcRuntime extends PtcRuntime {
     try {
       await this.processes.wait(spec.sandboxPolicy?.sessionId)
       // Disposal can begin while a previous policy's process cleanup is pending.
-      // oxlint-disable-next-line typescript/no-unnecessary-condition
       if (this.disposed) throw new PtcRuntimeError(`${this.retainsState ? 'persistent PTC' : 'ptc-runtime-node'}: run after disposal`, 'PTC_RUNTIME_UNAVAILABLE')
       const signal = spec.signal === undefined ? controller.signal : AbortSignal.any([spec.signal, controller.signal])
       return await this.execution.run({ ...spec, signal }, initialization)

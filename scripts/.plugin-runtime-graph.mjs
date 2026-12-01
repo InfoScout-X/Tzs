@@ -1,4 +1,4 @@
-// Walk the external plugin's host-side module graph through `@deepseek-ai/* -> @tzs/*` alias semantics
+// Walk the external plugin's host-side module graph through legacy-scope -> `@tzs/*` alias semantics
 // and report every package the packaged runtime must have on disk.
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -6,7 +6,12 @@ import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const ROOT = resolve(import.meta.dirname, '..')
-const PLUGIN = 'D:\\DeepSeek_Harness_tools\\plugins\\dsh-connect-workbuddy-main\\dsh-connect-workbuddy-main'
+// The plugin directory is operator input, never a repository default: pass it as argv[2] or TZS_PLUGIN_DIR.
+const PLUGIN = process.argv[2] ?? process.env['TZS_PLUGIN_DIR']
+if (PLUGIN === undefined) {
+  console.error('usage: node scripts/.plugin-runtime-graph.mjs <plugin-dir>  (or set TZS_PLUGIN_DIR)')
+  process.exit(2)
+}
 const ENTRY = join(PLUGIN, 'lib', 'index.js')
 
 const aliasSrc = readFileSync(resolve(ROOT, 'packages/platform/compat/src/module-aliases.ts'), 'utf8')

@@ -8,7 +8,7 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 
 import { continuationProjectionDefinition as definition } from '../src/continuation.ts'
 import { paginate } from '../src/history.ts'
-import { continuationTurn as turn } from '../../../client/ui-conversation/tests/continuation-fixture.ts'
+import { continuationTurn as turn } from './continuation-fixture.ts'
 import { brandString } from '@tzs/brand'
 
 const failed = (code: string): TurnEndReason => ({ kind: 'error', error: { code, message: code } })

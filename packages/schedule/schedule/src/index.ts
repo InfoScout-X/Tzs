@@ -11,14 +11,7 @@ import { delegationDepthOf } from '@tzs/subagent'
 import { brandString } from '@tzs/brand'
 import type { SessionId } from '@tzs/session/types'
 import type { SessionActivity } from '@tzs/workspace'
-declare module '@tzs/cordis' {
-  interface Context {
-    sessionController: {
-      resolveAgent(sessionId: SessionId): Promise<{ agent: Agent } | { error: unknown }>
-      create(spec: { sessionId: SessionId; cwd?: string; agentPreset?: string }): Promise<unknown>
-    }
-  }
-}
+import type {} from '@tzs/api-session-controller'
 import { ScheduleRuntime, type ScheduleRuntimeLimits } from './runtime.ts'
 import { scheduleDomain, scheduleTaskSchema, type ScheduleTask } from './storage.ts'
 import { deliveryHistoryPage } from './delivery-history.ts'

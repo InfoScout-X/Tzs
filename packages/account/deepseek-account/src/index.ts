@@ -515,7 +515,6 @@ export class DeepSeekAccount extends TypertRemoteService {
     if (previous !== undefined) {
       await previous.done
       // Disposal can close the provider while the previous attempt settles.
-      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
       if (this.closed) throw new PlatformAuthError('protocol')
       if (this.attempt !== previous) return this.getState()
     }
@@ -684,7 +683,6 @@ export class DeepSeekAccount extends TypertRemoteService {
           const lifetime = this.detailsLifetime
           const state = await this.getState()
           // A credential write during the read owns the next event and its replacement state.
-          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- Abort or disposal can occur during the state read.
           if (lifetime !== this.detailsLifetime || signal.aborted || this.closed) continue
           yield { type, state }
           continue

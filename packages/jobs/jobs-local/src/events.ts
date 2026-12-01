@@ -68,7 +68,6 @@ export class JobEventHub {
       this.unscoped.add(subscription)
       return () => { this.unscoped.delete(subscription) }
     }, 'jobs.events.subscribe()')
-    // oxlint-disable-next-line typescript/no-misused-promises -- exact synchronous disposer preserves Cordis effect identity
     return dispose
   }
 

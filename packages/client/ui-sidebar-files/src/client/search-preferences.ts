@@ -30,7 +30,7 @@ export const SEARCH_PREFERENCES_KEY = 'dsh.sidebar-files.workspace-search.v1'
 /**
  * The storage key of one workspace root: the root as the Host reports it, with
  * trailing `/` and `\` removed except the one that makes a filesystem root
- * (`/`, `C:\`, `C:/`). Case and separators are otherwise kept, so two
+ * (`/`, `X:\`, `X:/`). Case and separators are otherwise kept, so two
  * spellings of one directory keep separate preferences.
  * @param cwd - the Session's working directory.
  * @returns the key its preferences are stored under.

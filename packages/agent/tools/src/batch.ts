@@ -75,7 +75,6 @@ export async function executeToolBatch(
     let concluded = false
     while (next < planned.length) {
       // Commit before classifying again so registry changes affect unstarted calls.
-      // oxlint-disable-next-line typescript/no-non-null-assertion -- bounded by the loop condition
       const first = planned[next]!
       const mode = pipeline.executionMode(first.exec).kind
       const group = mode === 'parallel' ? planned.slice(next) : [first]
@@ -142,7 +141,6 @@ async function runGroup(
       if (slot === undefined) break
       const call = group[committed]
       const result = await pipeline.complete(slot.exec, slot)
-      // oxlint-disable-next-line typescript/no-non-null-assertion -- bounded index
       settlement.commit(call!.block, result, callSeqs[committed])
       concluded ||= result.concludesTurn === true
       committed++
@@ -152,7 +150,6 @@ async function runGroup(
   const inFlight = new Map<number, Promise<number>>()
 
   const startCall = async (index: number): Promise<void> => {
-    // oxlint-disable-next-line typescript/no-non-null-assertion -- bounded index
     const call = group[index]!
     callSeqs[index] = settlement.start(call.block)
     started++
@@ -186,7 +183,6 @@ async function runGroup(
   const fillPool = async (): Promise<void> => {
     while (!aborted && nextToStart < group.length && inFlight.size < maxParallelToolCalls) {
       // Re-read later modes after ordered commits so registry changes can create a barrier.
-      // oxlint-disable-next-line typescript/no-non-null-assertion -- bounded by the loop condition
       const nextCall = group[nextToStart]!
       if (nextToStart > 0 && mode === 'parallel'
         && pipeline.executionMode(nextCall.exec).kind !== 'parallel') break
@@ -243,7 +239,6 @@ class BatchSettlement {
   start(block: ToolCallBlock): SessionSeq | undefined {
     if (this.input.log === undefined) return undefined
     const { agent, log: { turn, step } } = this.input
-    // oxlint-disable-next-line typescript/no-non-null-assertion -- ToolBatchInput requires agent whenever log is provided
     return agent!.session.append('tool/call', {
       turn, step, callId: block.id, name: block.name, arguments: block.arguments,
     }).seq
@@ -252,7 +247,6 @@ class BatchSettlement {
   commit(block: ToolCallBlock, result: ToolExecutionResult, callSeq: SessionSeq | undefined): void {
     if (this.input.log !== undefined) {
       const { agent, log: { turn, step } } = this.input
-      // oxlint-disable-next-line typescript/no-non-null-assertion -- ToolBatchInput requires agent whenever log is provided
       agent!.session.append('tool/result', {
         turn, step,
         message: createToolResultMessage({ callId: block.id, content: result.content, isError: result.isError }),
@@ -260,7 +254,6 @@ class BatchSettlement {
         ...result.meta !== undefined ? { meta: result.meta } : {},
       }, {
         surfaceOp: 'append',
-        // oxlint-disable-next-line typescript/no-non-null-assertion -- start records a call seq whenever this batch logs results
         sourceEventSeqs: [callSeq!],
       })
     }

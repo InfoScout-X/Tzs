@@ -94,7 +94,7 @@ const GENERATED_REMOTE = /^@tzs\/[a-z0-9]+(?:-[a-z0-9]+)*\/remote$/
 const VENDORED_LIBRARY = /^@tzs\/(?:cordis(?:-plugin-[a-z-]+)?|cosmokit|schemastery)(?:\/|$)/
 
 /** Public build values baked into every client artifact. */
-const CLIENT_BUILD_ENV_PREFIXES = ['TZS_CLIENT_', 'DSH_CLIENT_'] as const
+const CLIENT_BUILD_ENV_PREFIXES = ['TZS_CLIENT_'] as const
 
 interface PackageManifest {
   readonly name: string

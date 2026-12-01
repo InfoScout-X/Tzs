@@ -55,6 +55,9 @@
     },
     {
       "path": "../../subagent/subagent"
+    },
+    {
+      "path": "../../api/session-controller/tsconfig.host.json"
     }
   ]
 }
