@@ -1,0 +1,18 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": ["src"],
+  "references": [
+    { "path": "../../vendor/cordis" },
+    { "path": "../../vendor/loader" },
+    { "path": "../../vendor/include" },
+    { "path": "../../vendor/group" },
+    { "path": "../../packages/platform/app-boot" },
+    { "path": "../../packages/platform/home-paths" },
+    { "path": "../../packages/platform/launch-environment" },
+    { "path": "../../packages/orchestration/store" }
+  ]
+}

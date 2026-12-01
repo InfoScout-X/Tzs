@@ -1,0 +1,76 @@
+{
+  "name": "@tzs/tool-executor-ptc",
+  "description": "PTC program execution, tool bindings, and generated SDK prompts",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "types": "./lib/types/client.d.ts",
+      "default": "./lib/types/client.js"
+    },
+    "./run-code": {
+      "types": "./lib/types/run-code.d.ts",
+      "default": "./lib/run-code.js"
+    },
+    "./types": {
+      "types": "./lib/types/types.d.ts",
+      "default": "./lib/types/types.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/run-code.js",
+    "lib/_chunks/*.js",
+    "lib/types/**/*.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/brand": "workspace:*",
+    "@tzs/util-values": "workspace:*",
+    "@tzs/schemastery": "workspace:*"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:*",
+    "@tzs/agent": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/ptc-runtime": "workspace:*",
+    "@tzs/sandbox": "workspace:*",
+    "@tzs/sandbox-policy": "workspace:*",
+    "@tzs/scope": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/tools": "workspace:*",
+    "@tzs/user-approval": "workspace:*",
+    "@tzs/working-directory": "workspace:*"
+  },
+  "devDependencies": {
+    "@tzs/cordis": "workspace:*",
+    "@tzs/agent": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/ptc-runtime": "workspace:*",
+    "@tzs/sandbox": "workspace:*",
+    "@tzs/sandbox-policy": "workspace:*",
+    "@tzs/scope": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/session-projection": "workspace:*",
+    "@tzs/system-prompt": "workspace:*",
+    "@tzs/tool-executor-native": "workspace:*",
+    "@tzs/tools": "workspace:*",
+    "@tzs/user-approval": "workspace:*",
+    "@tzs/working-directory": "workspace:*"
+  }
+}

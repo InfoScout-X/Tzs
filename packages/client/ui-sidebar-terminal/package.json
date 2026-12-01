@@ -1,0 +1,96 @@
+{
+  "name": "@tzs/client-ui-sidebar-terminal",
+  "description": "Interactive shell tabs for the right Sidebar",
+  "version": "0.2.2-rc.5",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://example.invalid/tzs.git",
+    "directory": "packages/client/ui-sidebar-terminal"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "types": "./lib/types/client/index.d.ts",
+      "default": "./lib/client.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/api-remotes": "workspace:*",
+    "@tzs/client-locale": "workspace:*",
+    "@tzs/client-store": "workspace:*",
+    "@tzs/client-ui-dockkit": "workspace:*",
+    "@tzs/client-ui-primitives": "workspace:*",
+    "@tzs/client-ui-renderer": "workspace:*",
+    "@tzs/client-ui-session": "workspace:*",
+    "@tzs/client-ui-sidebar-right": "workspace:*",
+    "@tzs/client-ui-slots": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@testing-library/react": "^16.3.3",
+    "react": "^18.2.0",
+    "clsx": "^2.0.0",
+    "react-dom": "^18.2.0",
+    "@tzs/api-terminal-controller": "workspace:*",
+    "@xterm/xterm": "^6.0.0",
+    "@xterm/addon-fit": "^0.11.0",
+    "@tzs/client-ui-layout": "workspace:*",
+    "@tzs/client-ui-conversation": "workspace:*",
+    "@tzs/client-ui-theme": "workspace:*",
+    "@tzs/client-shortcuts": "workspace:*"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:~"
+  },
+  "devDependencies": {
+    "@tzs/cordis": "workspace:~",
+    "@tzs/api-remotes": "workspace:*",
+    "@tzs/client-locale": "workspace:*",
+    "@tzs/client-store": "workspace:*",
+    "@tzs/client-ui-dockkit": "workspace:*",
+    "@tzs/client-ui-primitives": "workspace:*",
+    "@tzs/client-ui-renderer": "workspace:*",
+    "@tzs/client-ui-session": "workspace:*",
+    "@tzs/client-ui-sidebar-right": "workspace:*",
+    "@tzs/client-ui-slots": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/api-terminal-controller": "workspace:*",
+    "@tzs/client-ui-layout": "workspace:*",
+    "@tzs/client-ui-conversation": "workspace:*",
+    "@tzs/client-ui-theme": "workspace:*",
+    "@tzs/client-shortcuts": "workspace:*"
+  },
+  "tzs": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@tzs/api-terminal-controller",
+        "@tzs/client-ui-sidebar-right",
+        "@tzs/api-remotes",
+        "@tzs/client-ui-theme",
+        "@tzs/client-shortcuts"
+      ]
+    }
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/client.js",
+    "lib/client.*.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ]
+}

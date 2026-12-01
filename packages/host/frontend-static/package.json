@@ -1,0 +1,50 @@
+{
+  "name": "@tzs/host-frontend-static",
+  "description": "SPA dist server for the Web shell: owns the webserver fallback seat, serving explicit index entries and static assets with traversal rejection and 404 misses",
+  "version": "0.2.2-rc.5",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://example.invalid/tzs.git",
+    "directory": "packages/host/frontend-static"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./src/*": "./src/*",
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ],
+  "license": "MIT",
+  "peerDependencies": {
+    "@tzs/host-webserver": "workspace:*",
+    "@tzs/client-connection": "workspace:*",
+    "@tzs/cordis": "workspace:~"
+  },
+  "dependencies": {
+    "@tzs/schemastery": "workspace:~"
+  },
+  "devDependencies": {
+    "@tzs/host-authentication-token": "workspace:*",
+    "@tzs/cordis-plugin-loader": "workspace:~",
+    "@tzs/client-connection": "workspace:*",
+    "@tzs/credentials-local": "workspace:*",
+    "@tzs/host-webserver": "workspace:*",
+    "@tzs/cordis": "workspace:~"
+  }
+}

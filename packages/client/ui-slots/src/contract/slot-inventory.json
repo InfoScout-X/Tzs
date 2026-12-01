@@ -1,0 +1,2235 @@
+{
+  "scannedFiles": 1352,
+  "slotCount": 121,
+  "declaredCount": 121,
+  "registeredSlotCount": 98,
+  "renderedSlotCount": 115,
+  "renderPointCount": 132,
+  "dynamicRenderPoints": [
+    {
+      "file": "client/ui-sidebar-right/src/client/shell/SidebarRight.tsx",
+      "line": 221
+    }
+  ],
+  "chainRenderPoints": [
+    {
+      "file": "client/ui-chat/src/client/chat/MessageItem.tsx",
+      "line": 226,
+      "name": "conversation.chat.user.before"
+    },
+    {
+      "file": "client/ui-chat/src/client/chat/QuotaNoticeHost.tsx",
+      "line": 22,
+      "name": "shell.quota-notice"
+    },
+    {
+      "file": "client/ui-conversation/src/client/skeleton/ConversationContent.tsx",
+      "line": 174,
+      "name": "conversation.composer"
+    },
+    {
+      "file": "client/ui-sidebar-right/src/client/tabs/guide/GuideBody.tsx",
+      "line": 177,
+      "name": "sidebar.right.tab.guide"
+    }
+  ],
+  "factories": [
+    {
+      "name": "contextMenu.button",
+      "declaredIn": [
+        "client/ui-context-menu/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "conversation.approval.card",
+      "declaredIn": [
+        "client/ui-approval/src/client/contract/slots.ts"
+      ]
+    },
+    {
+      "name": "conversation.chat.reasoning.content",
+      "declaredIn": [
+        "client/ui-chat/src/client/contract/slots.ts"
+      ]
+    },
+    {
+      "name": "conversation.chat.user.content",
+      "declaredIn": [
+        "client/ui-chat/src/client/contract/slots.ts"
+      ]
+    },
+    {
+      "name": "conversation.content",
+      "declaredIn": [
+        "client/ui-conversation/src/client/contract/slots.ts"
+      ]
+    },
+    {
+      "name": "conversation.images.content",
+      "declaredIn": [
+        "client/ui-conversation/src/client/contract/slots.ts"
+      ]
+    },
+    {
+      "name": "conversation.session.panel.details",
+      "declaredIn": [
+        "client/ui-session-panel/src/client/slots.ts"
+      ]
+    },
+    {
+      "name": "conversation.session.panel.fold",
+      "declaredIn": [
+        "client/ui-session-panel/src/client/slots.ts"
+      ]
+    },
+    {
+      "name": "conversation.user.text",
+      "declaredIn": [
+        "client/ui-conversation/src/client/contract/slots.ts"
+      ]
+    },
+    {
+      "name": "settings.section.view",
+      "declaredIn": [
+        "client/ui-settings/src/client/contract/slots.ts"
+      ]
+    },
+    {
+      "name": "sidebar.files.navigator",
+      "declaredIn": [
+        "client/ui-sidebar-files/src/client/FileNavigator.tsx"
+      ]
+    },
+    {
+      "name": "sidebar.files.navigator.toggle",
+      "declaredIn": [
+        "client/ui-sidebar-files/src/client/NavigatorToggle.tsx"
+      ]
+    },
+    {
+      "name": "sidebar.files.tree",
+      "declaredIn": [
+        "client/ui-sidebar-files/src/client/FileTree.tsx"
+      ]
+    },
+    {
+      "name": "sidebar.panel.icon",
+      "declaredIn": [
+        "client/ui-sidebar/src/client/contract/slots.ts"
+      ]
+    },
+    {
+      "name": "sidebar.panel.trailing",
+      "declaredIn": [
+        "client/ui-sidebar/src/client/contract/slots.ts"
+      ]
+    },
+    {
+      "name": "workspace.picker",
+      "declaredIn": [
+        "client/ui-workspace/src/client/contract/slots.ts"
+      ]
+    },
+    {
+      "name": "workspace.toast.content",
+      "declaredIn": [
+        "client/ui-workspace/src/client/contract/toast.ts"
+      ]
+    }
+  ],
+  "slots": [
+    {
+      "name": "contextMenu.content",
+      "kind": "keyed",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-context-menu/src/client/index.ts"
+      ],
+      "renderedIn": [
+        "client/ui-context-menu/src/client/View.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-sidebar-right/src/client/index.ts",
+        "client/ui-workspace/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "contextMenu.icon",
+      "kind": "keyed",
+      "scope": "root",
+      "inline": true,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-context-menu/src/client/index.ts"
+      ],
+      "renderedIn": [
+        "client/ui-context-menu/src/client/View.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-file-actions/src/client/index.ts",
+        "client/ui-open-in-app/src/client/index.ts",
+        "client/ui-reference/src/client/context-menu.ts",
+        "client/ui-sidebar-right/src/client/index.ts",
+        "client/ui-workspace/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "conversation.approval.detail",
+      "kind": "single",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-approval/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-approval/src/client/ApprovalCard.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-chat/src/client/apply.ts"
+      ]
+    },
+    {
+      "name": "conversation.chat.aside",
+      "kind": "single",
+      "scope": "session",
+      "inline": false,
+      "owner": false,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-chat/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-chat/src/client/chat/ChatAside.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-session-panel/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "conversation.chat.assistant-actions",
+      "kind": "list",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-chat/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-chat/src/client/chat/TurnTailNodeView.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-message-feedback/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "conversation.chat.commandview",
+      "kind": "keyed",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-chat/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-chat/src/client/chat/CommandNodeView.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-agent-team/src/client/mount.ts"
+      ]
+    },
+    {
+      "name": "conversation.chat.flow",
+      "kind": "single",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-chat/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-chat/src/client/chat/ChatView.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-chat/src/client/apply.ts"
+      ]
+    },
+    {
+      "name": "conversation.chat.markdown.fence",
+      "kind": "hoc",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-chat/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-chat/src/client/chat/ChatView.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-chat/src/client/fence/register.ts"
+      ]
+    },
+    {
+      "name": "conversation.chat.message.images",
+      "kind": "single",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-chat/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-chat/src/client/chat/AssistantMarkdown.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-attachment/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "conversation.chat.node",
+      "kind": "keyed",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": true,
+      "declaredIn": [
+        "client/ui-chat/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-chat/src/client/chat/ChatNodeSeat.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-chat/src/client/chat/register-node-renderers.ts",
+        "client/ui-goal/src/client/index.ts",
+        "client/ui-tool/src/client/apply.ts",
+        "client/ui-user-questions/src/client/index.ts",
+        "client/ui-workflow-run/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "conversation.chat.reasoning.body",
+      "kind": "single",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-chat/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-chat/src/client/chat/ReasoningRow.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-chat/src/client/chat/register-node-renderers.ts"
+      ]
+    },
+    {
+      "name": "conversation.chat.text-interaction",
+      "kind": "keyed",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-chat/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-chat/src/client/chat/ChatView.tsx"
+      ],
+      "registeredIn": []
+    },
+    {
+      "name": "conversation.chat.turnTail",
+      "kind": "list",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-chat/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-chat/src/client/chat/TurnTailNodeView.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-deliverables/src/client/index.ts",
+        "client/ui-plan/src/client/index.ts",
+        "client/ui-schedule/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "conversation.chat.user.before",
+      "kind": "chain",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-chat/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [],
+      "registeredIn": []
+    },
+    {
+      "name": "conversation.chat.user.images",
+      "kind": "single",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-chat/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-chat/src/client/chat/UserContent.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-attachment/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "conversation.composer",
+      "kind": "chain",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-conversation/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [],
+      "registeredIn": [
+        "client/ui-approval/src/client/index.ts",
+        "client/ui-subagent/src/client/index.ts",
+        "client/ui-user-questions/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "conversation.composer.bar",
+      "kind": "single",
+      "scope": "session-maybe",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-conversation/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-conversation/src/client/skeleton/ConversationContent.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-conversation/src/client/apply.ts"
+      ]
+    },
+    {
+      "name": "conversation.composer.dock",
+      "kind": "list",
+      "scope": "session",
+      "inline": false,
+      "owner": false,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-conversation/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-conversation/src/client/skeleton/InputBar.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-chat/src/client/apply.ts"
+      ]
+    },
+    {
+      "name": "conversation.header",
+      "kind": "single",
+      "scope": "session-maybe",
+      "inline": false,
+      "owner": false,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-conversation/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-conversation/src/client/skeleton/ConversationMainPanel.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-conversation/src/client/apply.ts"
+      ]
+    },
+    {
+      "name": "conversation.header.leading",
+      "kind": "single",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-conversation/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-conversation/src/client/skeleton/ConversationHeader.tsx"
+      ],
+      "registeredIn": []
+    },
+    {
+      "name": "conversation.hero.agentPreset",
+      "kind": "single",
+      "scope": "session-maybe",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-conversation/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-conversation/src/client/skeleton/ConversationContent.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-agent-preset/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "conversation.hero.brand.mark",
+      "kind": "single",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-conversation/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-conversation/src/client/skeleton/EmptyHero.tsx"
+      ],
+      "registeredIn": []
+    },
+    {
+      "name": "conversation.hero.frame",
+      "kind": "hoc",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-conversation/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-conversation/src/client/skeleton/ConversationContent.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-brand-official/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "conversation.hero.options",
+      "kind": "list",
+      "scope": "session",
+      "inline": false,
+      "owner": false,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-conversation/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-conversation/src/client/skeleton/ConversationContent.tsx"
+      ],
+      "registeredIn": []
+    },
+    {
+      "name": "conversation.hero.workspace",
+      "kind": "single",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-conversation/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-conversation/src/client/skeleton/ConversationContent.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-workspace/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "conversation.hero.workspace.directoryFlow",
+      "kind": "single",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-workspace/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-workspace/src/client/WorkspacePicker.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-directory-picker-browse/src/client/index.ts",
+        "client/ui-directory-picker-native/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "conversation.input.activity",
+      "kind": "single",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-conversation/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-conversation/src/client/skeleton/InputBar.tsx"
+      ],
+      "registeredIn": []
+    },
+    {
+      "name": "conversation.input.attachments",
+      "kind": "single",
+      "scope": "session-maybe",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-conversation/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-conversation/src/client/skeleton/InputBar.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-attachment/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "conversation.input.dock",
+      "kind": "list",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-conversation/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-conversation/src/client/skeleton/ConversationContent.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-conversation/src/client/queue/QueueDock.tsx",
+        "client/ui-conversation/src/client/skeleton/TodoPanel.tsx",
+        "client/ui-goal/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "conversation.input.left",
+      "kind": "list",
+      "scope": "session",
+      "inline": false,
+      "owner": false,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-conversation/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-conversation/src/client/skeleton/InputBar.tsx"
+      ],
+      "registeredIn": []
+    },
+    {
+      "name": "conversation.input.model",
+      "kind": "single",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-conversation/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-conversation/src/client/skeleton/InputBar.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-model-selection/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "conversation.input.model.label",
+      "kind": "single",
+      "scope": "session",
+      "inline": true,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-model-selection/src/client/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-model-selection/src/client/ModelSelect.tsx"
+      ],
+      "registeredIn": []
+    },
+    {
+      "name": "conversation.input.model.options",
+      "kind": "list",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-model-selection/src/client/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-model-selection/src/client/ModelSelect.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-agent-team/src/client/mount.ts"
+      ]
+    },
+    {
+      "name": "conversation.input.model.pane",
+      "kind": "keyed",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-model-selection/src/client/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-model-selection/src/client/ModelSelect.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-agent-team/src/client/mount.ts"
+      ]
+    },
+    {
+      "name": "conversation.input.overlay",
+      "kind": "list",
+      "scope": "session",
+      "inline": false,
+      "owner": false,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-conversation/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-conversation/src/client/skeleton/InputBar.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-commands/src/client/index.ts",
+        "client/ui-input-trigger/src/client/index.ts",
+        "client/ui-message-feedback/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "conversation.input.permission",
+      "kind": "single",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-conversation/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-conversation/src/client/skeleton/InputBar.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-permission-presets/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "conversation.input.plan",
+      "kind": "single",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-conversation/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-conversation/src/client/skeleton/InputBar.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-plan/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "conversation.input.right",
+      "kind": "list",
+      "scope": "session",
+      "inline": false,
+      "owner": false,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-conversation/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-conversation/src/client/skeleton/InputBar.tsx"
+      ],
+      "registeredIn": []
+    },
+    {
+      "name": "conversation.plan-review.actions",
+      "kind": "list",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-user-questions/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-user-questions/src/client/PlanReviewPanel.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-plan/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "conversation.session",
+      "kind": "single",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-conversation/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-conversation/src/client/skeleton/ConversationContent.tsx",
+        "client/ui-subagent/src/client/sidebar-chat/index.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-conversation/src/client/apply.ts"
+      ]
+    },
+    {
+      "name": "conversation.session.header",
+      "kind": "single",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-conversation/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-conversation/src/client/skeleton/ConversationHeader.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-conversation/src/client/apply.ts"
+      ]
+    },
+    {
+      "name": "conversation.session.header.actions",
+      "kind": "list",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-conversation/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-conversation/src/client/skeleton/ConversationSession.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-agent-preset/src/client/index.ts",
+        "client/ui-sidebar-terminal/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "conversation.session.header.corner",
+      "kind": "single",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-conversation/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-conversation/src/client/skeleton/ConversationSession.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-sidebar-right/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "conversation.session.header.lineage",
+      "kind": "single",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-conversation/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-conversation/src/client/skeleton/ConversationSession.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-subagent/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "conversation.session.header.utilities",
+      "kind": "list",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-conversation/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-conversation/src/client/skeleton/ConversationSession.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-schedule/src/client/index.ts",
+        "client/ui-session-panel/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "conversation.session.header.views.actions",
+      "kind": "list",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-conversation/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-conversation/src/client/skeleton/ConversationSession.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-entry-customization/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "conversation.session.panel.environment.row",
+      "kind": "list",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-session-panel/src/client/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-session-panel/src/client/EnvironmentSection.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-session-panel/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "conversation.session.panel.indicator",
+      "kind": "list",
+      "scope": "session",
+      "inline": true,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-session-panel/src/client/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-session-panel/src/client/SessionPanelToggle.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-jobs/src/client/index.ts",
+        "client/ui-subagent/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "conversation.session.panel.section",
+      "kind": "list",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-session-panel/src/client/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-session-panel/src/client/SessionPanel.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-agent-team/src/client/mount.ts",
+        "client/ui-jobs/src/client/index.ts",
+        "client/ui-session-panel/src/client/index.ts",
+        "client/ui-subagent/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "conversation.session.panel.section.actions",
+      "kind": "keyed",
+      "scope": "session",
+      "inline": false,
+      "owner": false,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-session-panel/src/client/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-session-panel/src/client/SessionPanel.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-agent-team/src/client/mount.ts",
+        "client/ui-subagent/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "conversation.trajectory.images",
+      "kind": "single",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-trajectory/src/client/trajectory-contract.ts"
+      ],
+      "renderedIn": [
+        "client/ui-trajectory/src/client/TrajectoryTable.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-attachment/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "conversation.user.text.node",
+      "kind": "keyed",
+      "scope": "session",
+      "inline": true,
+      "owner": true,
+      "keyed": true,
+      "declaredIn": [
+        "client/ui-conversation/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-conversation/src/client/user-text/UserText.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-conversation/src/client/apply.ts",
+        "client/ui-goal/src/client/index.ts",
+        "client/ui-reference/src/client/index.ts",
+        "client/ui-secret-mask/src/client/index.ts",
+        "client/ui-skill/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "conversation.view",
+      "kind": "list",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-conversation/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-conversation/src/client/skeleton/DefaultConversationViews.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-chat/src/client/apply.ts",
+        "client/ui-trajectory/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "deliverables.file.actions",
+      "kind": "list",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-deliverables/src/client/file-actions.ts"
+      ],
+      "renderedIn": [
+        "client/ui-deliverables/src/client/Deliverables.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-open-in-app/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "deliverables.review.file.actions",
+      "kind": "list",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-deliverables/src/client/file-actions.ts"
+      ],
+      "renderedIn": [
+        "client/ui-deliverables/src/client/ReviewTab.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-open-in-app/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "main",
+      "kind": "keyed",
+      "scope": "root",
+      "inline": false,
+      "owner": false,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-layout/src/client/index.ts"
+      ],
+      "renderedIn": [
+        "client/ui-layout/src/client/AppFrame.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-conversation/src/client/apply.ts",
+        "client/ui-plugin-manager/src/client/index.ts",
+        "client/ui-schedule/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "main.conversation",
+      "kind": "single",
+      "scope": "session-maybe",
+      "inline": false,
+      "owner": false,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-conversation/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-conversation/src/client/skeleton/ConversationPanel.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-conversation/src/client/apply.ts"
+      ]
+    },
+    {
+      "name": "plugins.add.actions",
+      "kind": "list",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-plugin-manager/src/client/slot-contract.ts"
+      ],
+      "renderedIn": [
+        "client/ui-plugin-manager/src/client/PluginManagerPage.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-agent-preset/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "plugins.bundle.activation",
+      "kind": "keyed",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-plugin-manager/src/client/slot-contract.ts"
+      ],
+      "renderedIn": [
+        "client/ui-plugin-manager/src/client/PluginManagerPage.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-connector-account/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "plugins.bundle.config",
+      "kind": "keyed",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-plugin-manager/src/client/slot-contract.ts"
+      ],
+      "renderedIn": [
+        "client/ui-plugin-manager/src/client/PluginManagerPage.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-connector-account/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "plugins.detail.actions",
+      "kind": "list",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-plugin-manager/src/client/slot-contract.ts"
+      ],
+      "renderedIn": [
+        "client/ui-plugin-manager/src/client/PluginManagerPage.tsx"
+      ],
+      "registeredIn": []
+    },
+    {
+      "name": "plugins.detail.badge",
+      "kind": "list",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-plugin-manager/src/client/slot-contract.ts"
+      ],
+      "renderedIn": [
+        "client/ui-plugin-manager/src/client/PluginManagerPage.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-connector-account/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "plugins.detail.section",
+      "kind": "list",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-plugin-manager/src/client/slot-contract.ts"
+      ],
+      "renderedIn": [
+        "client/ui-plugin-manager/src/client/PluginManagerPage.tsx"
+      ],
+      "registeredIn": []
+    },
+    {
+      "name": "plugins.item",
+      "kind": "list",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-plugin-manager/src/client/slot-contract.ts"
+      ],
+      "renderedIn": [
+        "client/ui-plugin-manager/src/client/PluginManagerPage.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-settings-agent-loop/src/client/index.ts",
+        "client/ui-settings-shell/src/client/index.ts",
+        "client/ui-settings-subagent/src/client/index.ts",
+        "client/ui-settings-web-search/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "plugins.row.config",
+      "kind": "keyed",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-plugin-manager/src/client/slot-contract.ts"
+      ],
+      "renderedIn": [
+        "client/ui-plugin-manager/src/client/PluginManagerPage.tsx"
+      ],
+      "registeredIn": []
+    },
+    {
+      "name": "plugins.tab",
+      "kind": "list",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-plugin-manager/src/client/slot-contract.ts"
+      ],
+      "renderedIn": [
+        "client/ui-plugin-manager/src/client/PluginManagerPage.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-plugin-market/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "rightbar",
+      "kind": "single",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-layout/src/client/index.ts"
+      ],
+      "renderedIn": [
+        "client/ui-layout/src/client/AppFrame.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-sidebar-right/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "rightbar.session",
+      "kind": "single",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-sidebar-right/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-sidebar-right/src/client/shell/RightbarRoot.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-sidebar-right/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "root",
+      "kind": "single",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-renderer/src/client/registry.ts"
+      ],
+      "renderedIn": [
+        "client/ui-renderer/src/client/app.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-layout/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "settings.action",
+      "kind": "list",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-settings/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-settings-general/src/client/SettingsRoot.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-settings-general/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "settings.close",
+      "kind": "single",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-settings/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-settings-general/src/client/SettingsRoot.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-settings-general/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "settings.general.item",
+      "kind": "list",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-settings/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-settings-general/src/client/GeneralSection.tsx"
+      ],
+      "registeredIn": [
+        "client/locale/src/client/index.ts",
+        "client/ui-chat/src/client/apply.ts",
+        "client/ui-conversation/src/client/apply.ts",
+        "client/ui-permission-presets/src/client/index.ts",
+        "client/ui-settings-general/src/client/index.ts",
+        "client/ui-settings-session-log/src/client/index.ts",
+        "client/ui-shortcuts/src/client/index.ts",
+        "client/ui-theme/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "settings.header",
+      "kind": "single",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-settings/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-settings-general/src/client/SettingsRoot.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-settings-general/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "settings.launcher",
+      "kind": "single",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-settings/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-settings-general/src/client/SettingsRoot.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-settings-account/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "settings.launcher.notifications",
+      "kind": "single",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-settings-account/src/client/account-ui.ts"
+      ],
+      "renderedIn": [
+        "client/ui-settings-account/src/client/AccountNotices.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-account-notifications/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "settings.models.footer",
+      "kind": "list",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-settings-models/src/client/slot-contract.ts"
+      ],
+      "renderedIn": [
+        "client/ui-settings-models/src/client/ModelsSection.tsx"
+      ],
+      "registeredIn": []
+    },
+    {
+      "name": "settings.models.provider-card",
+      "kind": "keyed",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-settings-models/src/client/slot-contract.ts"
+      ],
+      "renderedIn": [
+        "client/ui-settings-models/src/client/ModelsSection.tsx"
+      ],
+      "registeredIn": []
+    },
+    {
+      "name": "settings.models.sign-in",
+      "kind": "single",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-settings-models/src/client/slot-contract.ts"
+      ],
+      "renderedIn": [
+        "client/ui-settings-models/src/client/DeepSeekOnboardingDialog.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-settings-account/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "settings.notice",
+      "kind": "single",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-settings/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-settings-general/src/client/SettingsRoot.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-settings-account/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "settings.onboarding",
+      "kind": "list",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-settings/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-settings-general/src/client/SettingsRoot.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-settings-models/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "settings.section",
+      "kind": "list",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-settings/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-settings-general/src/client/SettingsSectionView.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-agent-preset/src/client/index.ts",
+        "client/ui-plugin-manager/src/client/index.ts",
+        "client/ui-settings-account/src/client/index.ts",
+        "client/ui-settings-general/src/client/index.ts",
+        "client/ui-settings-models/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "settings.section.icon",
+      "kind": "list",
+      "scope": "root",
+      "inline": true,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-settings/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-settings-general/src/client/SettingsRoot.tsx"
+      ],
+      "registeredIn": []
+    },
+    {
+      "name": "settings.trigger",
+      "kind": "single",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-settings/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-settings-general/src/client/SettingsRoot.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-settings-general/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "shell.bottom",
+      "kind": "single",
+      "scope": "root",
+      "inline": false,
+      "owner": false,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-layout/src/client/index.ts"
+      ],
+      "renderedIn": [
+        "client/ui-layout/src/client/AppFrame.tsx"
+      ],
+      "registeredIn": []
+    },
+    {
+      "name": "shell.leading",
+      "kind": "single",
+      "scope": "root",
+      "inline": false,
+      "owner": false,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-layout/src/client/index.ts"
+      ],
+      "renderedIn": [
+        "client/ui-layout/src/client/AppFrame.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-sidebar/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "shell.overlay",
+      "kind": "list",
+      "scope": "root",
+      "inline": false,
+      "owner": false,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-layout/src/client/index.ts"
+      ],
+      "renderedIn": [
+        "client/ui-layout/src/client/AppFrame.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-agent-team/src/client/mount.ts",
+        "client/ui-chat/src/client/apply.ts",
+        "client/ui-connector-account/src/client/index.ts",
+        "client/ui-context-menu/src/client/index.ts",
+        "client/ui-file-drag/src/client/index.ts",
+        "client/ui-open-in-app/src/client/index.ts",
+        "client/ui-plugin-manager/src/client/index.ts",
+        "client/ui-schedule/src/client/index.ts",
+        "client/ui-settings-account/src/client/index.ts",
+        "client/ui-settings-general/src/client/index.ts",
+        "client/ui-settings-session-log/src/client/index.ts",
+        "client/ui-shortcuts/src/client/index.ts",
+        "client/ui-workspace/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "shell.quota-notice",
+      "kind": "chain",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-chat/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [],
+      "registeredIn": [
+        "client/ui-settings-account/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "sidebar",
+      "kind": "single",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-layout/src/client/index.ts"
+      ],
+      "renderedIn": [
+        "client/ui-layout/src/client/AppFrame.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-sidebar/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "sidebar.brand.mark",
+      "kind": "single",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-sidebar/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-sidebar/src/client/SidebarRoot.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-brand-official/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "sidebar.brand.name",
+      "kind": "single",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-sidebar/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-sidebar/src/client/SidebarRoot.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-brand-official/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "sidebar.chat.conversation",
+      "kind": "single",
+      "scope": "session",
+      "inline": false,
+      "owner": false,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-subagent/src/client/sidebar-chat/index.tsx"
+      ],
+      "renderedIn": [
+        "client/ui-subagent/src/client/sidebar-chat/index.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-subagent/src/client/sidebar-chat/index.tsx"
+      ]
+    },
+    {
+      "name": "sidebar.footer.action",
+      "kind": "list",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-sidebar/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-sidebar/src/client/SidebarRoot.tsx"
+      ],
+      "registeredIn": []
+    },
+    {
+      "name": "sidebar.panellist",
+      "kind": "list",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-sidebar/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-sidebar/src/client/PanelIcon.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-plugin-manager/src/client/index.ts",
+        "client/ui-schedule/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "sidebar.panellist.actions",
+      "kind": "list",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-sidebar/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-sidebar/src/client/SidebarRoot.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-entry-customization/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "sidebar.panellist.trailing",
+      "kind": "list",
+      "scope": "root",
+      "inline": true,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-sidebar/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-sidebar/src/client/PanelIcon.tsx"
+      ],
+      "registeredIn": []
+    },
+    {
+      "name": "sidebar.right.pane.tab",
+      "kind": "keyed",
+      "scope": "session",
+      "inline": false,
+      "owner": false,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-sidebar-right/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [],
+      "registeredIn": [
+        "client/ui-deliverables/src/client/index.ts",
+        "client/ui-plan/src/client/index.ts",
+        "client/ui-schedule/src/client/index.ts",
+        "client/ui-sidebar-browser/src/client/index.ts",
+        "client/ui-sidebar-documentpreview/src/client/index.ts",
+        "client/ui-sidebar-files/src/client/index.ts",
+        "client/ui-sidebar-right/src/client/index.ts",
+        "client/ui-sidebar-terminal/src/client/index.ts",
+        "client/ui-subagent/src/client/sidebar-chat/index.tsx"
+      ]
+    },
+    {
+      "name": "sidebar.right.pane.tab.title",
+      "kind": "keyed",
+      "scope": "session",
+      "inline": false,
+      "owner": false,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-sidebar-right/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [],
+      "registeredIn": [
+        "client/ui-plan/src/client/index.ts",
+        "client/ui-schedule/src/client/index.ts",
+        "client/ui-sidebar-browser/src/client/index.ts",
+        "client/ui-sidebar-documentpreview/src/client/index.ts",
+        "client/ui-sidebar-files/src/client/index.ts",
+        "client/ui-sidebar-right/src/client/index.ts",
+        "client/ui-sidebar-terminal/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "sidebar.right.tab.document",
+      "kind": "keyed",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-sidebar-documentpreview/src/client/document/contract.ts"
+      ],
+      "renderedIn": [
+        "client/ui-sidebar-documentpreview/src/client/TextPreview.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-sidebar-documentpreview/src/client/code/index.ts",
+        "client/ui-sidebar-documentpreview/src/client/excel/index.ts",
+        "client/ui-sidebar-documentpreview/src/client/html/index.ts",
+        "client/ui-sidebar-documentpreview/src/client/image/index.ts",
+        "client/ui-sidebar-documentpreview/src/client/markdown/index.ts",
+        "client/ui-sidebar-documentpreview/src/client/office/index.ts",
+        "client/ui-sidebar-documentpreview/src/client/pdf/index.ts",
+        "client/ui-sidebar-documentpreview/src/client/text/index.ts"
+      ]
+    },
+    {
+      "name": "sidebar.right.tab.document.action",
+      "kind": "keyed",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-sidebar-documentpreview/src/client/document/contract.ts"
+      ],
+      "renderedIn": [
+        "client/ui-sidebar-documentpreview/src/client/TextPreview.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-sidebar-documentpreview/src/client/office/index.ts"
+      ]
+    },
+    {
+      "name": "sidebar.right.tab.document.actions",
+      "kind": "list",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-sidebar-documentpreview/src/client/document/contract.ts"
+      ],
+      "renderedIn": [
+        "client/ui-sidebar-documentpreview/src/client/TextPreview.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-open-in-app/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "sidebar.right.tab.document.office.pdf",
+      "kind": "keyed",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-sidebar-documentpreview/src/client/office/OfficeBody.tsx"
+      ],
+      "renderedIn": [
+        "client/ui-sidebar-documentpreview/src/client/office/OfficeBody.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-sidebar-documentpreview/src/client/office/index.ts"
+      ]
+    },
+    {
+      "name": "sidebar.right.tab.document.unpreviewable",
+      "kind": "list",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-sidebar-documentpreview/src/client/document/contract.ts"
+      ],
+      "renderedIn": [
+        "client/ui-sidebar-documentpreview/src/client/TextPreview.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-open-in-app/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "sidebar.right.tab.files.actions",
+      "kind": "list",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-sidebar-files/src/client/index.ts"
+      ],
+      "renderedIn": [
+        "client/ui-sidebar-files/src/client/FilesBody.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-open-in-app/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "sidebar.right.tab.guide",
+      "kind": "chain",
+      "scope": "session",
+      "inline": false,
+      "owner": false,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-sidebar-right/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [],
+      "registeredIn": []
+    },
+    {
+      "name": "sidebar.right.tab.guide.actions",
+      "kind": "list",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-sidebar-right/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-sidebar-right/src/client/tabs/guide/GuideBody.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-entry-customization/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "sidebar.right.tab.guide.entry",
+      "kind": "keyed",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-sidebar-right/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-sidebar-right/src/client/tabs/guide/GuideBody.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-sidebar-terminal/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "sidebar.right.tab.menu.item",
+      "kind": "list",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-sidebar-right/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-sidebar-right/src/client/shell/TabMenuContent.tsx"
+      ],
+      "registeredIn": []
+    },
+    {
+      "name": "sidebar.session.action",
+      "kind": "hoc",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-sidebar/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-sidebar/src/client/SidebarRoot.tsx"
+      ],
+      "registeredIn": []
+    },
+    {
+      "name": "sidebar.session.row.hover",
+      "kind": "list",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-workspace/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-workspace/src/client/rows/Rows.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-schedule/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "sidebar.session.row.leading",
+      "kind": "list",
+      "scope": "root",
+      "inline": true,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-workspace/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-workspace/src/client/rows/Rows.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-schedule/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "sidebar.session.row.trailing",
+      "kind": "list",
+      "scope": "root",
+      "inline": true,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-workspace/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-workspace/src/client/rows/Rows.tsx"
+      ],
+      "registeredIn": []
+    },
+    {
+      "name": "sidebar.settings",
+      "kind": "single",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-sidebar/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-sidebar/src/client/SidebarRoot.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-settings-general/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "sidebar.toggle.badge",
+      "kind": "single",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-sidebar/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-sidebar/src/client/SidebarRoot.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-settings-general/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "sidebar.workspaces",
+      "kind": "single",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-sidebar/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-sidebar/src/client/SidebarRoot.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-workspace/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "sidebar.workspaces.directoryFlow",
+      "kind": "single",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-workspace/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-workspace/src/client/rows/WorkspaceBrowser.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-directory-picker-browse/src/client/index.ts",
+        "client/ui-directory-picker-native/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "sidebar.workspaces.session.menu.item",
+      "kind": "list",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-workspace/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-workspace/src/client/session-actions/SessionMenu.tsx"
+      ],
+      "registeredIn": []
+    },
+    {
+      "name": "sidebar.workspaces.session.row.action",
+      "kind": "list",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-workspace/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-workspace/src/client/rows/Rows.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-workspace/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "tool.call.images",
+      "kind": "single",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-tool/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-tool/src/client/tool/components/ToolRow.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-attachment/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "tool.call.toolview",
+      "kind": "keyed",
+      "scope": "session",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-tool/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-tool/src/client/tool/ToolCallTree.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-deliverables/src/client/index.ts",
+        "client/ui-skill/src/client/index.ts",
+        "client/ui-tool/src/client/tool/toolviews/ask-question-row.tsx",
+        "client/ui-tool/src/client/tool/toolviews/bash-sample.tsx",
+        "client/ui-tool/src/client/tool/toolviews/details-row.tsx",
+        "client/ui-tool/src/client/tool/toolviews/file-mutation-row.tsx",
+        "client/ui-tool/src/client/tool/toolviews/office-row.tsx",
+        "client/ui-tool/src/client/tool/toolviews/read-image-row.tsx",
+        "client/ui-tool/src/client/tool/toolviews/read-row.tsx",
+        "client/ui-tool/src/client/tool/toolviews/search-row.tsx",
+        "client/ui-tool/src/client/tool/toolviews/todo-row.tsx",
+        "client/ui-tool/src/client/tool/toolviews/web-row.tsx"
+      ]
+    },
+    {
+      "name": "workspace.picker.directoryFlow",
+      "kind": "single",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": false,
+      "declaredIn": [
+        "client/ui-workspace/src/client/contract/slots.ts"
+      ],
+      "renderedIn": [
+        "client/ui-workspace/src/client/WorkspacePicker.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-directory-picker-browse/src/client/index.ts",
+        "client/ui-directory-picker-native/src/client/index.ts"
+      ]
+    },
+    {
+      "name": "workspace.toast",
+      "kind": "keyed",
+      "scope": "root",
+      "inline": false,
+      "owner": true,
+      "keyed": true,
+      "declaredIn": [
+        "client/ui-workspace/src/client/contract/toast.ts"
+      ],
+      "renderedIn": [
+        "client/ui-workspace/src/client/session-actions/RowActionToast.tsx"
+      ],
+      "registeredIn": [
+        "client/ui-workspace/src/client/toast/register.ts"
+      ]
+    }
+  ]
+}

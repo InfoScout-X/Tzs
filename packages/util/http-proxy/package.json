@@ -1,0 +1,34 @@
+{
+  "name": "@tzs/http-proxy",
+  "description": "Process-wide outbound HTTP proxy policy for Tzs: resolve it from the launch environment and install it as undici's global dispatcher",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/index.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "undici": "8.11.2"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:*"
+  },
+  "devDependencies": {
+    "@tzs/cordis": "workspace:*"
+  }
+}

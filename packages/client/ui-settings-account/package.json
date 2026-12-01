@@ -1,0 +1,101 @@
+{
+  "name": "@tzs/client-ui-settings-account",
+  "description": "Manage DeepSeek login and open Platform billing pages",
+  "version": "0.2.2-rc.5",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://example.invalid/tzs.git",
+    "directory": "packages/client/ui-settings-account"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "types": "./lib/types/client/index.d.ts",
+      "default": "./lib/client.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./assets/*": "./lib/assets/*",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/schemastery": "workspace:*",
+    "@tzs/api-remote-access": "workspace:*",
+    "@tzs/api-remotes": "workspace:*",
+    "@tzs/client-locale": "workspace:*",
+    "@tzs/client-store": "workspace:*",
+    "@tzs/client-ui-chat": "workspace:*",
+    "@tzs/client-ui-layout": "workspace:*",
+    "@tzs/client-ui-primitives": "workspace:*",
+    "@tzs/client-ui-renderer": "workspace:*",
+    "@tzs/client-ui-settings": "workspace:*",
+    "@tzs/client-ui-slots": "workspace:*",
+    "@tzs/client-ui-theme": "workspace:*",
+    "@tzs/deepseek-account": "workspace:*",
+    "@tzs/settings": "workspace:*",
+    "@testing-library/react": "^16.3.3",
+    "@types/big.js": "^6.2.2",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "@tzs/client-ui-settings-models": "workspace:*",
+    "@tzs/host-webserver": "workspace:*",
+    "big.js": "^7.0.1",
+    "@tzs/client-product-analytics": "workspace:*"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:~"
+  },
+  "devDependencies": {
+    "@tzs/cordis": "workspace:~",
+    "@tzs/schemastery": "workspace:*",
+    "@tzs/api-remote-access": "workspace:*",
+    "@tzs/api-remotes": "workspace:*",
+    "@tzs/client-locale": "workspace:*",
+    "@tzs/client-store": "workspace:*",
+    "@tzs/client-ui-chat": "workspace:*",
+    "@tzs/client-ui-layout": "workspace:*",
+    "@tzs/client-ui-primitives": "workspace:*",
+    "@tzs/client-ui-renderer": "workspace:*",
+    "@tzs/client-ui-settings": "workspace:*",
+    "@tzs/client-ui-slots": "workspace:*",
+    "@tzs/client-ui-theme": "workspace:*",
+    "@tzs/deepseek-account": "workspace:*",
+    "@tzs/settings": "workspace:*",
+    "@tzs/client-ui-settings-models": "workspace:*",
+    "@tzs/host-webserver": "workspace:*",
+    "@tzs/client-product-analytics": "workspace:*"
+  },
+  "tzs": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@tzs/api-remotes",
+        "@tzs/client-locale",
+        "@tzs/client-ui-chat",
+        "@tzs/client-ui-layout",
+        "@tzs/client-ui-settings",
+        "@tzs/client-ui-theme"
+      ]
+    }
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/client.js",
+    "lib/assets",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ]
+}

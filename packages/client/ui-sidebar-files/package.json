@@ -1,0 +1,96 @@
+{
+  "name": "@tzs/client-ui-sidebar-files",
+  "description": "The workspace files page and one workspace directory tree per pane beside docked and floating file previews, listed lazily over the workspaceFiles Remote namespace",
+  "version": "0.2.2-rc.5",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://example.invalid/tzs.git",
+    "directory": "packages/client/ui-sidebar-files"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "types": "./lib/types/client/index.d.ts",
+      "default": "./lib/client.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/api-remotes": "workspace:*",
+    "@tzs/api-session-controller": "workspace:*",
+    "@tzs/api-workspace-files": "workspace:*",
+    "@tzs/client-locale": "workspace:*",
+    "@tzs/client-shortcuts": "workspace:*",
+    "@tzs/client-store": "workspace:*",
+    "@tzs/client-ui-context-menu": "workspace:*",
+    "@tzs/client-ui-dockkit": "workspace:*",
+    "@tzs/client-ui-primitives": "workspace:*",
+    "@tzs/client-ui-renderer": "workspace:*",
+    "@tzs/client-ui-session": "workspace:*",
+    "@tzs/client-ui-sidebar-right": "workspace:*",
+    "@tzs/client-ui-slots": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/typert-protocol": "workspace:*",
+    "@tzs/util-workspace-path": "workspace:*",
+    "@testing-library/react": "^16.3.3",
+    "clsx": "^2.0.0",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:~"
+  },
+  "devDependencies": {
+    "@tzs/cordis": "workspace:~",
+    "@tzs/api-remotes": "workspace:*",
+    "@tzs/api-session-controller": "workspace:*",
+    "@tzs/api-workspace-files": "workspace:*",
+    "@tzs/client-locale": "workspace:*",
+    "@tzs/client-shortcuts": "workspace:*",
+    "@tzs/client-store": "workspace:*",
+    "@tzs/client-ui-context-menu": "workspace:*",
+    "@tzs/client-ui-dockkit": "workspace:*",
+    "@tzs/client-ui-primitives": "workspace:*",
+    "@tzs/client-ui-renderer": "workspace:*",
+    "@tzs/client-ui-session": "workspace:*",
+    "@tzs/client-ui-sidebar-right": "workspace:*",
+    "@tzs/client-ui-slots": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/typert-protocol": "workspace:*",
+    "@tzs/util-workspace-path": "workspace:*"
+  },
+  "tzs": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@tzs/api-workspace-files",
+        "@tzs/client-ui-sidebar-right",
+        "@tzs/client-ui-session",
+        "@tzs/api-remotes",
+        "@tzs/client-shortcuts",
+        "@tzs/client-ui-context-menu"
+      ]
+    }
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/client.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ]
+}

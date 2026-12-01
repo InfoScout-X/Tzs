@@ -1,0 +1,491 @@
+TZS-SPEC-19 v1.2 切片验收记录
+2026-11-29 · Windows · Asia/Shanghai
+规格文件 feasibility-study/19-dsh-ecosystem-integration-and-ponytail-spec.md
+规格 SHA-256 ACC0DE1867050111C9C25F5CE6B44072A504FF78DED28D44775BCC8B97F11D03
+槽位清单 SHA-256 EB852539E1145B93DC07E06BAA95E69C361EBF9417CDF868E78D3B4221B5ED81
+打包源清单 SHA-256 6D626AE75EB000331EEB2C07ECE1E8505BD0EF2BE310DC1BA9CA988CFB98B5F5
+
+S13 槽位契约
+固定上游 packages/bundle/web-app/cordis.patch.yml SHA-256
+E8423C124CA0B2E7C9CF28DAA2A05753233C4F8BF49A0E4DA4364AF75BC8701D
+T7 重扫固定上游，核对逐名声明、调用与归属，并复现提交的清单。
+计数为声明 121、注册 98、渲染名 115、调用点 132（动态 1）、链式 4、factory 17。
+T11 使用受控 RPC 验证设置镜像、revision、监听与释放。平台种子及兼容别名同次执行。
+
+pnpm exec vitest run packages/client/web/tests/s13-slot-contract.spec.ts packages/client/web/tests/s13-config-forms.spec.ts packages/client/web/tests/s13-client-aliases.spec.ts packages/client/web/tests/platform-seed.spec.ts --maxWorkers 1
+退出码 0
+Test Files  4 passed (4)
+     Tests  21 passed (21)
+
+S14 客户端引导
+逐项从附录 A / A.2 提取 74 条源码路径，与 apps/web/client-packages.json 比较，
+补集恰为 api/gateway、api/remote-access、typert/registry。
+apps/desktop/tests/electron-host-smoke.e2e.spec.ts 用打包 Host 和实际 web 构建产物核对
+全部 77 个模块 ID 和 inject 声明，验证每个修订化入口可访问、各批 combo 可下载、
+模块全覆盖且每条 combo URL 不超过 UTF-8 3072 字节。实际 JavaScript 注册 ID 按顺序逐个核对。
+
+pnpm exec vitest run apps/desktop-host/tests/web-frontend.spec.ts packages/client/modules/tests/node-half.client.spec.ts packages/client/web/tests/platform-seed.spec.ts --maxWorkers 1
+退出码 0
+Test Files  3 passed (3)
+     Tests  39 passed (39)
+
+pnpm run build:desktop-electron
+退出码 0
+bundle-desktop-electron: all Electron main, preload, renderer, web-dist, and host artifacts built
+
+pnpm run test:e2e apps/desktop/tests/electron-host-smoke.e2e.spec.ts apps/desktop-host/tests/desktop-host.e2e.spec.ts --maxWorkers 1
+退出码 0
+Test Files  2 passed (2)
+     Tests  9 passed (9)
+
+此表记录 §13 切片复核。§12.2 发布门禁、干净机验收及实测指标依 §12.5 在 S22 执行。
+
+S15 宿主 RPC · 施工中
+复现冷启动期间关闭 Direct Chat，挂起的模型选择仍成功返回并可能落盘。修复后，
+关闭等待在途初始化回收，初始化完成前后均检查所有者生命周期，迟到写入被拒绝。
+初次回归退出码 1，原断言输出如下。
+AssertionError: promise resolved "{ selected: { …(3) } }" instead of rejecting
+
+pnpm exec vitest run apps/desktop-host/tests/s10-direct-chat-fullstack.spec.ts packages/api/session-controller/tests/session-cold.host.spec.ts packages/api/gateway/tests/gateway.host.spec.ts packages/typert/registry/tests --maxWorkers 1
+退出码 0
+Test Files  4 passed (4)
+     Tests  106 passed (106)
+
+pnpm run verify:cordis-api
+退出码 0
+gen-cordis-api: contract catalog matches
+
+pnpm run build -- --scope artifacts --serial
+首次退出码 1，Typert 子进程退出 3221226505，无诊断文本。串行重跑退出码 0。
+run-gates: build:artifacts PASS — 4 gate(s) in 16348 ms
+
+S15 历史读取与订阅
+session/events、session/page 和 session/observeEvent 接入 Direct Chat 自有 Session v4
+读侧。测试验证空会话、非法游标、缺失子代理的错误码、实时 assistant/message 的同序
+分页、断连后重建 Direct Chat 仍能冷读，以及删除会话时结束订阅。旧桌面索引与持久化
+归属冲突时，历史接口拒绝读取 SuperAgent Session。冷读不会启动模型。
+
+pnpm exec vitest run apps/desktop-host/tests/s10-direct-chat-fullstack.spec.ts packages/api/session-controller/tests/session-cold.host.spec.ts packages/api/session-controller/tests/session-history-journal.host.spec.ts packages/api/session-controller/tests/history-controller.host.spec.ts packages/api/gateway/tests/gateway.host.spec.ts packages/typert/registry/tests --maxWorkers 1
+退出码 0
+Test Files  6 passed (6)
+     Tests  146 passed (146)
+
+pnpm run build -- --scope artifacts --serial
+退出码 0
+run-gates: build:artifacts PASS — 4 gate(s) in 22414 ms
+
+pnpm run verify:cordis-api
+退出码 0
+gen-cordis-api: contract catalog matches
+
+pnpm run build:desktop-electron
+退出码 0
+bundle-desktop-electron: all Electron main, preload, renderer, web-dist, and host artifacts built
+
+pnpm run test:e2e apps/desktop-host/tests/desktop-host.e2e.spec.ts apps/desktop/tests/electron-host-smoke.e2e.spec.ts --maxWorkers 1
+退出码 0
+Test Files  2 passed (2)
+     Tests  9 passed (9)
+
+S15 投影与重连
+在桌面 Gateway 的 HTTP 和 WebSocket 上验证投影基线、模型增量、同序号历史与连接关闭。
+未产生记录的会话可打开空快照，快照游标及投影基线同为 -1。被动续读不会启动 Agent。
+已持久化会话重启后可读取同一历史和投影。启用激活的重连与首轮提交共用一次 Agent 打开。
+实际构建的 Host 通过 RPC 打开空会话快照，Electron 冒烟通过。
+
+pnpm exec vitest run apps/desktop-host/tests/s10-direct-chat-fullstack.spec.ts packages/api/session-controller/tests/session-cold.host.spec.ts packages/api/session-controller/tests/session-history-journal.host.spec.ts packages/api/session-controller/tests/history-controller.host.spec.ts packages/api/gateway/tests/gateway.host.spec.ts packages/typert/registry/tests --maxWorkers 1
+退出码 0
+Test Files  6 passed (6)
+     Tests  147 passed (147)
+
+pnpm run build -- --scope artifacts --serial
+退出码 0
+run-gates: build:artifacts PASS — 4 gate(s) in 19197 ms
+
+pnpm run verify:cordis-api
+退出码 0
+gen-cordis-api: contract catalog matches
+
+pnpm run build:desktop-electron
+退出码 0
+bundle-desktop-electron: all Electron main, preload, renderer, web-dist, and host artifacts built
+
+pnpm run test:e2e apps/desktop-host/tests/desktop-host.e2e.spec.ts apps/desktop/tests/electron-host-smoke.e2e.spec.ts --maxWorkers 1
+退出码 0
+Test Files  2 passed (2)
+     Tests  9 passed (9)
+
+S15 改名写入
+Typert 改名复用 Session v4 标题服务。返回的 seq 可直接读取 session/title，旧桌面视图从同一次提交更新。
+验证越权身份、并发改名、旧索引写入失败及原生事件提交后重启补偿。补偿复用同一条原生标题事件，旧视图只生成一条更新。
+
+pnpm exec vitest run apps/desktop-host/tests/s10-direct-chat-fullstack.spec.ts packages/api/session-controller/tests/session-cold.host.spec.ts packages/api/session-controller/tests/session-history-journal.host.spec.ts packages/api/session-controller/tests/history-controller.host.spec.ts packages/api/gateway/tests/gateway.host.spec.ts packages/typert/registry/tests --maxWorkers 1
+退出码 0
+Test Files  6 passed (6)
+     Tests  148 passed (148)
+
+pnpm run build -- --scope artifacts --serial
+首次 host-typert 子进程退出 3221226505，无脚本输出。用相同命令重跑退出码 0。
+run-gates: build:artifacts PASS — 4 gate(s) in 17926 ms
+
+pnpm run verify:cordis-api
+退出码 0
+gen-cordis-api: contract catalog matches
+
+pnpm run build:desktop-electron
+退出码 0
+bundle-desktop-electron: all Electron main, preload, renderer, web-dist, and host artifacts built
+
+pnpm run test:e2e apps/desktop-host/tests/desktop-host.e2e.spec.ts apps/desktop/tests/electron-host-smoke.e2e.spec.ts --maxWorkers 1
+退出码 0
+Test Files  2 passed (2)
+     Tests  9 passed (9)
+
+S15 删除与写入口归属
+删除开始时停住当前会话的后续调度，成功删除后清除排队输入。普通取消的后续排队照常执行。
+验证恶意残留桌面索引无法取消、改名或修改已由 SuperAgent 占有的 Session v4 会话。
+
+pnpm exec vitest run apps/desktop-host/tests/s10-direct-chat-fullstack.spec.ts packages/api/session-controller/tests/session-cold.host.spec.ts packages/api/session-controller/tests/session-history-journal.host.spec.ts packages/api/session-controller/tests/history-controller.host.spec.ts packages/api/gateway/tests/gateway.host.spec.ts packages/typert/registry/tests --maxWorkers 1
+退出码 0
+Test Files  6 passed (6)
+     Tests  149 passed (149)
+
+pnpm run build -- --scope artifacts --serial
+退出码 0
+run-gates: build:artifacts PASS — 4 gate(s) in 18243 ms
+
+pnpm run verify:cordis-api
+退出码 0
+gen-cordis-api: contract catalog matches
+
+pnpm run build:desktop-electron
+退出码 0
+bundle-desktop-electron: all Electron main, preload, renderer, web-dist, and host artifacts built
+
+pnpm run test:e2e apps/desktop-host/tests/desktop-host.e2e.spec.ts apps/desktop/tests/electron-host-smoke.e2e.spec.ts --maxWorkers 1
+退出码 0
+Test Files  2 passed (2)
+     Tests  9 passed (9)
+
+S15 会话状态读取与订阅
+在实际 Gateway 验证空会话基线、活动会话替换帧、运行中查询、重启后的冷游标及审批和提问状态。
+首次回归的两个原生 Controller 用例发现借用观察租约的回调入口发生变化。保留原入口，同时对桌面空会话补充基线。
+
+pnpm exec vitest run apps/desktop-host/tests/s10-direct-chat-fullstack.spec.ts packages/api/session-controller/tests/state-controller.host.spec.ts packages/api/session-controller/tests/session-cold.host.spec.ts packages/api/session-controller/tests/session-history-journal.host.spec.ts packages/api/session-controller/tests/history-controller.host.spec.ts packages/api/gateway/tests/gateway.host.spec.ts packages/typert/registry/tests --maxWorkers 1
+退出码 0
+Test Files  7 passed (7)
+     Tests  188 passed (188)
+
+pnpm run build -- --scope artifacts --serial
+首次 tsdown 子进程退出 3221225477。用相同命令重跑退出码 0。
+run-gates: build:artifacts PASS — 4 gate(s) in 16577 ms
+
+pnpm run verify:cordis-api
+退出码 0
+gen-cordis-api: contract catalog matches
+
+pnpm run build:desktop-electron
+退出码 0
+bundle-desktop-electron: all Electron main, preload, renderer, web-dist, and host artifacts built
+
+pnpm run test:e2e apps/desktop-host/tests/desktop-host.e2e.spec.ts apps/desktop/tests/electron-host-smoke.e2e.spec.ts --maxWorkers 1
+退出码 0
+Test Files  2 passed (2)
+     Tests  9 passed (9)
+
+S15 会话等待
+在实际 Gateway 验证空会话、历史输出的停止游标与排除边界、等待超时后模型仍运行，以及等待在审批时返回 input-required。
+
+pnpm exec vitest run apps/desktop-host/tests/s10-direct-chat-fullstack.spec.ts packages/api/session-controller/tests/state-controller.host.spec.ts packages/api/session-controller/tests/session-cold.host.spec.ts packages/api/session-controller/tests/session-history-journal.host.spec.ts packages/api/session-controller/tests/history-controller.host.spec.ts packages/api/gateway/tests/gateway.host.spec.ts packages/typert/registry/tests --maxWorkers 1
+退出码 0
+Test Files  7 passed (7)
+     Tests  188 passed (188)
+
+pnpm run build -- --scope artifacts --serial
+退出码 0
+run-gates: build:artifacts PASS — 4 gate(s) in 17952 ms
+
+pnpm run verify:cordis-api
+退出码 0
+gen-cordis-api: contract catalog matches
+
+pnpm run build:desktop-electron
+退出码 0
+bundle-desktop-electron: all Electron main, preload, renderer, web-dist, and host artifacts built
+
+pnpm run test:e2e apps/desktop-host/tests/desktop-host.e2e.spec.ts apps/desktop/tests/electron-host-smoke.e2e.spec.ts --maxWorkers 1
+退出码 0
+Test Files  2 passed (2)
+     Tests  9 passed (9)
+
+S15 会话图片读取
+桌面 Gateway 复用 Session 的图片引用校验和内容寻址附件库，验证已存图片读回及尺寸篡改被拒绝。
+Host 引入附件库后首次类型构建报 TS6059 和 TS6307，补充附件包的工程引用后通过。
+隔离 Electron Host 的图片用例最初继承 pnpm 注入的 NODE_PATH，实际从仓库载入 Sharp。
+屏蔽外部模块搜索后复现读图失败。将 Sharp 及当前平台原生依赖随 Host 复制，重跑通过并核对响应字节 SHA-256。
+
+pnpm exec vitest run apps/desktop-host/tests/s10-direct-chat-fullstack.spec.ts packages/api/session-controller/tests/state-controller.host.spec.ts packages/api/session-controller/tests/session-cold.host.spec.ts packages/api/session-controller/tests/session-history-journal.host.spec.ts packages/api/session-controller/tests/history-controller.host.spec.ts packages/api/gateway/tests/gateway.host.spec.ts packages/typert/registry/tests --maxWorkers 1
+退出码 0
+Test Files  7 passed (7)
+     Tests  189 passed (189)
+
+pnpm run build -- --scope artifacts --serial
+退出码 0
+run-gates: build:artifacts PASS — 4 gate(s) in 16901 ms
+
+pnpm run verify:cordis-api
+退出码 0
+gen-cordis-api: contract catalog matches
+
+pnpm run build:desktop-electron
+退出码 0
+bundle-desktop-electron: all Electron main, preload, renderer, web-dist, and host artifacts built
+
+pnpm run test:e2e apps/desktop-host/tests/desktop-host.e2e.spec.ts apps/desktop/tests/electron-host-smoke.e2e.spec.ts --maxWorkers 1
+退出码 0
+Test Files  2 passed (2)
+     Tests  9 passed (9)
+
+S15 浏览器二进制上传
+接通原生 FileUploads 和 Connection 流式路由。验证无效凭证、错误媒体类型、未知会话、超过 1 MiB 的流式文件、图片回执和实际构建件的图片上传。
+组合构建首次使尺寸篡改误报 gateway/internal。跨模块的 AttachmentError 构造器不共享实例，改用附件库按既有错误码识别后恢复 session/attachment-invalid。
+上传回执由实际所属 Agent 的 Session 保存。通过提示提交消费、绑定和回收回执仍需在桌面端联调。
+
+pnpm exec vitest run apps/desktop-host/tests/s10-direct-chat-fullstack.spec.ts packages/api/session-controller/tests/commands-upload-file.host.spec.ts packages/api/session-controller/tests/commands-queue-attachment.host.spec.ts packages/api/session-controller/tests/state-controller.host.spec.ts packages/api/session-controller/tests/session-cold.host.spec.ts packages/api/session-controller/tests/session-history-journal.host.spec.ts packages/api/session-controller/tests/history-controller.host.spec.ts packages/api/gateway/tests/gateway.host.spec.ts packages/typert/registry/tests --maxWorkers 1
+退出码 0
+Test Files  9 passed (9)
+     Tests  242 passed (242)
+
+pnpm run build -- --scope artifacts --serial
+退出码 0
+run-gates: build:artifacts PASS — 4 gate(s) in 19245 ms
+
+pnpm run verify:cordis-api
+退出码 0
+gen-cordis-api: contract catalog matches
+
+pnpm run build:desktop-electron
+退出码 0
+bundle-desktop-electron: all Electron main, preload, renderer, web-dist, and host artifacts built
+
+pnpm run test:e2e apps/desktop-host/tests/desktop-host.e2e.spec.ts apps/desktop/tests/electron-host-smoke.e2e.spec.ts --maxWorkers 1
+退出码 0
+Test Files  2 passed (2)
+     Tests  9 passed (9)
+
+本次核验 SHA-256
+apps/desktop-host/package.json F7752AF337F9D31D5A018C4F4D807BF9F33E51A10C5B62056314FD673C858081
+packages/api/session-controller/package.json EDBA208CDE10336144F4DA696893E66C524BC8900C529E8374A0ABFD364343D8
+packages/client/file-upload/package.json 35349031528876F37B617A289CF98F439F91A0680837E677A5B545A128442A2D
+apps/desktop/dist-runtime/primary-runtime/index.mjs 43BC3BE1CEBA4DA08A9848F6D9FCBF3846C37934142BA6653A769AB9CB4DBE3B
+
+S15 提示提交、附件读取与队列管理
+桌面复用 Session Controller 的请求来源校验、上传回执绑定、请求 ID 去重与原生收件箱。
+验证错误时区、错误会话回执、空白会话续跑被拒绝、同请求并发只提交一次、已消费回执失效。
+模型请求验证实际图片字节的 SHA-256，文件由所属会话的 read_file 流式读取并验证原文件完整性，其他会话的已存文件不可读取。
+验证队列编辑、移除、停止后保留及重启后恢复，已移除的请求 ID 在重启后仍可去重。
+失败样本包括模拟模型列表忽略 provider 筛选、旧模型桥只发送图片引用、工具访问 Agent 作用域未注入的附件服务，以及宿主类型检查 TS6133。
+分别修正模型选择与测试夹具、模型请求投影、从 Direct Chat 已装配的根传入附件服务，以及按仓库约定命名自动释放的监听器。
+
+pnpm exec vitest run apps/desktop-host/tests/s10-direct-chat-fullstack.spec.ts packages/api/session-controller/tests/commands-upload-file.host.spec.ts packages/api/session-controller/tests/commands-queue-attachment.host.spec.ts packages/api/session-controller/tests/empty-prompt.host.spec.ts packages/api/session-controller/tests/state-controller.host.spec.ts packages/api/session-controller/tests/session-cold.host.spec.ts packages/api/session-controller/tests/session-history-journal.host.spec.ts packages/api/session-controller/tests/history-controller.host.spec.ts packages/api/gateway/tests/gateway.host.spec.ts packages/typert/registry/tests packages/agent/llm/tests packages/agent/agent-loop/tests/s3-react-loop-integration.spec.ts --maxWorkers 1
+退出码 0
+Test Files 12 passed (12)
+Tests 278 passed (278)
+
+pnpm run build -- --scope artifacts --serial
+退出码 0
+run-gates: build:artifacts PASS — 4 gate(s) in 46956 ms
+
+pnpm run verify:cordis-api
+退出码 0
+gen-cordis-api: contract catalog matches
+
+pnpm run build:desktop-electron
+退出码 0
+bundle-desktop-electron: all Electron main, preload, renderer, web-dist, and host artifacts built
+
+pnpm run test:e2e apps/desktop-host/tests/desktop-host.e2e.spec.ts apps/desktop/tests/electron-host-smoke.e2e.spec.ts --maxWorkers 1
+退出码 0
+Test Files 2 passed (2)
+Tests 9 passed (9)
+
+S15 控制流与会话搜索
+在桌面实际 WebSocket 验证按调用者权限发布控制流基线和模型投影增量，增量序号与单会话订阅一致，断连后回收观察。
+复用原生 SQLite 会话搜索及其查询校验，索引首次查询时创建。验证真实消息查找、空查询错误和非所有者的可见范围。
+
+pnpm exec vitest run apps/desktop-host/tests/s10-direct-chat-fullstack.spec.ts packages/api/session-controller/tests/control-queue.host.spec.ts packages/api/session-controller/tests/controller.host.spec.ts packages/api/session-controller/tests/remote-access.host.spec.ts packages/api/gateway/tests/gateway.host.spec.ts packages/session-query/session-query-sqlite/tests/session-query-isolation.spec.ts --maxWorkers 1
+退出码 0
+Test Files 6 passed (6)
+Tests 91 passed (91)
+
+pnpm run build -- --scope artifacts --serial
+退出码 0
+run-gates: build:artifacts PASS — 4 gate(s) in 19038 ms
+
+pnpm run verify:cordis-api
+退出码 0
+gen-cordis-api: contract catalog matches
+
+pnpm run build:desktop-electron
+退出码 0
+bundle-desktop-electron: all Electron main, preload, renderer, web-dist, and host artifacts built
+
+pnpm run test:e2e apps/desktop-host/tests/desktop-host.e2e.spec.ts apps/desktop/tests/electron-host-smoke.e2e.spec.ts --maxWorkers 1
+退出码 0
+Test Files 2 passed (2)
+Tests 9 passed (9)
+
+S15 编码文件上传 RPC
+保留原生成描述符的 Agent 查询、Session 资源作用域、取消和编解码，桌面 Gateway 调用 Direct Chat 原生 FileUploads。
+初次挂载在另一 Cordis 根内返回 gateway/service-unavailable；按描述符的 direct 调用语义在网关根注册代理，将已授权的 Agent 和取消信号交给实际文件服务。
+验证编码上传、非法 base64、未知会话和构建后的 Host 上传。
+
+pnpm exec vitest run apps/desktop-host/tests/s10-direct-chat-fullstack.spec.ts packages/api/session-controller/tests/commands-upload-file.host.spec.ts packages/api/session-controller/tests/commands-queue-attachment.host.spec.ts packages/api/session-controller/tests/control-queue.host.spec.ts packages/api/session-controller/tests/remote-access.host.spec.ts packages/api/gateway/tests/gateway.host.spec.ts packages/typert/registry/tests --maxWorkers 1
+退出码 0
+Test Files 7 passed (7)
+Tests 163 passed (163)
+
+pnpm run build -- --scope artifacts --serial
+退出码 0
+run-gates: build:artifacts PASS — 4 gate(s) in 16692 ms
+
+pnpm run verify:cordis-api
+退出码 0
+gen-cordis-api: contract catalog matches
+
+pnpm run build:desktop-electron
+退出码 0
+bundle-desktop-electron: all Electron main, preload, renderer, web-dist, and host artifacts built
+
+pnpm run test:e2e apps/desktop-host/tests/desktop-host.e2e.spec.ts apps/desktop/tests/electron-host-smoke.e2e.spec.ts --maxWorkers 1
+退出码 0
+Test Files 2 passed (2)
+Tests 9 passed (9)
+
+S15 默认模型与工作区路径
+验证首次按 Tzs 既有模型优先级写入默认值，随后重试保留已有用户选择。
+复用原生桌面操作，读取已登记工作区的文件处理程序，拒绝打开工作区外真实存在的文件。
+
+pnpm exec vitest run apps/desktop-host/tests/s10-direct-chat-fullstack.spec.ts packages/api/session-controller/tests/controller.host.spec.ts packages/api/session-controller/tests/remote-access.host.spec.ts packages/api/gateway/tests/gateway.host.spec.ts --maxWorkers 1
+退出码 0
+Test Files 4 passed (4)
+Tests 84 passed (84)
+
+pnpm run build -- --scope artifacts --serial
+退出码 0
+run-gates: build:artifacts PASS — 4 gate(s) in 17856 ms
+
+pnpm run verify:cordis-api
+退出码 0
+gen-cordis-api: contract catalog matches
+
+pnpm run build:desktop-electron
+退出码 0
+bundle-desktop-electron: all Electron main, preload, renderer, web-dist, and host artifacts built
+
+pnpm run test:e2e apps/desktop-host/tests/desktop-host.e2e.spec.ts apps/desktop/tests/electron-host-smoke.e2e.spec.ts --maxWorkers 1
+退出码 0
+Test Files 2 passed (2)
+Tests 9 passed (9)
+
+完整会话控制器尚待验收。会话分叉及文件引用与技能目录描述符仍须联调。
+
+S15 会话分叉
+复用原生分叉的历史切点及 seed 构造。指定序号包含该条记录，缺省使用最近一次完整轮次。新会话索引先登记待提交项，再落原生日志并发布。重启校验 workspace、Direct owner、seed 标记与继承长度后补登，孤立待提交项从索引清除。失败用例覆盖空历史、无效切点、写入阻塞、重启补登及孤立项。
+
+pnpm exec vitest run apps/desktop-host/tests/s10-direct-chat-fullstack.spec.ts packages/api/session-controller/tests/commands-create-fork.host.spec.ts packages/api/session-controller/tests/fork-source.host.spec.ts packages/api/session-controller/tests/remote-access.host.spec.ts --maxWorkers 1
+退出码 0
+Test Files 4 passed (4)
+Tests 48 passed (48)
+
+pnpm run build -- --scope artifacts --serial
+首次退出码 3221225477，Node 进程在启动时退出。重试退出码 0，4 道门禁通过（17837 ms）。
+
+pnpm run verify:cordis-api
+退出码 0
+gen-cordis-api: contract catalog matches
+
+pnpm run build:desktop-electron
+退出码 0
+bundle-desktop-electron: all Electron main, preload, renderer, web-dist, and host artifacts built
+
+pnpm run test:e2e apps/desktop-host/tests/desktop-host.e2e.spec.ts apps/desktop/tests/electron-host-smoke.e2e.spec.ts --maxWorkers 1
+退出码 0
+Test Files 2 passed (2)
+Tests 9 passed (9)
+
+扩大到整个 session-controller 测试目录及相关宿主套件的执行退出码为 1，964 例通过，2 例原有跳过，8 个浏览器测试文件加载失败。现有 test-support/client-runtime 仅有部分源码，缺少包清单、bundle-roster.ts 和上游测试装配所依赖的 web profile bundles。此结果未计入切片通过。文件引用与技能目录描述符仍待联调。
+
+S15 文件引用、技能目录和浏览器测试装配
+同一桌面 Gateway 挂载 Session Controller 的 26 个生成描述符。Agent 资源作用域来自描述符，文件名匹配复用限额索引并遵守工作区边界，测试覆盖兄弟目录与符号链接越界。技能目录复用文件系统提供器的用户可见性过滤及模型调用标志，可以冷读且响应不含正文。
+浏览器测试恢复缺失的 test-support 包清单与装配入口，导入实际 Web 打包清单和每包 tzs.client 声明，继续复用生产 bootClient。装配中同名模块存在实际插件条目时保留该条目，避免 Connection 静态模块掩盖连接服务。fixture 源码由 Vitest 加载。tsdown 曾因把 source-only fixture 当成有发布产物的包失败，已在发布 bundle 选择中修正。
+
+pnpm exec vitest run apps/desktop-host/tests/s10-direct-chat-fullstack.spec.ts packages/api/session-controller/tests/skill-catalog.host.spec.ts packages/context/file-reference-local packages/skill/skill-filesystem --maxWorkers 1
+退出码 0。匹配到第一个文件，20 例通过。实际原生 Session 技能和文件引用套件随扩展回归执行。
+
+pnpm run build -- --scope artifacts --serial
+首次类型构建发现缺少三个应用项目引用以及描述符三元组类型过宽，已修复。后续一次 Node 子进程退出 3221225477，未打印诊断。重试修正 source-only bundler 输入后退出码 0，4 道门禁通过（15458 ms）。
+
+pnpm exec tsx scripts/gen-cordis-api.ts
+退出码 0
+gen-cordis-api: wrote docs\cordis-api\catalog.txt
+
+pnpm run verify:cordis-api
+退出码 0
+gen-cordis-api: contract catalog matches
+
+pnpm run build:desktop-electron
+退出码 0
+bundle-desktop-electron: all Electron main, preload, renderer, web-dist, and host artifacts built
+
+pnpm run test:e2e apps/desktop-host/tests/desktop-host.e2e.spec.ts apps/desktop/tests/electron-host-smoke.e2e.spec.ts --maxWorkers 1
+退出码 0
+Test Files 2 passed (2)
+Tests 9 passed (9)
+
+单独用 node --input-type=module - 启动构建后的 Electron 主运行时 apps/desktop/dist-runtime/primary-runtime/index.mjs，以临时 profile 测正常和失败样本。进程退出码 0。
+session/create HTTP 200，RPC ok，trace a4541540-253f-4c8a-bede-597ba7b7fe3f。
+skills/list HTTP 200，RPC session/not-found，trace 41c9e07f-8be7-462e-b97c-7f0bb99fb504。
+fileReferences/list HTTP 200，RPC ok，trace 20b46186-3ee5-4bc3-892d-e947a56b5d2a。
+GET /api/v1/health HTTP 200，status=ok。
+
+S15 宿主 RPC · §13 验收记录
+最终源码及产物 SHA-256
+apps/desktop-host/src/session-rpc.ts 68A172F73F14B685ABC93B7AAFD28BF4B591CEBDF4634165F60326D96241CB89
+apps/desktop-host/src/direct-chat.ts 69E140B539533EA016B178B19DF3968F626092057CB1A659EB96FFC14563C9D7
+packages/api/session-controller/lib/typert.host.js 1A74ACD6D9F2B778767C87836C3057571CA22649BA0F492F6E525ECE080F4D9D
+apps/desktop/dist-runtime/primary-runtime/index.mjs 2D23C4E4B68F747F6406FEE7016078FFB0BC49C4BC037536424D8EA65DC19011
+docs/cordis-api/catalog.txt 0F621622D23E6684A2E8A3052ACEC65D17E3DB6A0310EB0516F3DE0DD1F7D11B
+
+pnpm exec vitest run apps/desktop-host/tests/s10-direct-chat-fullstack.spec.ts packages/api/session-controller/tests packages/api/workspace-controller/tests packages/api/settings-controller/tests packages/api/gateway/tests/gateway.host.spec.ts packages/typert/registry/tests packages/agent/llm/tests packages/agent/agent-loop/tests/s3-react-loop-integration.spec.ts packages/session-query/session-query-sqlite/tests --maxWorkers 1
+退出码 0。65 个文件通过，1377 例通过。原有 media-references.host.spec.ts 的 Windows FIFO 和无文件符号链接权限用例按条件跳过，2 例未计入通过。切片新增工作区链接测试在 Windows 用目录 junction 复现并验证。
+Registry、Gateway 和 Controller 回归涵盖注册键、角色越权、缺服务、断连取消。实际桌面通过生成描述符读取并写入会话、工作区和 SettingsForms。构建与 E2E、运行时 trace 和健康样本见上。
+按 §13 的 S15 完成标准进入 S16。S22 的发布门禁与干净机检查仍依其原顺序执行。
+
+S16 宿主客户端联调 · 工件固定
+按 §12.0.1 固定两份本地来源，使用 npm pack <本地目录> --ignore-scripts --offline --pack-destination <隔离目录> --json，随后用 tar -xf 展开。两次打包和解包退出码均为 0。上游原目录及清单保持原字节。归档目录 C:/Users/Administrator/AppData/Local/Temp/tzs-spec19-s16-artifacts-32dfe70b1f6e4311964eaaf592a4f89b。
+dsh-connect-workbuddy@5.18.2 来自 D:/DeepSeek_Harness_tools/plugins/dsh-connect-workbuddy-main/dsh-connect-workbuddy-main。
+package.json F8B0F8BEB4168BF26AFE8983897195EE9950B8614FD291F401DFA215FFC59231。dsh-connect-workbuddy-5.18.2.tgz E8EA7CB2C84148C38CF0FFDF6EAC6A5930FEB33003AA1B581156684350B5F426，3147929 字节、28 个条目。
+来源 pnpm-lock.yaml 格式 9.0，D01562FFEFB294256783BCEB707B007732027CF6A71029932626B7E43569D887。
+dsh-our-free-model@2.8.0 来自 D:/DeepSeek_Harness_tools/plugins/dsh-our-free-model-main/dsh-our-free-model-main。
+package.json F651733E3EDEBE71726B922C512E310E66D70FBE4BB2560846872FCAB86D1FE6。dsh-our-free-model-2.8.0.tgz 114BB12A9370E744F5C9465C27EC15CF412DB692AE0FD2372DA4F5733AA21B56，28493554 字节、78 个条目。
+来源 package-lock.json 格式 3，067E547F6AFDF529DF9326152DA7BE62549908D6ED72392BB9EBD6CCAC0F0385，根记录仍写 2.7.3。此次复用已打包的本地内容；实际工件清单与规格 2.8.0 及 SHA 一致，未声称此来源锁可重建 2.8.0。
+WorkBuddy 清单声明 ui-settings-plugins。其 src/client/index.tsx 中有一个仅类型导入。运行级 inject 为 slots、locale，卡片使用 configForms，设置导航延迟查询 pluginNavigation 并回退 layout。须用实际产物和七服务验证后才可按 E9 落兼容映射。
+
+S16 客户端挂载代次与超时
+先运行 apps/desktop-host/tests/workbench-and-workspaces.spec.ts 的 S16 E，用例因 register-local 不返回 generation 实际失败，退出码 1。接通工作台、管理 HTTP 和浏览器回报。每个插件串行完成自己的变更。具备客户端声明的模块分配当前代次，原有无声明插件沿用旧调用。当前同代同结果回报保持幂等，旧代及超时后的成功回报返回冲突。30 秒超时释放宿主 Fiber、停止对失败项提供客户端资源，路由与其他插件按生命周期独立。
+浏览器等实际 Fiber 激活再报告。旧代码把 ctx.plugin 的 thenable 包装对象与内核发出的真实 Fiber 比较，导致即使激活也等不到事件，回归实际超时。已改为按 fiber.ctx.fiber 比较。退出分支归一化可同步返回的 disposer。
+pnpm run build -- --scope artifacts --serial
+退出码 0，4 道门禁通过（18124 ms）。
+pnpm exec vitest run apps/web/tests/plugin-client-generation.spec.ts apps/desktop-host/tests/workbench-and-workspaces.spec.ts packages/platform/compat/tests packages/client/web/tests/plugin-client-loader.spec.ts packages/client/web/tests/s9-external-dsh-plugin-fullstack.spec.ts --maxWorkers 1
+退出码 0。6 个文件通过，38 例通过。单独重跑浏览器代次用例，退出码 0。
+S16 尚在实施。还须按 §13 验七服务、T10 实际额度角标与卸载、M9/T12 模型目录和固定工件宿主客户端组合。（以上为该时点记录，已被下节出口取代。）
+
+S16 出口 · 2026-12-01 通过
+规格 TZS-SPEC-19 v1.4，SHA-256 9840EAC452AF96B6944B0166B962F4B43BFA8D7C376956CCDE7946A8AFED4FDC。完整记录见 tzs-spec-19-s16-review-v1.4.txt。
+当前产物 SHA-256：main.cjs 5572A962984B38871302A225BBA4377A18A03BFE83710D22E3F21105161FFC3B（89701 字节）、preload.cjs 6C9D5B8F7FF8A807DCF5A84CC436F63262DBC512214992238B0D33196CD15167（2990 字节）、primary-runtime/index.mjs E14E6D302E1B62861525180E62B61BEC38F63C6DDFFD77628B0198534A094512（5940931 字节）、apps/web/dist/index.html 291920485A7663C13A55D7C729E860038C7D0148BBD3C48A457DC6EE6AD8B6C3（816 字节）、assets/index-DoKStch4.js 2FBC3DA1B39300E54C2786F25F79C9A7EF797CA7B092608BB54CAC92A7D931EC（1633942 字节）。
+两份固定工件按 §7 R15 从隔离副本登记，来源目录全程只读。dsh-connect-workbuddy 5.18.2 与 dsh-our-free-model 2.8.0 的 package.json SHA 仍为 F8B0F8BE… 与 F651733E…，来源与副本排除 node_modules 后逐文件一致（391 文件 / 13726402 字节；2379 文件 / 134026593 字节），源目录顶层清单与 mtime 未变。
+pnpm run build -- --scope artifacts --serial 退出码 0，4 道门禁通过（28489 ms）。bundle-desktop-electron 退出码 0。
+pnpm exec vitest run 上述 12 文件 --maxWorkers 1 --reporter=verbose 退出码 0，12 文件 32 例通过。pnpm run test:e2e 两文件 --maxWorkers 1 退出码 0，2 文件 9 例通过。pnpm run verify:cordis-api 退出码 0。
+真实 Electron 退出码 0，stderr 0 字节，Host 健康 status=ok。M1：角标「WB CN · 1,299」与模型选择器同排可见，usage status signed-in、creditsTotal 1299.33000027、accountName FANA、showCreditsInMainUi true、creditPosition composer、accounts 23，account-credits HTTP 200 且 selected 同值。M9：external active，contestedCount 30（workbuddy 11 + workbuddy-global 19），canonical 119 项键与顺序稳定。M10：七服务 present 全真、modulesAliasShared 真、七项读取全成功。迟到登记 client_mounting 到 active 用时 2581 ms，30 秒超时路径与旧代 409 冲突保持既有结论。
+仍留出口之外的三项：llm-runtime 的 D:\DeepSeek_Harness_tools 兜底按 R15 在 S20.3 收敛；本机 pnpm 12.14.0 与 §3.1 基线 11.28.5 的偏差在 S22 复跑；三条既有 404 与 documentpreview module-table miss 归 S21/S22 排查。

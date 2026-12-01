@@ -1,0 +1,79 @@
+{
+  "name": "@tzs/client-locale",
+  "description": "Locale plugin: Host-backed preference, extensible language catalog, browser fallback, and typed built-in dictionaries",
+  "version": "0.2.2-rc.5",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://example.invalid/tzs.git",
+    "directory": "packages/client/locale"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "types": "./lib/types/client/index.d.ts",
+      "default": "./lib/client.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/client-connection": "workspace:*",
+    "@tzs/client-store": "workspace:*",
+    "@tzs/client-ui-primitives": "workspace:*",
+    "@tzs/client-ui-renderer": "workspace:*",
+    "@tzs/client-ui-settings": "workspace:*",
+    "@tzs/client-ui-slots": "workspace:*",
+    "@tzs/package-manifest": "workspace:*",
+    "@tzs/schemastery": "workspace:*",
+    "@tzs/settings": "workspace:*",
+    "react": "^18.2.0"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:~"
+  },
+  "devDependencies": {
+    "@tzs/api-remotes": "workspace:*",
+    "@tzs/client-connection": "workspace:*",
+    "@tzs/client-store": "workspace:*",
+    "@tzs/client-ui-primitives": "workspace:*",
+    "@tzs/client-ui-renderer": "workspace:*",
+    "@tzs/client-ui-settings": "workspace:*",
+    "@tzs/client-ui-slots": "workspace:*",
+    "@tzs/cordis": "workspace:~",
+    "@tzs/package-manifest": "workspace:*",
+    "@tzs/schemastery": "workspace:*",
+    "@tzs/settings": "workspace:*"
+  },
+  "tzs": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@tzs/client-connection",
+        "@tzs/client-ui-renderer",
+        "@tzs/client-ui-settings",
+        "@tzs/api-remotes"
+      ],
+      "immediately": true
+    }
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/client.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ]
+}

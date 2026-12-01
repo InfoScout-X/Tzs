@@ -1,0 +1,83 @@
+{
+  "name": "@tzs/client-ui-context-menu",
+  "description": "Typed, plugin-extensible context menus with captured targets and shared Web presentation",
+  "version": "0.2.2-rc.5",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://example.invalid/tzs.git",
+    "directory": "packages/client/ui-context-menu"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "types": "./lib/types/client/index.d.ts",
+      "default": "./lib/client.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/schemastery": "workspace:*",
+    "@tzs/client-locale": "workspace:*",
+    "@tzs/client-store": "workspace:*",
+    "@tzs/client-ui-slots": "workspace:*",
+    "@tzs/client-ui-primitives": "workspace:*",
+    "@tzs/client-ui-renderer": "workspace:*",
+    "@tzs/client-ui-layout": "workspace:*",
+    "@tzs/brand": "workspace:*",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "@tzs/session": "workspace:*",
+    "@tzs/client-ui-dockkit": "workspace:*",
+    "@tzs/client-shortcuts": "workspace:*",
+    "@tzs/client-config": "workspace:*"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:~"
+  },
+  "devDependencies": {
+    "@tzs/cordis": "workspace:~",
+    "@tzs/schemastery": "workspace:*",
+    "@tzs/client-locale": "workspace:*",
+    "@tzs/client-store": "workspace:*",
+    "@tzs/client-ui-slots": "workspace:*",
+    "@tzs/client-ui-primitives": "workspace:*",
+    "@tzs/client-ui-renderer": "workspace:*",
+    "@tzs/client-ui-layout": "workspace:*",
+    "@tzs/brand": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/client-ui-dockkit": "workspace:*",
+    "@tzs/client-shortcuts": "workspace:*",
+    "@tzs/client-config": "workspace:*"
+  },
+  "tzs": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@tzs/client-locale",
+        "@tzs/client-ui-layout",
+        "@tzs/client-shortcuts"
+      ]
+    }
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/client.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ]
+}

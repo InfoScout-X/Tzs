@@ -1,0 +1,38 @@
+{
+  "name": "@tzs/remote-mock",
+  "description": "Endpoint-named mock for Typert Remote traffic: unary answers and stream scripts per <namespace>/<method>, live stream control, a log, and the Connection carrier face whole-client specs install",
+  "version": "0.2.2-rc.5",
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@vitest/spy": "^4.1.11"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:~",
+    "@tzs/typert-protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "@tzs/api-settings-controller": "workspace:*",
+    "@tzs/client-connection": "workspace:*",
+    "@tzs/cordis": "workspace:~",
+    "@tzs/typert-protocol": "workspace:*",
+    "typescript": "^6.0.3"
+  },
+  "files": [
+    "lib/index.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ]
+}

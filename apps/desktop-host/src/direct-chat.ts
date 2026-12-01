@@ -1,0 +1,3100 @@
+/**
+ * Tzs v3.0 Direct Chat Runtime, Attachment Store, Interactive PTY WebSocket,
+ * Browser-Use Session Manager, LSP Status, and Schedule Service (`§5.1`, `§6.2`, `§8`).
+ *
+ * Strictly adheres to four-domain persistence isolation:
+ * - Domain A (`<stateDir>/sessions`): Direct Chat sessions (`ownerKind: 'direct'`) via
+ *   the unified Cordis `ReactLoopAgent` (`@tzs/agent-loop`) and `@tzs/session-persistence-sqlite`.
+ *   NEVER writes to Domain B (`orchestrator.sqlite`).
+ * - Domain C (`agent-runs.sqlite`): Schedules metadata.
+ * - Domain D (`<spillDir>/attachments/`): Uploaded images & files up to 50 MiB.
+ * @module @tzs/desktop-host/direct-chat
+ */
+
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { addAbortListener } from 'node:events'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { readFile, stat } from 'node:fs/promises'
+import type { IncomingMessage, Server } from 'node:http'
+import type { Duplex } from 'node:stream'
+import { join, resolve } from 'node:path'
+import { WebSocketServer, type WebSocket } from 'ws'
+import { Context } from '@tzs/cordis'
+import { AgentRegistry, type Agent, type AgentHandle, type AssistantStreamFrame } from '@tzs/agent'
+import { AgentLoop } from '@tzs/agent-loop'
+import type { AmeMemoryStore, MemorySearchable } from '@tzs/ame-memory'
+import {
+  ApiSessionAgentController, ApiSessionList, buildModelCatalogForRegistry, canOpenNativePath, HistoryController, history, listSessionSkills,
+  nativeFileApplications, openNativeAssociatedPath, openNativeFileApplication, readSessionImage, rejectNotFound,
+  prepareSessionFork, resolveHistoryRequest, resolveSessionForkSeq, revealNativePath,
+  SessionCommandController, SessionControlController, StateController, WebController,
+} from '@tzs/api-session-controller'
+import type {
+  ModelCatalog, SessionAddress, SessionAttachmentRequest, SessionAttachmentValue, SessionCancelValue, SessionCreateRequest,
+  SessionControlFrame,
+  SessionEventFrame, SessionEventsPage, SessionFollowFrame,
+  SessionForkRequest, SessionForkValue,
+  SessionFollowRequest, SessionObserveEventRequest,
+  SessionOpenWorkspacePathRequest, SessionOpenWorkspacePathValue,
+  SessionPageRequest, SessionProjectionFrame, SessionProjectionsRequest, SessionProjectionsValue, SessionRenameValue,
+  SessionPromptRequest, SessionPromptValue,
+  SessionSearchRequest, SessionSearchValue,
+  SessionPendingInput, SessionSelectModelRequest, SessionSelectModelValue, SessionState, SessionStateRequest, SessionSummary,
+  SessionUpdateQueueRequest, SessionUpdateQueueValue,
+  SessionWaitRequest, SessionWaitValue,
+  SessionWorkspacePathApplication,
+  SkillListRequest, SkillListValue,
+} from '@tzs/api-session-controller/types'
+import type {
+  WorkspaceBaseline, WorkspaceCreateValue, WorkspaceFollowFrame,
+} from '@tzs/api-workspace-controller/types'
+import LocalAttachmentStore from '@tzs/attachment-local'
+import * as clientConnection from '@tzs/client-connection'
+import type { ConnectionFetchHandler } from '@tzs/client-connection'
+import FileUploads from '@tzs/client-file-upload'
+import type { EncodedFileUploadRequest, FileUploadValue } from '@tzs/client-file-upload/types'
+import CommandRuntime from '@tzs/commands'
+import type {
+  ApprovalOutcome,
+  AttachmentContentView,
+  AttachmentDescriptor,
+  BrowserSessionState,
+  BrowserSessionView,
+  CreateDirectSessionRequest,
+  DirectChatPort,
+  DirectMessageDelivery,
+  DirectSessionDetailView,
+  DirectSessionEventView,
+  DirectSessionSummaryView,
+  DirectTurnState,
+  LspServerStatusView,
+  PendingApprovalView,
+  PendingQuestionView,
+  PermissionPreset,
+  QuestionOptionView,
+  ScheduleItemView,
+  SendDirectMessageRequest,
+  SendDirectMessageResponse,
+  TerminalSessionView,
+  TerminalState,
+  UpdateDirectSessionRequest,
+} from '@tzs/api'
+import { discoverBrowserExecutable } from '@tzs/browser-use'
+import { TokenCalibrator } from '@tzs/context-forge'
+import { ApiError, workerSessionId } from '@tzs/contracts'
+import type { FileReferenceCandidate } from '@tzs/file-reference/types'
+import { WorkspaceFileSearch } from '@tzs/file-reference-local'
+import {
+  CANONICAL_EFFORTS,
+  LlmService,
+  ReasoningEffortId,
+  createUserMessage,
+  type LlmCompletionResult,
+  type LlmContentPart,
+  type LlmProviderAdapter,
+  type LlmRequest,
+  type LlmStreamChunk,
+  type MessageSource,
+  type UserMessage,
+} from '@tzs/llm'
+import * as llmRetry from '@tzs/llm-retry'
+import { discoverLocalLspServers } from '@tzs/lsp-stdio'
+import { redactSecrets, redactUnknown } from '@tzs/outbound-guard'
+import { resolveSessionOwnerKind, SessionId, SessionStore, type SessionEvent } from '@tzs/session'
+import * as sessionPersistenceSqlite from '@tzs/session-persistence-sqlite'
+import { SessionProjectionRegistry } from '@tzs/session-projection'
+import SqliteSessionQueryEngine from '@tzs/session-query-sqlite'
+import SessionTitleService, { foldSessionTitle, normalizeSessionTitle } from '@tzs/session-title'
+import * as filesystemSkills from '@tzs/skill-filesystem'
+import { SkillService } from '@tzs/skills'
+import SystemPrompt from '@tzs/system-prompt'
+import TokenMeter from '@tzs/token-meter'
+import * as nativeToolExecutor from '@tzs/tool-executor-native'
+import { ToolsService, type JsonSchemaNode, type ToolDefinition } from '@tzs/tools'
+import { RemoteError } from '@tzs/typert-protocol'
+import { fullyQualifiedWorkspacePath, WorkspaceId } from '@tzs/workspace'
+import {
+  CODING_TOOL_DEFINITIONS,
+  CodingToolExecutor,
+  DEFAULT_DIRECT_CHAT_MAX_STEPS,
+  WorkspaceGuard,
+  buildSanitizedChildEnv,
+  killProcessTree,
+  resolvePreferredModel,
+  type AgentRunStore,
+  type CodingAgentLlmPort,
+} from '@tzs/worker-runtime'
+import { ATTACHMENT_PATH_PREFIX, readSessionFile } from './attachment-read.ts'
+
+const MAX_CONCURRENT_DIRECT_TURNS = 4
+const MAX_TERMINALS_PER_WORKSPACE = 4
+const MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024
+const MAX_TERMINAL_BUFFER_CHARS = 64 * 1024
+const DEFAULT_APPROVAL_TIMEOUT_MS = 120_000
+const SETTING_KEY_SCHEDULES = 'tzs_direct_schedules'
+const SESSION_TITLE_CONFIG = { fallbackMaxWords: 5, fallbackMaxBytes: 40, maxTitleBytes: 80 }
+
+const SUPPORTED_SCHEMA_KEYS = new Set([
+  'type',
+  'oneOf',
+  'properties',
+  'required',
+  'additionalProperties',
+  'items',
+  'enum',
+  'const',
+  'description',
+  'title',
+  'default',
+  'examples',
+])
+
+function sanitizeSchemaNode(raw: unknown): JsonSchemaNode {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {}
+  }
+  const source = raw as Record<string, unknown>
+  const out: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(source)) {
+    if (!SUPPORTED_SCHEMA_KEYS.has(key)) continue
+    if (key === 'properties' && value !== null && typeof value === 'object' && !Array.isArray(value)) {
+      const props: Record<string, JsonSchemaNode> = {}
+      for (const [propName, propSchema] of Object.entries(value as Record<string, unknown>)) {
+        props[propName] = sanitizeSchemaNode(propSchema)
+      }
+      out.properties = props
+    } else if (key === 'items') {
+      out.items = sanitizeSchemaNode(value)
+    } else if (key === 'oneOf' && Array.isArray(value)) {
+      out.oneOf = value.map(item => sanitizeSchemaNode(item))
+    } else {
+      out[key] = value
+    }
+  }
+  return out as JsonSchemaNode
+}
+
+function isFullProviderAdapter(candidate: unknown): candidate is LlmProviderAdapter {
+  if (candidate === null || typeof candidate !== 'object') return false
+  const record = candidate as Partial<LlmProviderAdapter>
+  return typeof record.id === 'string'
+    && typeof record.listModels === 'function'
+    && typeof record.resolveModel === 'function'
+    && typeof record.complete === 'function'
+    && typeof record.stream === 'function'
+}
+
+function createPortProviderAdapter(
+  providerId: string,
+  port: CodingAgentLlmPort,
+): LlmProviderAdapter {
+  return {
+    id: providerId,
+    displayName: providerId,
+    routes: [providerId],
+    listModels: () => port.listModels().filter(m => m.provider === providerId),
+    resolveModel: (modelId: string) =>
+      port.resolveModel?.(providerId, modelId)
+      ?? port.listModels().find(m => m.provider === providerId && m.id === modelId),
+    complete: async (request: LlmRequest, signal?: AbortSignal): Promise<LlmCompletionResult> => {
+      let text = ''
+      let reasoning = ''
+      let finishReason: LlmCompletionResult['finishReason'] = 'stop'
+      let usage: LlmCompletionResult['usage'] = {
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        reasoningTokens: 0,
+        totalPromptTokens: 0,
+        totalTokens: 0,
+      }
+      const toolCalls: Array<{
+        readonly type: 'tool-call'
+        readonly id: string
+        readonly name: string
+        readonly arguments: string
+      }> = []
+      for await (const chunk of port.stream(providerId, request, signal)) {
+        if (chunk.type === 'text-delta') text += chunk.text
+        else if (chunk.type === 'reasoning-delta') reasoning += chunk.text
+        else if (chunk.type === 'tool-call') {
+          toolCalls.push({
+            type: 'tool-call',
+            id: chunk.id,
+            name: chunk.name,
+            arguments: chunk.arguments,
+          })
+        } else if (chunk.type === 'usage') usage = chunk.usage
+        else if (chunk.type === 'finish') finishReason = chunk.finishReason
+      }
+      const content: LlmContentPart[] = [
+        ...(reasoning.length > 0 ? [{ type: 'reasoning' as const, text: reasoning }] : []),
+        ...(text.length > 0 ? [{ type: 'text' as const, text }] : []),
+        ...toolCalls,
+      ]
+      return {
+        provider: providerId,
+        model: request.model,
+        content,
+        text,
+        ...(reasoning.length > 0 ? { reasoningText: reasoning } : {}),
+        toolCalls,
+        finishReason,
+        usage,
+      }
+    },
+    stream: (request: LlmRequest, signal?: AbortSignal): AsyncIterable<LlmStreamChunk> =>
+      port.stream(providerId, request, signal),
+  }
+}
+
+const TOOL_OUTPUT_SCHEMA: JsonSchemaNode = {
+  type: 'object',
+  properties: {
+    ok: { type: 'boolean' },
+    output: { type: 'string' },
+  },
+  required: ['ok', 'output'],
+  additionalProperties: false,
+}
+
+const ASK_USER_SCHEMA: JsonSchemaNode = {
+  type: 'object',
+  properties: {
+    prompt: { type: 'string', description: 'The question to ask the operator.' },
+    multiSelect: { type: 'boolean', description: 'Allow selecting multiple choices.' },
+    allowFreeText: { type: 'boolean', description: 'Allow free-form text input.' },
+    options: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          label: { type: 'string' },
+          description: { type: 'string' },
+        },
+        required: ['id', 'label'],
+      },
+    },
+  },
+  required: ['prompt'],
+}
+
+interface PersistedDirectSession {
+  readonly sessionId: string
+  readonly ownerKind: 'direct'
+  pendingNativeFork?: { readonly inheritedEventCount: number }
+  title: string
+  readonly workspaceDir: string
+  provider: string
+  modelId: string
+  reasoningEffort?: string | undefined
+  permissionPreset: PermissionPreset
+  maxSteps: number
+  turnState: DirectTurnState
+  messageCount: number
+  createdAt: string
+  updatedAt: string
+  nextSeq: number
+  events: DirectSessionEventView[]
+  pendingNativeTitle?: { readonly title: string; readonly offset: number }
+}
+
+interface PendingApprovalEntry {
+  readonly view: PendingApprovalView
+  readonly timer: ReturnType<typeof setTimeout>
+  readonly resolve: (outcome: ApprovalOutcome) => void
+}
+
+interface PendingQuestionEntry {
+  readonly view: PendingQuestionView
+  readonly resolve: (answer: { readonly selectedOptionIds: readonly string[]; readonly text: string }) => void
+}
+
+interface LiveDirectSession {
+  readonly record: PersistedDirectSession
+  readonly historyLifetime: AbortController
+  fileSearch?: WorkspaceFileSearch
+  handle: AgentHandle | undefined
+  openingHandle: Promise<AgentHandle> | undefined
+  titleMutation: Promise<unknown> | undefined
+  activeAbort: AbortController | undefined
+  turn: DirectTurn | undefined
+  activeStep: number
+  readonly approvedTools: Set<string>
+  readonly pendingApprovals: Map<string, PendingApprovalEntry>
+  readonly pendingQuestions: Map<string, PendingQuestionEntry>
+  readonly followupQueue: SendDirectMessageRequest[]
+  readonly listeners: Set<(event: DirectSessionEventView) => void>
+  deleting: boolean
+  running: boolean
+}
+
+interface DirectTurn {
+  readonly ready: PromiseWithResolvers<void>
+  done?: Promise<void>
+  accepting: boolean
+}
+
+interface DirectPromptSubmission {
+  readonly enqueue: () => Promise<void>
+  readonly accepted: PromiseWithResolvers<void>
+}
+
+interface LiveTerminalSession {
+  readonly terminalId: string
+  readonly workspaceDir: string
+  readonly shell: string
+  cols: number
+  rows: number
+  state: TerminalState
+  exitCode: number | null
+  readonly createdAt: string
+  buffer: string
+  readonly proc: ChildProcessWithoutNullStreams
+  readonly sockets: Set<WebSocket>
+}
+
+interface LiveBrowserSession {
+  readonly browserSessionId: string
+  state: BrowserSessionState
+  url: string
+  title: string
+  readonly driver: string
+  screenshotDataUrl?: string | undefined
+  readonly createdAt: string
+  updatedAt: string
+}
+
+/** Configuration for {@link DirectChatService}. */
+export interface DirectChatServiceOptions {
+  readonly stateDir: string
+  readonly spillDir: string
+  readonly runStore: AgentRunStore
+  readonly llm?: CodingAgentLlmPort
+  readonly memory?: AmeMemoryStore
+  readonly approvalTimeoutMs?: number
+}
+
+function deriveAutoTitle(prompt: string): string {
+  const cleaned = prompt
+    .replace(/@[\w./:\\-]+/gu, '')
+    .replace(/\s+/gu, ' ')
+    .trim()
+  if (cleaned.length === 0) return 'Direct Chat'
+  return cleaned.length > 48 ? `${cleaned.slice(0, 47).trimEnd()}…` : cleaned
+}
+
+function isWriteTool(toolName: string): boolean {
+  return toolName === 'write_file' || toolName === 'edit_file'
+}
+
+function isShellTool(toolName: string): boolean {
+  return toolName === 'run_command'
+}
+
+function extractInlineFileMentions(text: string): string[] {
+  const matches = new Set<string>()
+  const re = /(?:^|[\s(])@([A-Za-z0-9._/\-\\]+(?:\.[A-Za-z0-9]+)?)/gu
+  for (const m of text.matchAll(re)) {
+    const candidate = m[1]?.trim()
+    if (candidate && !candidate.startsWith('session:')) {
+      matches.add(candidate)
+    }
+  }
+  return [...matches]
+}
+
+function extractSessionMentions(text: string): string[] {
+  const matches = new Set<string>()
+  const re = /@session:([A-Za-z0-9_-]+)/gu
+  for (const m of text.matchAll(re)) {
+    const candidate = m[1]?.trim()
+    if (candidate) matches.add(candidate)
+  }
+  return [...matches]
+}
+
+/**
+ * Full-featured Direct Chat, Attachment, Interactive PTY, Browser-Use, LSP, and Schedule
+ * runtime for `@tzs/desktop-host`.
+ */
+export class DirectChatService {
+  readonly port: DirectChatPort
+  private readonly sessionsDir: string
+  private readonly sessionsIndexPath: string
+  private readonly attachmentsDir: string
+  private readonly approvalTimeoutMs: number
+  private readonly sessions = new Map<string, LiveDirectSession>()
+  /** Open `workspace.follow` generations; the Desktop registry has no domain events. */
+  private readonly workspaceFollowers = new Set<(frame: WorkspaceFollowFrame) => void>()
+  private readonly pendingForks = new Map<string, PersistedDirectSession>()
+  private readonly terminals = new Map<string, LiveTerminalSession>()
+  private readonly browserSessions = new Map<string, LiveBrowserSession>()
+  private readonly bridgedProviders = new Map<string, () => void>()
+  private cordisCtx: Context | undefined
+  private historyController: HistoryController | undefined
+  private sessionCommands: SessionCommandController | undefined
+  private controlController: SessionControlController | undefined
+  private sessionList: ApiSessionList | undefined
+  private stateController: StateController | undefined
+  private webController: WebController | undefined
+  private bootPromise: Promise<Context> | undefined
+  private disposed = false
+
+  constructor(private readonly options: DirectChatServiceOptions) {
+    this.sessionsDir = join(resolve(options.stateDir), 'sessions')
+    this.sessionsIndexPath = join(this.sessionsDir, 'direct-sessions.json')
+    this.attachmentsDir = join(resolve(options.spillDir), 'attachments')
+    this.approvalTimeoutMs = Math.max(500, options.approvalTimeoutMs ?? DEFAULT_APPROVAL_TIMEOUT_MS)
+    mkdirSync(this.sessionsDir, { recursive: true })
+    mkdirSync(this.attachmentsDir, { recursive: true })
+    this.loadPersistedSessions()
+
+    this.port = {
+      listSessions: (query) => this.listSessions(query),
+      createSession: (input) => this.createSession(input),
+      getSession: (sessionId) => this.getSession(sessionId),
+      updateSession: (sessionId, patch) => this.updateSession(sessionId, patch),
+      deleteSession: (sessionId) => this.deleteSession(sessionId),
+      sendMessage: (sessionId, input) => this.sendMessage(sessionId, input),
+      cancelTurn: (sessionId) => this.cancelTurn(sessionId),
+      subscribeSessionEvents: (sessionId, listener) => this.subscribeSessionEvents(sessionId, listener),
+      decideApproval: (sessionId, approvalId, outcome) =>
+        this.decideApproval(sessionId, approvalId, outcome),
+      answerQuestion: (sessionId, questionId, answer) =>
+        this.answerQuestion(sessionId, questionId, answer),
+      uploadAttachment: (input) => this.uploadAttachment(input),
+      getAttachment: (attachmentId) => this.getAttachment(attachmentId),
+      listTerminals: (workspaceDir) => this.listTerminals(workspaceDir),
+      createTerminal: (input) => this.createTerminal(input),
+      writeTerminalInput: (terminalId, data) => this.writeTerminalInput(terminalId, data),
+      resizeTerminal: (terminalId, cols, rows) => this.resizeTerminal(terminalId, cols, rows),
+      closeTerminal: (terminalId) => this.closeTerminal(terminalId),
+      listBrowserSessions: () => this.listBrowserSessions(),
+      createBrowserSession: (input) => this.createBrowserSession(input),
+      runBrowserAction: (id, input) => this.runBrowserAction(id, input),
+      closeBrowserSession: (id) => this.closeBrowserSession(id),
+      getLspStatus: () => this.getLspStatus(),
+      listSchedules: () => this.listSchedules(),
+      createSchedule: (input) => this.createSchedule(input),
+      deleteSchedule: (scheduleId) => this.deleteSchedule(scheduleId),
+    }
+  }
+
+  /**
+   * Attach loopback-authenticated `WS /api/v1/terminals/:id/ws` upgrade handling to the Host HTTP server.
+   * Returns a cleanup callback invoked on shutdown.
+   */
+  attachWebSocketServer(server: Server, expectedToken: string): () => void {
+    const wss = new WebSocketServer({ noServer: true })
+
+    const onUpgrade = (request: IncomingMessage, socket: Duplex, head: Buffer): void => {
+      const url = new URL(request.url ?? '/', 'http://127.0.0.1')
+      const match = /^\/api\/v1\/terminals\/([^/]+)\/ws$/u.exec(url.pathname)
+      if (match === null) {
+        return
+      }
+      const authHeader = request.headers['authorization']
+      const bearerToken =
+        typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+          ? authHeader.slice(7).trim()
+          : ''
+      const queryToken = url.searchParams.get('token')?.trim() ?? ''
+      const supplied = bearerToken || queryToken
+      if (supplied.length === 0 || supplied !== expectedToken) {
+        socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n')
+        socket.destroy()
+        return
+      }
+
+      let terminalId = ''
+      try {
+        terminalId = decodeURIComponent(match[1] ?? '')
+      } catch {
+        socket.write('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n')
+        socket.destroy()
+        return
+      }
+
+      const terminal = this.terminals.get(terminalId)
+      if (terminal === undefined) {
+        socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n')
+        socket.destroy()
+        return
+      }
+
+      wss.handleUpgrade(request, socket, head, (ws) => {
+        terminal.sockets.add(ws)
+        if (terminal.buffer.length > 0) {
+          ws.send(JSON.stringify({ type: 'output', data: terminal.buffer }))
+        }
+        ws.send(
+          JSON.stringify({
+            type: 'state',
+            state: terminal.state,
+            exitCode: terminal.exitCode,
+          }),
+        )
+        ws.on('message', (raw) => {
+          const text = typeof raw === 'string' ? raw : raw.toString('utf8')
+          try {
+            const parsed = JSON.parse(text) as {
+              readonly type?: unknown
+              readonly data?: unknown
+              readonly cols?: unknown
+              readonly rows?: unknown
+            }
+            if (parsed.type === 'input' && typeof parsed.data === 'string') {
+              this.writeToTerminalProc(terminal, parsed.data)
+              return
+            }
+            if (
+              parsed.type === 'resize'
+              && typeof parsed.cols === 'number'
+              && typeof parsed.rows === 'number'
+            ) {
+              terminal.cols = Math.max(10, Math.floor(parsed.cols))
+              terminal.rows = Math.max(4, Math.floor(parsed.rows))
+              return
+            }
+          } catch {
+            // Treat raw non-JSON frames as direct terminal stdin input.
+          }
+          this.writeToTerminalProc(terminal, text)
+        })
+        ws.on('close', () => {
+          terminal.sockets.delete(ws)
+        })
+      })
+    }
+
+    server.on('upgrade', onUpgrade)
+    return () => {
+      server.off('upgrade', onUpgrade)
+      for (const client of wss.clients) {
+        try {
+          client.close()
+        } catch {
+          // ignore
+        }
+      }
+      wss.close()
+    }
+  }
+
+  /** Dispose all active Direct Chat turns, interactive PTYs, and owned Cordis context. */
+  async dispose(): Promise<void> {
+    if (this.disposed) return
+    this.disposed = true
+
+    for (const live of this.sessions.values()) {
+      live.historyLifetime.abort()
+      live.activeAbort?.abort('Host shutting down')
+      for (const pending of live.pendingApprovals.values()) {
+        clearTimeout(pending.timer)
+        pending.resolve('timeout-deny')
+      }
+      live.pendingApprovals.clear()
+      for (const q of live.pendingQuestions.values()) {
+        q.resolve({ selectedOptionIds: [], text: '' })
+      }
+      live.pendingQuestions.clear()
+      if (live.titleMutation !== undefined) await live.titleMutation.catch(() => {})
+      if (live.openingHandle !== undefined) await live.openingHandle.catch(() => {})
+      if (live.handle !== undefined) {
+        try {
+          await live.handle.dispose({ keepInbox: true })
+        } catch {
+          // best effort
+        }
+        live.handle = undefined
+      }
+      await live.turn?.done?.catch(() => {})
+    }
+
+    for (const term of [...this.terminals.values()]) {
+      await this.terminateTerminal(term)
+    }
+    this.terminals.clear()
+    this.browserSessions.clear()
+
+    // Startup closes its own partial context when shutdown wins the race.
+    await this.bootPromise?.catch(() => {})
+    for (const disposeProvider of this.bridgedProviders.values()) {
+      try {
+        disposeProvider()
+      } catch {
+        // ignore
+      }
+    }
+    this.bridgedProviders.clear()
+
+    if (this.cordisCtx !== undefined) {
+      try {
+        await this.cordisCtx.fiber.dispose()
+      } finally {
+        this.cordisCtx = undefined
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- sessions
+
+  listSessionMetadata(signal: AbortSignal): readonly SessionSummary[] {
+    signal.throwIfAborted()
+    const items = [...this.sessions.values()].map(({ record, handle, running }) => {
+      signal.throwIfAborted()
+      return {
+        sessionId: SessionId(record.sessionId),
+        updatedAt: Date.parse(record.updatedAt),
+        cwd: record.workspaceDir,
+        agentAvailable: handle !== undefined,
+        running,
+        blank: record.messageCount === 0,
+      }
+    })
+    return items.sort((a, b) => b.updatedAt - a.updatedAt)
+  }
+
+  async renameSession(sessionId: string, title: string): Promise<SessionRenameValue> {
+    const live = this.sessions.get(sessionId)
+    if (live === undefined) throw new RemoteError('session/not-found', 'Session not found', { sessionId: SessionId(sessionId) })
+    const normalized = normalizeSessionTitle(title.normalize('NFC'), SESSION_TITLE_CONFIG.maxTitleBytes)
+    if (normalized.length === 0) {
+      throw new RemoteError('session/title-invalid', 'Session title must contain visible characters', { sessionId: SessionId(sessionId) })
+    }
+    const address = { kind: 'session', sessionId: SessionId(sessionId) } as const
+    try {
+      return await this.withTitleMutation(live, async () => {
+        const { runtime, signal } = await this.rpcHistoryScope(address, live.historyLifetime.signal)
+        await this.recoverNativeTitle(live)
+        const { provider, modelId } = live.record
+        const handle = await this.acquireAgentHandle(runtime, live, provider, modelId, signal)
+        // The intent is durable before the authoritative journal append. If the
+        // desktop index update is interrupted, reopening repairs it from this cut.
+        live.record.pendingNativeTitle = { title: normalized, offset: handle.agent.session.seq }
+        try {
+          this.persistSessions()
+        } catch (error) {
+          delete live.record.pendingNativeTitle
+          throw error
+        }
+        const accepted = runtime.sessionTitle.rename(handle.agent.session, normalized)
+        await runtime.sessionPersistence.flush()
+        this.finishNativeTitle(live, runtime, accepted.title)
+        return { title: accepted.title, seq: accepted.eventSeq }
+      })
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'not-found') rejectNotFound(address)
+      throw error
+    }
+  }
+
+  private async withTitleMutation<T>(live: LiveDirectSession, apply: () => T | Promise<T>): Promise<T> {
+    const mutation = (live.titleMutation ?? Promise.resolve()).catch(() => {}).then(() => {
+      this.assertRunning()
+      if (this.sessions.get(live.record.sessionId) !== live) throw new ApiError('not-found', 'Direct Chat session not found')
+      return apply()
+    })
+    live.titleMutation = mutation
+    try {
+      return await mutation
+    } finally {
+      if (live.titleMutation === mutation) live.titleMutation = undefined
+    }
+  }
+
+  private async recoverNativeTitle(live: LiveDirectSession): Promise<void> {
+    const intent = live.record.pendingNativeTitle
+    if (intent === undefined) return
+    if (typeof intent.title !== 'string' || !Number.isSafeInteger(intent.offset) || intent.offset < 0) {
+      throw new Error('Invalid pending Direct Chat title')
+    }
+    const runtime = await this.ensureCordisContext()
+    const sessionId = SessionId(live.record.sessionId)
+    const { signal } = live.historyLifetime
+    const stored = await runtime.sessionPersistence.stat(sessionId, { signal })
+    let title: string | undefined
+    if (stored !== undefined) {
+      if (resolveSessionOwnerKind(stored.header) !== 'direct' || stored.header.origin === 'subagent') {
+        throw new ApiError('not-found', 'Direct Chat session not found')
+      }
+      if (stored.eventCount === undefined || stored.eventCount > intent.offset) {
+        await using reader = await runtime.sessionPersistence.open(sessionId, 'read', { signal })
+        if (resolveSessionOwnerKind(reader.header) !== 'direct' || reader.header.origin === 'subagent') {
+          throw new ApiError('not-found', 'Direct Chat session not found')
+        }
+        const { events: [event] } = await reader.read(intent.offset, 1, { signal })
+        if (event?.type === 'session/title' && event.data.source.kind === 'user' && event.data.title === intent.title) {
+          title = event.data.title
+        }
+      }
+    }
+    this.finishNativeTitle(live, runtime, title)
+  }
+
+  private finishNativeTitle(live: LiveDirectSession, runtime: Context, title: string | undefined): void {
+    delete live.record.pendingNativeTitle
+    let event: DirectSessionEventView | undefined
+    if (title !== undefined) {
+      live.record.title = title
+      event = this.recordEvent(live, 'title-updated', live.activeStep, { title })
+    }
+    try {
+      this.persistSessions()
+    } catch {
+      // The intent on disk still makes the committed title recoverable.
+      runtime.logger.warn('Direct Chat Session title projection could not be saved')
+    }
+    if (event !== undefined) this.publishEvent(live, event)
+  }
+
+  private async listSessions(query?: {
+    readonly workspaceDir?: string
+    readonly limit?: number
+    readonly cursor?: string
+  }): Promise<{ readonly items: readonly DirectSessionSummaryView[]; readonly nextCursor?: string }> {
+    const limit = Math.min(200, Math.max(1, query?.limit ?? 50))
+    const filterWs = query?.workspaceDir ? resolve(query.workspaceDir) : undefined
+    const all = [...this.sessions.values()]
+      .filter(s => (filterWs === undefined ? true : resolve(s.record.workspaceDir) === filterWs))
+      .sort((a, b) => b.record.updatedAt.localeCompare(a.record.updatedAt))
+
+    let startIndex = 0
+    if (query?.cursor) {
+      const idx = all.findIndex(item => item.record.sessionId === query.cursor)
+      if (idx >= 0) startIndex = idx + 1
+    }
+    const page = all.slice(startIndex, startIndex + limit)
+    await Promise.all(page.map(live => live.titleMutation !== undefined || live.record.pendingNativeTitle !== undefined
+      ? this.withTitleMutation(live, () => this.recoverNativeTitle(live)) : undefined))
+    const hasMore = startIndex + limit < all.length
+    const nextCursor = hasMore ? page.at(-1)?.record.sessionId : undefined
+
+    return {
+      items: page.map(live => this.toSummary(live)),
+      ...(nextCursor === undefined ? {} : { nextCursor }),
+    }
+  }
+
+  async rpcEvents(request: SessionPageRequest, signal: AbortSignal): Promise<SessionEventsPage> {
+    const window = resolveHistoryRequest(request)
+    const scope = await this.rpcHistoryScope(request.address, signal)
+    if (scope.empty) return history({ cursor: -1, events: [] }, window)
+    return scope.controller.usingAddress(request.address, scope.signal, observation => {
+      if (resolveSessionOwnerKind(observation.header) !== 'direct') rejectNotFound(request.address)
+      return history(observation, window)
+    })
+  }
+
+  async *observeRpcEvent(request: SessionObserveEventRequest, signal: AbortSignal): AsyncIterable<SessionEventFrame> {
+    const scope = await this.rpcHistoryScope(request.address, signal)
+    if (request.address.kind === 'subagent') {
+      await scope.controller.usingAddress(request.address, scope.signal, observation => {
+        if (resolveSessionOwnerKind(observation.header) !== 'direct') rejectNotFound(request.address)
+      })
+    }
+    yield* scope.controller.observeEvent(request, scope.signal)
+  }
+
+  async rpcProjections(request: SessionProjectionsRequest, signal: AbortSignal): Promise<SessionProjectionsValue> {
+    if (request.sessionId.length === 0) {
+      throw new RemoteError('gateway/bad-request', 'sessionId must not be empty', {})
+    }
+    const address = { kind: 'session', sessionId: request.sessionId } as const
+    try {
+      const scope = await this.rpcHistoryScope(address, signal)
+      return await scope.controller.projections(request, scope.signal, header => {
+        if (resolveSessionOwnerKind(header) !== 'direct' || header.origin === 'subagent') rejectNotFound(address)
+      })
+    } catch (error) {
+      if (error instanceof RemoteError && error.code === 'session/not-found') return null
+      throw error
+    }
+  }
+
+  async *observeRpcProjections(request: SessionProjectionsRequest, signal: AbortSignal): AsyncIterable<SessionProjectionFrame> {
+    const scope = await this.rpcHistoryScope({ kind: 'session', sessionId: request.sessionId }, signal)
+    yield* scope.controller.observeProjections(request, scope.signal)
+  }
+
+  async rpcState(request: SessionStateRequest, signal: AbortSignal): Promise<SessionState> {
+    const scope = await this.rpcStateScope(request.sessionId, signal)
+    return scope.controller.state(request, scope.signal)
+  }
+
+  async *observeRpcState(request: SessionStateRequest, signal: AbortSignal): AsyncIterable<SessionState> {
+    const scope = await this.rpcStateScope(request.sessionId, signal)
+    yield* scope.controller.observeState(request, scope.signal)
+  }
+
+  async *rpcControl(signal: AbortSignal, allows: (id: SessionId) => boolean): AsyncIterable<SessionControlFrame> {
+    signal.throwIfAborted()
+    const runtime = await this.ensureCordisContext()
+    const controller = this.controlController ??= new SessionControlController(runtime)
+    yield* controller.control(signal, id => {
+      const live = this.sessions.get(id)
+      const session = runtime.sessions.get(id)
+      return live !== undefined && !live.deleting && session !== undefined
+        && session.header.origin !== 'subagent' && resolveSessionOwnerKind(session.header) === 'direct' && allows(id)
+    })
+  }
+
+  async rpcSearch(request: SessionSearchRequest, signal: AbortSignal, allows: (id: SessionId) => boolean): Promise<SessionSearchValue> {
+    signal.throwIfAborted()
+    await this.ensureCordisContext()
+    const list = this.sessionList
+    if (list === undefined) throw new Error('Direct Chat Session list is unavailable')
+    return list.search(request.query, signal, header => {
+      const live = this.sessions.get(header.id)
+      return live !== undefined && !live.deleting && header.origin !== 'subagent'
+        && resolveSessionOwnerKind(header) === 'direct' && allows(header.id)
+    })
+  }
+
+  async waitRpcSession(request: SessionWaitRequest, signal: AbortSignal): Promise<SessionWaitValue> {
+    const scope = await this.rpcStateScope(request.sessionId, signal)
+    return scope.controller.wait(request, scope.signal)
+  }
+
+  async rpcAttachment(request: SessionAttachmentRequest): Promise<SessionAttachmentValue> {
+    const runtime = await this.ensureCordisContext()
+    return readSessionImage(runtime.attachments, request.attachment)
+  }
+
+  async rpcFileUploadHandler(): Promise<ConnectionFetchHandler> {
+    const runtime = await this.ensureCordisContext()
+    return runtime.connection.createSharedFetchHandler('/api')
+  }
+
+  async rpcEncodedFileUpload(agent: Agent, request: EncodedFileUploadRequest, signal: AbortSignal): Promise<FileUploadValue> {
+    signal.throwIfAborted()
+    const runtime = await this.ensureCordisContext()
+    const live = this.sessions.get(agent.session.id)
+    if (live === undefined || live.deleting || live.handle?.agent !== agent) {
+      rejectNotFound({ kind: 'session', sessionId: agent.session.id })
+    }
+    return runtime.fileUploads.upload(agent, request, AbortSignal.any([signal, live.historyLifetime.signal]))
+  }
+
+  async rpcFileReferences(agent: Agent, query: string, signal: AbortSignal): Promise<FileReferenceCandidate[]> {
+    signal.throwIfAborted()
+    const sessionId = agent.session.id
+    const owner = this.sessions.get(sessionId)
+    if (owner === undefined || owner.deleting || owner.handle?.agent !== agent) {
+      rejectNotFound({ kind: 'session', sessionId })
+    }
+    const control = AbortSignal.any([signal, owner.historyLifetime.signal])
+    const root = await this.rpcWorkspaceRoot(owner.record.workspaceDir, control)
+    if (owner.fileSearch === undefined) {
+      const search = new WorkspaceFileSearch(root)
+      owner.historyLifetime.signal.addEventListener('abort', () => search.dispose(), { once: true })
+      owner.fileSearch = search
+    }
+    return owner.fileSearch.list(query, control)
+  }
+
+  async rpcSkills(request: SkillListRequest, signal: AbortSignal): Promise<SkillListValue> {
+    const address = { kind: 'session', sessionId: request.sessionId } as const
+    const { runtime, owner, signal: control } = await this.rpcHistoryScope(address, signal)
+    if (owner.deleting) rejectNotFound(address)
+    const cwd = await this.rpcWorkspaceRoot(owner.record.workspaceDir, control)
+    const skills = runtime.get('skills')
+    if (skills === undefined) throw new RemoteError('gateway/internal', 'Direct Chat skill registry is unavailable', {})
+    return listSessionSkills(skills, { cwd, scope: owner.handle?.agent, signal: control })
+  }
+
+  private async rpcWorkspaceRoot(workspaceDir: string, signal: AbortSignal): Promise<string> {
+    try {
+      const root = await new WorkspaceGuard(workspaceDir).ensureRoot()
+      signal.throwIfAborted()
+      if (root === workspaceDir) return root
+    } catch {
+      signal.throwIfAborted()
+    }
+    throw new RemoteError('gateway/bad-request', 'The registered session workspace is unavailable', {})
+  }
+
+  async resolveRpcAgent(sessionId: SessionId): Promise<Agent> {
+    const address = { kind: 'session', sessionId } as const
+    const live = this.sessions.get(sessionId)
+    if (live === undefined || live.deleting) rejectNotFound(address)
+    return this.resolveOwnedRpcAgent(await this.rpcHistoryScope(address, live.historyLifetime.signal))
+  }
+
+  private async resolveOwnedRpcAgent(scope: { runtime: Context; owner: LiveDirectSession; signal: AbortSignal }): Promise<Agent> {
+    const { runtime, owner, signal } = scope
+    const { provider, modelId } = owner.record
+    if (owner.deleting) rejectNotFound({ kind: 'session', sessionId: SessionId(owner.record.sessionId) })
+    return (await this.acquireAgentHandle(runtime, owner, provider, modelId, signal)).agent
+  }
+
+  async rpcUpdateQueue(request: SessionUpdateQueueRequest): Promise<SessionUpdateQueueValue> {
+    const { sessionId, itemId } = request
+    const live = this.sessions.get(sessionId)
+    const missing = () => new RemoteError('session/queue-item-not-found', 'queued item is no longer pending', { itemId })
+    if (live === undefined) throw missing()
+    try {
+      const scope = await this.rpcHistoryScope({ kind: 'session', sessionId }, live.historyLifetime.signal)
+      if (scope.empty && live.handle === undefined && live.openingHandle === undefined) throw missing()
+      const agent = await this.resolveOwnedRpcAgent(scope)
+      const commands = this.sessionCommands
+      if (commands === undefined) throw new Error('Direct Chat Session commands are unavailable')
+      const result = await commands.updateQueue(request, agent)
+      await scope.runtime.sessionPersistence.flush()
+      return result
+    } catch (error) {
+      if (error instanceof RemoteError && error.code === 'session/not-found') throw missing()
+      throw error
+    }
+  }
+
+  async rpcFork(request: SessionForkRequest): Promise<SessionForkValue> {
+    const cursor = resolveSessionForkSeq(request.atSeq)
+    const { sessionId } = request
+    const address = { kind: 'session', sessionId } as const
+    const live = this.sessions.get(sessionId)
+    if (live === undefined || live.deleting) rejectNotFound(address)
+    const scope = await this.rpcHistoryScope(address, live.historyLifetime.signal)
+    if (scope.empty) throw new RemoteError('session/fork-unavailable', 'Session has no event to fork from', { sessionId })
+    if (request.allowMigration === false && scope.runtime.sessions.get(sessionId) === undefined
+        && (await scope.runtime.sessionPersistence.stat(sessionId, { signal: scope.signal }))?.formatStatus === 'migration-required') {
+      throw new RemoteError('session/migration-required', 'Open the source Session to complete migration before forking', { sessionId })
+    }
+    return scope.controller.usingAddress(address, scope.signal, source => {
+      if (resolveSessionOwnerKind(source.header) !== 'direct') rejectNotFound(address)
+      return this.createRpcFork(scope.runtime, live.record, prepareSessionFork(source, cursor), scope.signal)
+    })
+  }
+
+  private async createRpcFork(
+    runtime: Context,
+    parent: PersistedDirectSession,
+    plan: ReturnType<typeof prepareSessionFork>,
+    signal: AbortSignal,
+  ): Promise<SessionForkValue> {
+    signal.throwIfAborted()
+    const sessionId = SessionId(`dc-${randomUUID()}`)
+    const now = new Date().toISOString()
+    const record: PersistedDirectSession = {
+      sessionId, ownerKind: 'direct', pendingNativeFork: { inheritedEventCount: plan.inheritedEventCount },
+      title: foldSessionTitle(plan.seed)?.title ?? 'New Chat',
+      workspaceDir: parent.workspaceDir, provider: parent.provider, modelId: parent.modelId,
+      reasoningEffort: parent.reasoningEffort, permissionPreset: parent.permissionPreset, maxSteps: parent.maxSteps,
+      turnState: 'idle', messageCount: 0, createdAt: now, updatedAt: now, nextSeq: 1, events: [],
+    }
+    const child = this.createLiveEntry(record)
+    for (const event of plan.seed) {
+      if (event.type === 'user/message') {
+        record.messageCount++
+        const text = event.data.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n')
+        this.recordEvent(child, 'user-message', 0, { text })
+      } else if (event.type === 'assistant/message') {
+        const text = event.data.message.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('')
+        if (text.length > 0) this.recordEvent(child, 'text-delta', event.data.step, { text })
+      }
+    }
+    this.pendingForks.set(sessionId, record)
+    try {
+      this.persistSessions()
+    } catch (error) {
+      this.pendingForks.delete(sessionId)
+      throw error
+    }
+    try {
+      child.handle = await runtime.agents.create({
+        sessionId, ...plan, signal,
+        meta: { cwd: record.workspaceDir, ownerKind: 'direct', isSeeded: true },
+        agentOptions: { provider: record.provider, model: record.modelId },
+      })
+      await runtime.sessionPersistence.flush()
+      this.assertRunning()
+    } catch (error) {
+      await child.handle?.dispose({ keepInbox: true }).catch(() => {})
+      if (await runtime.sessionPersistence.stat(sessionId).then(stored => stored === undefined, () => false)) {
+        this.pendingForks.delete(sessionId)
+        try { this.persistSessions() } catch { runtime.logger.warn('Direct Chat aborted fork record could not be cleared') }
+      }
+      throw new RemoteError('gateway/internal', 'Direct Chat fork could not be committed', {}, { cause: error })
+    }
+    this.pendingForks.delete(sessionId)
+    delete record.pendingNativeFork
+    this.sessions.set(sessionId, child)
+    try { this.persistSessions() } catch { runtime.logger.warn('Direct Chat fork index will be recovered on restart') }
+    return { sessionId }
+  }
+
+  async recoverRpcForks(): Promise<void> {
+    if (this.pendingForks.size > 0) await this.ensureCordisContext()
+  }
+
+  private async restoreForkRecords(runtime: Context): Promise<void> {
+    if (this.pendingForks.size === 0) return
+    const restored: PersistedDirectSession[] = []
+    for (const [sessionId, record] of this.pendingForks) {
+      const id = SessionId(sessionId)
+      const count = record.pendingNativeFork?.inheritedEventCount
+      if (count === undefined || !Number.isSafeInteger(count) || count < 1) continue
+      const stored = await runtime.sessionPersistence.stat(id)
+      if (stored?.header.isSeeded === true && stored.header.cwd === record.workspaceDir
+          && stored.header.origin === undefined && resolveSessionOwnerKind(stored.header) === 'direct') {
+        await using reader = await runtime.sessionPersistence.open(id, 'read')
+        const marker = (await reader.read(count, 1)).events[0]
+        if (reader.inheritedEventCount === count && marker?.type === 'session/end-seed' && marker.data.inherited === true) {
+          restored.push(record)
+        }
+      }
+    }
+    this.pendingForks.clear()
+    for (const record of restored) {
+      delete record.pendingNativeFork
+      this.sessions.set(record.sessionId, this.createLiveEntry(record))
+    }
+    try { this.persistSessions() } catch { runtime.logger.warn('Direct Chat recovered fork index could not be finalized') }
+  }
+
+  async rpcPrompt(request: SessionPromptRequest, source: MessageSource, signal: AbortSignal): Promise<SessionPromptValue> {
+    const address = { kind: 'session', sessionId: request.sessionId } as const
+    const scope = await this.rpcHistoryScope(address, signal)
+    const { runtime, owner: live, signal: scopedSignal } = scope
+    const agent = await this.resolveOwnedRpcAgent(scope)
+    scopedSignal.throwIfAborted()
+    this.syncProviders(runtime)
+    if (agent.status === 'idle' && this.options.llm !== undefined) {
+      const selected = resolvePreferredModel(this.options.llm, live.record)
+      if (selected !== undefined) {
+        this.ensureProviderRegistered(runtime, selected.provider)
+        this.selectTurnModel(agent, live.record, selected.provider, selected.model.id)
+      }
+    }
+    const commands = this.sessionCommands
+    if (commands === undefined) throw new Error('Direct Chat Session commands are unavailable')
+    const result = await commands.prompt(request, source, {
+      agent,
+      send: (message, enqueue) => this.deliverRpcPrompt(live, agent, message, enqueue, scopedSignal),
+    })
+    await runtime.sessionPersistence.flush()
+    return result
+  }
+
+  private async deliverRpcPrompt(
+    live: LiveDirectSession,
+    agent: Agent,
+    message: UserMessage,
+    enqueue: () => Promise<void>,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const cancelled = () => new RemoteError('gateway/cancelled', 'Prompt admission was cancelled', {}, { cause: signal.reason })
+    const checkCancellation = () => {
+      if (signal.aborted) throw cancelled()
+    }
+    const admit = () => {
+      checkCancellation()
+      if (live.deleting || live.handle?.agent !== agent) {
+        rejectNotFound({ kind: 'session', sessionId: agent.session.id })
+      }
+      return enqueue()
+    }
+    if (message.content.length === 0 && agent.status === 'running') return admit()
+    checkCancellation()
+    const abort = Promise.withResolvers<never>()
+    void abort.promise.catch(() => {})
+    using _listener = addAbortListener(signal, () => abort.reject(cancelled()))
+    while (live.turn !== undefined) {
+      const turn = live.turn
+      await Promise.race([turn.ready.promise, abort.promise])
+      checkCancellation()
+      if (live.turn === turn && turn.accepting && agent.status === 'running'
+          && live.activeAbort?.signal.aborted !== true) {
+        await admit()
+        return
+      }
+      await Promise.race([turn.done, abort.promise])
+    }
+    checkCancellation()
+    if (live.deleting || live.handle?.agent !== agent) rejectNotFound({ kind: 'session', sessionId: agent.session.id })
+    this.assertTurnCapacity()
+    const accepted = Promise.withResolvers<void>()
+    this.startDirectTurn(live, { text: '' }, { enqueue: admit, accepted })
+    await accepted.promise
+  }
+
+  private async rpcStateScope(sessionId: SessionId, signal: AbortSignal): Promise<{
+    controller: StateController; signal: AbortSignal;
+  }> {
+    const scope = await this.rpcHistoryScope({ kind: 'session', sessionId }, signal)
+    const controller = this.stateController ??= new StateController(scope.runtime, scope.controller, {
+      validateHeader: header => {
+        if (resolveSessionOwnerKind(header) !== 'direct' || header.origin === 'subagent') {
+          rejectNotFound({ kind: 'session', sessionId: header.id })
+        }
+      },
+      ownsEmptySession: id => this.sessions.has(id),
+      pendingInput: id => {
+        const live = this.sessions.get(id)
+        const pending: SessionPendingInput[] = []
+        if (live !== undefined && live.pendingApprovals.size > 0) pending.push('approval')
+        if (live !== undefined && live.pendingQuestions.size > 0) pending.push('question')
+        return pending
+      },
+    })
+    return { controller, signal: scope.signal }
+  }
+
+  async *rpcFollow(request: SessionFollowRequest, signal: AbortSignal): AsyncIterable<SessionFollowFrame> {
+    resolveHistoryRequest(request)
+    const { address } = request
+    const scope = await this.rpcHistoryScope(address, signal)
+    const { runtime, owner } = scope
+    const blank = scope.empty && address.kind === 'session' && runtime.sessions.get(address.sessionId) === undefined
+      ? runtime.sessions.prepare(address.sessionId, { meta: {
+          cwd: owner.record.workspaceDir, ownerKind: 'direct', createdAt: Date.parse(owner.record.createdAt),
+        } })
+      : undefined
+    const web = this.webController ??= new WebController(runtime, scope.controller, observation => {
+      const id = observation.header.id
+      observation[Symbol.dispose]()
+      const live = this.sessions.get(id)
+      if (live !== undefined) void this.activateRpcSession(runtime, live)
+    })
+    yield* web.follow(request, scope.signal, {
+      ...(blank === undefined ? {} : {
+        empty: { header: blank.header, projections: runtime.sessionProjections.snapshot(blank) },
+        activateEmpty: () => { void this.activateRpcSession(runtime, owner) },
+      }),
+      validateHeader: header => {
+        if (resolveSessionOwnerKind(header) !== 'direct') rejectNotFound(address)
+      },
+    })
+  }
+
+  private async activateRpcSession(runtime: Context, live: LiveDirectSession): Promise<void> {
+    const llm = this.options.llm
+    const { signal } = live.historyLifetime
+    if (llm === undefined || this.disposed || live.deleting || signal.aborted) return
+    try {
+      const selection = resolvePreferredModel(llm, { provider: live.record.provider, modelId: live.record.modelId })
+      if (selection === undefined) return
+      this.syncProviders(runtime)
+      this.ensureProviderRegistered(runtime, selection.provider)
+      const handle = await this.acquireAgentHandle(runtime, live, selection.provider, selection.model.id, signal)
+      // Publish the persisted choice as a Session event: the model projection is the
+      // only carrier the Client composer reads, and a fresh Direct Session has no
+      // `request/header` yet, so the selected provider would otherwise render as the
+      // catalog default and every provider-scoped composer slot would stay hidden.
+      // Unlike selectTurnModel this must not compare against `current()`: that value
+      // falls back to the AgentOptions we just created the agent with, so the guard
+      // would swallow the very event the projection needs.
+      const effort = live.record.reasoningEffort === undefined
+        ? undefined
+        : ReasoningEffortId(live.record.reasoningEffort)
+      handle.agent.model.select({
+        provider: selection.provider,
+        model: selection.model.id,
+        ...(effort === undefined ? {} : { reasoningEffort: effort }),
+      })
+    } catch {
+      if (!signal.aborted) runtime.logger.warn('Direct Chat Session background activation failed')
+    }
+  }
+
+  private async rpcHistoryScope(address: SessionAddress, signal: AbortSignal): Promise<{
+    runtime: Context; owner: LiveDirectSession; controller: HistoryController; signal: AbortSignal; empty: boolean;
+  }> {
+    signal.throwIfAborted()
+    const ownerId = address.kind === 'session' ? address.sessionId : address.parentSessionId
+    const owner = this.sessions.get(ownerId)
+    if (owner === undefined) rejectNotFound(address)
+    const runtime = await this.ensureCordisContext()
+    const header = runtime.sessions.get(ownerId)?.header
+      ?? (await runtime.sessionPersistence.stat(ownerId, { signal }))?.header
+    signal.throwIfAborted()
+    this.assertRunning()
+    if (this.sessions.get(ownerId) !== owner
+      || (header !== undefined && (resolveSessionOwnerKind(header) !== 'direct' || header.origin === 'subagent'))) {
+      rejectNotFound(address)
+    }
+    return {
+      runtime,
+      owner,
+      controller: this.historyController ??= new HistoryController(runtime),
+      signal: AbortSignal.any([signal, owner.historyLifetime.signal]),
+      empty: address.kind === 'session' && header === undefined,
+    }
+  }
+
+  async rpcModelCatalog(): Promise<ModelCatalog> {
+    const source = this.options.llm
+    const saved = this.options.runStore.getDefaultLlmConfig()
+    const preferred = source === undefined ? undefined : resolvePreferredModel(source, saved)
+    const defaults = {
+      provider: preferred?.provider ?? saved?.provider ?? 'workbuddy',
+      model: preferred?.model.id ?? saved?.modelId ?? 'hy4-preview',
+      ...(saved?.reasoningEffort === undefined ? {} : { reasoningEffort: saved.reasoningEffort }),
+    }
+    if (source instanceof LlmService) return buildModelCatalogForRegistry(source, defaults)
+
+    const runtime = await this.ensureCordisContext()
+    for (const provider of source?.listProviders() ?? []) this.ensureProviderRegistered(runtime, provider.id)
+    return buildModelCatalogForRegistry(runtime.llm, defaults)
+  }
+
+  initializeRpcDefaultModel(): void {
+    this.assertRunning()
+    const { runStore, llm } = this.options
+    if (runStore.getDefaultLlmConfig() !== undefined) return
+    const selected = llm === undefined ? undefined : resolvePreferredModel(llm)
+    if (selected === undefined) {
+      throw new RemoteError('session/provider-models-unavailable', 'No preferred model is available', { provider: 'workbuddy' })
+    }
+    const reasoningEffort = selected.model.reasoning.supported ? selected.model.reasoning.defaultEffort : undefined
+    runStore.setDefaultLlmConfig({
+      provider: selected.provider, modelId: selected.model.id,
+      ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+    })
+  }
+
+  canOpenRpcWorkspacePath(): boolean {
+    return canOpenNativePath()
+  }
+
+  async rpcWorkspacePathApplications(path: string, signal: AbortSignal): Promise<readonly SessionWorkspacePathApplication[]> {
+    if (!this.canOpenRpcWorkspacePath()) return []
+    try {
+      return await nativeFileApplications(await this.verifyRpcWorkspacePath(path, signal), signal)
+    } catch (error: unknown) {
+      if (signal.aborted) throw new RemoteError('gateway/cancelled', 'application query was aborted', {})
+      if (error instanceof RemoteError) throw error
+      throw new RemoteError('gateway/internal', 'file application query failed', {}, { cause: error })
+    }
+  }
+
+  async rpcOpenWorkspacePath(request: SessionOpenWorkspacePathRequest, signal: AbortSignal): Promise<SessionOpenWorkspacePathValue> {
+    try {
+      const path = await this.verifyRpcWorkspacePath(request.path, signal)
+      if (request.action === 'reveal') await revealNativePath(path, signal)
+      else if (request.application !== undefined) await openNativeFileApplication(path, request.application, signal)
+      else await openNativeAssociatedPath(path, signal)
+      return { opened: true }
+    } catch (error: unknown) {
+      if (signal.aborted) throw new RemoteError('gateway/cancelled', 'path open was aborted', {})
+      if (error instanceof RemoteError) throw error
+      throw new RemoteError('gateway/internal', 'path open failed', {}, { cause: error })
+    }
+  }
+
+  private async verifyRpcWorkspacePath(path: string, signal: AbortSignal): Promise<string> {
+    signal.throwIfAborted()
+    if (fullyQualifiedWorkspacePath(path)) {
+      for (const workspace of this.options.runStore.listWorkspaces()) {
+        let verified: string
+        try {
+          verified = await new WorkspaceGuard(workspace.path).resolvePath(path, { mustExist: true })
+        } catch {
+          signal.throwIfAborted()
+          continue
+        }
+        signal.throwIfAborted()
+        return verified
+      }
+    }
+    throw new RemoteError('gateway/bad-request', 'Path has no verified Host path', {})
+  }
+
+  async selectRpcModel(request: SessionSelectModelRequest): Promise<SessionSelectModelValue> {
+    const { sessionId, provider, model, reasoningEffort } = request
+    const live = this.sessions.get(sessionId)
+    if (live === undefined) throw new RemoteError('session/not-found', 'Session not found', { sessionId })
+    const selected = { provider, model, ...(reasoningEffort === undefined ? {} : { reasoningEffort }) }
+    const { runtime } = await this.rpcHistoryScope({ kind: 'session', sessionId }, live.historyLifetime.signal)
+    this.syncProviders(runtime)
+    this.ensureProviderRegistered(runtime, provider)
+    try {
+      await runtime.llm.resolveCallConfig({
+        provider, model,
+        ...(reasoningEffort === undefined ? {} : { reasoningEffort: ReasoningEffortId(reasoningEffort) }),
+      })
+    } catch (cause) {
+      throw new RemoteError('session/model-unavailable', 'Model or reasoning effort is unavailable', { provider, model }, { cause })
+    }
+    this.assertRunning()
+    if (live.deleting || this.sessions.get(sessionId) !== live) {
+      throw new RemoteError('session/not-found', 'Session not found', { sessionId })
+    }
+    this.applySessionPatch(live, { provider, modelId: model, reasoningEffort: reasoningEffort ?? null })
+    try {
+      const effort = CANONICAL_EFFORTS.find(candidate => candidate === reasoningEffort)
+      this.options.runStore.setDefaultLlmConfig({
+        provider, modelId: model, ...(effort === undefined ? {} : { reasoningEffort: effort }),
+      })
+    } catch {
+      runtime.logger.warn('Direct Chat model selection committed but default persistence failed')
+    }
+    return { selected }
+  }
+
+  async cancelRpcSession(sessionId: SessionId): Promise<SessionCancelValue> {
+    const address = { kind: 'session', sessionId } as const
+    const live = this.sessions.get(sessionId)
+    if (live === undefined) rejectNotFound(address)
+    await this.rpcHistoryScope(address, live.historyLifetime.signal)
+    if (live.deleting || this.sessions.get(sessionId) !== live) rejectNotFound(address)
+    await this.cancelTurn(sessionId, true)
+    return { accepted: true }
+  }
+
+  async registerRpcWorkspace(path: string): Promise<WorkspaceCreateValue> {
+    let canonicalRoot: string
+    try {
+      if (!fullyQualifiedWorkspacePath(path)) throw new Error('Workspace path is not fully qualified')
+      canonicalRoot = await new WorkspaceGuard(path).ensureRoot()
+    } catch {
+      throw new RemoteError('workspace/invalid-path', 'Workspace must be an existing absolute directory', { path })
+    }
+    this.assertRunning()
+    const { workspace, workspaceId, created } = this.options.runStore.registerWorkspaceIdentity(canonicalRoot)
+    const sessionIds = [...this.sessions.values()]
+      .filter(live => live.record.workspaceDir === workspace.path)
+      .map(live => SessionId(live.record.sessionId))
+    return {
+      created,
+      workspace: {
+        workspaceId: WorkspaceId(workspaceId), path: workspace.path, title: workspace.name,
+        createdAt: workspace.addedAt, updatedAt: workspace.lastUsedAt, sessionIds,
+      },
+    }
+  }
+
+  /**
+   * Stream the Workspace listing the browser's own `workspace.follow` expects.
+   *
+   * The Client Workspace model reaches `phase: 'ready'` only from a baseline
+   * frame (`packages/api/workspace-controller/src/client/model.ts` `replaceBaseline`),
+   * and the page awaits that phase before restoring or creating any Session
+   * (`packages/client/ui-workspace/src/client/navigation.ts` `reconcile`). The
+   * Desktop registry is path-keyed (`AgentRunStore.listWorkspaces`) rather than
+   * domain-backed, so this generation derives the same projection from it and
+   * reports Session accounting changes as `upsert` increments.
+   * @param signal - generation cancellation.
+   * @returns one baseline, then Workspace increments.
+   */
+  async *rpcWorkspaceFollow(signal: AbortSignal): AsyncIterable<WorkspaceFollowFrame> {
+    signal.throwIfAborted()
+    const queue: WorkspaceFollowFrame[] = []
+    let wake: (() => void) | undefined
+    let closed = false
+    const listener = (frame: WorkspaceFollowFrame): void => {
+      if (closed) return
+      queue.push(frame)
+      wake?.()
+    }
+    this.workspaceFollowers.add(listener)
+    try {
+      const baseline = this.workspaceBaseline()
+      yield { type: 'baseline', value: baseline }
+      while (!closed && !signal.aborted) {
+        const frame = queue.shift()
+        if (frame !== undefined) {
+          yield frame
+          continue
+        }
+        await new Promise<void>((resolve) => {
+          const finish = (): void => {
+            signal.removeEventListener('abort', finish)
+            if (wake === finish) wake = undefined
+            resolve()
+          }
+          wake = finish
+          signal.addEventListener('abort', finish, { once: true })
+          if (closed || signal.aborted || queue.length > 0) finish()
+        })
+      }
+    } finally {
+      closed = true
+      this.workspaceFollowers.delete(listener)
+    }
+  }
+
+  private workspaceBaseline(): WorkspaceBaseline {
+    const items = this.options.runStore.listWorkspaces().map((entry) => {
+      // The registry stores identity beside the path, so a Workspace that only
+      // arrived through `session.create` has no id yet; resolve it the same way
+      // `registerRpcWorkspace` does, which is idempotent.
+      const identity = this.options.runStore.registerWorkspaceIdentity(entry.path)
+      return {
+        workspaceId: WorkspaceId(identity.workspaceId),
+        path: entry.path,
+        title: entry.name,
+        sessionIds: this.workspaceSessionIds(entry.path),
+        createdAt: entry.addedAt,
+        updatedAt: entry.lastUsedAt,
+      }
+    })
+    return { items, archivedSessionIds: [], pinnedSessionIds: [] }
+  }
+
+  private workspaceSessionIds(workspacePath: string): SessionId[] {
+    return [...this.sessions.values()]
+      .filter(live => !live.deleting && live.record.workspaceDir === workspacePath)
+      .sort((left, right) => Date.parse(left.record.updatedAt) - Date.parse(right.record.updatedAt))
+      .map(live => SessionId(live.record.sessionId))
+  }
+
+  /** Report one Workspace row to every open generation; no-op without listeners. */
+  private publishWorkspace(workspacePath: string): void {
+    if (this.workspaceFollowers.size === 0) return
+    const entry = this.options.runStore.listWorkspaces().find(candidate => candidate.path === workspacePath)
+    if (entry === undefined) return
+    const identity = this.options.runStore.registerWorkspaceIdentity(entry.path)
+    const frame: WorkspaceFollowFrame = {
+      type: 'upsert',
+      workspace: {
+        workspaceId: WorkspaceId(identity.workspaceId),
+        path: entry.path,
+        title: entry.name,
+        sessionIds: this.workspaceSessionIds(entry.path),
+        createdAt: entry.addedAt,
+        updatedAt: entry.lastUsedAt,
+      },
+    }
+    for (const listener of [...this.workspaceFollowers]) {
+      try {
+        listener(frame)
+      } catch {
+        // isolate subscriber errors
+      }
+    }
+  }
+
+  async createRpcSession(request: SessionCreateRequest): Promise<SessionId> {
+    const { sessionId, workspaceId, cwd } = request
+    if (workspaceId !== undefined && cwd !== undefined) {
+      throw new RemoteError('gateway/bad-request', 'session.create accepts workspaceId or cwd, not both', {})
+    }
+    let workspaceDir = cwd ?? process.cwd()
+    if (workspaceId !== undefined) {
+      const path = this.options.runStore.workspacePathFromId(workspaceId)
+      if (path === undefined) throw new RemoteError('workspace/not-found', 'Workspace not found', { workspaceId })
+      workspaceDir = path
+    }
+    if (sessionId !== undefined) {
+      if (sessionId.trim().length === 0 || sessionId === '.' || sessionId === '..') {
+        throw new RemoteError('gateway/bad-request', 'Invalid session identity', {})
+      }
+      if (sessionId.startsWith(workerSessionId(''))) {
+        throw new RemoteError('session/not-found', 'Session not found', { sessionId })
+      }
+    }
+
+    try {
+      const created = await this.createSession({ workspaceDir }, request)
+      return SessionId(created.sessionId)
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'invalid-params') {
+        throw new RemoteError('gateway/bad-request', 'Invalid workspace directory', {})
+      }
+      throw error
+    }
+  }
+
+  private async createSession(
+    input: CreateDirectSessionRequest, request?: SessionCreateRequest,
+  ): Promise<DirectSessionDetailView> {
+    let canonicalRoot: string
+    try {
+      canonicalRoot = await new WorkspaceGuard(input.workspaceDir).ensureRoot()
+    } catch (error) {
+      throw new ApiError(
+        'invalid-params',
+        error instanceof Error ? error.message : 'Invalid workspace directory',
+        { field: 'workspaceDir' },
+      )
+    }
+
+    const { sessionId: namedId, agentPreset, workspaceId } = request ?? {}
+    let sessionId: string | undefined = namedId
+    if (namedId !== undefined) {
+      const runtime = await this.ensureCordisContext()
+      const stored = await runtime.sessionPersistence.stat(namedId)
+      this.assertRunning()
+      this.assertCurrentWorkspace(workspaceId, canonicalRoot)
+      const existing = this.sessions.get(namedId)
+      if (stored !== undefined && (
+        resolveSessionOwnerKind(stored.header) !== 'direct' || stored.header.origin === 'subagent' || existing === undefined
+      )) {
+        throw new RemoteError('session/not-found', 'Session not found', { sessionId: namedId })
+      }
+      if (existing !== undefined) {
+        if (existing.record.workspaceDir !== canonicalRoot) {
+          throw new RemoteError('session/conflict', 'Session belongs to another workspace', {
+            sessionId: namedId, requestedCwd: canonicalRoot, existingCwd: existing.record.workspaceDir,
+          })
+        }
+        if (!existing.running && existing.record.messageCount === 0) {
+          if (agentPreset !== undefined) {
+            throw new RemoteError('agent-preset/conflict', 'Desktop does not compose an agent preset roster', {
+              sessionId: namedId, requestedPreset: agentPreset,
+            })
+          }
+          return this.toDetail(existing)
+        }
+        sessionId = undefined
+      }
+    }
+
+    this.assertRunning()
+    this.assertCurrentWorkspace(workspaceId, canonicalRoot)
+    const defaultConfig = this.options.runStore.getDefaultLlmConfig()
+    const resolvedSelection =
+      this.options.llm === undefined
+        ? undefined
+        : resolvePreferredModel(
+            this.options.llm,
+            input.provider !== undefined && input.modelId !== undefined
+              ? { provider: input.provider, modelId: input.modelId }
+              : defaultConfig !== undefined
+                ? { provider: defaultConfig.provider, modelId: defaultConfig.modelId }
+                : undefined,
+          )
+
+    const provider = input.provider ?? resolvedSelection?.provider ?? defaultConfig?.provider ?? 'workbuddy'
+    const modelId = input.modelId ?? resolvedSelection?.model.id ?? defaultConfig?.modelId ?? 'hy4-preview'
+    const now = new Date().toISOString()
+    sessionId ??= `dc-${randomUUID()}`
+
+    const record: PersistedDirectSession = {
+      sessionId,
+      ownerKind: 'direct',
+      title: input.title?.trim() || 'New Chat',
+      workspaceDir: canonicalRoot,
+      provider,
+      modelId,
+      reasoningEffort: input.reasoningEffort ?? defaultConfig?.reasoningEffort,
+      permissionPreset: input.permissionPreset ?? 'workspace-write',
+      maxSteps: Math.max(1, Math.min(200, input.maxSteps ?? DEFAULT_DIRECT_CHAT_MAX_STEPS)),
+      turnState: 'idle',
+      messageCount: 0,
+      createdAt: now,
+      updatedAt: now,
+      nextSeq: 1,
+      events: [],
+    }
+
+    const live = this.createLiveEntry(record)
+    this.sessions.set(sessionId, live)
+    let persisted = false
+    try {
+      this.persistSessions()
+      persisted = true
+      this.options.runStore.addWorkspace(canonicalRoot)
+    } catch (error) {
+      this.sessions.delete(sessionId)
+      if (persisted) {
+        try {
+          this.persistSessions()
+        } catch (rollback) {
+          throw new AggregateError([error, rollback], 'Direct Chat creation rollback failed')
+        }
+      }
+      throw error
+    }
+    this.publishWorkspace(canonicalRoot)
+    return this.toDetail(live)
+  }
+
+  private assertCurrentWorkspace(workspaceId: WorkspaceId | undefined, canonicalRoot: string): void {
+    if (workspaceId !== undefined && this.options.runStore.workspacePathFromId(workspaceId) !== canonicalRoot) {
+      throw new RemoteError('workspace/not-found', 'Workspace not found', { workspaceId })
+    }
+  }
+
+  private async getSession(sessionId: string): Promise<DirectSessionDetailView> {
+    const live = this.requireLiveSession(sessionId)
+    if (live.titleMutation !== undefined || live.record.pendingNativeTitle !== undefined) {
+      await this.withTitleMutation(live, () => this.recoverNativeTitle(live))
+    }
+    return this.toDetail(live)
+  }
+
+  private async updateSession(
+    sessionId: string,
+    patch: UpdateDirectSessionRequest,
+  ): Promise<DirectSessionDetailView> {
+    const live = this.requireLiveSession(sessionId)
+    return this.withTitleMutation(live, async () => {
+      await this.recoverNativeTitle(live)
+      this.applySessionPatch(live, patch)
+      return this.toDetail(live)
+    })
+  }
+
+  private applySessionPatch(live: LiveDirectSession, patch: UpdateDirectSessionRequest): void {
+    this.assertRunning()
+    const rec = live.record
+    const title = patch.title?.trim()
+    const before = { ...rec, events: title ? [...rec.events] : rec.events }
+    let titleEvent: DirectSessionEventView | undefined
+    try {
+      if (title) {
+        rec.title = title
+        titleEvent = this.recordEvent(live, 'title-updated', live.activeStep, { title })
+      }
+      if (patch.provider !== undefined && patch.provider.trim().length > 0) {
+        rec.provider = patch.provider.trim()
+      }
+      if (patch.modelId !== undefined && patch.modelId.trim().length > 0) {
+        rec.modelId = patch.modelId.trim()
+      }
+      if (patch.reasoningEffort !== undefined) {
+        rec.reasoningEffort = patch.reasoningEffort ?? undefined
+      }
+      if (patch.permissionPreset !== undefined) rec.permissionPreset = patch.permissionPreset
+      if (patch.maxSteps !== undefined) rec.maxSteps = Math.max(1, Math.min(200, Math.floor(patch.maxSteps)))
+      rec.updatedAt = new Date().toISOString()
+      this.persistSessions()
+    } catch (error) {
+      Object.assign(rec, before)
+      rec.reasoningEffort = before.reasoningEffort
+      throw error
+    }
+    if (titleEvent !== undefined) this.publishEvent(live, titleEvent)
+  }
+
+  private async deleteSession(
+    sessionId: string,
+  ): Promise<{ readonly deleted: true; readonly sessionId: string }> {
+    const live = this.requireLiveSession(sessionId)
+    return this.withTitleMutation(live, async () => {
+      live.deleting = true
+      try {
+        await this.cancelTurn(sessionId)
+        if (live.handle !== undefined) {
+          try {
+            await live.handle.dispose()
+          } catch {
+            // ignore
+          }
+          live.handle = undefined
+        }
+        this.sessions.delete(sessionId)
+        try {
+          this.persistSessions()
+        } catch (error) {
+          this.sessions.set(sessionId, live)
+          throw error
+        }
+        live.followupQueue.length = 0
+        live.historyLifetime.abort()
+        return { deleted: true, sessionId }
+      } finally {
+        live.deleting = false
+        this.startNextDirectTurn(live)
+      }
+    })
+  }
+
+  private async sendMessage(
+    sessionId: string,
+    input: SendDirectMessageRequest,
+  ): Promise<SendDirectMessageResponse> {
+    const live = this.requireLiveSession(sessionId)
+    if (live.deleting) throw new ApiError('not-found', 'Direct Chat session not found')
+    const delivery: DirectMessageDelivery = input.delivery ?? (live.running ? 'steer' : 'prompt')
+
+    if (input.text.startsWith('/') && !live.running) {
+      const handled = await this.handleSlashCommand(live, input.text)
+      if (handled !== undefined) {
+        return {
+          accepted: true,
+          sessionId,
+          delivery,
+          turnState: live.record.turnState,
+          commandResult: handled,
+        }
+      }
+    }
+
+    if (live.deleting || this.sessions.get(sessionId) !== live) throw new ApiError('not-found', 'Direct Chat session not found')
+
+    if (live.running) {
+      if (delivery === 'steer' && live.turn?.accepting === true && live.handle !== undefined) {
+        live.handle.agent.steer(
+          createUserMessage({
+            content: [{ type: 'text', text: `[Steer]: ${input.text}` }],
+            source: { kind: 'user' },
+          }),
+        )
+        this.appendEvent(live, 'steer-received', live.activeStep, { text: input.text })
+        return { accepted: true, sessionId, delivery: 'steer', turnState: live.record.turnState }
+      }
+      live.followupQueue.push({ ...input, delivery: 'followup' })
+      this.appendEvent(live, 'followup-queued', live.activeStep, { text: input.text })
+      return { accepted: true, sessionId, delivery: 'followup', turnState: live.record.turnState }
+    }
+
+    this.assertTurnCapacity()
+    this.startDirectTurn(live, input)
+
+    return {
+      accepted: true,
+      sessionId,
+      delivery,
+      turnState: live.record.turnState,
+    }
+  }
+
+  private assertTurnCapacity(): void {
+    const activeCount = [...this.sessions.values()].filter(s => s.running).length
+    if (activeCount >= MAX_CONCURRENT_DIRECT_TURNS) {
+      throw new ApiError(
+        'queue-full',
+        `At most ${String(MAX_CONCURRENT_DIRECT_TURNS)} concurrent Direct Chat turns may run simultaneously`,
+      )
+    }
+  }
+
+  private async cancelTurn(
+    sessionId: string,
+    keepInbox = false,
+  ): Promise<{ readonly cancelled: boolean; readonly sessionId: string }> {
+    const live = this.requireLiveSession(sessionId)
+    const wasRunning = live.running
+    live.activeAbort?.abort('Cancelled by user')
+    for (const [id, pending] of live.pendingApprovals.entries()) {
+      clearTimeout(pending.timer)
+      pending.resolve('deny')
+      this.appendEvent(live, 'approval-resolved', live.activeStep, {
+        approvalId: id,
+        outcome: 'deny',
+      })
+    }
+    live.pendingApprovals.clear()
+    for (const [id, q] of live.pendingQuestions.entries()) {
+      q.resolve({ selectedOptionIds: [], text: '' })
+      this.appendEvent(live, 'question-resolved', live.activeStep, {
+        questionId: id,
+        cancelled: true,
+      })
+    }
+    live.pendingQuestions.clear()
+    live.handle?.agent.cancel({ kind: 'user' }, { keepInbox })
+    if (wasRunning) {
+      this.setTurnState(live, 'cancelled')
+    }
+    return { cancelled: wasRunning, sessionId }
+  }
+
+  private subscribeSessionEvents(
+    sessionId: string,
+    listener: (event: DirectSessionEventView) => void,
+  ): () => void {
+    const live = this.requireLiveSession(sessionId)
+    live.listeners.add(listener)
+    let active = true
+    return () => {
+      if (!active) return
+      active = false
+      live.listeners.delete(listener)
+    }
+  }
+
+  private async decideApproval(
+    sessionId: string,
+    approvalId: string,
+    outcome: Exclude<ApprovalOutcome, 'timeout-deny'>,
+  ): Promise<{ readonly approvalId: string; readonly outcome: ApprovalOutcome }> {
+    const live = this.requireLiveSession(sessionId)
+    const pending = live.pendingApprovals.get(approvalId)
+    if (pending === undefined) {
+      throw new ApiError('not-found', `Pending approval "${approvalId}" not found`)
+    }
+    clearTimeout(pending.timer)
+    live.pendingApprovals.delete(approvalId)
+    if (outcome === 'approve-session') {
+      live.approvedTools.add(pending.view.toolName)
+    }
+    this.appendEvent(live, 'approval-resolved', live.activeStep, {
+      approvalId,
+      toolName: pending.view.toolName,
+      outcome,
+    })
+    pending.resolve(outcome)
+    return { approvalId, outcome }
+  }
+
+  private async answerQuestion(
+    sessionId: string,
+    questionId: string,
+    answer: { readonly selectedOptionIds?: readonly string[]; readonly text?: string },
+  ): Promise<{ readonly questionId: string; readonly answered: true }> {
+    const live = this.requireLiveSession(sessionId)
+    const pending = live.pendingQuestions.get(questionId)
+    if (pending === undefined) {
+      throw new ApiError('not-found', `Pending question "${questionId}" not found`)
+    }
+    live.pendingQuestions.delete(questionId)
+    const normalized = {
+      selectedOptionIds: [...(answer.selectedOptionIds ?? [])],
+      text: answer.text?.trim() ?? '',
+    }
+    this.appendEvent(live, 'question-resolved', live.activeStep, {
+      questionId,
+      selectedOptionIds: normalized.selectedOptionIds,
+      text: normalized.text,
+    })
+    pending.resolve(normalized)
+    return { questionId, answered: true }
+  }
+
+  // --------------------------------------------------------------- attachments
+
+  private async uploadAttachment(input: {
+    readonly name: string
+    readonly mimeType: string
+    readonly contentBase64: string
+  }): Promise<AttachmentDescriptor> {
+    const data = Buffer.from(input.contentBase64, 'base64')
+    if (data.byteLength === 0) {
+      throw new ApiError('invalid-params', 'Attachment payload is empty', { field: 'contentBase64' })
+    }
+    if (data.byteLength > MAX_ATTACHMENT_BYTES) {
+      throw new ApiError('invalid-params', 'Attachment exceeds 50 MiB limit', { field: 'contentBase64' })
+    }
+    const attachmentId = `att-${randomUUID()}`
+    const safeName = input.name.replace(/[/\\:*?"<>|]/gu, '_').slice(0, 180)
+    const kind: 'image' | 'file' = input.mimeType.startsWith('image/') ? 'image' : 'file'
+    const descriptor: AttachmentDescriptor = {
+      attachmentId,
+      name: safeName,
+      mimeType: input.mimeType,
+      size: data.byteLength,
+      kind,
+      url: `/api/v1/attachments/${attachmentId}`,
+      createdAt: new Date().toISOString(),
+    }
+    writeFileSync(join(this.attachmentsDir, `${attachmentId}.bin`), data)
+    writeFileSync(join(this.attachmentsDir, `${attachmentId}.json`), JSON.stringify(descriptor, null, 2))
+    return descriptor
+  }
+
+  private async getAttachment(attachmentId: string): Promise<AttachmentContentView> {
+    if (!/^[A-Za-z0-9_-]+$/u.test(attachmentId)) {
+      throw new ApiError('invalid-params', 'Invalid attachmentId', { field: 'attachmentId' })
+    }
+    const metaPath = join(this.attachmentsDir, `${attachmentId}.json`)
+    const binPath = join(this.attachmentsDir, `${attachmentId}.bin`)
+    if (!existsSync(metaPath) || !existsSync(binPath)) {
+      throw new ApiError('not-found', `Attachment "${attachmentId}" not found`)
+    }
+    const descriptor = JSON.parse(readFileSync(metaPath, 'utf8')) as AttachmentDescriptor
+    const data = readFileSync(binPath)
+    return { descriptor, data }
+  }
+
+  // ----------------------------------------------------------------- terminals
+
+  private async listTerminals(workspaceDir?: string): Promise<readonly TerminalSessionView[]> {
+    const filterWs = workspaceDir ? resolve(workspaceDir) : undefined
+    return [...this.terminals.values()]
+      .filter(t => (filterWs === undefined ? true : resolve(t.workspaceDir) === filterWs))
+      .map(t => this.toTerminalView(t))
+  }
+
+  private async createTerminal(input: {
+    readonly workspaceDir: string
+    readonly cols?: number
+    readonly rows?: number
+    readonly shell?: string
+  }): Promise<TerminalSessionView> {
+    let canonicalRoot: string
+    try {
+      canonicalRoot = await new WorkspaceGuard(input.workspaceDir).ensureRoot()
+    } catch (error) {
+      throw new ApiError(
+        'invalid-params',
+        error instanceof Error ? error.message : 'Invalid workspace directory',
+        { field: 'workspaceDir' },
+      )
+    }
+
+    const activeInWs = [...this.terminals.values()].filter(
+      t => resolve(t.workspaceDir) === canonicalRoot && (t.state === 'spawning' || t.state === 'running'),
+    ).length
+    if (activeInWs >= MAX_TERMINALS_PER_WORKSPACE) {
+      throw new ApiError(
+        'queue-full',
+        `Workspace already has ${String(MAX_TERMINALS_PER_WORKSPACE)} active PTY terminals`,
+      )
+    }
+
+    const isWin = process.platform === 'win32'
+    const shell = input.shell?.trim() || (isWin ? 'powershell.exe' : process.env['SHELL'] || '/bin/sh')
+    const args = isWin && /powershell/iu.test(shell) ? ['-NoLogo', '-NoProfile', '-Command', '-'] : []
+    const terminalId = `term-${randomUUID().slice(0, 12)}`
+    const cols = Math.max(20, Math.floor(input.cols ?? 100))
+    const rows = Math.max(8, Math.floor(input.rows ?? 28))
+
+    const proc = spawn(shell, args, {
+      cwd: canonicalRoot,
+      env: buildSanitizedChildEnv(),
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+    })
+
+    const live: LiveTerminalSession = {
+      terminalId,
+      workspaceDir: canonicalRoot,
+      shell,
+      cols,
+      rows,
+      state: 'spawning',
+      exitCode: null,
+      createdAt: new Date().toISOString(),
+      buffer: '',
+      proc,
+      sockets: new Set(),
+    }
+
+    const pushChunk = (chunk: Buffer | string): void => {
+      const text = typeof chunk === 'string' ? chunk : chunk.toString('utf8')
+      if (text.length === 0) return
+      live.buffer += text
+      if (live.buffer.length > MAX_TERMINAL_BUFFER_CHARS) {
+        live.buffer = live.buffer.slice(-MAX_TERMINAL_BUFFER_CHARS)
+      }
+      const frame = JSON.stringify({ type: 'output', data: text })
+      for (const ws of live.sockets) {
+        if (ws.readyState === ws.OPEN) {
+          ws.send(frame)
+        }
+      }
+    }
+
+    proc.once('spawn', () => {
+      if (live.state === 'spawning') {
+        live.state = 'running'
+        const frame = JSON.stringify({ type: 'state', state: live.state, exitCode: null })
+        for (const ws of live.sockets) {
+          if (ws.readyState === ws.OPEN) ws.send(frame)
+        }
+      }
+    })
+    proc.stdout.on('data', pushChunk)
+    proc.stderr.on('data', pushChunk)
+    proc.once('exit', (code) => {
+      if (live.state !== 'killed') {
+        live.state = 'exited'
+      }
+      live.exitCode = code ?? 0
+      const frame = JSON.stringify({ type: 'state', state: live.state, exitCode: live.exitCode })
+      for (const ws of live.sockets) {
+        if (ws.readyState === ws.OPEN) ws.send(frame)
+      }
+    })
+    proc.once('error', (err) => {
+      pushChunk(`\r\n[terminal error: ${err.message}]\r\n`)
+      if (live.state !== 'killed') {
+        live.state = 'exited'
+      }
+      live.exitCode = 1
+    })
+
+    if (proc.pid !== undefined) {
+      live.state = 'running'
+    }
+
+    this.terminals.set(terminalId, live)
+    return this.toTerminalView(live)
+  }
+
+  private async writeTerminalInput(terminalId: string, data: string): Promise<{ readonly ok: true }> {
+    const live = this.terminals.get(terminalId)
+    if (live === undefined) {
+      throw new ApiError('not-found', `Terminal "${terminalId}" not found`)
+    }
+    this.writeToTerminalProc(live, data)
+    return { ok: true }
+  }
+
+  private async resizeTerminal(
+    terminalId: string,
+    cols: number,
+    rows: number,
+  ): Promise<{ readonly ok: true; readonly cols: number; readonly rows: number }> {
+    const live = this.terminals.get(terminalId)
+    if (live === undefined) {
+      throw new ApiError('not-found', `Terminal "${terminalId}" not found`)
+    }
+    live.cols = cols
+    live.rows = rows
+    return { ok: true, cols, rows }
+  }
+
+  private async closeTerminal(
+    terminalId: string,
+  ): Promise<{ readonly closed: true; readonly terminalId: string }> {
+    const live = this.terminals.get(terminalId)
+    if (live === undefined) {
+      throw new ApiError('not-found', `Terminal "${terminalId}" not found`)
+    }
+    await this.terminateTerminal(live)
+    this.terminals.delete(terminalId)
+    return { closed: true, terminalId }
+  }
+
+  private writeToTerminalProc(live: LiveTerminalSession, data: string): void {
+    if (live.state !== 'running' && live.state !== 'spawning') return
+    if (!live.proc.stdin.destroyed && live.proc.stdin.writable) {
+      live.proc.stdin.write(data)
+    }
+  }
+
+  private async terminateTerminal(live: LiveTerminalSession): Promise<void> {
+    live.state = 'killed'
+    for (const ws of live.sockets) {
+      try {
+        if (ws.readyState === ws.OPEN) {
+          ws.send(JSON.stringify({ type: 'state', state: 'killed', exitCode: live.exitCode }))
+        }
+        ws.close()
+      } catch {
+        // ignore
+      }
+    }
+    live.sockets.clear()
+    if (live.proc.pid !== undefined && live.proc.exitCode === null) {
+      await killProcessTree(live.proc.pid)
+    }
+  }
+
+  // ------------------------------------------------------------------- browser
+
+  private async listBrowserSessions(): Promise<{
+    readonly driverAvailable: boolean
+    readonly driverPath?: string
+    readonly items: readonly BrowserSessionView[]
+  }> {
+    const discovery = discoverBrowserExecutable()
+    return {
+      driverAvailable: discovery.available,
+      ...(discovery.available ? { driverPath: discovery.executablePath } : {}),
+      items: [...this.browserSessions.values()].map(b => this.toBrowserView(b)),
+    }
+  }
+
+  private async createBrowserSession(input: { readonly url?: string }): Promise<BrowserSessionView> {
+    const discovery = discoverBrowserExecutable()
+    if (!discovery.available) {
+      throw new ApiError('browser-driver-unavailable', discovery.reason)
+    }
+    this.browserSessions.clear()
+    const now = new Date().toISOString()
+    const id = `browser-${randomUUID().slice(0, 10)}`
+    const url = input.url?.trim() || 'about:blank'
+    const session: LiveBrowserSession = {
+      browserSessionId: id,
+      state: 'attached',
+      url,
+      title: url === 'about:blank' ? 'Blank Page' : url,
+      driver: `${discovery.channel}:${discovery.executablePath}`,
+      createdAt: now,
+      updatedAt: now,
+    }
+    this.browserSessions.set(id, session)
+    return this.toBrowserView(session)
+  }
+
+  private async runBrowserAction(
+    browserSessionId: string,
+    input: {
+      readonly action: 'navigate' | 'screenshot' | 'click' | 'eval'
+      readonly url?: string
+      readonly selector?: string
+      readonly script?: string
+    },
+  ): Promise<BrowserSessionView> {
+    const session = this.browserSessions.get(browserSessionId)
+    if (session === undefined) {
+      throw new ApiError('not-found', `Browser session "${browserSessionId}" not found`)
+    }
+    session.state = 'acting'
+    if (input.action === 'navigate' && input.url) {
+      session.url = input.url.trim()
+      session.title = session.url
+    }
+    session.state = 'attached'
+    session.updatedAt = new Date().toISOString()
+    return this.toBrowserView(session)
+  }
+
+  private async closeBrowserSession(
+    browserSessionId: string,
+  ): Promise<{ readonly closed: true; readonly browserSessionId: string }> {
+    const session = this.browserSessions.get(browserSessionId)
+    if (session === undefined) {
+      throw new ApiError('not-found', `Browser session "${browserSessionId}" not found`)
+    }
+    session.state = 'closed'
+    this.browserSessions.delete(browserSessionId)
+    return { closed: true, browserSessionId }
+  }
+
+  // ----------------------------------------------------------------------- lsp
+
+  private async getLspStatus(): Promise<{ readonly servers: readonly LspServerStatusView[] }> {
+    const result = discoverLocalLspServers()
+    const servers: LspServerStatusView[] = [
+      ...result.detected.map(d => ({
+        language: d.id,
+        binary: d.config.command,
+        state: 'ready' as const,
+        commandPath: d.resolvedPath,
+        detail: `Discovered from ${d.source}`,
+      })),
+      ...result.missing.map(m => ({
+        language: m.id,
+        binary: m.id,
+        state: 'degraded' as const,
+        detail: m.hint,
+      })),
+    ]
+    return { servers }
+  }
+
+  // ----------------------------------------------------------------- schedules
+
+  private async listSchedules(): Promise<readonly ScheduleItemView[]> {
+    const saved = this.options.runStore.getSetting<readonly ScheduleItemView[]>(SETTING_KEY_SCHEDULES)
+    return Array.isArray(saved) ? saved : []
+  }
+
+  private async createSchedule(input: {
+    readonly name: string
+    readonly cron?: string
+    readonly runAt?: string
+    readonly prompt: string
+    readonly workspaceDir: string
+  }): Promise<ScheduleItemView> {
+    let canonicalRoot: string
+    try {
+      canonicalRoot = await new WorkspaceGuard(input.workspaceDir).ensureRoot()
+    } catch (error) {
+      throw new ApiError(
+        'invalid-params',
+        error instanceof Error ? error.message : 'Invalid workspace directory',
+        { field: 'workspaceDir' },
+      )
+    }
+    const existing = await this.listSchedules()
+    const item: ScheduleItemView = {
+      scheduleId: `sched-${randomUUID().slice(0, 10)}`,
+      name: input.name,
+      ...(input.cron ? { cron: input.cron } : {}),
+      ...(input.runAt ? { runAt: input.runAt } : {}),
+      prompt: input.prompt,
+      workspaceDir: canonicalRoot,
+      enabled: true,
+      createdAt: new Date().toISOString(),
+    }
+    this.options.runStore.setSetting(SETTING_KEY_SCHEDULES, [item, ...existing])
+    return item
+  }
+
+  private async deleteSchedule(
+    scheduleId: string,
+  ): Promise<{ readonly deleted: true; readonly scheduleId: string }> {
+    const existing = await this.listSchedules()
+    const next = existing.filter(s => s.scheduleId !== scheduleId)
+    if (next.length === existing.length) {
+      throw new ApiError('not-found', `Schedule "${scheduleId}" not found`)
+    }
+    this.options.runStore.setSetting(SETTING_KEY_SCHEDULES, next)
+    return { deleted: true, scheduleId }
+  }
+
+  // ------------------------------------------------------------ turn execution
+
+  private async handleSlashCommand(
+    live: LiveDirectSession,
+    rawText: string,
+  ): Promise<string | undefined> {
+    const trimmed = rawText.trim()
+    const [cmdRaw, ...restParts] = trimmed.split(/\s+/u)
+    const cmd = (cmdRaw ?? '').toLowerCase()
+    const arg = restParts.join(' ').trim()
+
+    if (cmd === '/help') {
+      const msg = [
+        'Available Direct Chat slash commands:',
+        '- `/help` — Show available commands',
+        '- `/clear` — Clear visible session timeline',
+        '- `/compact` — Compact session context window',
+        '- `/model <provider::modelId>` — Switch active model',
+        '- `/permission <read-only|workspace-write|auto-review|full-access>` — Switch permission preset',
+        '- `/plan <goal>` — Start structured planning turn',
+        '- `/goal <objective>` — Start multi-step goal turn',
+      ].join('\n')
+      this.appendEvent(live, 'system-notice', 0, { command: '/help', text: msg })
+      return msg
+    }
+
+    if (cmd === '/clear') {
+      live.record.events = []
+      live.record.messageCount = 0
+      live.record.updatedAt = new Date().toISOString()
+      this.appendEvent(live, 'system-notice', 0, { command: '/clear', text: 'Conversation cleared.' })
+      this.persistSessions()
+      return 'Conversation cleared.'
+    }
+
+    if (cmd === '/compact') {
+      this.setTurnState(live, 'compacting')
+      this.appendEvent(live, 'compaction', 0, {
+        initialTokens: Math.max(128, live.record.events.length * 42),
+        finalTokens: Math.max(64, Math.floor(live.record.events.length * 16)),
+      })
+      this.setTurnState(live, 'idle')
+      return 'Session context compacted.'
+    }
+
+    if (cmd === '/permission' && arg.length > 0) {
+      if (arg === 'read-only' || arg === 'workspace-write' || arg === 'auto-review' || arg === 'full-access') {
+        await this.updateSession(live.record.sessionId, { permissionPreset: arg })
+        const msg = `Permission preset updated to ${arg}.`
+        this.appendEvent(live, 'system-notice', 0, { command: '/permission', text: msg })
+        return msg
+      }
+      throw new ApiError('invalid-params', `Unknown permission preset: ${arg}`, { field: 'text' })
+    }
+
+    if (cmd === '/model' && arg.includes('::')) {
+      const [provider, modelId] = arg.split('::', 2)
+      if (provider && modelId) {
+        await this.updateSession(live.record.sessionId, { provider, modelId })
+        const msg = `Model switched to ${provider}::${modelId}.`
+        this.appendEvent(live, 'system-notice', 0, { command: '/model', text: msg })
+        return msg
+      }
+    }
+
+    return undefined
+  }
+
+  private async executeTurn(
+    live: LiveDirectSession,
+    input: SendDirectMessageRequest,
+    turn: DirectTurn,
+    submission?: DirectPromptSubmission,
+  ): Promise<void> {
+    live.running = true
+    live.activeStep = 0
+    const abortController = new AbortController()
+    live.activeAbort = abortController
+
+    const rec = live.record
+    const resolvedAttachments: AttachmentDescriptor[] = []
+    const attachmentContextLines: string[] = []
+    let admitted = false
+
+    try {
+      if (rec.messageCount === 0 && (rec.title === 'New Chat' || rec.title === '新对话') && input.text.length > 0) {
+        rec.title = deriveAutoTitle(input.text)
+        this.appendEvent(live, 'title-updated', 0, { title: rec.title })
+      }
+
+      for (const attId of input.attachments ?? []) {
+        const asset = await this.getAttachment(attId)
+        resolvedAttachments.push(asset.descriptor)
+        const binPath = join(this.attachmentsDir, `${asset.descriptor.attachmentId}.bin`)
+        attachmentContextLines.push(
+          `- [${asset.descriptor.kind}] ${asset.descriptor.name} (${asset.descriptor.mimeType}, ${String(asset.descriptor.size)} bytes, savedPath=${binPath})`,
+        )
+      }
+
+      const fileRefs = new Set<string>([
+        ...(input.fileReferences ?? []),
+        ...extractInlineFileMentions(input.text),
+      ])
+      const resolvedFileBlocks: string[] = []
+      const guard = new WorkspaceGuard(rec.workspaceDir)
+      for (const relPath of fileRefs) {
+        try {
+          const abs = await guard.resolvePath(relPath)
+          const info = await stat(abs)
+          if (info.isFile()) {
+            const rawBuf = await readFile(abs)
+            const excerpt = rawBuf.subarray(0, 16 * 1024).toString('utf8')
+            resolvedFileBlocks.push(`<referenced_file path="${relPath}">\n${excerpt}\n</referenced_file>`)
+          }
+        } catch {
+          // Non-file or outside-workspace @token stays literal text.
+        }
+      }
+
+      for (const refSessionId of extractSessionMentions(input.text)) {
+        const refLive = this.sessions.get(refSessionId)
+        if (refLive !== undefined) {
+          const tail = refLive.record.events
+            .filter(e => e.kind === 'user-message' || e.kind === 'text-delta')
+            .slice(-6)
+            .map(e => `${e.kind}: ${String(e.payload['text'] ?? '')}`)
+            .join('\n')
+          if (tail.length > 0) {
+            resolvedFileBlocks.push(`<referenced_session id="${refSessionId}" title="${refLive.record.title}">\n${tail}\n</referenced_session>`)
+          }
+        }
+      }
+
+      if (submission === undefined) {
+        rec.messageCount += 1
+        this.appendEvent(live, 'user-message', 0, {
+          text: input.text,
+          attachments: resolvedAttachments,
+          fileReferences: [...fileRefs],
+        })
+      }
+
+      abortController.signal.throwIfAborted()
+      if (this.options.llm === undefined) {
+        throw new Error('No LLM runtime is configured on this host.')
+      }
+
+      const runtimeCtx = await this.ensureCordisContext()
+      this.syncProviders(runtimeCtx)
+      const selection = resolvePreferredModel(this.options.llm, {
+        provider: rec.provider,
+        modelId: rec.modelId,
+      })
+      if (selection === undefined) {
+        throw new Error(`No LLM model registered for ${rec.provider}::${rec.modelId}`)
+      }
+      this.ensureProviderRegistered(runtimeCtx, selection.provider)
+
+      const handle = await this.acquireAgentHandle(
+        runtimeCtx,
+        live,
+        selection.provider,
+        selection.model.id,
+        abortController.signal,
+      )
+      abortController.signal.throwIfAborted()
+      const agent = handle.agent
+      this.selectTurnModel(agent, rec, selection.provider, selection.model.id)
+
+      const disposers: Array<() => void> = []
+      const toolExecutor = new CodingToolExecutor(rec.workspaceDir)
+      let turnError: string | undefined
+      let turnEndEvent: Extract<SessionEvent, { type: 'turn/end' }> | undefined
+
+      try {
+        disposers.push(
+          agent.ctx.systemPrompt.section({
+            name: 'direct-chat:system',
+            order: 100,
+            interpolate: false,
+            text: [
+              'You are Tzs Direct Chat Assistant running on the unified ReactLoopAgent kernel.',
+              `Workspace root: ${rec.workspaceDir}`,
+              `Permission preset: ${rec.permissionPreset}`,
+              'Use tools responsibly, ask the user via ask_user when ambiguous decisions arise, and respond clearly in the user language.',
+            ].join('\n'),
+          }),
+        )
+
+        for (const toolDef of CODING_TOOL_DEFINITIONS) {
+          disposers.push(
+            agent.ctx.tools.register(this.buildDirectTool(live, toolDef, toolExecutor, abortController.signal, runtimeCtx.attachments)),
+          )
+        }
+
+        disposers.push(agent.ctx.tools.register(this.buildAskUserTool(live, abortController.signal)))
+
+        disposers.push(
+          agent.ctx.on('agent/pre-step', async (payload, next) => {
+            if (payload.step > rec.maxSteps) {
+              return { kind: 'reject' }
+            }
+            live.activeStep = payload.step
+            this.setTurnState(live, 'streaming_llm')
+            this.appendEvent(live, 'step-started', payload.step, {
+              step: payload.step,
+              maxSteps: rec.maxSteps,
+            })
+            return next()
+          }),
+        )
+
+        disposers.push(
+          agent.ctx.on('agent/assistant-stream', ({ frame }: { frame: AssistantStreamFrame }) => {
+            if (frame.type !== 'chunk') return
+            if (frame.chunk.type === 'text-delta' && frame.chunk.text.length > 0) {
+              this.appendEvent(live, 'text-delta', live.activeStep, { text: frame.chunk.text })
+            } else if (frame.chunk.type === 'reasoning-delta' && frame.chunk.text.length > 0) {
+              this.appendEvent(live, 'reasoning-delta', live.activeStep, { text: frame.chunk.text })
+            }
+          }),
+        )
+
+        disposers.push(
+          agent.ctx.on('agent/error', ({ error }) => {
+            turnError = error instanceof Error ? error.message : String(error)
+          }),
+        )
+
+        disposers.push(
+          agent.ctx.on('session/event', (session, event) => {
+            if (session !== agent.session) return
+            if (event.type === 'tool/result') live.fileSearch?.invalidate()
+            if (event.type === 'turn/start') {
+              turnEndEvent = undefined
+              turnError = undefined
+            } else if (event.type === 'turn/end') {
+              turnEndEvent = event
+            } else if (event.type === 'user/message' && event.data.source.kind === 'user' && 'rpcId' in event.data.source) {
+              const text = event.data.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n')
+              if (rec.messageCount === 0 && (rec.title === 'New Chat' || rec.title === '新对话') && text.length > 0) {
+                rec.title = deriveAutoTitle(text)
+                this.appendEvent(live, 'title-updated', 0, { title: rec.title })
+              }
+              rec.messageCount += 1
+              this.appendEvent(live, 'user-message', live.activeStep, { text })
+            }
+          }),
+        )
+
+        const composedTextParts = [input.text]
+        if (resolvedFileBlocks.length > 0) {
+          composedTextParts.push(resolvedFileBlocks.join('\n\n'))
+        }
+        if (attachmentContextLines.length > 0) {
+          composedTextParts.push(`Attached items:\n${attachmentContextLines.join('\n')}`)
+        }
+
+        abortController.signal.throwIfAborted()
+        if (submission === undefined) {
+          this.setTurnState(live, 'streaming_llm')
+          agent.followup(createUserMessage({
+            content: [{ type: 'text', text: composedTextParts.join('\n\n') }],
+            source: { kind: 'user' },
+          }))
+        } else {
+          await submission.enqueue()
+          admitted = true
+          submission.accepted.resolve()
+        }
+        turn.accepting = true
+        turn.ready.resolve()
+        await agent.whenIdle()
+        turn.accepting = false
+        await runtimeCtx.sessionPersistence.flush()
+
+        const endReason = turnEndEvent?.data.reason
+        if (abortController.signal.aborted || endReason?.kind === 'aborted') {
+          this.appendEvent(live, 'turn-cancelled', live.activeStep, { reason: 'Cancelled by user' })
+          this.setTurnState(live, 'cancelled')
+        } else if (turnError !== undefined || endReason?.kind === 'error') {
+          const message = turnError ?? (endReason?.kind === 'error' ? endReason.error.message : 'Direct Chat turn error')
+          this.appendEvent(live, 'turn-error', live.activeStep, { error: message })
+          this.setTurnState(live, 'error')
+        } else {
+          this.appendEvent(live, 'turn-finished', live.activeStep, { steps: live.activeStep })
+          this.setTurnState(live, 'idle')
+        }
+      } finally {
+        for (let i = disposers.length - 1; i >= 0; i -= 1) {
+          try {
+            disposers[i]!()
+          } catch {
+            // ignore
+          }
+        }
+      }
+    } catch (error) {
+      if (submission !== undefined && !admitted) {
+        submission.accepted.reject(error)
+        return
+      }
+      if (abortController.signal.aborted) {
+        this.appendEvent(live, 'turn-cancelled', live.activeStep, { reason: 'Cancelled by user' })
+        this.setTurnState(live, 'cancelled')
+      } else {
+        const message = error instanceof Error ? error.message : String(error)
+        this.appendEvent(live, 'turn-error', live.activeStep, { error: message })
+        this.setTurnState(live, 'error')
+      }
+    } finally {
+      turn.accepting = false
+      turn.ready.resolve()
+      live.turn = undefined
+      live.running = false
+      live.activeAbort = undefined
+      if (this.sessions.get(rec.sessionId) === live) this.persistSessions()
+      this.startNextDirectTurn(live)
+    }
+  }
+
+  private selectTurnModel(agent: Agent, record: PersistedDirectSession, provider: string, model: string): void {
+    const effort = record.reasoningEffort === undefined ? undefined : ReasoningEffortId(record.reasoningEffort)
+    const current = agent.model.current()
+    if (current?.provider === provider && current.model === model && current.reasoningEffort === effort) return
+    agent.model.select({ provider, model, ...(effort === undefined ? {} : { reasoningEffort: effort }) })
+  }
+
+  private startDirectTurn(
+    live: LiveDirectSession,
+    input: SendDirectMessageRequest,
+    submission?: DirectPromptSubmission,
+  ): void {
+    const turn: DirectTurn = { ready: Promise.withResolvers<void>(), accepting: false }
+    live.turn = turn
+    if (submission === undefined) this.setTurnState(live, 'preparing_context')
+    turn.done = this.executeTurn(live, input, turn, submission)
+    void turn.done.catch(error => this.cordisCtx?.logger.warn('Direct Chat turn settlement failed', error))
+  }
+
+  private startNextDirectTurn(live: LiveDirectSession): void {
+    if (this.disposed || live.deleting || live.running || this.sessions.get(live.record.sessionId) !== live) return
+    const next = live.followupQueue.shift()
+    if (next === undefined) return
+    this.startDirectTurn(live, next)
+  }
+
+  private buildDirectTool(
+    live: LiveDirectSession,
+    toolDef: (typeof CODING_TOOL_DEFINITIONS)[number],
+    toolExecutor: CodingToolExecutor,
+    turnSignal: AbortSignal,
+    attachments: Context['attachments'],
+  ): ToolDefinition {
+    return {
+      name: toolDef.name,
+      description: toolDef.description ?? toolDef.name,
+      parameters: sanitizeSchemaNode(toolDef.parameters) as Record<string, unknown>,
+      output: {
+        schema: TOOL_OUTPUT_SCHEMA,
+        render: (_args, value) => {
+          const record = value as { readonly ok: boolean; readonly output: string }
+          return [{ type: 'text', text: record.output }]
+        },
+      },
+      execute: async (args, exec) => {
+        const callId = String(exec.callId)
+        const argObj = (args !== null && typeof args === 'object' && !Array.isArray(args))
+          ? (args as Record<string, unknown>)
+          : {}
+        const rawArgs = JSON.stringify(argObj)
+        const preset = live.record.permissionPreset
+
+        if (preset === 'read-only' && (isWriteTool(toolDef.name) || isShellTool(toolDef.name))) {
+          const deniedMsg = `Permission preset "read-only" blocks tool "${toolDef.name}" (sandbox-denied).`
+          this.appendEvent(live, 'tool-start', live.activeStep, {
+            toolCallId: callId,
+            toolName: toolDef.name,
+            arguments: rawArgs,
+          })
+          this.appendEvent(live, 'tool-end', live.activeStep, {
+            toolCallId: callId,
+            toolName: toolDef.name,
+            ok: false,
+            error: deniedMsg,
+            outputPreview: deniedMsg,
+          })
+          return { ok: false, output: deniedMsg }
+        }
+
+        const needsApproval =
+          !live.approvedTools.has(toolDef.name)
+          && (
+            (preset === 'workspace-write' && isShellTool(toolDef.name))
+            || (preset === 'auto-review' && (isWriteTool(toolDef.name) || isShellTool(toolDef.name)))
+          )
+
+        if (needsApproval) {
+          const outcome = await this.requestApproval(live, toolDef.name, argObj)
+          if (outcome === 'deny' || outcome === 'timeout-deny') {
+            const msg = outcome === 'timeout-deny'
+              ? `Tool "${toolDef.name}" denied due to approval-timeout.`
+              : `Tool "${toolDef.name}" was denied by the operator.`
+            this.appendEvent(live, 'tool-end', live.activeStep, {
+              toolCallId: callId,
+              toolName: toolDef.name,
+              ok: false,
+              error: msg,
+              outputPreview: msg,
+            })
+            return { ok: false, output: msg }
+          }
+        }
+
+        this.setTurnState(live, 'executing_tools')
+        const startedAt = Date.now()
+        this.appendEvent(live, 'tool-start', live.activeStep, {
+          toolCallId: callId,
+          toolName: toolDef.name,
+          arguments: rawArgs,
+        })
+
+        const combinedSignal = AbortSignal.any([exec.signal, turnSignal])
+        const path = argObj['path']
+        const attachment = toolDef.name === 'read_file' && typeof path === 'string' && path.startsWith(ATTACHMENT_PATH_PREFIX)
+        const owner = live.handle?.agent
+        const result = attachment && owner !== undefined
+          ? await readSessionFile(attachments, owner.session, path, argObj, combinedSignal)
+            .then(output => ({ ok: true, output: redactSecrets(output) }))
+            .catch((error: unknown) => ({ ok: false, output: redactSecrets(error instanceof Error ? error.message : String(error)) }))
+          : await toolExecutor.execute(toolDef.name, rawArgs, {
+            signal: combinedSignal,
+            onCommandOutput: (chunk) => {
+              this.appendEvent(live, 'tool-output', live.activeStep, {
+                toolCallId: callId,
+                toolName: toolDef.name,
+                text: chunk.slice(0, 2000),
+              })
+            },
+          })
+
+        this.appendEvent(live, 'tool-end', live.activeStep, {
+          toolCallId: callId,
+          toolName: toolDef.name,
+          ok: result.ok,
+          durationMs: Date.now() - startedAt,
+          outputPreview: result.output.slice(0, 2000),
+        })
+        this.setTurnState(live, 'streaming_llm')
+        return { ok: result.ok, output: result.output }
+      },
+    }
+  }
+
+  private buildAskUserTool(live: LiveDirectSession, turnSignal: AbortSignal): ToolDefinition {
+    return {
+      name: 'ask_user',
+      description: 'Ask the operator a structured question with optional choices and wait for their answer.',
+      parameters: ASK_USER_SCHEMA as Record<string, unknown>,
+      output: {
+        schema: TOOL_OUTPUT_SCHEMA,
+        render: (_args, value) => {
+          const record = value as { readonly ok: boolean; readonly output: string }
+          return [{ type: 'text', text: record.output }]
+        },
+      },
+      execute: async (args) => {
+        if (turnSignal.aborted) {
+          return { ok: false, output: 'Cancelled' }
+        }
+        const obj = (args !== null && typeof args === 'object' && !Array.isArray(args))
+          ? (args as Record<string, unknown>)
+          : {}
+        const prompt = typeof obj['prompt'] === 'string' ? obj['prompt'] : 'Please provide input'
+        const multiSelect = obj['multiSelect'] === true
+        const allowFreeText = obj['allowFreeText'] !== false
+        const rawOptions = Array.isArray(obj['options']) ? obj['options'] : []
+        const options: QuestionOptionView[] = rawOptions
+          .filter((item): item is Record<string, unknown> => item !== null && typeof item === 'object')
+          .map((item, idx) => ({
+            id: typeof item['id'] === 'string' && item['id'].length > 0 ? item['id'] : `opt-${String(idx + 1)}`,
+            label: typeof item['label'] === 'string' ? item['label'] : `Option ${String(idx + 1)}`,
+            ...(typeof item['description'] === 'string' ? { description: item['description'] } : {}),
+          }))
+
+        const questionId = `q-${randomUUID().slice(0, 10)}`
+        const view: PendingQuestionView = {
+          questionId,
+          sessionId: live.record.sessionId,
+          prompt,
+          multiSelect,
+          allowFreeText,
+          options,
+          createdAt: new Date().toISOString(),
+        }
+
+        const answer = await new Promise<{ readonly selectedOptionIds: readonly string[]; readonly text: string }>(
+          (resolveAnswer) => {
+            live.pendingQuestions.set(questionId, { view, resolve: resolveAnswer })
+            this.setTurnState(live, 'awaiting_user_question')
+            this.appendEvent(live, 'question-required', live.activeStep, { question: view })
+          },
+        )
+        this.setTurnState(live, 'streaming_llm')
+        return {
+          ok: true,
+          output: JSON.stringify(answer),
+        }
+      },
+    }
+  }
+
+  private requestApproval(
+    live: LiveDirectSession,
+    toolName: string,
+    args: Record<string, unknown>,
+  ): Promise<ApprovalOutcome> {
+    const approvalId = `apr-${randomUUID().slice(0, 10)}`
+    const now = Date.now()
+    const summary =
+      toolName === 'run_command' && typeof args['command'] === 'string'
+        ? `Run shell command: ${args['command'].slice(0, 120)}`
+        : `Execute tool ${toolName}`
+    const view: PendingApprovalView = {
+      approvalId,
+      sessionId: live.record.sessionId,
+      toolName,
+      summary,
+      riskLevel: toolName === 'run_command' ? 'high' : 'medium',
+      arguments: redactUnknown(args) as Readonly<Record<string, unknown>>,
+      createdAt: new Date(now).toISOString(),
+      expiresAt: new Date(now + this.approvalTimeoutMs).toISOString(),
+    }
+
+    return new Promise<ApprovalOutcome>((resolveOutcome) => {
+      const timer = setTimeout(() => {
+        if (!live.pendingApprovals.has(approvalId)) return
+        live.pendingApprovals.delete(approvalId)
+        this.appendEvent(live, 'approval-resolved', live.activeStep, {
+          approvalId,
+          toolName,
+          outcome: 'timeout-deny',
+        })
+        resolveOutcome('timeout-deny')
+      }, this.approvalTimeoutMs)
+      timer.unref?.()
+
+      live.pendingApprovals.set(approvalId, {
+        view,
+        timer,
+        resolve: resolveOutcome,
+      })
+      this.setTurnState(live, 'awaiting_approval')
+      this.appendEvent(live, 'approval-required', live.activeStep, { approval: view })
+    })
+  }
+
+  // ------------------------------------------------------------------ Cordis
+
+  private assertRunning(): void {
+    if (this.disposed) throw new Error('Direct Chat is shutting down')
+  }
+
+  private async ensureCordisContext(): Promise<Context> {
+    this.assertRunning()
+    if (this.cordisCtx !== undefined) return this.cordisCtx
+    if (this.bootPromise !== undefined) return this.bootPromise
+
+    this.bootPromise = (async () => {
+      const ctx = new Context()
+      try {
+        if (this.options.memory !== undefined) {
+          ;(ctx as unknown as { ameMemory?: MemorySearchable }).ameMemory = this.options.memory
+        }
+        ;(ctx as unknown as { contextForge?: { readonly calibrator: TokenCalibrator } }).contextForge = {
+          calibrator: new TokenCalibrator(),
+        }
+        await ctx.plugin(SessionStore)
+        await ctx.plugin(SessionProjectionRegistry)
+        await ctx.plugin(sessionPersistenceSqlite, {
+          root: this.sessionsDir,
+          compression: 'none',
+          listConcurrency: 2,
+          frameEvents: 64,
+        })
+        await ctx.plugin(SqliteSessionQueryEngine, { path: ':memory:', openAt: 'first-search' })
+        await ctx.plugin(LocalAttachmentStore, { dshHome: resolve(this.options.spillDir) })
+        ctx.provide('attachmentReadPath', ref => ATTACHMENT_PATH_PREFIX + ref.attachmentId)
+        await ctx.plugin(clientConnection)
+        await ctx.plugin(LlmService)
+        await ctx.plugin(SystemPrompt)
+        await ctx.plugin(ToolsService)
+        await ctx.plugin(nativeToolExecutor)
+        await ctx.plugin(TokenMeter)
+        await ctx.plugin(CommandRuntime)
+        await ctx.plugin(AgentRegistry)
+        await ctx.plugin(AgentLoop)
+        await ctx.plugin(SessionTitleService, SESSION_TITLE_CONFIG)
+        await ctx.plugin(FileUploads)
+        await ctx.plugin(SkillService)
+        await ctx.plugin(filesystemSkills, {
+          tzsHome: this.options.stateDir,
+          customSkillDirs: filesystemSkills.resolveBundledSkillDirs(resolve(import.meta.dirname, '../../..')),
+          watch: false,
+        })
+        ctx.effect(() => ctx.fileUploads.registerAgentResolver(id => this.resolveRpcAgent(id)), 'direct-chat file upload ownership')
+        await ctx.plugin(llmRetry)
+        const commands = new SessionCommandController(ctx, new ApiSessionAgentController(ctx), process.cwd())
+        await commands.initialize()
+        const list = new ApiSessionList(ctx, 16)
+        await list.initialize()
+        await this.restoreForkRecords(ctx)
+        this.assertRunning()
+        this.sessionCommands = commands
+        this.sessionList = list
+        this.cordisCtx = ctx
+        return ctx
+      } catch (error) {
+        await ctx.fiber.dispose()
+        throw error
+      }
+    })()
+
+    try {
+      return await this.bootPromise
+    } finally {
+      this.bootPromise = undefined
+    }
+  }
+
+  private syncProviders(ctx: Context): void {
+    const port = this.options.llm
+    if (port === undefined) return
+    const providersFn = (port as { listProviders?: () => readonly unknown[] }).listProviders
+    if (typeof providersFn === 'function') {
+      for (const candidate of providersFn.call(port)) {
+        if (!isFullProviderAdapter(candidate)) continue
+        if (ctx.llm.getProvider(candidate.id) === undefined) {
+          this.bridgedProviders.set(candidate.id, ctx.llm.registerProvider(candidate))
+        }
+      }
+      return
+    }
+    const ids = new Set<string>(port.listModels().map(m => m.provider))
+    for (const id of ids) {
+      this.ensureProviderRegistered(ctx, id)
+    }
+  }
+
+  private ensureProviderRegistered(ctx: Context, providerId: string): void {
+    if (ctx.llm.getProvider(providerId) !== undefined || this.options.llm === undefined) return
+    const port = this.options.llm
+    const providersFn = (port as { listProviders?: () => readonly unknown[] }).listProviders
+    if (typeof providersFn === 'function') {
+      const candidate = providersFn.call(port).find(
+        p => p !== null && typeof p === 'object' && (p as { id?: unknown }).id === providerId,
+      )
+      if (isFullProviderAdapter(candidate)) {
+        this.bridgedProviders.set(providerId, ctx.llm.registerProvider(candidate))
+        return
+      }
+    }
+    this.bridgedProviders.set(
+      providerId,
+      ctx.llm.registerProvider(createPortProviderAdapter(providerId, port)),
+    )
+  }
+
+  private async acquireAgentHandle(
+    runtimeCtx: Context,
+    live: LiveDirectSession,
+    provider: string,
+    model: string,
+    signal: AbortSignal,
+  ): Promise<AgentHandle> {
+    signal.throwIfAborted()
+    if (live.handle !== undefined) return live.handle
+    // A follow activation and a first turn may arrive together. The Session owns the
+    // writer opening, while each caller still checks its own cancellation before use.
+    live.openingHandle ??= this.openAgentHandle(runtimeCtx, live, provider, model).finally(() => {
+      live.openingHandle = undefined
+    })
+    const handle = await live.openingHandle
+    signal.throwIfAborted()
+    return handle
+  }
+
+  private async openAgentHandle(
+    runtimeCtx: Context, live: LiveDirectSession, provider: string, model: string,
+  ): Promise<AgentHandle> {
+    const { signal } = live.historyLifetime
+    signal.throwIfAborted()
+    const sid = SessionId(live.record.sessionId)
+    const persisted = await runtimeCtx.sessionPersistence.stat(sid, { signal })
+    if (persisted !== undefined && (
+      resolveSessionOwnerKind(persisted.header) !== 'direct' || persisted.header.origin === 'subagent'
+    )) {
+      throw new ApiError('not-found', 'Direct Chat session not found')
+    }
+    const handle = persisted !== undefined
+      ? await runtimeCtx.agents.resume({
+          resumeSessionId: sid,
+          signal,
+          agentOptions: { provider, model },
+        })
+      : await runtimeCtx.agents.create({
+          sessionId: sid,
+          signal,
+          meta: {
+            cwd: live.record.workspaceDir,
+            ownerKind: 'direct',
+          },
+          agentOptions: { provider, model },
+        })
+    if (this.disposed || live.deleting || signal.aborted || this.sessions.get(sid) !== live) {
+      await handle.dispose()
+      signal.throwIfAborted()
+      throw new ApiError('not-found', 'Direct Chat session not found')
+    }
+    live.handle = handle
+    return handle
+  }
+
+  // --------------------------------------------------------------- persistence
+
+  private loadPersistedSessions(): void {
+    if (!existsSync(this.sessionsIndexPath)) return
+    try {
+      const raw = JSON.parse(readFileSync(this.sessionsIndexPath, 'utf8')) as PersistedDirectSession[]
+      if (!Array.isArray(raw)) return
+      for (const rec of raw) {
+        if (typeof rec?.sessionId !== 'string') continue
+        rec.turnState = 'idle'
+        if (rec.pendingNativeFork !== undefined) this.pendingForks.set(rec.sessionId, rec)
+        else this.sessions.set(rec.sessionId, this.createLiveEntry(rec))
+      }
+    } catch {
+      // Ignore corrupt index and start fresh.
+    }
+  }
+
+  private persistSessions(): void {
+    const records = [...Array.from(this.sessions.values(), live => live.record), ...this.pendingForks.values()]
+    const tmpPath = `${this.sessionsIndexPath}.tmp`
+    writeFileSync(tmpPath, JSON.stringify(records, null, 2), 'utf8')
+    renameSync(tmpPath, this.sessionsIndexPath)
+  }
+
+  private createLiveEntry(record: PersistedDirectSession): LiveDirectSession {
+    return {
+      record,
+      historyLifetime: new AbortController(),
+      handle: undefined,
+      openingHandle: undefined,
+      titleMutation: undefined,
+      activeAbort: undefined,
+      turn: undefined,
+      activeStep: 0,
+      approvedTools: new Set(),
+      pendingApprovals: new Map(),
+      pendingQuestions: new Map(),
+      followupQueue: [],
+      listeners: new Set(),
+      deleting: false,
+      running: false,
+    }
+  }
+
+  private requireLiveSession(sessionId: string): LiveDirectSession {
+    const live = this.sessions.get(sessionId)
+    if (live === undefined) {
+      throw new ApiError('not-found', `Direct Chat session "${sessionId}" not found`)
+    }
+    return live
+  }
+
+  private setTurnState(live: LiveDirectSession, state: DirectTurnState): void {
+    live.record.turnState = state
+    live.record.updatedAt = new Date().toISOString()
+    this.appendEvent(live, 'turn-state', live.activeStep, { turnState: state })
+  }
+
+  private appendEvent(
+    live: LiveDirectSession,
+    kind: string,
+    step: number,
+    payload: Readonly<Record<string, unknown>>,
+  ): DirectSessionEventView {
+    const event = this.recordEvent(live, kind, step, payload)
+    this.publishEvent(live, event)
+    return event
+  }
+
+  private recordEvent(
+    live: LiveDirectSession,
+    kind: string,
+    step: number,
+    payload: Readonly<Record<string, unknown>>,
+  ): DirectSessionEventView {
+    const event: DirectSessionEventView = {
+      seq: live.record.nextSeq++,
+      sessionId: live.record.sessionId,
+      kind,
+      step,
+      payload: redactUnknown(payload) as Readonly<Record<string, unknown>>,
+      at: new Date().toISOString(),
+    }
+    live.record.events.push(event)
+    if (live.record.events.length > 1000) {
+      live.record.events = live.record.events.slice(-800)
+    }
+    live.record.updatedAt = event.at
+    return event
+  }
+
+  private publishEvent(live: LiveDirectSession, event: DirectSessionEventView): void {
+    for (const listener of [...live.listeners]) {
+      try {
+        listener(event)
+      } catch {
+        // isolate subscriber errors
+      }
+    }
+  }
+
+  private toSummary(live: LiveDirectSession): DirectSessionSummaryView {
+    const r = live.record
+    return {
+      sessionId: r.sessionId,
+      ownerKind: 'direct',
+      title: r.title,
+      workspaceDir: r.workspaceDir,
+      provider: r.provider,
+      modelId: r.modelId,
+      ...(r.reasoningEffort === undefined ? {} : { reasoningEffort: r.reasoningEffort }),
+      permissionPreset: r.permissionPreset,
+      maxSteps: r.maxSteps,
+      turnState: r.turnState,
+      messageCount: r.messageCount,
+      pendingApprovalCount: live.pendingApprovals.size,
+      pendingQuestionCount: live.pendingQuestions.size,
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
+    }
+  }
+
+  private toDetail(live: LiveDirectSession): DirectSessionDetailView {
+    return {
+      ...this.toSummary(live),
+      events: [...live.record.events],
+      pendingApprovals: [...live.pendingApprovals.values()].map(p => p.view),
+      pendingQuestions: [...live.pendingQuestions.values()].map(q => q.view),
+    }
+  }
+
+  private toTerminalView(live: LiveTerminalSession): TerminalSessionView {
+    return {
+      terminalId: live.terminalId,
+      workspaceDir: live.workspaceDir,
+      shell: live.shell,
+      cols: live.cols,
+      rows: live.rows,
+      state: live.state,
+      exitCode: live.exitCode,
+      wsPath: `/api/v1/terminals/${encodeURIComponent(live.terminalId)}/ws`,
+      createdAt: live.createdAt,
+      recentOutput: live.buffer,
+    }
+  }
+
+  private toBrowserView(live: LiveBrowserSession): BrowserSessionView {
+    return {
+      browserSessionId: live.browserSessionId,
+      state: live.state,
+      url: live.url,
+      title: live.title,
+      driver: live.driver,
+      ...(live.screenshotDataUrl === undefined ? {} : { screenshotDataUrl: live.screenshotDataUrl }),
+      createdAt: live.createdAt,
+      updatedAt: live.updatedAt,
+    }
+  }
+}

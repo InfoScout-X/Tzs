@@ -1,0 +1,54 @@
+{
+  "name": "@tzs/session-query",
+  "description": "Combined session query service contract with concrete reads, traces, and filters",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./types": {
+      "types": "./lib/types/types.d.ts",
+      "default": "./lib/types/types.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/index.js",
+    "lib/types/**/*.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/session-format-catalog": "workspace:*",
+    "zod": "4.6.6"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/session-persistence": "workspace:*",
+    "@tzs/session-projection": "workspace:*",
+    "@tzs/session-projection-cache": "workspace:*",
+    "@tzs/session-title": "workspace:*",
+    "@tzs/tool-todo": "workspace:*"
+  },
+  "devDependencies": {
+    "@tzs/brand": "workspace:*",
+    "@tzs/cordis": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/session-persistence": "workspace:*",
+    "@tzs/session-projection": "workspace:*",
+    "@tzs/session-projection-cache": "workspace:*",
+    "@tzs/session-title": "workspace:*"
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "name": "@tzs/ame-memory",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "AME cross-session memory engine: episodes, controlled versioned operations, conflict governance, FTS5 trigram / LIKE search, context injection, and consolidation.",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "license": "MIT",
+  "files": [
+    "lib/index.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ],
+  "dependencies": {
+    "@tzs/contracts": "workspace:*",
+    "@tzs/core": "workspace:*",
+    "@tzs/error": "workspace:*",
+    "@tzs/orchestration-store": "workspace:*",
+    "zod": "^4.6.6"
+  }
+}

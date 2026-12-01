@@ -1,0 +1,30 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+    {
+      "path": "../../platform/error"
+    },
+    {
+      "path": "../store"
+    },
+    {
+      "path": "../contracts"
+    },
+    {
+      "path": "../core"
+    },
+    {
+      "path": "../../platform/desktop-ipc"
+    },
+    {
+      "path": "../../agent/llm"
+    }
+  ]
+}

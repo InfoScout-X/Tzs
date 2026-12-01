@@ -1,0 +1,15 @@
+The plugin "vite-tsconfig-paths" is detected. Vite now supports tsconfig paths resolution natively via the resolve.tsconfigPaths option. You can remove the plugin and set resolve.tsconfigPaths: true in your Vite config instead.
+
+ RUN  v4.1.11 D:/MyProject/Test.Project/personal-agent/Tzs
+
+ ✓ apps/desktop-host/tests/workbench-and-workspaces.spec.ts > Slice 3 workspace persistence, file guard, and plugin workbench > persists workspace_registry entries across AgentRunStore close/reopen without touching orchestrator.sqlite 13ms
+ ✓ apps/desktop-host/tests/workbench-and-workspaces.spec.ts > Slice 3 workspace persistence, file guard, and plugin workbench > registers local DSH plugin client bundle and lists built-in MCP presets 18ms
+ ✓ apps/desktop-host/tests/workbench-and-workspaces.spec.ts > Slice 3 workspace persistence, file guard, and plugin workbench > S16 E rejects stale client generations and keeps an unrelated active plugin when a mount times out 67ms
+ ✓ apps/desktop-host/tests/workbench-and-workspaces.spec.ts > Slice 3 workspace persistence, file guard, and plugin workbench > serves /workspaces, enforces path-traversal sandbox on /workspaces/files & /file, and serves registered /modules/* 749ms
+ ✓ apps/desktop-host/tests/workbench-and-workspaces.spec.ts > Slice 3 workspace persistence, file guard, and plugin workbench > rejects stale, missing, and post-terminal client-status reports with 409 over HTTP 731ms
+
+ Test Files  1 passed (1)
+      Tests  5 passed (5)
+   Start at  14:28:58
+   Duration  11.60s (transform 2.83s, setup 0ms, import 9.87s, tests 1.58s, environment 0ms)
+

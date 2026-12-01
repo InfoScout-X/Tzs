@@ -1,0 +1,30 @@
+{
+  "name": "@tzs/client-test-runtime",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./src/*": "./src/*"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@testing-library/dom": "^10.4.1",
+    "@testing-library/react": "^16.3.3",
+    "@tzs/api-gateway": "workspace:*",
+    "@tzs/api-remote-access": "workspace:*",
+    "@tzs/client-connection": "workspace:*",
+    "@tzs/client-modules": "workspace:*",
+    "@tzs/client-ui-renderer": "workspace:*",
+    "@tzs/client-ui-session": "workspace:*",
+    "@tzs/client-ui-slots": "workspace:*",
+    "@tzs/client-ui-workspace": "workspace:*",
+    "@tzs/client-web": "workspace:*",
+    "@tzs/cordis": "workspace:*",
+    "@tzs/cordis-plugin-loader": "workspace:*",
+    "@tzs/package-manifest": "workspace:*",
+    "@tzs/remote-mock": "workspace:*",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "vitest": "^4.1.11"
+  }
+}

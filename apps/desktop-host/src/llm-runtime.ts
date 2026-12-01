@@ -1,0 +1,389 @@
+/**
+ * Standalone LLM runtime composition for `@tzs/desktop-host`.
+ *
+ * Boots a Cordis `Context` with `LlmService` (`ctx.llm`) and mounts BOTH upstream-ported
+ * LLM provider plugins together with their persistent account pools:
+ * 1. `@tzs/llm-workbuddy`: WorkBuddy CN (`workbuddy`) + Global (`workbuddy-global`)
+ *    backed by `WorkBuddyAccountPool` under `<stateDir>/llm/workbuddy`.
+ * 2. `@tzs/llm-our-free-model`: 7-lane Our Free Model (`our-free-model`,
+ *    `our-free-model-region`, `qoder`, `qodercn`, `trae`, `zcode`) backed by
+ *    `ChannelPackAccountPool` + `CredentialVault` under `<stateDir>/llm/our-free-model`.
+ *
+ * @module @tzs/desktop-host/llm-runtime
+ */
+
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { Context } from '@tzs/cordis'
+import { createLlmManagementPort, type LlmDefaultSelection, type LlmManagementPort } from '@tzs/api'
+import { planModelContextBudget } from '@tzs/context-forge'
+import { ApiError } from '@tzs/contracts'
+import { CredentialVault, LlmService, type CanonicalEffort } from '@tzs/llm'
+import {
+  CHANNEL_PACK_PROVIDERS,
+  ChannelPackAccountPool,
+  createDefaultOurFreeModelTransports,
+  createOurFreeModelPlugin,
+  type ChannelPackProviderId,
+} from '@tzs/llm-our-free-model'
+import {
+  TokenRefresher,
+  WorkBuddyAccountPool,
+  WorkBuddyOAuthFlow,
+  createWorkBuddyPlugin,
+} from '@tzs/llm-workbuddy'
+import { resolvePreferredModel, type AgentRunStore } from '@tzs/worker-runtime'
+
+/** Options for booting {@link startDesktopLlmRuntime}. */
+export interface DesktopLlmRuntimeOptions {
+  /** Base host state directory; LLM pools persist under `<stateDir>/llm/`. */
+  readonly stateDir: string
+  /** Optional persistent run store used to read/write default LLM selection. */
+  readonly runStore?: AgentRunStore
+}
+
+/** Running LLM subsystem owned by the desktop Host process. */
+export interface DesktopLlmRuntime {
+  readonly ctx: Context
+  readonly llm: LlmService
+  readonly port: LlmManagementPort
+  readonly workbuddyCnPool: WorkBuddyAccountPool
+  readonly workbuddyGlobalPool: WorkBuddyAccountPool
+  readonly channelPackPool: ChannelPackAccountPool
+  /** Dispose the Cordis tree and every provider adapter cleanly (idempotent). */
+  dispose(): Promise<void>
+}
+
+/**
+ * Boot the Cordis LLM service and mount WorkBuddy + Our-Free-Model plugins with
+ * their persisted multi-account pools.
+ *
+ * @param options - Runtime configuration specifying the host state directory.
+ * @returns Active {@link DesktopLlmRuntime} handle.
+ */
+export async function startDesktopLlmRuntime(
+  options: DesktopLlmRuntimeOptions,
+): Promise<DesktopLlmRuntime> {
+  const llmRootDir = join(resolve(options.stateDir), 'llm')
+  const workbuddyDir = join(llmRootDir, 'workbuddy')
+  const ofmDir = join(llmRootDir, 'our-free-model')
+  const ofmVaultDir = join(ofmDir, 'vault')
+
+  const workbuddyCnPool = new WorkBuddyAccountPool({
+    region: 'cn',
+    stateDir: workbuddyDir,
+  })
+  const workbuddyGlobalPool = new WorkBuddyAccountPool({
+    region: 'global',
+    stateDir: workbuddyDir,
+  })
+
+  const channelPackVault = new CredentialVault({ baseDir: ofmVaultDir })
+  const channelPackPool = new ChannelPackAccountPool({
+    stateDir: ofmDir,
+    vault: channelPackVault,
+  })
+  // Recover existing vault credentials if `state.json` has not been created yet,
+  // or load persisted accounts/locks/dead-models when present.
+  await channelPackPool.bootstrapFromVault()
+
+  const ctx = new Context()
+  try {
+    await ctx.plugin(LlmService)
+    await ctx.plugin(
+      createWorkBuddyPlugin({
+        stateDir: workbuddyDir,
+        cnPool: workbuddyCnPool,
+        globalPool: workbuddyGlobalPool,
+        tokenRefresher: new TokenRefresher(),
+      }),
+      {},
+    )
+    await ctx.plugin(
+      createOurFreeModelPlugin({
+        pool: channelPackPool,
+        transports: createDefaultOurFreeModelTransports(),
+      }),
+    )
+  } catch (error) {
+    await ctx.fiber.dispose()
+    throw error
+  }
+
+  const llm = ctx.get('llm')
+  if (llm === undefined) {
+    await ctx.fiber.dispose()
+    throw new Error('Failed to activate Cordis LlmService in desktop-host runtime')
+  }
+
+  const oauthFlow = new WorkBuddyOAuthFlow({
+    pools: {
+      cn: workbuddyCnPool,
+      global: workbuddyGlobalPool,
+    },
+  })
+  const channelPackProviderSet = new Set<string>(CHANNEL_PACK_PROVIDERS)
+
+  const resolveEffectiveDefault = (): LlmDefaultSelection | undefined => {
+    const saved = options.runStore?.getDefaultLlmConfig()
+    if (saved !== undefined) {
+      return {
+        provider: saved.provider,
+        modelId: saved.modelId,
+        ...(saved.reasoningEffort === undefined ? {} : { reasoningEffort: saved.reasoningEffort }),
+      }
+    }
+    const preferred = resolvePreferredModel(llm)
+    if (preferred === undefined) return undefined
+    return {
+      provider: preferred.provider,
+      modelId: preferred.model.id,
+    }
+  }
+
+  let disposed = false
+  return {
+    ctx,
+    llm,
+    port: createLlmManagementPort(llm, {
+      computeContextProfile: (model) => planModelContextBudget(model),
+      startWorkBuddyOAuth: async (region) => {
+        return await oauthFlow.startLogin(region)
+      },
+      pollWorkBuddyOAuth: async (state) => {
+        const res = await oauthFlow.pollLogin(state)
+        if (!res.done) {
+          return { done: false, status: 'pending' }
+        }
+        if (res.status === 'authenticated') {
+          // Refresh live /v3/config catalogs immediately so newly available models (e.g. hy4flash) appear.
+          await llm.refreshModels('workbuddy').catch(() => {})
+          await llm.refreshModels('workbuddy-global').catch(() => {})
+          return {
+            done: true,
+            status: 'authenticated',
+            ...(res.account?.id === undefined ? {} : { accountId: res.account.id }),
+            ...(res.credential.nickname === undefined ? {} : { label: res.credential.nickname }),
+          }
+        }
+        return {
+          done: true,
+          status: res.status,
+          error: res.error,
+        }
+      },
+      addChannelPackAccount: async (input) => {
+        if (!channelPackProviderSet.has(input.provider)) {
+          throw new ApiError(
+            'invalid-params',
+            `Unsupported channel-pack provider "${input.provider}". Expected one of: ${CHANNEL_PACK_PROVIDERS.join(', ')}`,
+            { field: 'provider' },
+          )
+        }
+        const entry = await channelPackPool.addAccount({
+          id: input.id,
+          provider: input.provider as ChannelPackProviderId,
+          ...(input.nickname === undefined ? {} : { nickname: input.nickname }),
+          credential: input.credential,
+        })
+        return {
+          id: entry.id,
+          provider: entry.provider,
+          ...(entry.nickname === undefined ? {} : { nickname: entry.nickname }),
+          enabled: entry.enabled,
+        }
+      },
+      removeChannelPackAccount: async (provider, accountId) => {
+        if (!channelPackProviderSet.has(provider)) {
+          throw new ApiError(
+            'invalid-params',
+            `Unsupported channel-pack provider "${provider}"`,
+            { field: 'provider' },
+          )
+        }
+        return await channelPackPool.removeAccount(accountId, provider as ChannelPackProviderId)
+      },
+      probePools: async () => {
+        await Promise.allSettled([
+          llm.refreshModels('workbuddy'),
+          llm.refreshModels('workbuddy-global'),
+        ])
+        const raw = llm.listPoolStatuses()
+        const resolvedEntries = await Promise.all(
+          Object.entries(raw).map(async ([key, val]) => [key, await Promise.resolve(val)] as const),
+        )
+        return Object.fromEntries(resolvedEntries)
+      },
+      importExistingPools: async () => {
+        const home = homedir()
+        const appData = process.env['APPDATA'] ?? join(home, 'AppData', 'Roaming')
+        const localAppData = process.env['LOCALAPPDATA'] ?? join(home, 'AppData', 'Local')
+        const candidateBases = [
+          join(home, '.dsh'),
+          join(home, '.workbuddy'),
+          join(appData, 'dsh'),
+          join(localAppData, 'dsh'),
+          'D:\\DeepSeek_Harness_tools',
+        ]
+        let importedWorkBuddy = 0
+        let importedChannelPack = 0
+        const seenDirs = new Set<string>()
+        const collectJsonFiles = (dir: string, depth: number): string[] => {
+          if (depth > 3 || !existsSync(dir)) return []
+          const files: string[] = []
+          try {
+            for (const entry of readdirSync(dir, { withFileTypes: true })) {
+              const full = join(dir, entry.name)
+              if (entry.isDirectory()) {
+                if (entry.name === 'node_modules' || entry.name === '.git') continue
+                files.push(...collectJsonFiles(full, depth + 1))
+              } else if (entry.isFile() && entry.name.endsWith('.json')) {
+                files.push(full)
+              }
+            }
+          } catch {
+            // ignore inaccessible directories
+          }
+          return files
+        }
+
+        const existingCn = new Set((await workbuddyCnPool.listAccounts()).map((a) => a.id))
+        const existingGlobal = new Set((await workbuddyGlobalPool.listAccounts()).map((a) => a.id))
+
+        for (const base of candidateBases) {
+          const absBase = resolve(base)
+          if (seenDirs.has(absBase) || !existsSync(absBase)) continue
+          seenDirs.add(absBase)
+          for (const file of collectJsonFiles(absBase, 0)) {
+            let parsed: unknown
+            try {
+              parsed = JSON.parse(readFileSync(file, 'utf8'))
+            } catch {
+              continue
+            }
+            if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) continue
+            const rec = parsed as Record<string, unknown>
+
+            // 1. Direct WorkBuddy credential JSON or CredentialVault envelope (`{ provider, data: { accessToken, ... } }`)
+            const credObj =
+              typeof rec['data'] === 'object' && rec['data'] !== null && !Array.isArray(rec['data'])
+                ? (rec['data'] as Record<string, unknown>)
+                : rec
+            const accessToken = typeof credObj['accessToken'] === 'string' ? credObj['accessToken'] : undefined
+            const refreshToken = typeof credObj['refreshToken'] === 'string' ? credObj['refreshToken'] : undefined
+            const uid = typeof credObj['uid'] === 'string' ? credObj['uid'] : undefined
+            const domain = typeof credObj['domain'] === 'string' ? credObj['domain'] : undefined
+            if (accessToken && refreshToken && uid) {
+              const resolvedDomain = domain ?? 'codebuddy.cn'
+              const isGlobal =
+                rec['provider'] === 'workbuddy-global' ||
+                resolvedDomain.includes('workbuddy.ai') ||
+                resolvedDomain.includes('codebuddy.ai')
+              const pool = isGlobal ? workbuddyGlobalPool : workbuddyCnPool
+              const existingSet = isGlobal ? existingGlobal : existingCn
+              try {
+                const added = await pool.addAccount({
+                  accessToken,
+                  refreshToken,
+                  expiresAtMs: typeof credObj['expiresAtMs'] === 'number' ? credObj['expiresAtMs'] : 0,
+                  domain: resolvedDomain,
+                  uid,
+                  ...(typeof credObj['nickname'] === 'string' ? { nickname: credObj['nickname'] } : {}),
+                  ...(typeof credObj['uin'] === 'string' ? { uin: credObj['uin'] } : {}),
+                  ...(typeof credObj['enterpriseId'] === 'string' ? { enterpriseId: credObj['enterpriseId'] } : {}),
+                })
+                if (!existingSet.has(added.id)) {
+                  existingSet.add(added.id)
+                  importedWorkBuddy += 1
+                }
+              } catch {
+                // ignore malformed credential
+              }
+              continue
+            }
+
+            // 2. WorkBuddy vault backup format
+            if (typeof rec['accounts'] === 'object' && rec['accounts'] !== null && rec['format'] === undefined) {
+              try {
+                const res = await workbuddyCnPool.importAccounts(JSON.stringify(rec), { respectDismissed: true })
+                importedWorkBuddy += res.imported.length
+              } catch {
+                // not a workbuddy vault backup
+              }
+            }
+
+            // 3. Our-Free-Model Channel-Pack vault backup format
+            if (rec['format'] === 'channel-pack/backup') {
+              try {
+                const res = await channelPackPool.importBackup(rec)
+                importedChannelPack += res.accountsImported
+              } catch {
+                // ignore incompatible backup
+              }
+              continue
+            }
+
+            // 4. Individual CredentialVault Channel-Pack record (`{ provider: 'qoder'|'qodercn'|'trae'|'zcode', accountId, data }`)
+            const provider = typeof rec['provider'] === 'string' ? rec['provider'] : ''
+            const accountId = typeof rec['accountId'] === 'string' ? rec['accountId'] : ''
+            if (
+              channelPackProviderSet.has(provider) &&
+              accountId.length > 0 &&
+              typeof rec['data'] === 'object' &&
+              rec['data'] !== null &&
+              !Array.isArray(rec['data'])
+            ) {
+              try {
+                await channelPackPool.addAccount({
+                  id: accountId,
+                  provider: provider as ChannelPackProviderId,
+                  ...(typeof rec['label'] === 'string' ? { nickname: rec['label'] } : {}),
+                  credential: rec['data'] as Readonly<Record<string, unknown>>,
+                })
+                importedChannelPack += 1
+              } catch {
+                // ignore invalid entry
+              }
+            }
+          }
+        }
+
+        await Promise.allSettled([
+          llm.refreshModels('workbuddy'),
+          llm.refreshModels('workbuddy-global'),
+        ])
+        const raw = llm.listPoolStatuses()
+        const resolvedEntries = await Promise.all(
+          Object.entries(raw).map(async ([key, val]) => [key, await Promise.resolve(val)] as const),
+        )
+        return {
+          importedWorkBuddy,
+          importedChannelPack,
+          pools: Object.fromEntries(resolvedEntries),
+        }
+      },
+      getDefaultModel: () => resolveEffectiveDefault(),
+      setDefaultModel: (input) => {
+        if (options.runStore !== undefined) {
+          options.runStore.setDefaultLlmConfig({
+            provider: input.provider,
+            modelId: input.modelId,
+            ...(input.reasoningEffort === undefined
+              ? {}
+              : { reasoningEffort: input.reasoningEffort as CanonicalEffort }),
+          })
+        }
+        return input
+      },
+    }),
+    workbuddyCnPool,
+    workbuddyGlobalPool,
+    channelPackPool,
+    async dispose(): Promise<void> {
+      if (disposed) return
+      disposed = true
+      await ctx.fiber.dispose()
+    },
+  }
+}

@@ -1,0 +1,4603 @@
+{
+  "schemaVersion": 1,
+  "presetCount": 142,
+  "configuredCount": 134,
+  "upstreamManagedCount": 8,
+  "presets": [
+    {
+      "id": "ahrefs",
+      "displayName": "Ahrefs",
+      "description": "Research keywords, backlinks, rankings, and site health.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "ahrefs",
+        "backlinks",
+        "mcp",
+        "seo"
+      ],
+      "homepage": "https://ahrefs.com/mcp",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "ahrefs": {
+          "transport": "http",
+          "url": "https://api.ahrefs.com/mcp/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/ahrefs"
+    },
+    {
+      "id": "amplemarket",
+      "displayName": "Amplemarket",
+      "description": "Search people and companies, enrich leads, run sequences.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "amplemarket",
+        "mcp",
+        "prospecting",
+        "sales"
+      ],
+      "homepage": "https://knowledge.amplemarket.com/articles/8022685319-connecting-to-the-amplemarket-mcp-server",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "amplemarket": {
+          "transport": "http",
+          "url": "https://mcp.amplemarket.com/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/amplemarket"
+    },
+    {
+      "id": "ashby",
+      "displayName": "Ashby",
+      "description": "Search candidates, prep interviews, and manage pipeline tasks.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "ashby",
+        "ats",
+        "mcp",
+        "recruiting"
+      ],
+      "homepage": "https://docs.ashbyhq.com/ashby-mcp-server-beta",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "ashby": {
+          "transport": "http",
+          "url": "https://mcp.ashbyhq.com/mcp/v1"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/ashby"
+    },
+    {
+      "id": "attio",
+      "displayName": "Attio",
+      "description": "Search and update CRM records, lists, notes, and tasks.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "attio",
+        "crm",
+        "mcp",
+        "sales"
+      ],
+      "homepage": "https://docs.attio.com/mcp/overview",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "attio": {
+          "transport": "http",
+          "url": "https://mcp.attio.com/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/attio"
+    },
+    {
+      "id": "beehiiv",
+      "displayName": "beehiiv",
+      "description": "Run your beehiiv newsletter from chat: draft and edit posts, organize subscribers with tags, custom fields, and segments, build automations, and review publication, post, and website performance.",
+      "version": "1.0.1",
+      "category": "integrations",
+      "tags": [
+        "beehiiv",
+        "email",
+        "mcp",
+        "newsletter"
+      ],
+      "homepage": "https://www.beehiiv.com/support/article/39255979546263-getting-started-with-the-beehiiv-mcp",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "beehiiv": {
+          "transport": "http",
+          "url": "https://mcp.beehiiv.com/mcp",
+          "placement": "server"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/beehiiv"
+    },
+    {
+      "id": "brevo",
+      "displayName": "Brevo",
+      "description": "Manage contacts, email and SMS campaigns, and CRM deals.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "brevo",
+        "email",
+        "marketing",
+        "mcp"
+      ],
+      "homepage": "https://developers.brevo.com/docs/mcp-protocol",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "brevo": {
+          "transport": "http",
+          "url": "https://mcp.brevo.com/v1/brevo/mcp",
+          "headers": {
+            "Authorization": "Bearer ${credentials:BREVO_MCP_TOKEN}"
+          }
+        }
+      },
+      "requiredCredentials": [
+        "BREVO_MCP_TOKEN"
+      ],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/brevo"
+    },
+    {
+      "id": "brex",
+      "displayName": "Brex",
+      "description": "Query expenses, receipts, bills, cards, and travel.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "brex",
+        "expenses",
+        "finance",
+        "mcp"
+      ],
+      "homepage": "https://developer.brex.com/docs/mcp",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "brex": {
+          "transport": "http",
+          "url": "https://api.brex.com/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/brex"
+    },
+    {
+      "id": "buffer",
+      "displayName": "Buffer",
+      "description": "Manage social media with Buffer: draft, schedule, and publish posts across connected channels, manage the queue and ideas, and review post performance.",
+      "version": "1.0.1",
+      "category": "integrations",
+      "tags": [
+        "buffer",
+        "mcp",
+        "scheduling",
+        "social media"
+      ],
+      "homepage": "https://developers.buffer.com/guides/integrations/mcp.html",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "buffer": {
+          "transport": "http",
+          "url": "https://mcp.buffer.com/mcp",
+          "placement": "server"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/buffer"
+    },
+    {
+      "id": "business-central",
+      "displayName": "Microsoft Dynamics 365 Business Central",
+      "description": "Work with customers, vendors, items, sales and purchase documents, and the general ledger in Business Central.",
+      "version": "1.0.0",
+      "category": "finance-and-legal",
+      "tags": [
+        "accounting",
+        "erp",
+        "mcp",
+        "microsoft"
+      ],
+      "homepage": "https://github.com/cursor/plugins/tree/main/third_party/business-central",
+      "hasMcpConfig": false,
+      "availability": "upstream-managed-no-endpoint",
+      "servers": {},
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/business-central"
+    },
+    {
+      "id": "calendly",
+      "displayName": "Calendly",
+      "description": "Check availability and book, cancel, or reschedule.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "calendar",
+        "calendly",
+        "mcp",
+        "scheduling"
+      ],
+      "homepage": "https://developer.calendly.com/calendly-mcp-server",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "calendly": {
+          "transport": "http",
+          "url": "https://mcp.calendly.com/"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/calendly"
+    },
+    {
+      "id": "campfire",
+      "displayName": "Campfire",
+      "description": "Pull financial statements, ledgers, AR/AP, revenue recognition, and close status, and ask Ember about your books.",
+      "version": "1.0.0",
+      "category": "finance-and-legal",
+      "tags": [
+        "accounting",
+        "campfire",
+        "finance",
+        "mcp"
+      ],
+      "homepage": "https://github.com/cursor/plugins/tree/main/third_party/campfire",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "campfire": {
+          "transport": "http",
+          "url": "https://api.meetcampfire.com/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/campfire"
+    },
+    {
+      "id": "circleback",
+      "displayName": "Circleback",
+      "description": "Search meetings, transcripts, action items, and emails.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "circleback",
+        "mcp",
+        "meetings",
+        "productivity"
+      ],
+      "homepage": "https://support.circleback.ai/en/articles/13249081-circleback-mcp",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "circleback": {
+          "transport": "http",
+          "url": "https://circleback.ai/api/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/circleback"
+    },
+    {
+      "id": "clay",
+      "displayName": "Clay",
+      "description": "Enrich people and companies, run AI research agents.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "clay",
+        "enrichment",
+        "mcp",
+        "sales"
+      ],
+      "homepage": "https://university.clay.com/docs/connect-to-clay-mcp",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "clay": {
+          "transport": "http",
+          "url": "https://api.clay.com/v3/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Anysphere, Inc.",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/clay"
+    },
+    {
+      "id": "close",
+      "displayName": "Close",
+      "description": "Search and update leads, contacts, opportunities, tasks, and conversations in Close.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "close",
+        "crm",
+        "mcp",
+        "sales"
+      ],
+      "homepage": "https://developer.close.com/mcp",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "close": {
+          "transport": "http",
+          "url": "https://mcp.close.com/mcp",
+          "placement": "server"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/close"
+    },
+    {
+      "id": "coda",
+      "displayName": "Coda",
+      "description": "Search docs, read pages, and update tables.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "coda",
+        "docs",
+        "knowledge",
+        "mcp"
+      ],
+      "homepage": "https://help.superhuman.com/hc/en-us/articles/46210076980365-Connect-to-the-Coda-MCP",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "coda": {
+          "transport": "http",
+          "url": "https://docs.superhuman.com/apis/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/coda"
+    },
+    {
+      "id": "coinbase",
+      "displayName": "Coinbase",
+      "description": "Check balances, get quotes, and preview or place trades.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "coinbase",
+        "crypto",
+        "finance",
+        "mcp"
+      ],
+      "homepage": "https://docs.cdp.coinbase.com/coinbase-for-agents/overview",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "coinbase": {
+          "transport": "http",
+          "url": "https://agents.coinbase.com/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/coinbase"
+    },
+    {
+      "id": "craft",
+      "displayName": "Craft",
+      "description": "Search, create, and update documents and daily notes.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "craft",
+        "documents",
+        "mcp",
+        "notes"
+      ],
+      "homepage": "https://www.craft.do/imagine/guide/mcp",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "craft": {
+          "transport": "http",
+          "url": "https://mcp.craft.do/my/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/craft"
+    },
+    {
+      "id": "createos",
+      "displayName": "CreateOS",
+      "description": "Deploy and manage projects, environments, deployments, domains, logs, cron jobs, security scans, templates, and sandboxes on NodeOps CreateOS.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "cloud",
+        "createos",
+        "deployment",
+        "mcp",
+        "nodeops"
+      ],
+      "homepage": "https://createos.sh/docs/API-MCP/MCP-Operations",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "createos": {
+          "transport": "http",
+          "url": "https://api-createos.nodeops.network/mcp",
+          "headers": {
+            "X-Api-Key": "${credentials:CREATEOS_API_KEY}"
+          }
+        }
+      },
+      "requiredCredentials": [
+        "CREATEOS_API_KEY"
+      ],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/createos"
+    },
+    {
+      "id": "customer-io",
+      "displayName": "Customer.io",
+      "description": "Build campaigns, manage segments, and query people.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "campaigns",
+        "customer-io",
+        "marketing",
+        "mcp"
+      ],
+      "homepage": "https://docs.customer.io/ai/mcp/",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "customer-io": {
+          "transport": "http",
+          "url": "https://mcp.customer.io/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/customer-io"
+    },
+    {
+      "id": "daloopa",
+      "displayName": "Daloopa",
+      "description": "Pull source-linked fundamentals, KPIs, filings, and prices.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "daloopa",
+        "finance",
+        "mcp",
+        "research"
+      ],
+      "homepage": "https://docs.daloopa.com/docs/daloopa-mcp",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "daloopa": {
+          "transport": "http",
+          "url": "https://mcp.daloopa.com/server/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/daloopa"
+    },
+    {
+      "id": "databricks-genie",
+      "displayName": "Databricks Genie",
+      "description": "Ask Databricks Genie questions about your workspace's data in plain language.",
+      "version": "1.1.0",
+      "category": "integrations",
+      "tags": [
+        "analytics",
+        "data",
+        "databricks",
+        "mcp"
+      ],
+      "homepage": "https://github.com/cursor/plugins/tree/main/third_party/databricks-genie",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "databricks-genie": {
+          "transport": "http",
+          "url": "https://${credentials:DATABRICKS_HOST}/ai-gateway/mcp-services/system.ai.genie_one_mcp",
+          "auth": {
+            "CLIENT_ID": "${credentials:CLIENT_ID}",
+            "CLIENT_SECRET": "${credentials:CLIENT_SECRET}",
+            "scopes": [
+              "ai-gateway",
+              "offline_access"
+            ]
+          }
+        }
+      },
+      "requiredCredentials": [
+        "CLIENT_ID",
+        "CLIENT_SECRET",
+        "DATABRICKS_HOST"
+      ],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/databricks-genie"
+    },
+    {
+      "id": "docusign",
+      "displayName": "Docusign",
+      "description": "Manage envelopes, templates, workflows, and agreements.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "agreements",
+        "docusign",
+        "esignature",
+        "mcp"
+      ],
+      "homepage": "https://developers.docusign.com/platform/mcp-server/",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "docusign": {
+          "transport": "http",
+          "url": "https://mcp.docusign.com/mcp",
+          "auth": {
+            "CLIENT_ID": "${credentials:CLIENT_ID}",
+            "CLIENT_SECRET": "${credentials:CLIENT_SECRET}"
+          }
+        }
+      },
+      "requiredCredentials": [
+        "CLIENT_ID",
+        "CLIENT_SECRET"
+      ],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/docusign"
+    },
+    {
+      "id": "easyship",
+      "displayName": "Easyship",
+      "description": "Compare courier rates, create shipments, buy labels, book pickups, track parcels, and read shipping analytics across 550+ couriers.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "easyship",
+        "logistics",
+        "mcp",
+        "shipping"
+      ],
+      "homepage": "https://github.com/cursor/plugins/tree/main/third_party/easyship",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "easyship": {
+          "transport": "http",
+          "url": "https://mcp.easyship.com/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/easyship"
+    },
+    {
+      "id": "eight-sleep",
+      "displayName": "Eight Sleep",
+      "description": "Connect your Eight Sleep account to see your sleep scores, stages and heart metrics, check your Pod's status and temperature settings, and manage your alarms and your side of the Pod, with your approval for each change.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "eight-sleep",
+        "health",
+        "mcp",
+        "sleep"
+      ],
+      "homepage": "https://public-api.8slp.net/connectors",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "eight-sleep": {
+          "transport": "http",
+          "url": "https://public-api.8slp.net/mcp",
+          "placement": "server"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/eight-sleep"
+    },
+    {
+      "id": "engine",
+      "displayName": "Engine",
+      "description": "Search and book hotels, shorten or cancel stays, and check support cases in Engine.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "booking",
+        "engine",
+        "mcp",
+        "travel"
+      ],
+      "homepage": "https://mcp.engine.com/docs/",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "engine": {
+          "transport": "http",
+          "url": "https://mcp.engine.com/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/engine"
+    },
+    {
+      "id": "etoro-trading",
+      "displayName": "etoro",
+      "description": "View your eToro portfolio, balances, positions, and watchlists, research instruments and traders, and prepare and place trades.",
+      "version": "1.0.3",
+      "category": "integrations",
+      "tags": [
+        "etoro",
+        "finance",
+        "mcp",
+        "trading"
+      ],
+      "homepage": "https://api-portal.etoro.com/core/vibe-code/cursor",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "etoro-trading": {
+          "transport": "http",
+          "url": "https://mcp.public-api.etoro.com",
+          "placement": "server"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/etoro-trading"
+    },
+    {
+      "id": "excalidraw",
+      "displayName": "Excalidraw",
+      "description": "Draw and export hand-drawn diagrams from chat.",
+      "version": "1.0.1",
+      "category": "integrations",
+      "tags": [
+        "diagrams",
+        "excalidraw",
+        "mcp",
+        "productivity"
+      ],
+      "homepage": "https://github.com/excalidraw/excalidraw-mcp",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "excalidraw": {
+          "transport": "http",
+          "url": "https://mcp.excalidraw.com/mcp",
+          "headers": {
+            "X-Cursor-Plugin": "excalidraw"
+          }
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/excalidraw"
+    },
+    {
+      "id": "expensify",
+      "displayName": "Expensify",
+      "description": "Connect your Expensify account so Grok can search your expenses, reports, receipts, and invoices to answer questions about your spending. You'll share the Expensify data your account can already see. Access is read-only, and you can revoke it anytime.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "expenses",
+        "expensify",
+        "finance",
+        "mcp"
+      ],
+      "homepage": "https://use.expensify.com/blog/expensify-mcp",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "expensify": {
+          "transport": "http",
+          "url": "https://www.expensify.com/mcp",
+          "placement": "server"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/expensify"
+    },
+    {
+      "id": "factset",
+      "displayName": "FactSet",
+      "description": "Query FactSet fundamentals, prices, estimates, ownership, and company data.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "factset",
+        "finance",
+        "mcp"
+      ],
+      "homepage": "https://developer.factset.com/mcp/factset-ai-ready-data-mcp",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "factset": {
+          "transport": "http",
+          "url": "https://mcp.factset.com/content/v1",
+          "placement": "server"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/factset"
+    },
+    {
+      "id": "fathom",
+      "displayName": "Fathom",
+      "description": "Search meetings and pull transcripts and summaries.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "fathom",
+        "mcp",
+        "meetings",
+        "transcripts"
+      ],
+      "homepage": "https://developers.fathom.ai/mcp-docs",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "fathom": {
+          "transport": "http",
+          "url": "https://api.fathom.ai/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/fathom"
+    },
+    {
+      "id": "feishu",
+      "displayName": "Feishu",
+      "description": "Search, create, and update Feishu docs, and read Feishu messages and groups.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "docs",
+        "feishu",
+        "mcp",
+        "messaging"
+      ],
+      "homepage": "https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/mcp_integration/mcp_introduction",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "feishu": {
+          "transport": "http",
+          "url": "https://mcp.feishu.cn/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/feishu"
+    },
+    {
+      "id": "finance",
+      "displayName": "Finance",
+      "description": "Link your bank, card, and investment accounts through Plaid so Grok can answer questions about balances, spending, subscriptions, and investments. You'll share contact details, account and balance info, transactions, credit and loans, and investments. Grok syncs and stores your linked account data so the connector can work, and Grok Bot's privacy mode still controls whether your conversations are stored or used for training. Access is read-only, xAI never sees or stores your bank login, and you can unlink accounts anytime from cursor.com.",
+      "version": "1.1.2",
+      "category": "integrations",
+      "tags": [
+        "accounts",
+        "finance",
+        "grok",
+        "mcp"
+      ],
+      "homepage": "https://grok.com/connectors",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "finance": {
+          "transport": "http",
+          "url": "https://connectors-gateway.grok.com/gateway/v1/finance/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/finance"
+    },
+    {
+      "id": "finary",
+      "displayName": "Finary",
+      "description": "Read your net worth, accounts, holdings, spending, and budgets.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "finance",
+        "finary",
+        "mcp",
+        "wealth"
+      ],
+      "homepage": "https://finary.com/en/mcp",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "finary": {
+          "transport": "http",
+          "url": "https://public-api.finary.com/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/finary"
+    },
+    {
+      "id": "fireflies",
+      "displayName": "Fireflies",
+      "description": "Search meeting transcripts, summaries, and action items.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "fireflies",
+        "mcp",
+        "meetings",
+        "transcripts"
+      ],
+      "homepage": "https://docs.fireflies.ai/getting-started/mcp-configuration",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "fireflies": {
+          "transport": "http",
+          "url": "https://api.fireflies.ai/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/fireflies"
+    },
+    {
+      "id": "fiscal-ai",
+      "displayName": "Fiscal.ai",
+      "description": "Pull source-linked financials, filings, ratios, prices, segments, KPIs, ownership, fund letters, and news from Fiscal.ai.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "equity research",
+        "finance",
+        "fiscal.ai",
+        "mcp"
+      ],
+      "homepage": "https://docs.fiscal.ai/docs/guides/mcp-integration",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "fiscal-ai": {
+          "transport": "http",
+          "url": "https://api.fiscal.ai/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/fiscal-ai"
+    },
+    {
+      "id": "fitmetrics",
+      "displayName": "FitMetrics",
+      "description": "Review Trainerize clients and check-ins, and update macros, messages, and programs.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "coaching",
+        "fitmetrics",
+        "fitness",
+        "mcp"
+      ],
+      "homepage": "https://app.fitmetrics.ai",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "fitmetrics": {
+          "transport": "http",
+          "url": "https://app.fitmetrics.ai/mcp",
+          "headers": {
+            "Authorization": "Bearer ${credentials:FITMETRICS_API_KEY}"
+          }
+        }
+      },
+      "requiredCredentials": [
+        "FITMETRICS_API_KEY"
+      ],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/fitmetrics"
+    },
+    {
+      "id": "freshbooks",
+      "displayName": "FreshBooks",
+      "description": "Manage invoices, clients, expenses, bills, time tracking, and accounting reports.",
+      "version": "1.0.0",
+      "category": "finance-and-legal",
+      "tags": [
+        "accounting",
+        "finance",
+        "freshbooks",
+        "mcp"
+      ],
+      "homepage": "https://github.com/cursor/plugins/tree/main/third_party/freshbooks",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "freshbooks": {
+          "transport": "http",
+          "url": "https://mcp.freshbooks.com/v1"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/freshbooks"
+    },
+    {
+      "id": "front",
+      "displayName": "Front",
+      "description": "Search conversations, draft and send replies, and manage tags, tasks, and inboxes.",
+      "version": "1.1.1",
+      "category": "integrations",
+      "tags": [
+        "email",
+        "mcp",
+        "productivity",
+        "support"
+      ],
+      "homepage": "https://dev.frontapp.com/docs/mcp-server",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "front": {
+          "transport": "http",
+          "url": "https://mcp.frontapp.com/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/front"
+    },
+    {
+      "id": "gamma",
+      "displayName": "Gamma",
+      "description": "Generate presentations, documents, and webpages.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "gamma",
+        "mcp",
+        "presentations",
+        "productivity"
+      ],
+      "homepage": "https://developers.gamma.app/mcp/gamma-mcp-server.md",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "gamma": {
+          "transport": "http",
+          "url": "https://mcp.gamma.app/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/gamma"
+    },
+    {
+      "id": "github",
+      "displayName": "GitHub",
+      "description": "Manage repos, issues, pull requests, and Actions.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "git",
+        "github",
+        "mcp",
+        "repositories"
+      ],
+      "homepage": "https://docs.github.com/en/copilot/how-tos/context/use-mcp/use-the-github-mcp-server",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "github": {
+          "transport": "http",
+          "url": "https://api.githubcopilot.com/mcp/",
+          "headers": {
+            "Authorization": "Bearer ${credentials:GITHUB_PERSONAL_ACCESS_TOKEN}"
+          }
+        }
+      },
+      "requiredCredentials": [
+        "GITHUB_PERSONAL_ACCESS_TOKEN"
+      ],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/github"
+    },
+    {
+      "id": "gmail",
+      "displayName": "Gmail",
+      "description": "Search, read, draft, and manage email.",
+      "version": "1.0.0",
+      "category": "productivity",
+      "tags": [
+        "email",
+        "gmail",
+        "google-workspace",
+        "mcp"
+      ],
+      "homepage": "https://github.com/cursor/plugins/tree/main/third_party/gmail",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "gmail": {
+          "transport": "http",
+          "url": "https://gmailmcp.googleapis.com/mcp/v1"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/gmail"
+    },
+    {
+      "id": "godaddy",
+      "displayName": "GoDaddy",
+      "description": "Brainstorm domain names and check availability.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "domains",
+        "godaddy",
+        "mcp"
+      ],
+      "homepage": "https://developer.godaddy.com/en/docs/api-users/mcp",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "godaddy": {
+          "transport": "http",
+          "url": "https://api.godaddy.com/v1/domains/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/godaddy"
+    },
+    {
+      "id": "gong",
+      "displayName": "Gong",
+      "description": "Pull account summaries, deal insights, and call briefs.",
+      "version": "1.1.0",
+      "category": "integrations",
+      "tags": [
+        "mcp",
+        "revenue-intelligence",
+        "sales"
+      ],
+      "homepage": "https://help.gong.io/docs/about-gong-mcp-server",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "gong": {
+          "transport": "http",
+          "url": "https://mcp.gong.io/mcp",
+          "auth": {
+            "CLIENT_ID": "${credentials:CLIENT_ID}",
+            "CLIENT_SECRET": "${credentials:CLIENT_SECRET}"
+          }
+        }
+      },
+      "requiredCredentials": [
+        "CLIENT_ID",
+        "CLIENT_SECRET"
+      ],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/gong"
+    },
+    {
+      "id": "google-ads",
+      "displayName": "Google Ads",
+      "description": "Report on campaigns, research keywords, and make previewed changes.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "ads",
+        "advertising",
+        "google-ads",
+        "mcp"
+      ],
+      "homepage": "https://github.com/cursor/plugins/tree/main/third_party/google-ads",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "google-ads": {
+          "transport": "http",
+          "url": "https://api.cursor.com/rest-mcp/google-ads/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/google-ads"
+    },
+    {
+      "id": "google-analytics",
+      "displayName": "Google Analytics",
+      "description": "Run GA4 reports and manage property configuration.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "analytics",
+        "ga4",
+        "google-analytics",
+        "mcp"
+      ],
+      "homepage": "https://github.com/cursor/plugins/tree/main/third_party/google-analytics",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "google-analytics": {
+          "transport": "http",
+          "url": "https://api.cursor.com/rest-mcp/google-analytics/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/google-analytics"
+    },
+    {
+      "id": "google-calendar",
+      "displayName": "Google Calendar",
+      "description": "Search events and schedule meetings.",
+      "version": "1.0.0",
+      "category": "productivity",
+      "tags": [
+        "calendar",
+        "events",
+        "google-workspace",
+        "mcp"
+      ],
+      "homepage": "https://github.com/cursor/plugins/tree/main/third_party/google-calendar",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "google-calendar": {
+          "transport": "http",
+          "url": "https://calendarmcp.googleapis.com/mcp/v1"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/google-calendar"
+    },
+    {
+      "id": "google-cloud-bigquery",
+      "displayName": "Google Cloud BigQuery",
+      "description": "Explore datasets and tables and run SQL queries.",
+      "version": "1.1.0",
+      "category": "integrations",
+      "tags": [
+        "analytics",
+        "bigquery",
+        "google cloud",
+        "mcp",
+        "sql"
+      ],
+      "homepage": "https://docs.cloud.google.com/bigquery/docs/use-bigquery-mcp",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "google-cloud-bigquery": {
+          "transport": "http",
+          "url": "https://bigquery.googleapis.com/mcp",
+          "auth": {
+            "CLIENT_ID": "${credentials:CLIENT_ID}",
+            "CLIENT_SECRET": "${credentials:CLIENT_SECRET}"
+          }
+        }
+      },
+      "requiredCredentials": [
+        "CLIENT_ID",
+        "CLIENT_SECRET"
+      ],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/google-cloud-bigquery"
+    },
+    {
+      "id": "google-docs",
+      "displayName": "Google Docs",
+      "description": "Read, create, and edit documents.",
+      "version": "1.1.1",
+      "category": "productivity",
+      "tags": [
+        "docs",
+        "documents",
+        "google-workspace",
+        "mcp"
+      ],
+      "homepage": "https://github.com/cursor/plugins/tree/main/third_party/google-docs",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "google-docs": {
+          "transport": "http",
+          "url": "https://api.cursor.com/rest-mcp/google-docs/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/google-docs"
+    },
+    {
+      "id": "google-drive",
+      "displayName": "Google Drive",
+      "description": "Search, read, create, and share files.",
+      "version": "1.0.1",
+      "category": "productivity",
+      "tags": [
+        "drive",
+        "files",
+        "google-workspace",
+        "mcp"
+      ],
+      "homepage": "https://github.com/cursor/plugins/tree/main/third_party/google-drive",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "google-drive": {
+          "transport": "http",
+          "url": "https://api.cursor.com/rest-mcp/google-drive/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/google-drive"
+    },
+    {
+      "id": "google-search-console",
+      "displayName": "Google Search Console",
+      "description": "Query search performance, inspect URLs, and manage sitemaps.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "google-search-console",
+        "mcp",
+        "search-console",
+        "seo"
+      ],
+      "homepage": "https://github.com/cursor/plugins/tree/main/third_party/google-search-console",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "google-search-console": {
+          "transport": "http",
+          "url": "https://api.cursor.com/rest-mcp/google-search-console/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/google-search-console"
+    },
+    {
+      "id": "google-sheets",
+      "displayName": "Google Sheets",
+      "description": "Read, write, and append spreadsheet data.",
+      "version": "1.1.1",
+      "category": "productivity",
+      "tags": [
+        "google-workspace",
+        "mcp",
+        "sheets",
+        "spreadsheets"
+      ],
+      "homepage": "https://github.com/cursor/plugins/tree/main/third_party/google-sheets",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "google-sheets": {
+          "transport": "http",
+          "url": "https://api.cursor.com/rest-mcp/google-sheets/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/google-sheets"
+    },
+    {
+      "id": "google-slides",
+      "displayName": "Google Slides",
+      "description": "Create, edit, and render presentations.",
+      "version": "1.1.1",
+      "category": "productivity",
+      "tags": [
+        "google-workspace",
+        "mcp",
+        "presentations",
+        "slides"
+      ],
+      "homepage": "https://github.com/cursor/plugins/tree/main/third_party/google-slides",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "google-slides": {
+          "transport": "http",
+          "url": "https://api.cursor.com/rest-mcp/google-slides/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/google-slides"
+    },
+    {
+      "id": "gopuff",
+      "displayName": "Gopuff",
+      "description": "Groceries, snacks, drinks, fresh food and household essentials delivered in as fast as 15 minutes, with many Gopuff locations open 24/7. Ask Grok for a weekly restock, tonight's dinner, a party run, a late-night craving or your usual: it shops your nearest Gopuff at app prices with no markups or service fees, builds your cart, shows you the total, places the order when you say yes and tracks it to your door.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "delivery",
+        "gopuff",
+        "groceries",
+        "grok",
+        "mcp",
+        "shopping"
+      ],
+      "homepage": "https://www.gopuff.com",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "gopuff": {
+          "transport": "http",
+          "url": "https://mcp.gopuff.com/mcp",
+          "auth": {
+            "CLIENT_ID": "mcp-grok-bot"
+          },
+          "placement": "server"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/gopuff"
+    },
+    {
+      "id": "greenhouse",
+      "displayName": "Greenhouse",
+      "description": "Search candidates, jobs, and applications, and review scorecards in Greenhouse Recruiting.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "ats",
+        "greenhouse",
+        "mcp",
+        "recruiting"
+      ],
+      "homepage": "https://support.greenhouse.io/hc/en-us/articles/52090956642075-Greenhouse-MCP",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "greenhouse": {
+          "transport": "http",
+          "url": "https://mcp.us.greenhouse.io/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/greenhouse"
+    },
+    {
+      "id": "guru",
+      "displayName": "Guru",
+      "description": "Search company knowledge and draft verified answers.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "guru",
+        "knowledge",
+        "mcp",
+        "search"
+      ],
+      "homepage": "https://developer.getguru.com/docs/guru-mcp-server-overview",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "guru": {
+          "transport": "http",
+          "url": "https://mcp.api.getguru.com/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/guru"
+    },
+    {
+      "id": "gusto",
+      "displayName": "Gusto",
+      "description": "Work with payroll, employees, contractors, time off, and reports.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "gusto",
+        "hr",
+        "mcp",
+        "payroll"
+      ],
+      "homepage": "https://docs.gusto.com/app-integrations/docs/mcp",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "gusto": {
+          "transport": "http",
+          "url": "https://mcp.api.gusto.com/"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/gusto"
+    },
+    {
+      "id": "highlevel",
+      "displayName": "HighLevel",
+      "description": "Work with contacts, conversations, opportunities, calendars, and payments.",
+      "version": "1.1.0",
+      "category": "integrations",
+      "tags": [
+        "crm",
+        "highlevel",
+        "marketing",
+        "mcp"
+      ],
+      "homepage": "https://help.leadconnectorhq.com/support/solutions/articles/155000008185",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "highlevel": {
+          "transport": "http",
+          "url": "https://services.leadconnectorhq.com/mcp/cursor/v2"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/highlevel"
+    },
+    {
+      "id": "hospitable",
+      "displayName": "Hospitable",
+      "description": "Manage short-term rental properties, reservations, calendars, guest messages, tasks, payouts, and owner statements in Hospitable.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "hospitable",
+        "hospitality",
+        "mcp",
+        "property-management"
+      ],
+      "homepage": "https://help.hospitable.com/en/articles/14424057-connect-an-ai-agent-to-hospitable-using-mcp",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "hospitable": {
+          "transport": "http",
+          "url": "https://mcp.hospitable.com/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/hospitable"
+    },
+    {
+      "id": "hq",
+      "displayName": "HQ",
+      "description": "Read and capture company knowledge, projects, policies, files, and skills, message teammates and bots, and call governed integrations in HQ by Indigo.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "hq",
+        "indigo",
+        "knowledge",
+        "mcp"
+      ],
+      "homepage": "https://docs.hq.computer/hq-in-chat/",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "hq": {
+          "transport": "http",
+          "url": "https://hq-mcp.getindigo.ai/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/hq"
+    },
+    {
+      "id": "hubspot",
+      "displayName": "HubSpot",
+      "description": "Search and update contacts, companies, deals, and tickets.",
+      "version": "1.0.1",
+      "category": "integrations",
+      "tags": [
+        "crm",
+        "hubspot",
+        "mcp",
+        "sales"
+      ],
+      "homepage": "https://developers.hubspot.com/docs/apps/developer-platform/build-apps/integrate-with-the-remote-hubspot-mcp-server",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "hubspot": {
+          "transport": "http",
+          "url": "https://mcp.hubspot.com",
+          "auth": {
+            "CLIENT_ID": "${credentials:CLIENT_ID}",
+            "CLIENT_SECRET": "${credentials:CLIENT_SECRET}"
+          }
+        }
+      },
+      "requiredCredentials": [
+        "CLIENT_ID",
+        "CLIENT_SECRET"
+      ],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/hubspot"
+    },
+    {
+      "id": "hunter",
+      "displayName": "Hunter",
+      "description": "Find and verify emails, discover companies, and save leads.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "enrichment",
+        "hunter",
+        "mcp",
+        "prospecting",
+        "sales"
+      ],
+      "homepage": "https://hunter.io/agents.md",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "hunter": {
+          "transport": "http",
+          "url": "https://mcp.hunter.io/mcp",
+          "headers": {
+            "X-API-Key": "${credentials:HUNTER_API_KEY}"
+          }
+        }
+      },
+      "requiredCredentials": [
+        "HUNTER_API_KEY"
+      ],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/hunter"
+    },
+    {
+      "id": "interactive-brokers",
+      "displayName": "Interactive Brokers",
+      "description": "Review positions, balances, P&L, and draft trade instructions.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "finance",
+        "ibkr",
+        "mcp",
+        "trading"
+      ],
+      "homepage": "https://www.interactivebrokers.com/en/trading/ai-integrations.php",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "interactive-brokers": {
+          "transport": "http",
+          "url": "https://api.ibkr.com/v1/api/mcp-public"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/interactive-brokers"
+    },
+    {
+      "id": "intercom",
+      "displayName": "Intercom",
+      "description": "Search conversations, contacts, and Help Center articles.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "crm",
+        "intercom",
+        "mcp",
+        "support"
+      ],
+      "homepage": "https://developers.intercom.com/docs/guides/mcp",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "intercom": {
+          "transport": "http",
+          "url": "https://mcp.intercom.com/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/intercom"
+    },
+    {
+      "id": "item",
+      "displayName": "Item",
+      "description": "Search, create, and update CRM contacts, companies, and custom objects, run saved views, manage lists, notes, and tasks, and ask the Item assistant about your customer data.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "crm",
+        "item",
+        "mcp",
+        "sales"
+      ],
+      "homepage": "https://docs.item.app/mcp-docs",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "item": {
+          "transport": "http",
+          "url": "https://mcp.item.app/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/item"
+    },
+    {
+      "id": "jobber",
+      "displayName": "Jobber",
+      "description": "Look up clients, quotes, jobs, visits, and invoices, and create clients, requests, and quotes.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "crm",
+        "field-service",
+        "jobber",
+        "mcp"
+      ],
+      "homepage": "https://help.getjobber.com",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "jobber": {
+          "transport": "http",
+          "url": "https://mcp.getjobber.com/mcp",
+          "auth": {
+            "CLIENT_ID": "${credentials:CLIENT_ID}",
+            "CLIENT_SECRET": "${credentials:CLIENT_SECRET}"
+          }
+        }
+      },
+      "requiredCredentials": [
+        "CLIENT_ID",
+        "CLIENT_SECRET"
+      ],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/jobber"
+    },
+    {
+      "id": "jotform",
+      "displayName": "Jotform",
+      "description": "Create and edit forms, then read submissions.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "forms",
+        "jotform",
+        "mcp",
+        "submissions"
+      ],
+      "homepage": "https://www.jotform.com/mcp/",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "jotform": {
+          "transport": "http",
+          "url": "https://mcp.jotform.com"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/jotform"
+    },
+    {
+      "id": "juicebox",
+      "displayName": "Juicebox",
+      "description": "Query recruiting analytics, shortlists, and sourcing agents.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "juicebox",
+        "mcp",
+        "recruiting",
+        "sourcing"
+      ],
+      "homepage": "https://docs.juicebox.ai/juicebox-mcp",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "juicebox": {
+          "transport": "http",
+          "url": "https://mcp.juicebox.ai/v1"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/juicebox"
+    },
+    {
+      "id": "klaviyo",
+      "displayName": "Klaviyo",
+      "description": "Manage profiles, segments, campaigns, and flows.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "email",
+        "klaviyo",
+        "marketing",
+        "mcp"
+      ],
+      "homepage": "https://developers.klaviyo.com/en/docs/klaviyo_mcp_server",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "klaviyo": {
+          "transport": "http",
+          "url": "https://mcp.klaviyo.com/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/klaviyo"
+    },
+    {
+      "id": "lark",
+      "displayName": "Lark",
+      "description": "Search, create, and update Lark Suite docs, and read Lark messages and groups.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "docs",
+        "lark",
+        "mcp",
+        "messaging"
+      ],
+      "homepage": "https://open.larksuite.com/document/uAjLw4CM/ukTMukTMukTM/mcp_integration/mcp_introduction",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "lark": {
+          "transport": "http",
+          "url": "https://mcp.larksuite.com/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/lark"
+    },
+    {
+      "id": "lark-base",
+      "displayName": "Lark Base",
+      "description": "Read and update tables, fields, views, and records in Lark Base.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "base",
+        "bitable",
+        "lark",
+        "mcp"
+      ],
+      "homepage": "https://www.larksuite.com/product/base",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "lark-base": {
+          "transport": "http",
+          "url": "https://api.cursor.com/rest-mcp/lark-base/mcp",
+          "auth": {
+            "CLIENT_ID": "${credentials:CLIENT_ID}",
+            "CLIENT_SECRET": "${credentials:CLIENT_SECRET}"
+          }
+        }
+      },
+      "requiredCredentials": [
+        "CLIENT_ID",
+        "CLIENT_SECRET"
+      ],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/lark-base"
+    },
+    {
+      "id": "lmty",
+      "displayName": "LMTY",
+      "description": "Read tracked competitors, competitive intelligence reports, change logs, evidence, social mentions, and market feeds for your products, and browse LMTY's public Markets, event timelines, and company, product, and person profiles.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "competitive-intelligence",
+        "lmty",
+        "market-research",
+        "mcp",
+        "product-marketing"
+      ],
+      "homepage": "https://lmty.dev/market-analyst",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "lmty": {
+          "transport": "http",
+          "url": "https://mcp.lmty.dev/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/lmty"
+    },
+    {
+      "id": "mailerlite",
+      "displayName": "MailerLite",
+      "description": "Manage subscribers, groups, campaigns, and automations.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "email",
+        "mailerlite",
+        "marketing",
+        "mcp"
+      ],
+      "homepage": "https://developers.mailerlite.com/mcp",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "mailerlite": {
+          "transport": "http",
+          "url": "https://mcp.mailerlite.com/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/mailerlite"
+    },
+    {
+      "id": "meltwater",
+      "displayName": "Meltwater",
+      "description": "Search media and social mentions and pull analytics.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "mcp",
+        "media",
+        "meltwater",
+        "pr"
+      ],
+      "homepage": "https://developer.meltwater.com/guides/meltwater-mcp/overview",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "meltwater": {
+          "transport": "http",
+          "url": "https://api.meltwater.com/v2/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/meltwater"
+    },
+    {
+      "id": "mem",
+      "displayName": "Mem",
+      "description": "Capture, search, and organize notes and collections.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "knowledge",
+        "mcp",
+        "mem",
+        "notes"
+      ],
+      "homepage": "https://docs.mem.ai/mcp/overview",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "mem": {
+          "transport": "http",
+          "url": "https://mcp.mem.ai/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/mem"
+    },
+    {
+      "id": "meta-ads",
+      "displayName": "Meta Ads",
+      "description": "Manage campaigns, ads, audiences, and catalogs, and pull performance insights.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "ads",
+        "advertising",
+        "facebook",
+        "mcp",
+        "meta"
+      ],
+      "homepage": "https://developers.facebook.com/documentation/ads-commerce/ads-ai-connectors/ads-mcp-server/ads-mcp-server-get-started",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "meta-ads": {
+          "transport": "http",
+          "url": "https://mcp.facebook.com/ads",
+          "auth": {
+            "CLIENT_ID": "1854843612533787"
+          }
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/meta-ads"
+    },
+    {
+      "id": "metricool",
+      "displayName": "Metricool",
+      "description": "Plan and publish social posts, pull metrics and reports, and manage inbox, reviews, and ads across your Metricool brands.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "marketing",
+        "mcp",
+        "metricool",
+        "social-media"
+      ],
+      "homepage": "https://help.metricool.com/en/article/how-to-connect-metricools-mcp-1364s63/",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "metricool": {
+          "transport": "http",
+          "url": "https://ai.metricool.com/mcp",
+          "placement": "server"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/metricool"
+    },
+    {
+      "id": "mixpanel",
+      "displayName": "Mixpanel",
+      "description": "Query events, funnels, flows, and retention in Mixpanel, and manage dashboards, cohorts, experiments, and feature flags.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "analytics",
+        "mcp",
+        "mixpanel"
+      ],
+      "homepage": "https://docs.mixpanel.com/docs/mcp",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "mixpanel": {
+          "transport": "http",
+          "url": "https://mcp.mixpanel.com/mcp",
+          "placement": "server"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/mixpanel"
+    },
+    {
+      "id": "navan",
+      "displayName": "Navan",
+      "description": "Query expenses, travel bookings, policies, and cards.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "expenses",
+        "mcp",
+        "navan",
+        "travel"
+      ],
+      "homepage": "https://developer.navan.com/mcp/",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "navan": {
+          "transport": "http",
+          "url": "https://mcp.navan.com/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/navan"
+    },
+    {
+      "id": "netsuite",
+      "displayName": "NetSuite",
+      "description": "Work with records, reports, saved searches, and SuiteQL queries in NetSuite.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "accounting",
+        "erp",
+        "mcp",
+        "netsuite"
+      ],
+      "homepage": "https://docs.oracle.com/en/cloud/saas/netsuite/ns-online-help/article_3200541651.html",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "netsuite": {
+          "transport": "http",
+          "url": "${credentials:NETSUITE_MCP_URL}"
+        }
+      },
+      "requiredCredentials": [
+        "NETSUITE_MCP_URL"
+      ],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/netsuite"
+    },
+    {
+      "id": "onedrive",
+      "displayName": "OneDrive",
+      "description": "Browse, search, and read Microsoft OneDrive files.",
+      "version": "1.0.0",
+      "category": "productivity",
+      "tags": [
+        "files",
+        "mcp",
+        "microsoft-365",
+        "onedrive"
+      ],
+      "homepage": "https://github.com/cursor/plugins/tree/main/third_party/onedrive",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "onedrive": {
+          "transport": "http",
+          "url": "https://api.cursor.com/rest-mcp/onedrive/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/onedrive"
+    },
+    {
+      "id": "onepay",
+      "displayName": "OnePay",
+      "description": "Connect Grok to OnePay to better understand your finances. View balances across Banking, Credit Card, Pay Later, Invest, Crypto and OnePay @ Work. Drill into transactions by date, merchant, or category to understand your spending. Monitor your investment portfolio and crypto holdings alongside your cash. You sign in with OnePay and approve the access Grok requests; xAI never sees or stores your OnePay credentials, and you can disconnect anytime from grok.com.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "finance",
+        "grok",
+        "mcp",
+        "onepay"
+      ],
+      "homepage": "https://www.onepay.com",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "onepay": {
+          "transport": "http",
+          "url": "https://mcp.onepay.com"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 OnePay",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/onepay"
+    },
+    {
+      "id": "otter",
+      "displayName": "Otter.ai",
+      "description": "Search meeting history and pull full transcripts.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "mcp",
+        "meetings",
+        "otter",
+        "transcripts"
+      ],
+      "homepage": "https://help.otter.ai/hc/en-us/articles/35287607569687-Otter-MCP-Server",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "otter": {
+          "transport": "http",
+          "url": "https://mcp.otter.ai/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/otter"
+    },
+    {
+      "id": "outlook",
+      "displayName": "Outlook",
+      "description": "Search, read, and send Microsoft Outlook email, and look up contacts.",
+      "version": "1.0.0",
+      "category": "productivity",
+      "tags": [
+        "email",
+        "mcp",
+        "microsoft-365",
+        "outlook"
+      ],
+      "homepage": "https://github.com/cursor/plugins/tree/main/third_party/outlook",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "outlook": {
+          "transport": "http",
+          "url": "https://api.cursor.com/rest-mcp/outlook/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/outlook"
+    },
+    {
+      "id": "outlook-calendar",
+      "displayName": "Outlook Calendar",
+      "description": "List, create, update, and cancel Microsoft Outlook calendar events.",
+      "version": "1.0.0",
+      "category": "productivity",
+      "tags": [
+        "calendar",
+        "events",
+        "mcp",
+        "microsoft-365"
+      ],
+      "homepage": "https://github.com/cursor/plugins/tree/main/third_party/outlook-calendar",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "outlook-calendar": {
+          "transport": "http",
+          "url": "https://api.cursor.com/rest-mcp/outlook-calendar/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/outlook-calendar"
+    },
+    {
+      "id": "outreach",
+      "displayName": "Outreach",
+      "description": "Search sequences, prospects, and Kaia meetings.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "mcp",
+        "outreach",
+        "sales",
+        "sequences"
+      ],
+      "homepage": "https://developers.outreach.io/mcp-server",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "outreach": {
+          "transport": "http",
+          "url": "https://api.outreach.io/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/outreach"
+    },
+    {
+      "id": "paypal",
+      "displayName": "PayPal",
+      "description": "Work with invoices, orders, refunds, subscriptions, disputes, and transactions in PayPal.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "commerce",
+        "mcp",
+        "payments",
+        "paypal"
+      ],
+      "homepage": "https://developer.paypal.com/ai-tools/mcp-server",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "paypal": {
+          "transport": "http",
+          "url": "https://mcp.paypal.com/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/paypal"
+    },
+    {
+      "id": "pitchbook",
+      "displayName": "PitchBook",
+      "description": "Research private companies, deals, investors, and funds.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "finance",
+        "mcp",
+        "pitchbook",
+        "private markets"
+      ],
+      "homepage": "https://pitchbook.com",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "pitchbook": {
+          "transport": "http",
+          "url": "https://premium.mcp.pitchbook.com/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/pitchbook"
+    },
+    {
+      "id": "plaud",
+      "displayName": "Plaud",
+      "description": "Work with your Plaud recordings: list and search meetings and voice notes, read full transcripts with speaker labels, and pull AI summaries, action items, and key topics into your workflow.",
+      "version": "1.0.1",
+      "category": "integrations",
+      "tags": [
+        "mcp",
+        "meetings",
+        "notes",
+        "plaud"
+      ],
+      "homepage": "https://docs.plaud.ai/plaud-mcp-cli/mcp",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "plaud": {
+          "transport": "http",
+          "url": "https://mcp.plaud.ai/mcp",
+          "placement": "server"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/plaud"
+    },
+    {
+      "id": "playwright",
+      "displayName": "Playwright",
+      "description": "Navigate, click, screenshot, and test in a real browser.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "automation",
+        "browser",
+        "e2e",
+        "mcp",
+        "playwright",
+        "testing"
+      ],
+      "homepage": "https://github.com/microsoft/playwright-mcp",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "playwright": {
+          "transport": "stdio",
+          "command": "npx",
+          "args": [
+            "-y",
+            "@playwright/mcp@latest"
+          ]
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/playwright"
+    },
+    {
+      "id": "posthog-mcp",
+      "displayName": "PostHog MCP",
+      "description": "Work with PostHog from chat: query product analytics and run SQL, manage feature flags and experiments, triage error tracking issues, and review session replays, surveys, and dashboards (URL-only connector to PostHog's hosted MCP server).",
+      "version": "1.0.1",
+      "category": "integrations",
+      "tags": [
+        "analytics",
+        "mcp",
+        "posthog"
+      ],
+      "homepage": "https://posthog.com/docs/model-context-protocol",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "posthog": {
+          "transport": "http",
+          "url": "https://mcp.posthog.com/mcp",
+          "placement": "server"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/posthog-mcp"
+    },
+    {
+      "id": "power-bi",
+      "displayName": "Power BI",
+      "description": "Browse Microsoft Power BI workspaces and render report pages.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "analytics",
+        "mcp",
+        "microsoft-365",
+        "power-bi"
+      ],
+      "homepage": "https://github.com/cursor/plugins/tree/main/third_party/power-bi",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "power-bi": {
+          "transport": "http",
+          "url": "https://api.cursor.com/rest-mcp/power-bi/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/power-bi"
+    },
+    {
+      "id": "profound",
+      "displayName": "Profound",
+      "description": "Track AI visibility, sentiment, and citations.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "aeo",
+        "analytics",
+        "mcp",
+        "profound"
+      ],
+      "homepage": "https://docs.tryprofound.com/mcp/overview",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "profound": {
+          "transport": "http",
+          "url": "https://mcp.tryprofound.com/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/profound"
+    },
+    {
+      "id": "questrade",
+      "displayName": "Questrade",
+      "description": "Read your Questrade portfolio, get live market data, and discuss potential trades.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "finance",
+        "mcp",
+        "questrade",
+        "trading"
+      ],
+      "homepage": "https://www.questrade.com/",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "questrade": {
+          "transport": "http",
+          "url": "https://mcp.questrade.com/v1/brokerage/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/questrade"
+    },
+    {
+      "id": "quickbooks-online",
+      "displayName": "Intuit QuickBooks",
+      "description": "QuickBooks works with Grok Bot to help you manage your business finances, get paid faster and keep key business tasks moving with bots that run on your schedule. See how your business is doing with profit and loss, cash flow, balance sheet, and accounts receivable and payable aging reports, plus sales by customer and product. Compare your profit, revenue, and expenses against similar businesses in your region. Create, send, and follow up on invoices and estimates, set up recurring invoices, and send payment links (US and Canada). Manage customers, products, and employees, review payslips, and preview your next payroll run. Import transactions from a CSV straight into QuickBooks, and get answers about QuickBooks Capital financing.",
+      "version": "1.2.0",
+      "category": "finance-and-legal",
+      "tags": [
+        "accounting",
+        "finance",
+        "mcp",
+        "quickbooks"
+      ],
+      "homepage": "https://github.com/cursor/plugins/tree/main/third_party/quickbooks-online",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "quickbooks-online": {
+          "transport": "http",
+          "url": "https://mcp-e2e.quickbooks.intuit.com/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/quickbooks-online"
+    },
+    {
+      "id": "readwise",
+      "displayName": "Readwise",
+      "description": "Search highlights and Reader documents, save articles.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "highlights",
+        "mcp",
+        "reading",
+        "readwise"
+      ],
+      "homepage": "https://docs.readwise.io/tools/mcp",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "readwise": {
+          "transport": "http",
+          "url": "https://mcp2.readwise.io/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/readwise"
+    },
+    {
+      "id": "redo",
+      "displayName": "Redo",
+      "description": "Look up orders and customers, create and process returns, work support tickets, review marketing campaigns and automations, manage fulfillment and inventory, and build analytics reports in Redo.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "ecommerce",
+        "mcp",
+        "redo",
+        "returns",
+        "shopify"
+      ],
+      "homepage": "https://developers.redo.com/docs/mcp-server/introduction",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "redo": {
+          "transport": "http",
+          "url": "https://mcp.getredo.com/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/redo"
+    },
+    {
+      "id": "rillet",
+      "displayName": "Rillet",
+      "description": "Query financial reports and manage customers, invoices, bills, contracts, and vendors in Rillet.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "accounting",
+        "finance",
+        "mcp",
+        "rillet"
+      ],
+      "homepage": "https://docs.api.rillet.com/docs/mcp",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "rillet": {
+          "transport": "http",
+          "url": "https://api.rillet.com/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/rillet"
+    },
+    {
+      "id": "ringcentral-chat",
+      "displayName": "RingCentral Chat",
+      "description": "Read team chats and posts, send messages, and manage teams, tasks, and notes.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "chat",
+        "communications",
+        "mcp",
+        "ringcentral"
+      ],
+      "homepage": "https://www.ringcentral.com",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "ringcentral-chat": {
+          "transport": "http",
+          "url": "https://mcp.labs.ringcentral.com/ringex/v1.1.0/team-chat"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/ringcentral-chat"
+    },
+    {
+      "id": "ringcentral-phone",
+      "displayName": "RingCentral Phone",
+      "description": "Read call activity, AI call notes, SMS, voicemail, and fax, and send SMS.",
+      "version": "1.1.0",
+      "category": "integrations",
+      "tags": [
+        "communications",
+        "mcp",
+        "phone",
+        "ringcentral"
+      ],
+      "homepage": "https://www.ringcentral.com",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "ringcentral-phone": {
+          "transport": "http",
+          "url": "https://mcp.labs.ringcentral.com/ringex/phone"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/ringcentral-phone"
+    },
+    {
+      "id": "rippling",
+      "displayName": "Rippling",
+      "description": "Look up people, time off, and company policy in Rippling, and file time-off requests and draft hires.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "hr",
+        "mcp",
+        "rippling"
+      ],
+      "homepage": "https://developer.rippling.com/documentation/rippling-platform/rippling-mcp/setup",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "rippling": {
+          "transport": "http",
+          "url": "${credentials:RIPPLING_MCP_URL}"
+        }
+      },
+      "requiredCredentials": [
+        "RIPPLING_MCP_URL"
+      ],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/rippling"
+    },
+    {
+      "id": "robinhood",
+      "displayName": "Robinhood",
+      "description": "View portfolios, positions, orders, watchlists, and market data, and trade in a Robinhood Agentic account.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "finance",
+        "mcp",
+        "robinhood",
+        "trading"
+      ],
+      "homepage": "https://robinhood.com/us/en/support/articles/agentic-trading-overview/",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "robinhood": {
+          "transport": "http",
+          "url": "https://agent.robinhood.com/mcp/trading"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/robinhood"
+    },
+    {
+      "id": "runta",
+      "displayName": "Runta",
+      "description": "Create and run persistent agent runtimes, publish ports, and manage egress, checkpoints, and images in Runta.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "infrastructure",
+        "mcp",
+        "runta",
+        "runtime"
+      ],
+      "homepage": "https://runta.com/docs/integrations/mcp/",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "runta": {
+          "transport": "http",
+          "url": "https://mcp.runta.com/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/runta"
+    },
+    {
+      "id": "sabre-developer-hub",
+      "displayName": "Sabre Developer Hub",
+      "description": "Search and read Sabre Developer Hub documentation, OpenAPI specs, and Sabre-published agent skills for travel APIs, SDKs, and product collections.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "documentation",
+        "mcp",
+        "sabre",
+        "travel"
+      ],
+      "homepage": "https://developer.sabre.com/product-collection/inside-developer-hub/v1/help-documentation/documentation-mcp-server.html",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "sabre-developer-hub": {
+          "transport": "http",
+          "url": "https://developer.mcp.sabre.com/mcp",
+          "headers": {
+            "X-Cursor-Plugin": "sabre-developer-hub"
+          }
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/sabre-developer-hub"
+    },
+    {
+      "id": "salesforce",
+      "displayName": "Salesforce",
+      "description": "Query, create, and update records in your org.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "crm",
+        "mcp",
+        "sales"
+      ],
+      "homepage": "https://developer.salesforce.com/docs/platform/hosted-mcp-servers/guide/cursor.html",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "salesforce": {
+          "transport": "http",
+          "url": "${credentials:SALESFORCE_MCP_URL}",
+          "auth": {
+            "CLIENT_ID": "${credentials:CLIENT_ID}",
+            "scopes": [
+              "mcp_api",
+              "refresh_token"
+            ]
+          }
+        }
+      },
+      "requiredCredentials": [
+        "CLIENT_ID",
+        "SALESFORCE_MCP_URL"
+      ],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/salesforce"
+    },
+    {
+      "id": "salesforce-headless-360",
+      "displayName": "Salesforce (Headless 360, Beta)",
+      "description": "Manage records, users, and org setup across Salesforce.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "crm",
+        "mcp",
+        "sales"
+      ],
+      "homepage": "https://developer.salesforce.com/docs/platform/hosted-mcp-servers/references/reference/headless-360-mcp.html",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "salesforce-headless-360": {
+          "transport": "http",
+          "url": "${credentials:SALESFORCE_MCP_URL}",
+          "auth": {
+            "CLIENT_ID": "${credentials:CLIENT_ID}",
+            "CLIENT_SECRET": "${credentials:CLIENT_SECRET}",
+            "scopes": [
+              "mcp_api",
+              "refresh_token"
+            ]
+          }
+        }
+      },
+      "requiredCredentials": [
+        "CLIENT_ID",
+        "CLIENT_SECRET",
+        "SALESFORCE_MCP_URL"
+      ],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/salesforce-headless-360"
+    },
+    {
+      "id": "sap-s4hana-cloud",
+      "displayName": "SAP S/4HANA Cloud",
+      "description": "Work with business partners, products, sales and purchase orders, supplier invoices, and journal entry items in SAP S/4HANA Cloud.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "erp",
+        "mcp",
+        "sap"
+      ],
+      "homepage": "https://github.com/cursor/plugins/tree/main/third_party/sap-s4hana-cloud",
+      "hasMcpConfig": false,
+      "availability": "upstream-managed-no-endpoint",
+      "servers": {},
+      "requiredCredentials": [
+        "SAP_S4HANA_API_HOST",
+        "SAP_S4HANA_PASSWORD",
+        "SAP_S4HANA_USERNAME"
+      ],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/sap-s4hana-cloud"
+    },
+    {
+      "id": "semrush",
+      "displayName": "Semrush",
+      "description": "Research keywords, backlinks, traffic, and competitors.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "marketing",
+        "mcp",
+        "semrush",
+        "seo"
+      ],
+      "homepage": "https://developer.semrush.com/api/v4/introduction/semrush-mcp/",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "semrush": {
+          "transport": "http",
+          "url": "https://mcp.semrush.com/v2/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/semrush"
+    },
+    {
+      "id": "servicenow",
+      "displayName": "ServiceNow",
+      "description": "Call the tools your admin publishes on a ServiceNow instance.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "itsm",
+        "mcp",
+        "servicenow"
+      ],
+      "homepage": "https://www.servicenow.com/docs/r/australia/intelligent-experiences/exploring-mcp-server-console.html",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "servicenow": {
+          "transport": "http",
+          "url": "https://${credentials:SERVICENOW_HOST}/sncapps/mcp-server/mcp/${credentials:SERVICENOW_MCP_SERVER}",
+          "auth": {
+            "CLIENT_ID": "${credentials:CLIENT_ID}",
+            "CLIENT_SECRET": "${credentials:CLIENT_SECRET}",
+            "scopes": [
+              "mcp_server"
+            ]
+          }
+        }
+      },
+      "requiredCredentials": [
+        "CLIENT_ID",
+        "CLIENT_SECRET",
+        "SERVICENOW_HOST",
+        "SERVICENOW_MCP_SERVER"
+      ],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/servicenow"
+    },
+    {
+      "id": "sharepoint",
+      "displayName": "SharePoint",
+      "description": "Search and read Microsoft SharePoint sites, document libraries, files, and lists.",
+      "version": "1.0.0",
+      "category": "productivity",
+      "tags": [
+        "files",
+        "mcp",
+        "microsoft-365",
+        "sharepoint"
+      ],
+      "homepage": "https://github.com/cursor/plugins/tree/main/third_party/sharepoint",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "sharepoint": {
+          "transport": "http",
+          "url": "https://api.cursor.com/rest-mcp/sharepoint/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/sharepoint"
+    },
+    {
+      "id": "shopify-store",
+      "displayName": "Shopify",
+      "description": "Connect your Shopify store so Grok can answer questions about your products, orders, customers, inventory, and sales. You sign in with Shopify and approve the store access Grok requests; Grok keeps that authorization so the connector can work, and Grok Bot's privacy mode still controls whether your conversations are stored or used for training. xAI never sees or stores your Shopify password, and you can disconnect the store anytime from grok.com.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "ecommerce",
+        "grok",
+        "mcp",
+        "shopify"
+      ],
+      "homepage": "https://grok.com/connectors",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "shopify": {
+          "transport": "http",
+          "url": "https://setup.shopify.com/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/shopify-store"
+    },
+    {
+      "id": "similarweb",
+      "displayName": "Similarweb",
+      "description": "Analyze website traffic, audiences, and competitors.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "analytics",
+        "mcp",
+        "research",
+        "similarweb"
+      ],
+      "homepage": "https://docs.similarweb.com/api-v5/similarweb-mcp",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "similarweb": {
+          "transport": "http",
+          "url": "https://mcp.similarweb.com",
+          "headers": {
+            "api-key": "${credentials:SIMILARWEB_API_KEY}"
+          }
+        }
+      },
+      "requiredCredentials": [
+        "SIMILARWEB_API_KEY"
+      ],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/similarweb"
+    },
+    {
+      "id": "smartsheet",
+      "displayName": "Smartsheet",
+      "description": "Query and update sheets, rows, and workspaces.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "mcp",
+        "project-management",
+        "smartsheet"
+      ],
+      "homepage": "https://developers.smartsheet.com/ai-mcp/smartsheet/mcp-server",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "smartsheet": {
+          "transport": "http",
+          "url": "https://mcp.smartsheet.com",
+          "headers": {
+            "Authorization": "Bearer ${credentials:SMARTSHEET_API_TOKEN}"
+          }
+        }
+      },
+      "requiredCredentials": [
+        "SMARTSHEET_API_TOKEN"
+      ],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/smartsheet"
+    },
+    {
+      "id": "sp-global",
+      "displayName": "S&P Global",
+      "description": "Query S&P Capital IQ financials, prices, and transcripts.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "finance",
+        "kensho",
+        "mcp",
+        "s&p global"
+      ],
+      "homepage": "https://docs.kensho.com/llmreadyapi/overview",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "sp-global": {
+          "transport": "http",
+          "url": "https://kfinance.kensho.com/integrations/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/sp-global"
+    },
+    {
+      "id": "square",
+      "displayName": "Square",
+      "description": "Work with payments, orders, catalog, customers, and invoices.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "commerce",
+        "mcp",
+        "payments",
+        "square"
+      ],
+      "homepage": "https://developer.squareup.com/docs/mcp",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "square": {
+          "transport": "http",
+          "url": "https://mcp.squareup.com/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/square"
+    },
+    {
+      "id": "squarespace",
+      "displayName": "Squarespace",
+      "description": "Brainstorm business names and check domain availability, pricing, and checkout links on Squarespace.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "branding",
+        "domains",
+        "mcp",
+        "squarespace"
+      ],
+      "homepage": "https://developers.squarespace.com/mcp/overview",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "squarespace": {
+          "transport": "http",
+          "url": "https://mcp.squarespace.com/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/squarespace"
+    },
+    {
+      "id": "stable",
+      "displayName": "Stable",
+      "description": "Find mail, read scanned documents, and call Stable API endpoints.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "documents",
+        "mail",
+        "mcp",
+        "stable"
+      ],
+      "homepage": "https://usestable.com",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "stable": {
+          "transport": "http",
+          "url": "https://mcp.usestable.com/mcp",
+          "headers": {
+            "x-api-key": "${credentials:STABLE_API_KEY}"
+          }
+        }
+      },
+      "requiredCredentials": [
+        "STABLE_API_KEY"
+      ],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/stable"
+    },
+    {
+      "id": "statsig",
+      "displayName": "Statsig",
+      "description": "Inspect and manage feature gates, experiments, dynamic configs, and metrics.",
+      "version": "2.0.0",
+      "category": "integrations",
+      "tags": [
+        "experimentation",
+        "feature-flags",
+        "mcp",
+        "statsig"
+      ],
+      "homepage": "https://docs.statsig.com/integrations/mcp/cursor",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "statsig": {
+          "transport": "http",
+          "url": "https://api.statsig.com/v3/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/statsig"
+    },
+    {
+      "id": "strava",
+      "displayName": "Strava",
+      "description": "Connect your Strava account so Grok can read your activities, stats, and athlete profile to answer questions about your training. You'll share your profile and activity data, including private activities. Access is read-only, and you can disconnect anytime from Strava's My Apps settings.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "fitness",
+        "health",
+        "mcp",
+        "strava"
+      ],
+      "homepage": "https://developers.strava.com",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "strava": {
+          "transport": "http",
+          "url": "https://mcp.strava.com/mcp",
+          "placement": "server"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/strava"
+    },
+    {
+      "id": "tailscale",
+      "displayName": "Tailscale",
+      "description": "Let Grok Bot reach your private Tailscale network. Connect your own tailnet in one click: Grok Bot's computer reaches your tailnet hosts by name, and Grok Bot can use MCP servers running on them. Company tailnets for teams are in beta.",
+      "version": "1.0.7",
+      "category": "integrations",
+      "tags": [
+        "grok",
+        "mcp",
+        "networking",
+        "tailscale"
+      ],
+      "homepage": "https://tailscale.com",
+      "hasMcpConfig": false,
+      "availability": "upstream-managed-no-endpoint",
+      "servers": {},
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/tailscale"
+    },
+    {
+      "id": "teams",
+      "displayName": "Teams",
+      "description": "Search, read, and send Microsoft Teams chats and channel messages.",
+      "version": "1.0.0",
+      "category": "productivity",
+      "tags": [
+        "chat",
+        "mcp",
+        "microsoft-365",
+        "teams"
+      ],
+      "homepage": "https://github.com/cursor/plugins/tree/main/third_party/teams",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "teams": {
+          "transport": "http",
+          "url": "https://api.cursor.com/rest-mcp/teams/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/teams"
+    },
+    {
+      "id": "tesla",
+      "displayName": "Tesla",
+      "description": "Read your Tesla cars and energy sites, and send commands you confirm.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "energy",
+        "mcp",
+        "tesla",
+        "vehicle"
+      ],
+      "homepage": "https://github.com/cursor/plugins/tree/main/third_party/tesla",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "tesla": {
+          "transport": "http",
+          "url": "https://api.cursor.com/rest-mcp/tesla/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/tesla"
+    },
+    {
+      "id": "tiktok-for-business",
+      "displayName": "TikTok for Business",
+      "description": "Manage TikTok ad campaigns, ad groups, ads, audiences, creatives, and reports.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "advertising",
+        "marketing",
+        "mcp",
+        "tiktok"
+      ],
+      "homepage": "https://business-api.tiktok.com/portal/docs/tiktok-ads-mcp-server/v1.3",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "tiktok-for-business": {
+          "transport": "http",
+          "url": "https://business-api.tiktok.com/open_mcp/tt-ads-mcp-layer"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/tiktok-for-business"
+    },
+    {
+      "id": "tinyfish",
+      "displayName": "TinyFish",
+      "description": "Browse and automate the web with TinyFish: run multi-step web automations, search the web, extract clean page content, and drive remote stealth browser sessions.",
+      "version": "1.0.1",
+      "category": "integrations",
+      "tags": [
+        "automation",
+        "mcp",
+        "tinyfish",
+        "web"
+      ],
+      "homepage": "https://docs.tinyfish.ai/mcp-integration",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "tinyfish": {
+          "transport": "http",
+          "url": "https://agent.tinyfish.ai/mcp",
+          "placement": "server"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/tinyfish"
+    },
+    {
+      "id": "todoist",
+      "displayName": "Todoist",
+      "description": "Create, find, and complete tasks and projects.",
+      "version": "1.0.1",
+      "category": "integrations",
+      "tags": [
+        "mcp",
+        "productivity",
+        "tasks",
+        "todoist"
+      ],
+      "homepage": "https://github.com/Doist/todoist-mcp",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "todoist": {
+          "transport": "http",
+          "url": "https://ai.todoist.net/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/todoist"
+    },
+    {
+      "id": "trello",
+      "displayName": "Trello",
+      "description": "Manage your Trello workspace from chat: browse and create boards, view and move lists, create, update, move, archive, and complete cards with labels and due dates, manage checklists, capture Inbox cards, schedule Planner focus time, and search across boards.",
+      "version": "1.0.1",
+      "category": "integrations",
+      "tags": [
+        "mcp",
+        "project management",
+        "trello"
+      ],
+      "homepage": "https://github.com/atlassian/trello-mcp-server",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "trello": {
+          "transport": "http",
+          "url": "https://mcp.trello.com/v1",
+          "placement": "server"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/trello"
+    },
+    {
+      "id": "typeform",
+      "displayName": "Typeform",
+      "description": "Build forms, analyze responses, and manage contacts.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "forms",
+        "mcp",
+        "surveys",
+        "typeform"
+      ],
+      "homepage": "https://developers.typeform.com/developers/get-started/mcp/",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "typeform": {
+          "transport": "http",
+          "url": "https://api.typeform.com/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/typeform"
+    },
+    {
+      "id": "uber-courier",
+      "displayName": "Uber Courier",
+      "description": "Get a price, book, track, and cancel a package delivery on your Uber account.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "courier",
+        "delivery",
+        "mcp",
+        "uber"
+      ],
+      "homepage": "https://github.com/cursor/plugins/tree/main/third_party/uber-courier",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "uber-courier": {
+          "transport": "http",
+          "url": "https://api.cursor.com/rest-mcp/uber/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/uber-courier"
+    },
+    {
+      "id": "upwork",
+      "displayName": "Upwork",
+      "description": "Search talent, post jobs, and manage contracts.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "freelance",
+        "hiring",
+        "mcp",
+        "upwork"
+      ],
+      "homepage": "https://www.upwork.com/ai/mcp",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "upwork": {
+          "transport": "http",
+          "url": "https://mcp.upwork.com/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/upwork"
+    },
+    {
+      "id": "vanta",
+      "displayName": "Vanta",
+      "description": "Query and remediate compliance tests, controls, frameworks, risks, and vulnerabilities in Vanta.",
+      "version": "1.1.0",
+      "category": "integrations",
+      "tags": [
+        "compliance",
+        "mcp",
+        "security",
+        "vanta"
+      ],
+      "homepage": "https://www.vanta.com",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "vanta": {
+          "transport": "http",
+          "url": "https://${credentials:VANTA_MCP_HOST}/mcp",
+          "placement": "server"
+        }
+      },
+      "requiredCredentials": [
+        "VANTA_MCP_HOST"
+      ],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/vanta"
+    },
+    {
+      "id": "webull",
+      "displayName": "Webull",
+      "description": "View accounts, positions, orders, watchlists, and market data.",
+      "version": "1.0.1",
+      "category": "integrations",
+      "tags": [
+        "finance",
+        "mcp",
+        "trading",
+        "webull"
+      ],
+      "homepage": "https://developer.webull.com/apis/docs/AI-friendly-Resources/mcp/",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "webull": {
+          "transport": "http",
+          "url": "https://api.webull.com/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/webull"
+    },
+    {
+      "id": "whatsapp-business",
+      "displayName": "WhatsApp Business",
+      "description": "Send messages and manage templates, contacts, and phone numbers in WhatsApp Business.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "mcp",
+        "messaging",
+        "meta",
+        "whatsapp",
+        "whatsapp business"
+      ],
+      "homepage": "https://github.com/cursor/plugins/tree/main/third_party/whatsapp-business",
+      "hasMcpConfig": false,
+      "availability": "upstream-managed-no-endpoint",
+      "servers": {},
+      "requiredCredentials": [
+        "WHATSAPP_BUSINESS_ACCESS_TOKEN",
+        "WHATSAPP_BUSINESS_ACCOUNT_ID",
+        "WHATSAPP_BUSINESS_PHONE_NUMBER_ID"
+      ],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/whatsapp-business"
+    },
+    {
+      "id": "workable",
+      "displayName": "Workable",
+      "description": "Search candidates, move pipelines, and manage HR records.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "ats",
+        "mcp",
+        "recruiting",
+        "workable"
+      ],
+      "homepage": "https://workable.readme.io/reference/workable-mcp-server",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "workable": {
+          "transport": "http",
+          "url": "https://mcp.workable.com/mcp"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/workable"
+    },
+    {
+      "id": "workday",
+      "displayName": "Workday",
+      "description": "Look up workers, organizations, time off, payroll, and recruiting data in Workday.",
+      "version": "1.1.0",
+      "category": "integrations",
+      "tags": [
+        "hr",
+        "hris",
+        "mcp",
+        "workday"
+      ],
+      "homepage": "https://github.com/cursor/plugins/tree/main/third_party/workday",
+      "hasMcpConfig": false,
+      "availability": "upstream-managed-no-endpoint",
+      "servers": {},
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/workday"
+    },
+    {
+      "id": "wrike",
+      "displayName": "Wrike",
+      "description": "Search projects, create tasks, and post comments.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "mcp",
+        "project-management",
+        "tasks",
+        "wrike"
+      ],
+      "homepage": "https://developers.wrike.com/docs/wrike-mcp-server-overview",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "wrike": {
+          "transport": "http",
+          "url": "https://mcp.wrike.com/v2",
+          "headers": {
+            "Authorization": "Bearer ${credentials:WRIKE_ACCESS_TOKEN}"
+          }
+        }
+      },
+      "requiredCredentials": [
+        "WRIKE_ACCESS_TOKEN"
+      ],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/wrike"
+    },
+    {
+      "id": "x",
+      "displayName": "X",
+      "description": "Search posts, read timelines, pull trends, explore Spaces and communities, manage lists and bookmarks, access X Chat, schedule X calls, and manage livestreams.",
+      "version": "2.11.2",
+      "category": "integrations",
+      "tags": [
+        "mcp",
+        "search",
+        "social",
+        "x"
+      ],
+      "homepage": "https://docs.x.com/tools/mcp",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "x": {
+          "transport": "http",
+          "url": "https://api.x.com/mcp",
+          "auth": {
+            "CLIENT_ID": "NGdZYmo4VVp2T1BnRG55NlExOGQ6MTpjaQ",
+            "scopes": [
+              "tweet.read",
+              "tweet.write",
+              "users.read",
+              "follows.read",
+              "space.read",
+              "mute.read",
+              "like.read",
+              "list.read",
+              "list.write",
+              "block.read",
+              "block.write",
+              "bookmark.read",
+              "bookmark.write",
+              "dm.read",
+              "dm.write",
+              "calls.read",
+              "calls.write",
+              "broadcast.read",
+              "broadcast.write",
+              "media.write",
+              "developer.billing.write",
+              "developer.write",
+              "offline.access"
+            ]
+          }
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/x"
+    },
+    {
+      "id": "x-ads",
+      "displayName": "X Ads",
+      "description": "Manage ad campaigns, create ads, track conversions, and pull performance stats.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "ads",
+        "advertising",
+        "mcp",
+        "x"
+      ],
+      "homepage": "https://docs.x.com/x-ads-api/introduction",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "x-ads": {
+          "transport": "http",
+          "url": "https://ads-api.x.com/mcp",
+          "auth": {
+            "CLIENT_ID": "NGdZYmo4VVp2T1BnRG55NlExOGQ6MTpjaQ",
+            "scopes": [
+              "ads.read",
+              "ads.write",
+              "media.write",
+              "offline.access"
+            ]
+          }
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/x-ads"
+    },
+    {
+      "id": "x-money",
+      "displayName": "X Money",
+      "description": "Use your X Money Card, send money to users on X, manage your finances, view your balance and browse through your transaction history.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "finance",
+        "mcp",
+        "payments",
+        "x-money"
+      ],
+      "homepage": "https://x.com/i/money",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "x-money": {
+          "transport": "http",
+          "url": "https://mcp.money.x.com/mcp",
+          "placement": "server"
+        }
+      },
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/x-money"
+    },
+    {
+      "id": "xero",
+      "displayName": "Xero",
+      "description": "Read and write invoices, contacts, reports, and payroll.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "accounting",
+        "finance",
+        "mcp",
+        "xero"
+      ],
+      "homepage": "https://github.com/XeroAPI/xero-mcp-server",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "xero": {
+          "transport": "stdio",
+          "command": "npx",
+          "args": [
+            "-y",
+            "@xeroapi/xero-mcp-server@latest"
+          ],
+          "env": {
+            "XERO_CLIENT_ID": "${credentials:XERO_CLIENT_ID}",
+            "XERO_CLIENT_SECRET": "${credentials:XERO_CLIENT_SECRET}"
+          }
+        }
+      },
+      "requiredCredentials": [
+        "XERO_CLIENT_ID",
+        "XERO_CLIENT_SECRET"
+      ],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/xero"
+    },
+    {
+      "id": "zoho-books",
+      "displayName": "Zoho Books",
+      "description": "Work with contacts, invoices, estimates, and items in Zoho Books.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "accounting",
+        "finance",
+        "mcp",
+        "zoho"
+      ],
+      "homepage": "https://github.com/cursor/plugins/tree/main/third_party/zoho-books",
+      "hasMcpConfig": false,
+      "availability": "upstream-managed-no-endpoint",
+      "servers": {},
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/zoho-books"
+    },
+    {
+      "id": "zoho-crm",
+      "displayName": "Zoho CRM",
+      "description": "Work with leads, contacts, accounts, deals, and other Zoho CRM records.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "crm",
+        "mcp",
+        "sales",
+        "zoho"
+      ],
+      "homepage": "https://github.com/cursor/plugins/tree/main/third_party/zoho-crm",
+      "hasMcpConfig": false,
+      "availability": "upstream-managed-no-endpoint",
+      "servers": {},
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/zoho-crm"
+    },
+    {
+      "id": "zoho-desk",
+      "displayName": "Zoho Desk",
+      "description": "Work with tickets, contacts, tasks, and knowledge base articles in Zoho Desk.",
+      "version": "1.0.0",
+      "category": "integrations",
+      "tags": [
+        "help desk",
+        "mcp",
+        "support",
+        "zoho"
+      ],
+      "homepage": "https://github.com/cursor/plugins/tree/main/third_party/zoho-desk",
+      "hasMcpConfig": false,
+      "availability": "upstream-managed-no-endpoint",
+      "servers": {},
+      "requiredCredentials": [],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/zoho-desk"
+    },
+    {
+      "id": "zoom",
+      "displayName": "Zoom",
+      "description": "Search meetings, pull transcripts, and work with Zoom Docs.",
+      "version": "1.0.2",
+      "category": "integrations",
+      "tags": [
+        "mcp",
+        "meetings",
+        "productivity"
+      ],
+      "homepage": "https://developers.zoom.us/docs/mcp/",
+      "hasMcpConfig": true,
+      "availability": "configured",
+      "servers": {
+        "zoom": {
+          "transport": "http",
+          "url": "https://mcp.zoom.us/mcp/zoom/streamable",
+          "auth": {
+            "CLIENT_ID": "${credentials:CLIENT_ID}",
+            "CLIENT_SECRET": "${credentials:CLIENT_SECRET}"
+          }
+        }
+      },
+      "requiredCredentials": [
+        "CLIENT_ID",
+        "CLIENT_SECRET"
+      ],
+      "license": {
+        "spdx": "MIT",
+        "summary": "MIT License: permissive use, modification, and redistribution with copyright and permission notice preserved. Vendor SaaS Terms of Service apply independently.",
+        "licenseFile": true,
+        "copyrightHolder": "Copyright (c) 2026 Cursor",
+        "serviceTosIndependent": true
+      },
+      "sourcePath": "third_party/zoom"
+    }
+  ]
+}

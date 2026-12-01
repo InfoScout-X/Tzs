@@ -1,0 +1,43 @@
+{
+  "name": "@tzs/web-frontend",
+  "description": "Tzs web and desktop SPA entry built with Vite over @tzs/client-web and reused DSH UI platform packages",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./dist/*": "./dist/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "scripts": {
+    "build": "node scripts/build-web.mjs"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/cordis": "workspace:*",
+    "@tzs/client-store": "workspace:*",
+    "@tzs/client-ui-dockkit": "workspace:*",
+    "@tzs/client-ui-primitives": "workspace:*",
+    "@tzs/client-ui-slots": "workspace:*",
+    "@tzs/client-ui-theme": "workspace:*",
+    "@tzs/client-web": "workspace:*",
+    "@tzs/contracts": "workspace:*",
+    "@tzs/panel": "workspace:*",
+    "@tanstack/react-virtual": "^3.14.10",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "uqr": "^0.1.3",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/react": "^18.3.32",
+    "@types/react-dom": "^18.3.7",
+    "@vitejs/plugin-react": "^4.7.0",
+    "lightningcss": "^1.33.0",
+    "vite": "^8.0.0"
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "name": "@tzs/app-boot",
+  "description": "Boot glue for Tzs profiles: config resolution, patch layers, fail-loud Loader guards",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./profile": {
+      "types": "./lib/types/profile.d.ts",
+      "default": "./lib/profile.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/atomic-write": "workspace:*",
+    "@tzs/home-paths": "workspace:*",
+    "@tzs/launch-environment": "workspace:*",
+    "@tzs/native-command": "workspace:*",
+    "@tzs/official-bundles": "workspace:*",
+    "@tzs/package-manifest": "workspace:*",
+    "semver": "^7.8.0"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:*",
+    "@tzs/cordis-plugin-group": "workspace:*",
+    "@tzs/cordis-plugin-include": "workspace:*",
+    "@tzs/cordis-plugin-loader": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/semver": "^7.8.0",
+    "@tzs/cordis": "workspace:*",
+    "@tzs/cordis-plugin-group": "workspace:*",
+    "@tzs/cordis-plugin-include": "workspace:*",
+    "@tzs/cordis-plugin-loader": "workspace:*",
+    "@tzs/cordis-plugin-timer": "workspace:*",
+    "@tzs/schemastery": "workspace:*",
+    "@tzs/system-prompt": "workspace:*"
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+
+    {
+      "path": "../../../vendor/cosmokit"
+    },
+    {
+      "path": "../../../vendor/cordis"
+    },
+    {
+      "path": "../../../vendor/schemastery"
+    },
+    {
+      "path": "../../agent/llm"
+    },
+    {
+      "path": "../../agent/token-meter"
+    },
+    {
+      "path": "../../session/session"
+    },
+    {
+      "path": "../compaction"
+    },
+    { "path": "../../util/values" }
+  ]
+}

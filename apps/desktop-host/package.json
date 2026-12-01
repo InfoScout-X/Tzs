@@ -1,0 +1,91 @@
+{
+  "name": "@tzs/desktop-host",
+  "description": "Standalone Tzs desktop Host runtime: loopback management API, AME memory store, plugin compatibility installer, and §8.13 Shell IPC",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "bin": {
+    "tzs-desktop-host": "lib/index.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./lib/*": "./lib/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/*.js",
+    "lib/*.js.map",
+    "lib/types/*.d.ts",
+    "lib/types/*.d.ts.map",
+    "src"
+  ],
+  "engines": {
+    "node": ">=24.9.0"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/agent": "workspace:*",
+    "@tzs/agent-loop": "workspace:*",
+    "@tzs/ame-memory": "workspace:*",
+    "@tzs/api": "workspace:*",
+    "@tzs/api-gateway": "workspace:*",
+    "@tzs/api-remote-access": "workspace:*",
+    "@tzs/api-remotes": "workspace:*",
+    "@tzs/api-session-controller": "workspace:*",
+    "@tzs/api-settings-controller": "workspace:*",
+    "@tzs/api-workspace-controller": "workspace:*",
+    "@tzs/app-boot": "workspace:*",
+    "@tzs/attachment-local": "workspace:*",
+    "@tzs/browser-use": "workspace:*",
+    "@tzs/client-connection": "workspace:*",
+    "@tzs/client-file-upload": "workspace:*",
+    "@tzs/client-ui-session-status": "workspace:*",
+    "@tzs/client-modules": "workspace:*",
+    "@tzs/commands": "workspace:*",
+    "@tzs/compat": "workspace:*",
+    "@tzs/config-editor": "workspace:*",
+    "@tzs/context-forge": "workspace:*",
+    "@tzs/contracts": "workspace:*",
+    "@tzs/cordis": "workspace:*",
+    "@tzs/core": "workspace:*",
+    "@tzs/desktop-ipc": "workspace:*",
+    "@tzs/error": "workspace:*",
+    "@tzs/file-reference": "workspace:*",
+    "@tzs/file-reference-local": "workspace:*",
+    "@tzs/host-webserver": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/llm-our-free-model": "workspace:*",
+    "@tzs/llm-retry": "workspace:*",
+    "@tzs/llm-workbuddy": "workspace:*",
+    "@tzs/lsp-stdio": "workspace:*",
+    "@tzs/mcp-presets": "workspace:*",
+    "@tzs/orchestration-store": "workspace:*",
+    "@tzs/outbound-guard": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/session-persistence-sqlite": "workspace:*",
+    "@tzs/session-projection": "workspace:*",
+    "@tzs/session-query-sqlite": "workspace:*",
+    "@tzs/session-title": "workspace:*",
+    "@tzs/settings": "workspace:*",
+    "@tzs/skill-filesystem": "workspace:*",
+    "@tzs/skills": "workspace:*",
+    "@tzs/system-prompt": "workspace:*",
+    "@tzs/token-meter": "workspace:*",
+    "@tzs/tool-executor-native": "workspace:*",
+    "@tzs/tools": "workspace:*",
+    "@tzs/typert-loader": "workspace:*",
+    "@tzs/typert-protocol": "workspace:*",
+    "@tzs/typert-registry": "workspace:*",
+    "@tzs/worker-runtime": "workspace:*",
+    "@tzs/workspace": "workspace:*",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.1"
+  }
+}

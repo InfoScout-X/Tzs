@@ -1,0 +1,46 @@
+{
+  "name": "@tzs/tool-ask-user",
+  "description": "Model-facing ask_user_question tool over the ctx.userQuestions seam",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/schemastery": "workspace:*"
+  },
+  "peerDependencies": {
+    "@tzs/agent": "workspace:*",
+    "@tzs/tools": "workspace:*",
+    "@tzs/user-questions": "workspace:*",
+    "@tzs/cordis": "workspace:*"
+  },
+  "devDependencies": {
+    "@tzs/brand": "workspace:*",
+    "@tzs/agent": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/system-prompt": "workspace:*",
+    "@tzs/tool-executor-native": "workspace:*",
+    "@tzs/tools": "workspace:*",
+    "@tzs/user-questions": "workspace:*",
+    "@tzs/cordis": "workspace:*"
+  }
+}

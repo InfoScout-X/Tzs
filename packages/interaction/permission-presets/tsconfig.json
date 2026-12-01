@@ -1,0 +1,53 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+
+    {
+      "path": "../../util/brand"
+    },
+    {
+      "path": "../../../vendor/cosmokit"
+    },
+    {
+      "path": "../../../vendor/cordis"
+    },
+    {
+      "path": "../../../vendor/schemastery"
+    },
+    {
+      "path": "../../session/session"
+    },
+    {
+      "path": "../../sandbox/sandbox"
+    },
+    {
+      "path": "../../sandbox/sandbox-policy"
+    },
+    {
+      "path": "../../shell/shell"
+    },
+    {
+      "path": "../user-approval"
+    },
+    {
+      "path": "../../session/session-projection"
+    },
+    {
+      "path": "../commands"
+    },
+    {
+      "path": "../../platform/typert-protocol"
+    },
+    {
+      "path": "../../platform/settings"
+    },
+    { "path": "../../agent/agent" }
+  ]
+}

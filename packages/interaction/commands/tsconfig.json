@@ -1,0 +1,42 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+    {
+      "path": "../../../vendor/cosmokit"
+    },
+    {
+      "path": "../../../vendor/cordis"
+    },
+    {
+      "path": "../../execution/attachment"
+    },
+    {
+      "path": "../../agent/agent"
+    },
+    {
+      "path": "../../platform/scope"
+    },
+    {
+      "path": "../../agent/llm"
+    },
+    {
+      "path": "../../session/session"
+    },
+    {
+      "path": "../../util/brand"
+    },
+    {
+      "path": "../../platform/typert-protocol"
+    },
+    {
+      "path": "../../util/crypto"
+    }
+  ]
+}

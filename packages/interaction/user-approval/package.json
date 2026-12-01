@@ -1,0 +1,55 @@
+{
+  "name": "@tzs/user-approval",
+  "description": "User-approval seam (ctx.approval) for the Tzs: one-shot permission decisions dispatched to composed answerers over the approval/request waterfall, fail-closed by default",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./types": {
+      "types": "./lib/types/types.d.ts",
+      "default": "./lib/types/types.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/types/**/*.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/brand": "workspace:*",
+    "@tzs/schemastery": "workspace:*",
+    "zod": "4.6.6"
+  },
+  "peerDependencies": {
+    "@tzs/agent": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/scope": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/system-prompt": "workspace:*",
+    "@tzs/cordis": "workspace:*",
+    "@tzs/session-projection": "workspace:*"
+  },
+  "devDependencies": {
+    "@tzs/agent": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/scope": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/system-prompt": "workspace:*",
+    "@tzs/cordis": "workspace:*",
+    "@tzs/session-projection": "workspace:*"
+  }
+}

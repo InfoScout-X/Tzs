@@ -1,0 +1,58 @@
+{
+  "name": "@tzs/tool-agent-team",
+  "description": "Scoped model-facing Agent Teams tools over ctx.agentTeams",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./locale/*.json": "./locale/*.json",
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/brand": "workspace:*",
+    "@tzs/schemastery": "workspace:*"
+  },
+  "peerDependencies": {
+    "@tzs/agent": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/subagent": "workspace:*",
+    "@tzs/system-prompt": "workspace:*",
+    "@tzs/agent-team": "workspace:*",
+    "@tzs/tools": "workspace:*",
+    "@tzs/cordis": "workspace:*"
+  },
+  "devDependencies": {
+    "@tzs/agent": "workspace:*",
+    "@tzs/agent-loop": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/session-projection": "workspace:*",
+    "@tzs/session-persistence-jsonl": "workspace:*",
+    "@tzs/session-query": "workspace:*",
+    "@tzs/scope": "workspace:*",
+    "@tzs/subagent": "workspace:*",
+    "@tzs/subagent-fork-in-process": "workspace:*",
+    "@tzs/subagent-spawn-in-process": "workspace:*",
+    "@tzs/tool-subagent-control": "workspace:*",
+    "@tzs/system-prompt": "workspace:*",
+    "@tzs/agent-team": "workspace:*",
+    "@tzs/tools": "workspace:*",
+    "@tzs/cordis": "workspace:*",
+    "@tzs/llm": "workspace:*"
+  }
+}

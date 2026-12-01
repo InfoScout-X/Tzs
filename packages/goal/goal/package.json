@@ -1,0 +1,77 @@
+{
+  "name": "@tzs/goal",
+  "description": "Event-sourced same-session goal state and lifecycle service for the Tzs",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "types": "./lib/types/client.d.ts",
+      "default": "./lib/types/client.js"
+    },
+    "./types": {
+      "types": "./lib/types/types.d.ts",
+      "default": "./lib/types/types.js"
+    },
+    "./typert": {
+      "types": "./lib/typert.host.d.ts",
+      "default": "./lib/typert.host.js"
+    },
+    "./remote": {
+      "types": "./lib/typert.remote-client.d.ts",
+      "default": "./lib/typert.remote-client.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/types/**/*.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "lib/typert.host.js",
+    "lib/typert.host.d.ts",
+    "lib/typert.remote-client.js",
+    "lib/typert.remote-client.d.ts",
+    "lib/typert.remote-client.d.ts.map",
+    "src"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/brand": "workspace:*",
+    "@tzs/schemastery": "workspace:*",
+    "zod": "4.6.6"
+  },
+  "peerDependencies": {
+    "@tzs/agent": "workspace:*",
+    "@tzs/cordis": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/scope": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/session-projection": "workspace:*",
+    "@tzs/typert-protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "@tzs/agent": "workspace:*",
+    "@tzs/agent-loop": "workspace:*",
+    "@tzs/bash-local": "workspace:*",
+    "@tzs/cordis": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/scope": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/session-checkpoint-policy": "workspace:*",
+    "@tzs/session-persistence-jsonl": "workspace:*",
+    "@tzs/session-projection": "workspace:*",
+    "@tzs/subprocess-local": "workspace:*",
+    "@tzs/typert-protocol": "workspace:*"
+  }
+}

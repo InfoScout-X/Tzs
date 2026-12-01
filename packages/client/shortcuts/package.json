@@ -1,0 +1,76 @@
+{
+  "name": "@tzs/client-shortcuts",
+  "description": "Application keyboard command registry and physical-key routing",
+  "version": "0.2.2-rc.5",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://example.invalid/tzs.git",
+    "directory": "packages/client/shortcuts"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "types": "./lib/types/client/index.d.ts",
+      "default": "./lib/client.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./protocol": {
+      "types": "./lib/types/protocol.d.ts",
+      "default": "./lib/protocol.js"
+    },
+    "./locale/*.json": "./locale/*.json"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/util-crypto": "workspace:*",
+    "@tzs/util-values": "workspace:*",
+    "@tzs/schemastery": "workspace:*",
+    "@tzs/client-locale": "workspace:*",
+    "@tzs/client-store": "workspace:*",
+    "@tzs/client-ui-primitives": "workspace:*",
+    "@tzs/brand": "workspace:*",
+    "@tzs/client-config": "workspace:*"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:~"
+  },
+  "devDependencies": {
+    "@tzs/cordis": "workspace:~",
+    "@tzs/util-crypto": "workspace:*",
+    "@tzs/util-values": "workspace:*",
+    "@tzs/schemastery": "workspace:*",
+    "@tzs/client-locale": "workspace:*",
+    "@tzs/client-store": "workspace:*",
+    "@tzs/client-ui-primitives": "workspace:*",
+    "@tzs/brand": "workspace:*",
+    "@tzs/client-config": "workspace:*"
+  },
+  "tzs": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@tzs/client-locale"
+      ]
+    }
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/client.js",
+    "lib/protocol.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ]
+}

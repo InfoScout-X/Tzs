@@ -1,0 +1,36 @@
+{
+  "name": "@tzs/lsp",
+  "description": "Abstract LSP capability seam (ctx.lsp) for the Tzs — language-server provider registry keyed by branded id and extension mapping, order-independent per-query selection, normalized definition/references/implementation/hover requests and results, and the LspError taxonomy",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./src/*": "./src/*",
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ],
+  "license": "MIT",
+  "peerDependencies": {
+    "@tzs/llm": "workspace:*",
+    "@tzs/cordis": "workspace:*"
+  },
+  "devDependencies": {
+    "@tzs/brand": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/cordis": "workspace:*"
+  }
+}

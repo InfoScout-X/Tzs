@@ -1,0 +1,323 @@
+TZS-SPEC-19 v1.4 · S16 切片验收
+日期 2026-12-01（Asia/Shanghai）
+结论：S16 通过。§13.1 S16.1–S16.6 六个出口均有当前产物证据，S17 前置门槛满足。
+
+依据与输入
+
+规格 §12.0 样例 B/E/I、§12.0.1 固定工件、§12.1 M1/M9/M10、§12.5、§12.7、§13 S16 与 §13.1
+S16.1–S16.6，配套手册 26B、26 的单切片执行协议。规格 §7 R15（v1.4 新增）全程生效。
+规格 SHA-256 F626F4C777F85FCD7BB178F00C776928F6B7F13A0E7ECBEFE30A116D5EEDD6D4（158,227 B）。
+（本轮验收执行时的规格正文为 B73E63937C7C502E03665C8E207D6434CC7B77DAFB678C6B495C568576437E70，
+大小 157,342 B。验收后只做状态回写性质的收尾编辑：§1 头表状态行、§0.1 基线段 S13/S14/S15/S16/S17
+五行、§12.7 后的继承说明、§13 的 S16 完成标准与开放施工位置、§16 表头说明。
+这些编辑只改判定文字与指针，不动条文、判据、R15 正文和 §12/§13 出口定义，故以收尾后的 SHA 为台账口径。）
+
+环境：Windows x64，Node v24.22.3，pnpm 12.14.0，Electron 44.7.0。
+环境偏差：§3.1 基线写 pnpm 11.28.5，本机实装 12.14.0；本轮全部命令在 12.14.0 下执行，
+冻结锁文件未改动。该偏差不影响 S16 判据，需在 S22 发布复现时用基线版本复跑一次。
+
+当前工件 SHA-256（本轮重建，非沿用上一轮）
+
+  apps/desktop/dist-electron/main.cjs                                    89,701 B
+    5572A962984B38871302A225BBA4377A18A03BFE83710D22E3F21105161FFC3B
+  apps/desktop/dist-electron/preload.cjs                                  2,990 B
+    6C9D5B8F7FF8A807DCF5A84CC436F63262DBC512214992238B0D33196CD15167
+  apps/desktop/dist-runtime/primary-runtime/index.mjs                 5,940,931 B
+    E14E6D302E1B62861525180E62B61BEC38F63C6DDFFD77628B0198534A094512
+  apps/web/dist/index.html                                                  816 B
+    291920485A7663C13A55D7C729E860038C7D0148BBD3C48A457DC6EE6AD8B6C3
+  apps/web/dist/assets/index-DoKStch4.js                               1,633,942 B
+    2FBC3DA1B39300E54C2786F25F79C9A7EF797CA7B092608BB54CAC92A7D931EC
+
+与 2026-12-01 上一份记录的差异只有 primary-runtime/index.mjs（613EAA90… → E14E6D30…，
+5,940,479 B → 5,940,931 B）与 main.cjs（6BBDC079… → 5572A962…）。两者都是本轮代码差异的产物：
+客户端插件重同步（kernel-plugins）与 LLM 目录来源标注（origin/contested）。
+
+重建命令与门禁
+
+  node --max-old-space-size=8192 --experimental-strip-types scripts/build.ts --scope artifacts --serial
+  build:artifacts PASS — 4 gate(s) in 28489 ms，退出码 0
+    host-typert 11555 ms / host-references 976 ms / client-references 1004 ms / bundle 14954 ms
+  node --max-old-space-size=8192 --experimental-strip-types scripts/bundle-desktop-electron.ts
+  bundle-desktop-electron: all Electron main, preload, renderer, web-dist, and host artifacts built，退出码 0
+
+Web 产物内含客户端插件重同步路径（`client plugin sync failed` 命中 2 处），确认修改已进产物。
+
+固定工件（§12.0.1）与 R15 隔离副本
+
+规格 §7 R15 要求本机 DSH 目录只读、需用时复制。本轮首次按 R15 实操，来源目录全程未写。
+
+  来源（只读）
+    D:\DeepSeek_Harness_tools\plugins\dsh-connect-workbuddy-main\dsh-connect-workbuddy-main
+    D:\DeepSeek_Harness_tools\plugins\dsh-our-free-model-main\dsh-our-free-model-main
+  隔离副本（本轮实际登记与启动所用的路径）
+    .tmp-qa\s166-v14\plugins\dsh-connect-workbuddy-wb2\dsh-connect-workbuddy-main
+    .tmp-qa\s166-v14\plugins\dsh-our-free-model-main\dsh-our-free-model-main
+
+  dsh-connect-workbuddy 5.18.2  package.json
+    F8B0F8BEB4168BF26AFE8983897195EE9950B8614FD291F401DFA215FFC59231
+    lib/client.js  C1D904BFBEBF0299E2E268261A86BD32F454A304805FB52771866B1E2934BC18  778,070 B
+    排除 node_modules：391 文件 / 13,726,402 B，来源与副本逐文件一致，无缺无多
+  dsh-our-free-model 2.8.0  package.json
+    F651733E3EDEBE71726B922C512E310E66D70FBE4BB2560846872FCAB86D1FE6
+    client.js  3EFB7E4F93317FC89BCDB3944824AA7F35AD072C7722170C7FD3C86A8C31B09B  579,233 B
+    index.js   0F421735B2CF708427357421D53D3FE618ACC68F4494216E6A975D17D1DA6DF9  121,922 B
+    排除 node_modules：2,379 文件 / 134,026,593 B，来源与副本逐文件一致，无缺无多
+
+R15 零污染证据（开工前与验收后各测一次，两次相同）
+
+  D:\DeepSeek_Harness        顶层 22 项，mtime 2026-12-01T07:04:10.5528981Z
+  D:\DeepSeek_Harness_tools  顶层 36 项，mtime 2026-11-22T16:49:56.0303197Z
+  ...\plugins                顶层 24 项
+  两插件文件数、总字节数与 package.json SHA 与开工前快照一致
+
+复制方法上的两个硬要求（本轮实测得出，S17 起沿用）
+
+  1. 不能用 Copy-Item -Recurse。它会展开 pnpm 的 junction：WorkBuddy 源树 797 个 ReparsePoint
+     被落成实体目录，node_modules\.pnpm\node_modules 的 161 项链接关系全部丢失，真窗口装载
+     立即报 plugin-host-load-failed: Cannot find package 'typebox'（trace
+     c53b4624-4a17-4e15-9c73-4eb05b27e750）。必须用 robocopy /E /SJ 保留链接
+     （robocopy 正常完成退出码是 1，不是 0）。
+  2. /SJ 保留的 junction 指向来源树的绝对路径，副本因此不自包含，读取时会穿透回 D: 来源目录，
+     违反 R15。复制后必须把落在来源前缀内的链接重指到副本内：本轮 .tmp-qa\s166-v14\relink.mjs
+     处理 797 个，全部重指，0 保留。重指后 probe-resolve.mjs 复核 typebox 解析路径全在副本内。
+
+自动化复验
+
+  TZS_WORKBUDDY_CLIENT_BUNDLE 指向副本的 lib/client.js，
+  pnpm exec vitest run <以下 12 文件> --maxWorkers 1 --reporter=verbose
+    packages/client/web/tests/s13-seven-services.client.spec.ts
+    packages/client/web/tests/s13-seven-services.host.spec.ts
+    apps/desktop-host/tests/s13-seven-services.host.spec.ts
+    apps/web/tests/plugin-client-generation.spec.ts
+    apps/desktop-host/tests/workbench-and-workspaces.spec.ts
+    packages/client/web/tests/s13-plugin-mount-failure.spec.ts
+    apps/desktop-host/tests/s13-plugin-unload-and-reenable.spec.ts
+    packages/client/web/tests/s13-external-plugin-ui.spec.ts
+    packages/agent/llm/tests/s13-list-models-merge.spec.ts
+    apps/desktop-host/tests/s16-shared-llm-catalog.host.spec.ts
+    apps/web/tests/host-transport.spec.ts
+    packages/client/web/tests/s16-boot-graph.spec.ts
+  退出码 0，12 文件 / 32 例通过，0 跳过，33.50 s。
+  记录：同一命令首次运行（不带 --reporter=verbose）出现
+  [vitest-pool]: Worker forks emitted error / Worker exited unexpectedly，退出码 1，
+  但用例侧 11 文件 / 30 例已通过；重跑即 12/32 全绿。属 vitest worker 偶发，不计为用例失败，
+  已在 spec-run-1.log 保留两次输出。
+
+  pnpm run test:e2e apps/desktop/tests/electron-host-smoke.e2e.spec.ts \
+    apps/desktop-host/tests/desktop-host.e2e.spec.ts --maxWorkers 1
+  退出码 0，2 文件 / 9 例通过，0 跳过，35.46 s。
+  其中 electron-host-smoke 单例 25,242 ms，验证在零 node_modules 的隔离目录内用
+  ELECTRON_RUN_AS_NODE=1 直跑 dist-runtime/primary-runtime/index.mjs。
+
+  pnpm run verify:cordis-api
+  退出码 0，gen-cordis-api: contract catalog matches。
+
+  pnpm exec tsc -b packages/agent/llm/tsconfig.json
+  退出码 0。本轮新增的 ModelDescriptor 字段与测试适配器类型均已过类型检查。
+
+真实 Electron 过程
+
+启动方式：cd Tzs\apps\desktop 后
+  D:\PATH\electron\electron.exe dist-electron\main.cjs
+隔离项：TZS_STATE_DIR、TZS_QA_CAPTURE_DIR、DSH_HOME 三个目录均为本轮新建空目录，
+DSH_HOME 内只放从 C:\Users\Administrator\.dsh 复制的凭据副本（5 个 .workbuddy*.json 与
+workbuddy-vault 全量，共 29 文件 / 96,921 B，workbuddy-vault\cn 下 23 个 accountId.json）。
+TZS_QA_PLUGIN_DIR = WorkBuddy 副本；TZS_QA_PLUGIN_LATE_DIR = OFM 副本。
+真实用户 profile、真实 ~/.dsh state、真实本机插件目录均未被写入。
+
+进程结果：退出码 0，stdout 2 B，stderr 0 B。Host 健康 status=ok，
+store / effects / outbox / watchdog 四项均 ok。
+
+S16.1 固定版本与本地工件 —— 通过
+  两款工件的 package.json 与 §12.0.1 登记的 SHA 一致；来源目录与隔离副本逐文件一致；
+  当前 Host/web/Electron 入口可追溯（上述 5 个产物 SHA）；依赖闭包在副本内自包含
+  （junction 重指后 probe-resolve 复核）。上一轮因 Copy-Item 导致的 typebox 缺失已消失。
+
+S16.2 生产 boot graph 与授权载体 —— 通过
+  真窗口走 apps/web/src/main.tsx 的 kernel 分支（bootClient + mountClient +
+  mountHostClientPlugins），未回落 AppShell。bridge 实测
+  {protocolVersion:1, platformMark:"win32", subscribed:true}，快捷键 surface 读改写均成功
+  （写入 {"schemaVersion":2,"profiles":{"desktop:windows":{"qa.probe":{"code":"KeyK",
+  "modifiers":["control"]}}}}）。preferences 为
+  {defaultMode:"direct-chat", lastActiveMode:"direct-chat",
+  defaultPermissionPreset:"workspace-write", theme:"light", locale:"zh-Hans"}。
+
+S16.3 生命周期、超时与卸载 —— 通过
+  真机复测 30 秒失败路径：受控插件登记 HTTP 201 后停在 client_mounting，
+  30.147 秒转为 failed，错误 "Client dependencies did not activate within 30 seconds"，
+  同窗口 WorkBuddy 保持 active；对已失败代次发送迟到成功回报返回 409 conflict
+  （trace c295f24b-77f7-42a8-a179-78da78d5986d）。同代重放为 200/active。
+  本轮另证反向路径：窗口起来之后才登记的插件不再等 30 秒超时。
+  OFM 迟到登记 client_mounting → active 用时 2,581 ms
+  （transitions ["6ms:client_mounting","2581ms:active"]），这是本轮新增的
+  客户端插件重同步（kernel-plugins 5 s 轮询）在真窗口的直接证据。
+
+S16.4 M1 已登录额度与 OFM 标签 —— 通过（上一轮的唯一缺口已闭合）
+  角标 DOM：pills=1，文案 "WB CN · 1,299"，
+  nodes ["dsm-workbuddy-composer-credits","dsm-workbuddy-composer-credits-trigger",
+  "dsm-workbuddy-model-label"]，与模型选择器 "Deepseek-V4-Flash medium" 同排可见。
+  期望值比对：Math.floor(1299.33000027).toLocaleString("en-US") = "1,299"，
+  display.matches = true。
+  usage 接口实测：status "signed-in"，creditsTotal 1299.33000027，
+  accountId ca78eb40ce1953224734cf06，accountName FANA，domain www.workbuddy.cn，
+  region cn，source desktop，tokenExpiresAtMs 1798528384089，
+  showCreditsInMainUi true，creditPosition "composer"，accounts 23。
+  account-credits 接口 HTTP 200，accounts 23，selected 同 accountId、credits 1299.33000027。
+  ⇒ 角标数字等于真实账号余额的整数截断，不是占位符；两个显示开关由 Host 真值返回。
+  E9：固定 WorkBuddy manifest 仍带 ui-settings-plugins，编译 client 的 inject 为 slots/locale，
+  源码对该名只有类型导入；兼容映射在实际需要时才适用，本轮不触发。
+  OFM 渠道标签：迟到登记后 active，同窗口两种工件的槽位互不干扰。
+
+S16.5 LLM 能力表 M9 / R13 —— 通过
+  external.state = active，providers 八项
+  [workbuddy, workbuddy-global, our-free-model, our-free-model-region,
+   qoder, qodercn, trae, zcode]，
+  byProvider {our-free-model:23, our-free-model-region:2, qoder:17, qodercn:14,
+  trae:31, workbuddy:11, workbuddy-global:19, zcode:2}。
+  modelCount 119；contestedCount 30（workbuddy 11 + workbuddy-global 19，全部为同 provider
+  同 model id 与 canonical 撞键）；byOrigin {"canonical":119}；
+  externalModels []、addedProviders []、addedModels []、collidedWithCanonical true。
+  ⇒ R13 行 1 的行为正确：canonical 胜出，外部不新增键；命中 20 条的 contestedModels
+  证明"谁供了这个键"可归因，上一轮"无法归属来源"的缺口已由 origin/contested 字段闭合。
+  canonical 键与顺序稳定（119 项，provider 后 id 的码点字典序）。同 provider 合并用例
+  （alpha/delta/zeta）在 12 文件套件内通过。
+
+S16.6 整片可复测与产物归档 —— 通过
+  本记录即 §13.1 S16.6 的出口：当前产物 5 个 SHA、来源与副本双路径、自动化 12+2 套件、
+  真机四类证据（M1 角标与两接口、M9 目录双 API 与来源、M10 七服务、生命周期与迟到登记）
+  全部落文。健康字段、失败诊断与 trace 一并保留。
+
+M10 客户端七服务（同一客户端 ctx）
+
+  present 七键全 true，allPresent true，modulesAliasShared true（clientModules 与服务侧同一实例）
+  configForms.describe  {status:"ready", namespaces:[]}
+  layout.read           {panel:null, keys:[hasMainPanel,navigation,panelInfo,panels]}
+  pluginNavigation.read ["openBundle","openList"]
+  clientModules.read    {rev:"44a0280b07c6", modules:77, plugins:77, syncing:false, failures:0}
+  remote.read           {host:["home","isLoopback"]}
+  typert.list           {count:0}
+  remoteAccess.read     {source,access,resource}
+  configForms 的 namespaces 为空是配置事实：桌面 profile 的 cordis.yml 与 cordis.patch.yml 均为
+  空数组、bundles 为空，registerLocalPlugin 装入的插件不是 profile 条目。服务本身 ready 且可调用。
+
+已知噪音（与本次改动无关，不计为失败）
+
+  consoleErrors 6 条，与上一份记录同一条目集合：
+    Electron CSP 警告（unsafe-eval，打包后不再出现）
+    web boot: warning: 1 entry did not activate
+    @tzs/client-ui-sidebar-documentpreview: require("./client.rolldown-runtime.js")
+      missed the module table
+    dynamicCordisRunner/syncInspectManifest HTTP 404 ×2
+    dynamicCordisRunner/inventory HTTP 404 ×2
+  skillsCount 0、mcpPresetCount 142、title "DSH 本地构建"、bodyLen 93。
+
+证据路径
+
+  .tmp-qa\s166-v14\source-snapshot-before.csv            来源顶层快照（24 项）
+  .tmp-qa\s166-v14\sha-before-*.csv                      来源逐文件清单（排除 node_modules）
+  .tmp-qa\s166-v14\relink.mjs                            副本 junction 重指（797/797）
+  .tmp-qa\s166-v14\probe-resolve.mjs                     副本自包含复核
+  .tmp-qa\s166-v14\spec-run-1.log                        12 文件套件两次输出
+  .tmp-qa\s166-v14\e2e-run.log                           2 文件 e2e
+  .tmp-qa\s166-v14\window\                            首轮失败记录（junction 丢失）
+  .tmp-qa\s166-v14\window2\                           本轮验收窗口，产物如下
+    qa-report.json  12,943 B
+      6B1D7C7EC38EB869469F89F662D623C974693036BF8C58C27996354E97CF8BA2
+    badge.png  115,843 B
+      DAF9521B1FF74C42E7CDC092DC869F72FF7A2E3835F290AC925CCC52BD5EE1DD
+    main-window.png  65,902 B
+      B130135BD83B0963A0C09F23072D95F491AF41F4BEBF3A551D6194B9307A414D
+    qa-steps.log  954 B
+      EF6190B21CE12F14766D4ECFABEC611B13A1DF4BC822AF75B053C4BAFEB1C3DA
+    qa-bridge.json  774 B
+      900277B678CEB44548769000B15631089429DD3AD5286E7359E532E275DFA1E4
+    qa-console.log  1,212 B
+      C9CB134A873626F65901D9D7C51662CAA6AEB82A4DC1F62E2C760E993CAA8303
+    qa-keys.log  246 B
+      681CA2AA8617FAA4B0772955F85F8ED6519C7A6DBB6A42477FD692DF029D2DB6
+
+  步骤时间线（qa-steps.log）：phase1 00.442 → services:done 02.465 →
+  shortcuts:done 03.669 → badge:done 10.663 → external:done:active 10.670（6 ms，
+  该工件在窗口创建前已由 Host 预注册）→ late:done:active 13.425。
+
+仍未满足的条件
+
+  无 S16 判据项。以下为出口之外的遗留，已记入 26D §4 规格歧义表或 §16 未完成工作：
+  R15 要求的源码侧收敛（apps/desktop-host/src/llm-runtime.ts 的 importExistingPools 仍把
+  D:\DeepSeek_Harness_tools 作为默认兜底扫描）留 S20.3；pnpm 版本与 §3.1 基线不一致留 S22；
+  三条既有 404 与 documentpreview module-table miss 归 S21/S22 集成风险排查。
+
+本次保留 2026-11-30 与 2026-12-01 两份历史记录原文。当前产物以本记录 SHA-256 与实测为准。
+
+
+================================================================================
+v1.4.1 终验闭环补证与清理（2026-12-01 19:07，S16 100% 闭合，可直接进入 S17.1）
+================================================================================
+
+本节针对 v1.4 独立复审提出的全部 4 项缺口/瑕疵完成修复、重建、当前产物单窗全量复测与清理：
+  1. S16.3 当前重建产物实窗 30s 超时 409 与 WorkBuddy 停用-重挂补证（不再沿用重建前旧 trace）
+  2. S16.4 当前重建产物实窗 OFM 渠道标签 DOM（.ofm_composerpill）与截图补证
+  3. T12（packages/agent/llm/tests/s13-list-models-merge.spec.ts）补强真实 isHidden:true 过滤与 R13 第 3 行三条异常回归
+  4. R15 副本清理（彻底删除 .tmp-qa/ 与临时取证目录）及清理源码树残留 20 个 *.dsh-bak* 备份文件
+
+当前最终产物清单与 SHA-256（已复核 apps/ 与 packages/ 下 0 个源码文件晚于最老产物，NEWER_SRC_COUNT=0）
+
+  apps\desktop\dist-electron\main.cjs                             100,029 B  2026-12-01T18:58:09
+    96FF988911E5376B988A1893261BE8DF3FA84CF338E30BA79F0828C6634FE172
+  apps\desktop\dist-electron\preload.cjs                            2,990 B  2026-12-01T18:58:09
+    6C9D5B8F7FF8A807DCF5A84CC436F63262DBC512214992238B0D33196CD15167
+  apps\desktop\dist-runtime\primary-runtime\index.mjs           5,940,931 B  2026-12-01T18:57:48
+    E14E6D302E1B62861525180E62B61BEC38F63C6DDFFD77628B0198534A094512
+  apps\web\dist\index.html                                            816 B  2026-12-01T18:58:11
+    291920485A7663C13A55D7C729E860038C7D0148BBD3C48A457DC6EE6AD8B6C3
+  apps\web\dist\assets\index-DoKStch4.js                        1,633,942 B  2026-12-01T18:58:11
+    2FBC3DA1B39300E54C2786F25F79C9A7EF797CA7B092608BB54CAC92A7D931EC
+
+全量自动化、E2E、契约与类型检查结果（清理前使用隔离副本 TZS_WORKBUDDY_CLIENT_BUNDLE 实跑，0 跳过）
+
+  pnpm run verify:cordis-api                                    → 退出码 0（gen-cordis-api: contract catalog matches）
+  pnpm exec tsc -b packages/agent/llm/tsconfig.json             → 退出码 0
+  S16 11 文件批量（含补强后 T12 11 例）                        → 退出码 0，11 文件 34/34 通过，0 跳过
+  pnpm exec vitest run apps/web/tests/plugin-client-generation.spec.ts --maxWorkers 1
+                                                                → 退出码 0，1 文件 1/1 通过，0 跳过（合计 12 文件 35/35）
+  pnpm run test:e2e apps/desktop/tests/electron-host-smoke.e2e.spec.ts
+                    apps/desktop-host/tests/desktop-host.e2e.spec.ts --maxWorkers 1
+                                                                → 退出码 0，2 文件 9/9 通过，0 跳过
+
+当前重建产物单窗全量实测证据（TZS_QA_VERIFY_LIFECYCLE=1，退出码 0，stdout 2 B，stderr 0 B）
+  qa-report.json  15,721 B  SHA-256: 63CC3D1F451D1A29DAECD0487EB3A579A201931129CC6575CA2D5C3412DF9469
+  badge.png       64,357 B  SHA-256: 067DF6AE57E6377C88A5FE56DAEF256D0270123F3A7FBD6E392E6F04AC2F1D6C
+  ofm-badge.png  160,078 B  SHA-256: D2628AA61280B05AF0EF524B3BC83D7EAD2E2147253E0D0F534024D950E3FFD6
+
+  1. M10 七服务（同一客户端 ctx）：allPresent=true、modulesAliasShared=true、7 项调用全 ok=true。
+  2. M1 WorkBuddy 已登录角标：state=active、pills=1、trigger="WB CN · 1,299"、display.matches=true、
+     usage status="signed-in"、creditsTotal=1299.33000027、accountName="FANA"、
+     showCreditsInMainUi=true、creditPosition="composer"。
+  3. S16.4 / 样例 B OFM 渠道标签 DOM：
+     dsh-our-free-model 迟到登记 9ms:client_mounting → 1551ms:active；
+     同窗新建独立会话 dc-0be3e77f-d0e6-4e8e-8851-8eeb91b36463 选中 qodercn/auto，
+     实测 DOM .ofm_composerpill pills=1、text="Qoder 中国版·—"，输入排可见 "Qoder 中国版 · — Auto"。
+  4. S16.3 / M9 停用、卸载、重挂与旧代 409（当前产物实跑）：
+     停用前 gen1=13374f48-819a-470e-be79-459e67676121、usage=200、client.js=200、contestedCount=38（WorkBuddy 30 + OFM 8）；
+     POST /api/v1/plugins/toggle(false) → 200 / state=disabled / hostLoaded=false，
+       usage=404、client.js=404、contestedCount=8（WorkBuddy 30 项清零）、同窗 OFM 保持 active、客户端 WorkBuddy 胶囊 pills=0；
+     POST /api/v1/plugins/toggle(true) → 200 / client_mounting → active，新代次 gen2=8d3093f1-0a3b-4def-a1ac-923c9c6d065a（genChanged=true），
+       usage=200、client.js=200、contestedCount=38 恢复；
+     对旧代 gen1 发 client-status(ok:true) → 409 conflict，新 traceId=4e3f659b-83df-4f4b-927a-1e5649f0c475；
+     对当前代 gen2 重放 client-status(ok:true) → 200 / active。
+  5. S16.3 / 样例 E 30 秒超时与迟到 409（当前产物实跑）：
+     临时缺失服务插件 s16-missing-svc-probe（inject: ['s16-always-missing-service']）登记 HTTP 201 / client_mounting，
+     gen=02e8ab46-8df5-4d29-aec9-7fbaa8484551；耗时 30,044 ms 转为 failed，
+     错误 "Client dependencies did not activate within 30 seconds"，/modules/s16-missing-svc-probe/client.js=404；
+     对已失败代次发送迟到成功回报 → 409 conflict，新 traceId=1717484f-e797-4643-9c7e-c5cd3e5920a9；
+     同窗 WorkBuddy 与 OFM 均保持 active；Host /api/v1/health status=ok（store/effects/outbox/watchdog 全 ok）。
+
+R15 只读零污染与临时文件清理对账
+  施工前与施工后两次快照完全一致：
+    D:\DeepSeek_Harness        count=23  newestUtc=2026-12-01T10:43:19.1868799Z
+    D:\DeepSeek_Harness_tools  count=36  newestUtc=2026-12-01T08:43:34.7279343Z
+  工作区清理：Tzs\.tmp-qa\ 已彻底删除（TMP_QA_EXISTS=False），系统临时目录 tzs-s16-final* 已删除，
+  源码树残留 20 个 *.dsh-bak* 备份文件已全部清零（DELETED_BAK_COUNT=20，REMAINING_BAK_COUNT=0）。
+
+最终结论：S16（S16.1–S16.6）全部出口条件 100% 闭合，准予直接进入 S17.1。

@@ -1,0 +1,58 @@
+{
+  "name": "@tzs/working-directory",
+  "description": "Session working directories with durable changes and model context",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./types": {
+      "types": "./lib/types/types.d.ts",
+      "default": "./lib/types/types.js"
+    },
+    "./src/*": "./src/*",
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/types/**/*.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/schemastery": "workspace:*",
+    "zod": "4.6.6"
+  },
+  "peerDependencies": {
+    "@tzs/agent": "workspace:*",
+    "@tzs/cordis": "workspace:*",
+    "@tzs/error": "workspace:*",
+    "@tzs/fs": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/session-projection": "workspace:*",
+    "@tzs/system-prompt": "workspace:*"
+  },
+  "devDependencies": {
+    "@tzs/agent": "workspace:*",
+    "@tzs/brand": "workspace:*",
+    "@tzs/cordis": "workspace:*",
+    "@tzs/error": "workspace:*",
+    "@tzs/fs": "workspace:*",
+    "@tzs/fs-local": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/session-projection": "workspace:*",
+    "@tzs/system-prompt": "workspace:*"
+  }
+}

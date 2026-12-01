@@ -1,0 +1,107 @@
+{
+  "name": "@tzs/client-ui-user-questions",
+  "description": "Web ask_user_question composer takeover and plan-review presentation UI",
+  "version": "0.2.2-rc.5",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://example.invalid/tzs.git",
+    "directory": "packages/client/ui-user-questions"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "types": "./lib/types/client/index.d.ts",
+      "default": "./lib/client.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/agent": "workspace:*",
+    "@tzs/api-remotes": "workspace:*",
+    "@tzs/api-session-controller": "workspace:*",
+    "@tzs/brand": "workspace:*",
+    "@tzs/client-locale": "workspace:*",
+    "@tzs/client-store": "workspace:*",
+    "@tzs/system-prompt": "workspace:*",
+    "@tzs/tool-executor-native": "workspace:*",
+    "@tzs/tools": "workspace:*",
+    "@tzs/user-questions": "workspace:*",
+    "@tzs/client-ui-primitives": "workspace:*",
+    "@tzs/client-ui-slots": "workspace:*",
+    "@tzs/client-ui-renderer": "workspace:*",
+    "@tzs/client-ui-session": "workspace:*",
+    "@tzs/typert-protocol": "workspace:*",
+    "react": "^18.2.0",
+    "@tzs/client-ui-conversation": "workspace:*",
+    "@tzs/client-connection": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "clsx": "^2.0.0",
+    "@tzs/llm": "workspace:*",
+    "@tzs/client-ui-chat": "workspace:*",
+    "@tzs/client-ui-tool": "workspace:*",
+    "@tzs/tool-executor-ptc": "workspace:*"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:~"
+  },
+  "devDependencies": {
+    "@tzs/cordis": "workspace:~",
+    "@tzs/agent": "workspace:*",
+    "@tzs/api-remotes": "workspace:*",
+    "@tzs/api-session-controller": "workspace:*",
+    "@tzs/brand": "workspace:*",
+    "@tzs/client-locale": "workspace:*",
+    "@tzs/client-store": "workspace:*",
+    "@tzs/system-prompt": "workspace:*",
+    "@tzs/tool-executor-native": "workspace:*",
+    "@tzs/tools": "workspace:*",
+    "@tzs/user-questions": "workspace:*",
+    "@tzs/client-ui-primitives": "workspace:*",
+    "@tzs/client-ui-slots": "workspace:*",
+    "@tzs/client-ui-renderer": "workspace:*",
+    "@tzs/client-ui-session": "workspace:*",
+    "@tzs/typert-protocol": "workspace:*",
+    "@tzs/client-ui-conversation": "workspace:*",
+    "@tzs/client-connection": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/client-ui-chat": "workspace:*",
+    "@tzs/client-ui-tool": "workspace:*",
+    "@tzs/tool-executor-ptc": "workspace:*"
+  },
+  "tzs": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@tzs/api-remotes",
+        "@tzs/api-session-controller",
+        "@tzs/client-locale",
+        "@tzs/client-ui-conversation",
+        "@tzs/client-ui-renderer",
+        "@tzs/client-ui-session",
+        "@tzs/client-ui-chat"
+      ]
+    }
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/client.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ]
+}

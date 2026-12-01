@@ -1,0 +1,193 @@
+/**
+ * Unified coding-tool registry and executor bridging `@tzs/worker-runtime` tool surface
+ * trimming with the 7 workspace-confined engineering tools.
+ * @module @tzs/worker-runtime/tools/registry
+ */
+
+import type { LlmToolDefinition } from '@tzs/llm'
+import { redactSecrets } from '@tzs/outbound-guard'
+import {
+  FS_TOOL_DEFINITIONS,
+  runEditFileTool,
+  runListDirTool,
+  runReadFileTool,
+  runSearchTextTool,
+  runWriteFileTool,
+} from './fs-tools.ts'
+import { GIT_TOOL_DEFINITION, runGitStatusDiffTool } from './git-tool.ts'
+import { WorkspaceGuard } from './guard.ts'
+import { SHELL_TOOL_DEFINITION, runShellCommandTool } from './shell-tool.ts'
+
+/** Canonical names of all built-in coding engineering tools. */
+export const CODING_TOOL_NAMES = [
+  'read_file',
+  'write_file',
+  'edit_file',
+  'list_dir',
+  'search_text',
+  'run_command',
+  'git_status_diff',
+] as const
+
+/** One built-in coding tool name. */
+export type CodingToolName = (typeof CODING_TOOL_NAMES)[number]
+
+/** All built-in coding tool definitions in deterministic order. */
+export const CODING_TOOL_DEFINITIONS: readonly LlmToolDefinition[] = [
+  ...FS_TOOL_DEFINITIONS,
+  SHELL_TOOL_DEFINITION,
+  GIT_TOOL_DEFINITION,
+]
+
+/** Outcome returned by {@link CodingToolExecutor.execute}. Never leaks uncaught throws. */
+export interface CodingToolExecutionResult {
+  readonly ok: boolean
+  readonly toolName: string
+  readonly output: string
+  readonly durationMs: number
+  readonly error?: string
+}
+
+/** Options accepted by {@link CodingToolExecutor.execute}. */
+export interface CodingToolExecuteOptions {
+  readonly signal?: AbortSignal
+  /** Physical allowlist produced by `buildWorkerToolSurface()`. */
+  readonly allowedTools?: ReadonlySet<string>
+  readonly onCommandOutput?: (stream: 'stdout' | 'stderr', text: string) => void
+}
+
+/** Options accepted by {@link CodingToolExecutor}. */
+export interface CodingToolExecutorOptions {
+  readonly extraToolchainDirs?: readonly string[]
+}
+
+function parseToolArguments(rawArgs: string | Readonly<Record<string, unknown>>): Record<string, unknown> {
+  if (typeof rawArgs !== 'string') {
+    return { ...rawArgs }
+  }
+  const trimmed = rawArgs.trim()
+  if (trimmed.length === 0) return {}
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(trimmed)
+  } catch (error) {
+    throw new Error(`Invalid JSON tool arguments: ${error instanceof Error ? error.message : String(error)}`, { cause: error })
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new Error('Tool arguments must be a JSON object')
+  }
+  return parsed as Record<string, unknown>
+}
+
+/**
+ * Workspace-scoped executor for all built-in coding tools.
+ */
+export class CodingToolExecutor {
+  readonly guard: WorkspaceGuard
+  private readonly extraToolchainDirs: readonly string[] | undefined
+
+  constructor(workspaceRoot: string, options: CodingToolExecutorOptions = {}) {
+    this.guard = new WorkspaceGuard(workspaceRoot)
+    this.extraToolchainDirs = options.extraToolchainDirs
+  }
+
+  /**
+   * Return the tool definitions permitted by `allowedToolNames` (if supplied).
+   * @param allowedToolNames - trimmed tool surface from `buildWorkerToolSurface`.
+   * @returns filtered {@link LlmToolDefinition} list.
+   */
+  definitions(allowedToolNames?: readonly string[]): readonly LlmToolDefinition[] {
+    if (allowedToolNames === undefined) return CODING_TOOL_DEFINITIONS
+    const allowSet = new Set(allowedToolNames)
+    return CODING_TOOL_DEFINITIONS.filter((def) => allowSet.has(def.name))
+  }
+
+  /**
+   * Execute one tool call safely inside the workspace boundary.
+   * @param toolName - requested tool name.
+   * @param rawArgs - JSON string or object arguments emitted by the LLM.
+   * @param options - abort signal, allowed surface enforcement, and streaming callback.
+   * @returns structured execution result with secret-redacted output.
+   */
+  async execute(
+    toolName: string,
+    rawArgs: string | Readonly<Record<string, unknown>>,
+    options: CodingToolExecuteOptions = {},
+  ): Promise<CodingToolExecutionResult> {
+    const startedAt = Date.now()
+
+    if (options.allowedTools !== undefined && !options.allowedTools.has(toolName)) {
+      const msg = `Tool "${toolName}" is not permitted on this worker tool surface`
+      return {
+        ok: false,
+        toolName,
+        output: `Error: ${msg}`,
+        durationMs: 0,
+        error: msg,
+      }
+    }
+
+    try {
+      const args = parseToolArguments(rawArgs)
+      switch (toolName) {
+        case 'read_file': {
+          const output = redactSecrets(await runReadFileTool(this.guard, args))
+          return { ok: true, toolName, output, durationMs: Date.now() - startedAt }
+        }
+        case 'write_file': {
+          const output = redactSecrets(await runWriteFileTool(this.guard, args))
+          return { ok: true, toolName, output, durationMs: Date.now() - startedAt }
+        }
+        case 'edit_file': {
+          const output = redactSecrets(await runEditFileTool(this.guard, args))
+          return { ok: true, toolName, output, durationMs: Date.now() - startedAt }
+        }
+        case 'list_dir': {
+          const output = redactSecrets(await runListDirTool(this.guard, args))
+          return { ok: true, toolName, output, durationMs: Date.now() - startedAt }
+        }
+        case 'search_text': {
+          const output = redactSecrets(await runSearchTextTool(this.guard, args))
+          return { ok: true, toolName, output, durationMs: Date.now() - startedAt }
+        }
+        case 'run_command': {
+          const outcome = await runShellCommandTool(this.guard, args, {
+            ...(options.signal === undefined ? {} : { signal: options.signal }),
+            ...(this.extraToolchainDirs === undefined ? {} : { extraToolchainDirs: this.extraToolchainDirs }),
+            ...(options.onCommandOutput === undefined ? {} : { onOutputChunk: options.onCommandOutput }),
+          })
+          return {
+            ok: outcome.ok,
+            toolName,
+            output: outcome.output,
+            durationMs: Date.now() - startedAt,
+            ...(outcome.ok ? {} : { error: `Command exited with status ${String(outcome.result.exitCode ?? -1)}` }),
+          }
+        }
+        case 'git_status_diff': {
+          const output = redactSecrets(await runGitStatusDiffTool(this.guard, args))
+          return { ok: true, toolName, output, durationMs: Date.now() - startedAt }
+        }
+        default: {
+          const msg = `Unknown coding tool "${toolName}"`
+          return {
+            ok: false,
+            toolName,
+            output: `Error: ${msg}`,
+            durationMs: Date.now() - startedAt,
+            error: msg,
+          }
+        }
+      }
+    } catch (error) {
+      const detail = redactSecrets(error instanceof Error ? error.message : String(error))
+      return {
+        ok: false,
+        toolName,
+        output: `Error: ${detail}`,
+        durationMs: Date.now() - startedAt,
+        error: detail,
+      }
+    }
+  }
+}

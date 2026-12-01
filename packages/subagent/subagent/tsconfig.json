@@ -1,0 +1,85 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+
+    {
+      "path": "../../../vendor/cosmokit"
+    },
+    {
+      "path": "../../../vendor/cordis"
+    },
+    {
+      "path": "../../../vendor/schemastery"
+    },
+    {
+      "path": "../../execution/attachment"
+    },
+    {
+      "path": "../../agent/agent"
+    },
+    {
+      "path": "../../agent/llm"
+    },
+    {
+      "path": "../../agent/tools"
+    },
+    {
+      "path": "../../platform/scope"
+    },
+    {
+      "path": "../../agent/system-prompt"
+    },
+    {
+      "path": "../../interaction/user-approval"
+    },
+    {
+      "path": "../../sandbox/sandbox"
+    },
+    {
+      "path": "../../sandbox/sandbox-policy"
+    },
+    {
+      "path": "../../session/session-persistence"
+    },
+    {
+      "path": "../../session/session-projection"
+    },
+    {
+      "path": "../../session-query/session-query"
+    },
+    {
+      "path": "../../platform/workspace"
+    },
+    {
+      "path": "../../platform/typert-protocol"
+    },
+    {
+      "path": "../../util/time"
+    },
+    {
+      "path": "../../util/chunked-list"
+    },
+    {
+      "path": "../../session/working-directory"
+    },
+    {
+      "path": "../../interaction/permission-presets"
+    },
+    {
+      "path": "../../preset/agent-preset-registry"
+    },
+    {
+      "path": "../../context/skills"
+    },
+    { "path": "../../session/session" },
+    { "path": "../../util/values" },
+    { "path": "../../util/brand" }
+  ]
+}

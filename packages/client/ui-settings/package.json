@@ -1,0 +1,67 @@
+{
+  "name": "@tzs/client-ui-settings",
+  "description": "Settings domain base plugin: shared configuration forms and the canonical settings slot-type contract",
+  "version": "0.2.2-rc.5",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://example.invalid/tzs.git",
+    "directory": "packages/client/ui-settings"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "types": "./lib/types/client/index.d.ts",
+      "default": "./lib/client.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/client-store": "workspace:*",
+    "@tzs/client-ui-slots": "workspace:*",
+    "@tzs/schemastery": "workspace:*",
+    "@tzs/settings": "workspace:*",
+    "@tzs/util-values": "workspace:*",
+    "react": "^18.2.0"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:~"
+  },
+  "devDependencies": {
+    "@tzs/api-remotes": "workspace:*",
+    "@tzs/client-store": "workspace:*",
+    "@tzs/client-ui-slots": "workspace:*",
+    "@tzs/cordis": "workspace:~",
+    "@tzs/schemastery": "workspace:*",
+    "@tzs/settings": "workspace:*",
+    "@tzs/util-values": "workspace:*"
+  },
+  "tzs": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@tzs/api-remotes"
+      ]
+    }
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/client.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ]
+}

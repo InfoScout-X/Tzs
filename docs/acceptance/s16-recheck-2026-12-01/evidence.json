@@ -1,0 +1,280 @@
+{
+  "spec": "TZS-SPEC-19 v1.4",
+  "date": "2026-12-01 Asia/Shanghai",
+  "node": "v24.22.3",
+  "pnpm": "11.28.5",
+  "electron": "44.7.0",
+  "desktopExitCode": 0,
+  "desktopStderrBytes": 0,
+  "artifacts": [
+    {
+      "path": "feasibility-study/19-dsh-ecosystem-integration-and-ponytail-spec.md",
+      "sha256": "F626F4C777F85FCD7BB178F00C776928F6B7F13A0E7ECBEFE30A116D5EEDD6D4",
+      "bytes": 158227
+    },
+    {
+      "path": "apps/desktop/dist-electron/main.cjs",
+      "sha256": "96FF988911E5376B988A1893261BE8DF3FA84CF338E30BA79F0828C6634FE172",
+      "bytes": 100029
+    },
+    {
+      "path": "apps/desktop/dist-electron/preload.cjs",
+      "sha256": "6C9D5B8F7FF8A807DCF5A84CC436F63262DBC512214992238B0D33196CD15167",
+      "bytes": 2990
+    },
+    {
+      "path": "apps/desktop/dist-runtime/primary-runtime/index.mjs",
+      "sha256": "E14E6D302E1B62861525180E62B61BEC38F63C6DDFFD77628B0198534A094512",
+      "bytes": 5940931
+    },
+    {
+      "path": "apps/web/dist/index.html",
+      "sha256": "291920485A7663C13A55D7C729E860038C7D0148BBD3C48A457DC6EE6AD8B6C3",
+      "bytes": 816
+    },
+    {
+      "path": "apps/web/dist/assets/index-DoKStch4.js",
+      "sha256": "2FBC3DA1B39300E54C2786F25F79C9A7EF797CA7B092608BB54CAC92A7D931EC",
+      "bytes": 1633942
+    }
+  ],
+  "plugins": [
+    {
+      "path": "workbuddy/package.json",
+      "sha256": "F8B0F8BEB4168BF26AFE8983897195EE9950B8614FD291F401DFA215FFC59231"
+    },
+    {
+      "path": "workbuddy/lib/client.js",
+      "sha256": "C1D904BFBEBF0299E2E268261A86BD32F454A304805FB52771866B1E2934BC18"
+    },
+    {
+      "path": "workbuddy/pnpm-lock.yaml",
+      "sha256": "D01562FFEFB294256783BCEB707B007732027CF6A71029932626B7E43569D887"
+    },
+    {
+      "path": "ofm/package.json",
+      "sha256": "F651733E3EDEBE71726B922C512E310E66D70FBE4BB2560846872FCAB86D1FE6"
+    },
+    {
+      "path": "ofm/client.js",
+      "sha256": "3EFB7E4F93317FC89BCDB3944824AA7F35AD072C7722170C7FD3C86A8C31B09B"
+    },
+    {
+      "path": "ofm/index.js",
+      "sha256": "0F421735B2CF708427357421D53D3FE618ACC68F4494216E6A975D17D1DA6DF9"
+    },
+    {
+      "path": "ofm/package-lock.json",
+      "sha256": "067E547F6AFDF529DF9326152DA7BE62549908D6ED72392BB9EBD6CCAC0F0385"
+    }
+  ],
+  "sources": {
+    "workBuddy": "D:\\DeepSeek_Harness_tools\\plugins\\dsh-connect-workbuddy-main\\dsh-connect-workbuddy-main",
+    "ofm": "D:\\DeepSeek_Harness_tools\\plugins\\dsh-our-free-model-main\\dsh-our-free-model-main",
+    "isolatedRoot": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\tzs-s16-recheck-1796123376914",
+    "pnpmLockFormat": "9.0",
+    "ofmLockFormat": 3,
+    "ofmLockRootVersion": "2.7.3",
+    "comparison": [
+      {
+        "name": "workbuddy",
+        "files": 391,
+        "bytes": 13726402,
+        "different": 0,
+        "extra": 0,
+        "digest": "275135262f709046bfa742bffdb029add03c6a9d4b855c28ecd1abab5c389382"
+      },
+      {
+        "name": "ofm",
+        "files": 2214,
+        "bytes": 126740383,
+        "different": 0,
+        "extra": 0,
+        "digest": "c52a705f4b80613f97a16bda630f7fc75f58641a2820e893626bab3fe83dcd0d"
+      }
+    ],
+    "note": "OFM runtime dependencies were copied into the isolated directory. Five dangling TypeScript declaration links were removed from the copy before the final run."
+  },
+  "services": {
+    "allPresent": true,
+    "present": {
+      "configForms": true,
+      "layout": true,
+      "pluginNavigation": true,
+      "clientModules": true,
+      "remote": true,
+      "typert": true,
+      "remoteAccess": true
+    },
+    "modulesAliasShared": true,
+    "bridgeProtocol": 1,
+    "bridgeSubscribed": true,
+    "calls": [
+      {
+        "name": "configForms.describe",
+        "ok": true
+      },
+      {
+        "name": "layout.read",
+        "ok": true
+      },
+      {
+        "name": "pluginNavigation.read",
+        "ok": true
+      },
+      {
+        "name": "clientModules.read",
+        "ok": true
+      },
+      {
+        "name": "remote.read",
+        "ok": true
+      },
+      {
+        "name": "typert.list",
+        "ok": true
+      },
+      {
+        "name": "remoteAccess.read",
+        "ok": true
+      }
+    ],
+    "moduleCount": 77
+  },
+  "workbuddy": {
+    "state": "active",
+    "model": {
+      "provider": "workbuddy",
+      "model": "deepseek-v4-flash"
+    },
+    "badge": {
+      "trigger": "WB CN · 1,299",
+      "expected": "1,299",
+      "matches": true
+    },
+    "usageHttp": 200,
+    "accountStatus": "signed-in",
+    "panelHttp": 200,
+    "balanceMatches": true,
+    "displayPosition": "composer"
+  },
+  "ofm": {
+    "state": "active",
+    "registeredState": "client_mounting",
+    "activationMs": 1552,
+    "selection": {
+      "provider": "qodercn",
+      "model": "auto"
+    },
+    "selectionRpcOk": true,
+    "pillCount": 1,
+    "label": "Qoder 中国版·—"
+  },
+  "modelCatalog": {
+    "providers": [
+      "workbuddy",
+      "workbuddy-global",
+      "our-free-model",
+      "our-free-model-region",
+      "qoder",
+      "qodercn",
+      "trae",
+      "zcode"
+    ],
+    "byProvider": {
+      "our-free-model": 23,
+      "our-free-model-region": 2,
+      "qoder": 17,
+      "qodercn": 14,
+      "trae": 31,
+      "workbuddy": 11,
+      "workbuddy-global": 19,
+      "zcode": 2
+    },
+    "byOrigin": {
+      "canonical": 119
+    },
+    "modelCount": 119,
+    "contestedCount": 30,
+    "collidedWithCanonical": true
+  },
+  "lifecycle": {
+    "toggle": {
+      "id": "dsh-connect-workbuddy",
+      "gen1": "d84ad77c-bfc1-4b69-8864-e2d97235ef9d",
+      "gen2": "33be44ee-d141-4f55-8ae7-fe6501f7ab80",
+      "genChanged": true,
+      "usageBefore": 200,
+      "bundleBefore": 200,
+      "contestedBefore": 38,
+      "disableStatus": 200,
+      "disabledState": "disabled",
+      "disabledHostLoaded": false,
+      "usageAfterDisable": 404,
+      "bundleAfterDisable": 404,
+      "contestedAfterDisable": 8,
+      "ofmStateWhileDisabled": "active",
+      "pillsWhileDisabled": 0,
+      "enableStatus": 200,
+      "enableInitialState": "client_mounting",
+      "reenabledState": "active",
+      "usageAfterReenable": 200,
+      "bundleAfterReenable": 200,
+      "contestedAfterReenable": 38,
+      "staleStatus": 409,
+      "staleErrorCode": "conflict",
+      "staleTraceId": "65dac952-89f4-4dc2-94d4-05794bc65568",
+      "replayStatus": 200,
+      "replayState": "active"
+    },
+    "timeout": {
+      "id": "s16-missing-svc-probe",
+      "registeredStatus": 201,
+      "initialState": "client_mounting",
+      "generation": "b03bf33f-8add-41c6-8e64-c3a7020be282",
+      "finalState": "failed",
+      "elapsedMs": 30160,
+      "error": "Client dependencies did not activate within 30 seconds",
+      "bundleAfterFail": 404,
+      "lateReportStatus": 409,
+      "lateReportErrorCode": "conflict",
+      "lateReportTraceId": "81a7a915-85b3-4b32-a311-3d0912463818",
+      "workbuddyStillActive": true,
+      "ofmStillActive": true
+    }
+  },
+  "health": {
+    "status": "ok",
+    "checks": [
+      {
+        "name": "store",
+        "status": "ok",
+        "at": "2026-12-01T11:14:23.705Z"
+      },
+      {
+        "name": "effects",
+        "status": "ok",
+        "at": "2026-12-01T11:14:23.705Z"
+      },
+      {
+        "name": "outbox",
+        "status": "ok",
+        "at": "2026-12-01T11:14:23.705Z"
+      },
+      {
+        "name": "watchdog",
+        "status": "ok",
+        "at": "2026-12-01T11:13:19.26Z"
+      }
+    ]
+  },
+  "sourceIsolation": {
+    "installationTopLevelUnchanged": true,
+    "toolsRootTopLevelUnchanged": true,
+    "pluginDirectoryCountUnchanged": true,
+    "otherPluginMtimeChanged": "plugins/doubao-connect",
+    "changeAtUtc": "2026-12-01T11:14:54Z",
+    "note": "This unrelated directory timestamp changed after the final Electron capture completed. Its writer was not identified."
+  },
+  "originalReportSha256": "82D184E5295C3CEFC0B8F3A0EF3E9BD38A633CCBC11EA0B652A6F89100899652"
+}

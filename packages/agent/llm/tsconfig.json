@@ -1,0 +1,51 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+    {
+      "path": "../../../vendor/cordis"
+    },
+    {
+      "path": "../../../vendor/schemastery"
+    },
+    {
+      "path": "../../util/brand"
+    },
+    {
+      "path": "../../util/crypto"
+    },
+    {
+      "path": "../../util/timeout"
+    },
+    {
+      "path": "../../util/values"
+    },
+    {
+      "path": "../../execution/attachment"
+    },
+    {
+      "path": "../../platform/atomic-write"
+    },
+    {
+      "path": "../../platform/error"
+    },
+    {
+      "path": "../../platform/outbound-guard"
+    },
+    {
+      "path": "../../platform/package-manifest"
+    },
+    {
+      "path": "../../platform/typert-protocol"
+    },
+    {
+      "path": "../../orchestration/contracts"
+    }
+  ]
+}

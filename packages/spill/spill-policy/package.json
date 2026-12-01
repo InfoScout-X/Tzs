@@ -1,0 +1,73 @@
+{
+  "name": "@tzs/spill-policy",
+  "description": "Token-budgeted tool-result retention with recoverable text and image paths",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./notice": {
+      "types": "./lib/types/notice.d.ts",
+      "default": "./lib/types/notice.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/types/**/*.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/schemastery": "workspace:*"
+  },
+  "peerDependencies": {
+    "@tzs/attachment": "workspace:*",
+    "@tzs/cordis": "workspace:*",
+    "@tzs/fs": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/output-retention": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/spill": "workspace:*",
+    "@tzs/token-meter": "workspace:*",
+    "@tzs/tools": "workspace:*"
+  },
+  "devDependencies": {
+    "@tzs/agent": "workspace:*",
+    "@tzs/attachment": "workspace:*",
+    "@tzs/attachment-local": "workspace:*",
+    "@tzs/brand": "workspace:*",
+    "@tzs/cordis": "workspace:*",
+    "@tzs/fs": "workspace:*",
+    "@tzs/fs-local": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/mcp-client": "workspace:*",
+    "@tzs/output-retention": "workspace:*",
+    "@tzs/ptc-runtime": "workspace:*",
+    "@tzs/ptc-runtime-node": "workspace:*",
+    "@tzs/sandbox-local": "workspace:*",
+    "@tzs/sandbox-policy": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/session-projection": "workspace:*",
+    "@tzs/spill": "workspace:*",
+    "@tzs/spill-local": "workspace:*",
+    "@tzs/subprocess-local": "workspace:*",
+    "@tzs/token-meter": "workspace:*",
+    "@tzs/tool-executor-native": "workspace:*",
+    "@tzs/tool-executor-ptc": "workspace:*",
+    "@tzs/tool-fs": "workspace:*",
+    "@tzs/tools": "workspace:*",
+    "sharp": "0.35.5"
+  }
+}

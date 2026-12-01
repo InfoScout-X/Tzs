@@ -1,0 +1,36 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+    {
+      "path": "../../../vendor/cordis"
+    },
+    {
+      "path": "../../../vendor/schemastery"
+    },
+    {
+      "path": "../../util/output-retention"
+    },
+    {
+      "path": "../../agent/agent"
+    },
+    {
+      "path": "../../agent/tools"
+    },
+    {
+      "path": "../../terminal/terminal"
+    },
+    {
+      "path": "../../util/timeout"
+    },
+    {
+      "path": "../../session/working-directory"
+    }
+  ]
+}

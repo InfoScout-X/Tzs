@@ -1,0 +1,48 @@
+TZS-SPEC-19 v1.4 · S16 独立复验
+日期 2026-12-01（Asia/Shanghai）
+结论：§13.1 S16.1–S16.6 技术验收通过。S17.1 是下一规格切片。
+
+本轮使用当前现有构建产物，未重新构建或修改源码，实际 Electron 为 44.7.0。Node
+24.22.3，Tzs 根 pnpm 11.28.5。固定插件从只读来源复制后本地登记，已登录 WorkBuddy
+凭据只用于临时隔离 profile。本次覆盖本地登记，不涉及 S17 安装入口、重新 OAuth 或 S22 发布。
+
+S16.1：WorkBuddy 5.18.2 与 OFM 2.8.0 清单、客户端和运行入口的适用指纹见
+evidence.json。两份实际插件内层目录与来源（排除 node_modules）逐文件无差异，
+分别为 391 与 2214 个文件。OFM 历史验收的 2379 包含外层目录辅助文件，本次登记的是
+内层插件。WorkBuddy 797 个 junction 重指至副本。OFM 的运行依赖独立复制，副本
+5 个失效的开发期类型声明 junction 在最终运行前移除，剩余 2 个 junction 完全在副本内。
+当前 Electron main SHA-256 以 96FF9889 开头，与 v1.4 旧档有差异，其余已列 Host、
+preload 和 Web 产物指纹与旧档相同。OFM 锁文件根版本仍为 2.7.3。
+
+S16.2：生产引导装配 77 个客户端模块，同客户端七服务原键存在且逐项实际调用成功，
+clientModules 兼容别名同实例，bridge protocol 1 且订阅成功，快捷键读、写与订阅通过。
+configForms 可调用，当前 profile 的业务 namespaces 仍为空。
+
+S16.3：停用 WorkBuddy 后使用量和 bundle 路由均 404，客户端角标节点清除，
+OFM 保持 active。重启用返回新代次并恢复 active，两路返回 200。旧代回报 409，
+同代重放 200/active。缺服务插件 201/client_mounting，30.160 秒后 failed，
+bundle 返回 404，迟到回报返回 409，两款真实插件保持 active。相关 trace 见 evidence.json。
+
+S16.4：实机切到 workbuddy/deepseek-v4-flash 后显示「WB CN · 1,299」。
+usage 和 account-credits 均 HTTP 200，登录状态为 signed-in，余额与显示一致。
+OFM 迟到登记 1552 ms 后 active，切到 qodercn/auto 后 DOM 有一个
+「Qoder 中国版·—」标签。追加一次纯视觉采集，关闭 OFM 首次使用引导后取得无遮挡截图
+ofm-badge-after-guide.png。该视觉复核沿用同一 Electron 产物，跳过重复的生命周期探针。
+
+S16.5：真实 Host 返回 8 个 provider、119 个 canonical 模型，带来源的重键 30 个
+（此快照在 OFM 迟到登记前）。两款插件同在场时，停用 WorkBuddy 使重键 38→8，
+重启用恢复 38。T12 回归覆盖同 provider 补缺与排序、隐藏模型、去重/优先和释放。
+
+S16.6：Electron 正常退出，stderr 0 字节，Host 健康 ok。S16 自动化 12 文件
+35 例通过，E2E 2 文件 9 例通过，Cordis API 快照校验退出 0。日志和当前产物
+指纹随本目录保存，证据 JSON 仅保留核查所需字段，未归档账号名、账号 ID 或凭据。
+
+R15 观测边界：测试只向隔离 profile 和复制的插件目录写入。DSH 安装目录和工具根
+顶层清单一致，两份受验插件负载逐字节一致。全局快照发现同级的 doubao-connect
+目录 mtime 在最终实机采集结束后发生变化，写入方未查明，因此不签认整个 DSH
+工作根在观察期内全局零变化。既有 Web 控制台仍有 documentpreview 装配警告及
+动态 Cordis 路由 404。既有规格哈希冲突的总台账保留原样，当前规格以 evidence.json
+实算的 SHA-256 为准。
+
+归档后清理：工具策略拒绝递归删除本轮隔离目录，临时 profile 和本地凭据副本仍留在
+系统 TEMP 下的 tzs-s16-recheck-1796123376914。现存证据目录不包含这些副本。

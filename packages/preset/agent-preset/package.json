@@ -1,0 +1,47 @@
+{
+  "name": "@tzs/agent-preset",
+  "description": "Declare an Agent capability composition in Cordis YAML",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "skills",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/schemastery": "workspace:*"
+  },
+  "peerDependencies": {
+    "@tzs/agent-preset-registry": "workspace:*",
+    "@tzs/cordis": "workspace:*",
+    "@tzs/cordis-plugin-loader": "workspace:*"
+  },
+  "devDependencies": {
+    "@tzs/agent-preset-registry": "workspace:*",
+    "@tzs/compaction-tool-result-pruner": "workspace:*",
+    "@tzs/cordis": "workspace:*",
+    "@tzs/cordis-plugin-include": "workspace:*",
+    "@tzs/cordis-plugin-loader": "workspace:*",
+    "@tzs/plugin-detail": "workspace:*",
+    "@tzs/schemastery": "workspace:*",
+    "@tzs/skill-filesystem": "workspace:*",
+    "@tzs/skills": "workspace:*"
+  }
+}

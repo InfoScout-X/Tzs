@@ -1,0 +1,68 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+
+    {
+      "path": "../../../vendor/cordis"
+    },
+    {
+      "path": "../../../vendor/loader"
+    },
+    {
+      "path": "../../../vendor/schemastery"
+    },
+    {
+      "path": "../../platform/app-boot"
+    },
+    {
+      "path": "../../platform/compat"
+    },
+    {
+      "path": "../../util/plugin-market-index"
+    },
+    {
+      "path": "../../platform/package-manifest"
+    },
+    {
+      "path": "../../util/timeout"
+    },
+    {
+      "path": "../../util/values"
+    },
+    {
+      "path": "../../platform/settings"
+    },
+    {
+      "path": "../../platform/typert-protocol"
+    },
+    {
+      "path": "../../platform/error"
+    },
+    {
+      "path": "../../agent/tools"
+    },
+    {
+      "path": "../../util/brand"
+    },
+    {
+      "path": "../../subprocess/subprocess"
+    },
+    {
+      "path": "../../client/connection/tsconfig.host.json"
+    },
+    {
+      "path": "../../util/plugin-detail"
+    },
+    {
+      "path": "../../platform/atomic-write"
+    },
+    { "path": "../plugin-manager" }
+  ]
+}

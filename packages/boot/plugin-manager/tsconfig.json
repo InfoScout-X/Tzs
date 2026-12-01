@@ -1,0 +1,84 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+    {
+      "path": "../../platform/package-manifest"
+    },
+    {
+      "path": "../../../vendor/cordis"
+    },
+    {
+      "path": "../../../vendor/loader"
+    },
+    {
+      "path": "../../../vendor/schemastery"
+    },
+    {
+      "path": "../../platform/app-boot"
+    },
+    {
+      "path": "../../util/official-bundles"
+    },
+    {
+      "path": "../../platform/atomic-write"
+    },
+    {
+      "path": "../../agent/agent"
+    },
+    {
+      "path": "../../host/plugin-inventory"
+    },
+    {
+      "path": "../../agent/llm"
+    },
+    {
+      "path": "../../platform/error"
+    },
+    {
+      "path": "../../subprocess/subprocess"
+    },
+    {
+      "path": "../../platform/typert-protocol"
+    },
+    {
+      "path": "../../agent/tools"
+    },
+    {
+      "path": "../../util/values"
+    },
+    {
+      "path": "../../platform/hmr"
+    },
+    {
+      "path": "../../../vendor/timer"
+    },
+    {
+      "path": "../../util/brand"
+    },
+    {
+      "path": "../../sandbox/sandbox-policy"
+    },
+    {
+      "path": "../../sandbox/sandbox"
+    },
+    {
+      "path": "../../interaction/user-approval"
+    },
+    {
+      "path": "../../util/plugin-detail"
+    },
+    {
+      "path": "../../util/timeout"
+    },
+    {
+      "path": "../../client/connection/tsconfig.host.json"
+    }
+  ]
+}

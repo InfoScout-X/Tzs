@@ -1,0 +1,75 @@
+{
+  "name": "@tzs/client-connection",
+  "description": "Authenticated RPC transport and generation lifecycle",
+  "version": "0.2.2-rc.5",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://example.invalid/tzs.git",
+    "directory": "packages/client/connection"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "types": "./lib/types/client/index.d.ts",
+      "default": "./lib/client.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/brand": "workspace:*",
+    "@tzs/schemastery": "workspace:*",
+    "zod": "4.6.6",
+    "@tzs/scope": "workspace:*",
+    "@tzs/credentials": "workspace:*",
+    "@tzs/attachment": "workspace:*",
+    "@tzs/host-webserver": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/typert-protocol": "workspace:*",
+    "@tzs/client-config": "workspace:*"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:~"
+  },
+  "devDependencies": {
+    "@tzs/cordis": "workspace:~",
+    "@tzs/brand": "workspace:*",
+    "@tzs/schemastery": "workspace:*",
+    "@tzs/scope": "workspace:*",
+    "@tzs/credentials": "workspace:*",
+    "@tzs/attachment": "workspace:*",
+    "@tzs/host-webserver": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/typert-protocol": "workspace:*",
+    "@tzs/client-config": "workspace:*"
+  },
+  "tzs": {
+    "client": {
+      "platform": "web",
+      "inject": [],
+      "immediately": true
+    }
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/client.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ]
+}

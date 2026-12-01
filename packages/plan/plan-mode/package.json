@@ -1,0 +1,68 @@
+{
+  "name": "@tzs/plan-mode",
+  "description": "Logged per-agent plan mode with deployment guidance, a direct slash command, and a user-reviewed exit",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "types": "./lib/types/client.d.ts",
+      "default": "./lib/types/client.js"
+    },
+    "./types": {
+      "types": "./lib/types/types.d.ts",
+      "default": "./lib/types/types.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/types/**/*.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/brand": "workspace:*",
+    "zod": "4.6.6"
+  },
+  "peerDependencies": {
+    "@tzs/agent": "workspace:*",
+    "@tzs/commands": "workspace:*",
+    "@tzs/error": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/session-projection": "workspace:*",
+    "@tzs/system-prompt": "workspace:*",
+    "@tzs/tools": "workspace:*",
+    "@tzs/user-questions": "workspace:*",
+    "@tzs/cordis": "workspace:*"
+  },
+  "devDependencies": {
+    "@tzs/agent": "workspace:*",
+    "@tzs/agent-loop": "workspace:*",
+    "@tzs/ptc-runtime": "workspace:*",
+    "@tzs/commands": "workspace:*",
+    "@tzs/error": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/session-projection": "workspace:*",
+    "@tzs/system-prompt": "workspace:*",
+    "@tzs/tool-executor-native": "workspace:*",
+    "@tzs/tool-executor-ptc": "workspace:*",
+    "@tzs/tools": "workspace:*",
+    "@tzs/user-questions": "workspace:*",
+    "@tzs/cordis": "workspace:*"
+  }
+}

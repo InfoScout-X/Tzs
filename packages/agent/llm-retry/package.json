@@ -1,0 +1,59 @@
+{
+  "name": "@tzs/llm-retry",
+  "description": "Provider-routed LLM request retry policy for the Tzs",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./types": {
+      "types": "./lib/types/types.d.ts",
+      "default": "./lib/types/types.js"
+    },
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/types/**/*.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/brand": "workspace:*",
+    "@tzs/schemastery": "workspace:*",
+    "zod": "4.6.6"
+  },
+  "peerDependencies": {
+    "@tzs/agent": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/timeout": "workspace:*",
+    "@tzs/cordis": "workspace:*",
+    "@tzs/session-projection": "workspace:*"
+  },
+  "devDependencies": {
+    "@tzs/cordis-plugin-include": "workspace:*",
+    "@tzs/cordis-plugin-loader": "workspace:*",
+    "@tzs/agent": "workspace:*",
+    "@tzs/agent-loop": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/session-projection": "workspace:*",
+    "@tzs/session-persistence-jsonl": "workspace:*",
+    "@tzs/system-prompt": "workspace:*",
+    "@tzs/timeout": "workspace:*",
+    "@tzs/tool-executor-native": "workspace:*",
+    "@tzs/tools": "workspace:*",
+    "@tzs/cordis": "workspace:*"
+  }
+}

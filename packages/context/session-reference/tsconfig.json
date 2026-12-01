@@ -1,0 +1,64 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+
+    {
+      "path": "../../util/text-search"
+    },
+    {
+      "path": "../../../vendor/cosmokit"
+    },
+    {
+      "path": "../../../vendor/cordis"
+    },
+    {
+      "path": "../../../vendor/schemastery"
+    },
+    {
+      "path": "../../spill/spill"
+    },
+    {
+      "path": "../../util/output-retention"
+    },
+    {
+      "path": "../../agent/llm"
+    },
+    {
+      "path": "../../session/session"
+    },
+    {
+      "path": "../../agent/agent"
+    },
+    {
+      "path": "../../agent/system-prompt"
+    },
+    {
+      "path": "../compaction"
+    },
+    {
+      "path": "../../session-query/session-query"
+    },
+    {
+      "path": "../../session/session-projection"
+    },
+    {
+      "path": "../../session/session-projection-cache"
+    },
+    {
+      "path": "../../session/session-title"
+    },
+    {
+      "path": "../../subagent/subagent"
+    },
+    { "path": "../../platform/typert-protocol" },
+    { "path": "../../util/values" },
+    { "path": "../../util/brand" }
+  ]
+}

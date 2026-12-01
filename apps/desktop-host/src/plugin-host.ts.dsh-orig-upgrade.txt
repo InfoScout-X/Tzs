@@ -1,0 +1,11 @@
+/* Original `attachRemoteStreams` upgrade handler, before the query-token change.
+   Restore by replacing the current handler body with this block. */
+    const upgrade = (req: IncomingMessage, socket: Duplex, head: Buffer): void => {
+      if ((req.url ?? '').split('?', 1)[0] !== REMOTE_STREAM_MUX_PATH) return
+      try {
+        if (!isTrustedApiRequest({ headers: req.headers, url: req.url, method: req.method, socket: req.socket }, [])
+          || requireToken(req, tokens) !== 'root_user') throw new ApiError('unauthorized')
+      } catch {
+        socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n')
+        return
+      }

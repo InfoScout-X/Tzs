@@ -1,0 +1,38 @@
+{
+  "name": "@tzs/cli",
+  "description": "Minimal Tzs host: profile boot, plugin tree, process lifetime",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "tzs": "lib/bin.js"
+  },
+  "exports": {
+    "./profile-boot": {
+      "types": "./lib/types/profile-boot.d.ts",
+      "default": "./lib/profile-boot.js"
+    },
+    "./lib/*": "./lib/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/*.js",
+    "lib/*.js.map",
+    "lib/types/*.d.ts",
+    "lib/types/*.d.ts.map",
+    "src"
+  ],
+  "engines": {
+    "node": ">=24.9.0"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/cordis": "workspace:*",
+    "@tzs/cordis-plugin-group": "workspace:*",
+    "@tzs/cordis-plugin-include": "workspace:*",
+    "@tzs/cordis-plugin-loader": "workspace:*",
+    "@tzs/app-boot": "workspace:*",
+    "@tzs/home-paths": "workspace:*",
+    "@tzs/launch-environment": "workspace:*"
+  }
+}

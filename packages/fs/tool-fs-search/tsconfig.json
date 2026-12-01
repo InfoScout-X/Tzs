@@ -1,0 +1,54 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+
+    {
+      "path": "../../../vendor/cosmokit"
+    },
+    {
+      "path": "../../../vendor/cordis"
+    },
+    {
+      "path": "../../../vendor/schemastery"
+    },
+    {
+      "path": "../../util/output-retention"
+    },
+    {
+      "path": "../../agent/llm"
+    },
+    {
+      "path": "../../session/session"
+    },
+    {
+      "path": "../../agent/tools"
+    },
+    {
+      "path": "../../agent/system-prompt"
+    },
+    {
+      "path": "../../shell/shell"
+    },
+    {
+      "path": "../../spill/spill"
+    },
+    {
+      "path": "../../util/timeout"
+    },
+    {
+      "path": "../../session/working-directory"
+    },
+    {
+      "path": "../../util/ripgrep"
+    },
+    { "path": "../../util/values" },
+    { "path": "../../subprocess/subprocess" }
+  ]
+}

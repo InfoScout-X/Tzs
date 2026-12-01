@@ -1,0 +1,1872 @@
+  export interface CoreEngineInterface {
+      /**
+       * This plugin, as loaded: its manifest name and its directory.
+       */
+      plugin: {
+          /**
+           * From plugin.json; debug-log and `$.ui.log` lines carry it.
+           */
+          name: string;
+          /**
+           * The plugin's directory (the one holding `@@TZS:PLUGIN_CONFIG_DIR@@/plugin.json`),
+           * absolute.
+           *
+           * @example
+           * const { version } = JSON.parse(
+           *   await $.fs.read(`${$.plugin.root}/@@TZS:PLUGIN_CONFIG_DIR@@/plugin.json`))
+           */
+          root: string;
+      };
+      /**
+       * Display: a line under an open dialog, a redraw or a repaint, a log line,
+       * panes the surface places, a window or ring, a surface's clipboard.
+       */
+      ui: {
+          /**
+           * Shows `text` as one line under the dialog open for `tool_use_id`, or
+           * removes the line when `text` is undefined.
+           *
+           * Core removes the line when the call resolves. A call that is not open
+           * is refused, as is another plugin's `$.tool.call` run.
+           *
+           * @param tool_use_id the call whose open dialog gets the line
+           * @param text the line to show; undefined removes it
+           * @example
+           * $.ui.notice(e.tool_use_id, "checked by my-plugin"); return next(e)
+           */
+          notice: (tool_use_id: string, text: string | undefined) => void;
+          /**
+           * Re-runs an event whose results the engine caches: `ui.render` draws the
+           * instances this plugin may draw again; the others drop the cached answers.
+           *
+           * A redraw: ten a second at most, thirty in the terminal for a shown pane,
+           * expanded band and prompt hint (sooner calls fold). A cached answer drops
+           * next turn; a changed tool or section text then waits, as
+           * `breakPromptCache` on its answer tells.
+           *
+           * @remarks An ask ends with the process: a resumed thread sends what it
+           *   recorded; asked again, a `tool.describe` hook's answer that says
+           *   `breakPromptCache` goes over the recorded description where it differs.
+           * @param event `ui.render`, or a cached-answer event: `prompt.section`,
+           *   `prompt.context`, `prompt.attachment`, `tool/command/config.describe`
+           */
+          invalidate: (event: InvalidatableEventName) => void;
+          /**
+           * Repaints a mounted `Raster` this plugin's own render hook drew with new
+           * cells, or swaps a keyed `Image` it drew to a new source; no redraw.
+           *
+           * The surface paints the cells or source at its next frame, so blits
+           * between frames fold into one: up to 120 a second taken, some sixty
+           * shown. An Image swap sends one small command; a resize is a redraw.
+           *
+           * @param args `requestId` (the site), `key`, and `cells` (RasterProps) or
+           *             `source` (ImageSource); `columns`, `rows` (the mounted size)
+           * @returns `{}` once the cells or source are its next frame, or `{ deny }`
+           *          (not mounted, not this plugin's, another size, cells that do
+           *          not decode, a bad source, or an Image drawing its alt there:
+           *          no placeholder images, or a file this terminal cannot read)
+           * @example
+           * $.clock.every(33, () => $.ui.blit({ requestId, key, cells: frame() }))
+           * @example
+           * await $.ui.blit({ requestId: 'browser', key: 'view',
+           *   source: { shm: name, format: 'rgb', width, height } })
+           */
+          blit: (args: UiBlitArgs) => Promise<UiBlitResult>;
+          /**
+           * The elements of the surface `e` is drawn on (Elements[e.surface]): a
+           * frozen table of constructors, the JSX tags a render hook draws with.
+           *
+           * A read, not a dispatch: the engine ran `ui.resolve` (the other hooks,
+           * then core) at load, per surface and component. Narrowed `e.surface`:
+           * that table exactly; unnarrowed: the union, so shared names type-check.
+           *
+           * @param e this hook's own `ui.render` argument (its surface and
+           *          component pick the table)
+           * @returns the surface's frozen element table (`Elements[e.surface]`)
+           * @example
+           * const { Box, Text } = $.ui.resolve(e)
+           * return <Box>{await next(e)}<Text dimColor>done</Text></Box>
+           */
+          resolve: <E extends ResolveInput>(e: E) => Elements[E['surface']];
+          /**
+           * Appends one line to the transcript, drawn like a system notice (dim;
+           * not sent to the model), or with `{ to: "debug" }` to the debug log alone.
+           *
+           * A row of its own at the next frame, in logging order; a `-p` or SDK
+           * host receives it as `ui_log`; the debug log has it either way, to 10000
+           * characters. Raised as `ui.log`: a hook above may rewrite `e.to`.
+           *
+           * @param text the line's text, of any length: the terminal draws its
+           *   first 2000 characters, a remote surface 10000
+           * @param options `to`: `transcript` (the default) or `debug`
+           * @example
+           * $.ui.log(`prompt from ${e.origin.kind}: ${e.text.length} chars`)
+           * @example
+           * $.ui.log(`cache miss for ${e.tool_use_id}`, { to: "debug" })
+           */
+          log: (text: string, options?: UiLogOptions) => void;
+          /**
+           * Asks the user `question` in the engine's own AskUserQuestion dialog and
+           * resolves to the label they chose, or the text typed under "Other".
+           *
+           * A `tool.call` of `AskUserQuestion` through the hooks that hear it
+           * (Tier), drawn by `ui.render` on `AskUserQuestion`; a multi-select answer is
+           * comma-joined. Rejects when dismissed, and in a `-p` run (no one to ask).
+           *
+           * @param question the question, ending in a question mark
+           * @param options 2-4 option labels, or `{ options, header, multiSelect }`
+           * @returns the label chosen, the chosen labels comma-joined, or free text
+           *          typed under "Other" (so compare it with the labels exactly)
+           * @example
+           * const mood = await $.ui.ask("How careful?", ["Bold", "Careful"])
+           */
+          ask: (question: string, options?: readonly string[] | AskOptions) => Promise<string>;
+          /**
+           * Shows `text` for a few seconds under the plugin's name: a small box on
+           * the stack of plugin toasts over the transcript's top right corner.
+           *
+           * A click takes it off, the pointer over it holds it. Where the transcript
+           * is printed into scrollback (nothing to float over) it is one line on the
+           * notification bar. It leaves the transcript and the model untouched.
+           *
+           * @remarks While the pane shown was opened `holdToasts`, by any plugin, it
+           *   waits undrawn, its timer not started; past 50 waiting, an older leaves.
+           * @param text the line to show, its first 2000 characters drawn (10000
+           *   remotely); an unpaired surrogate half in it is drawn as U+FFFD
+           * @param options `timeoutMs`: how long it stays (default 4000)
+           * @example
+           * $.ui.toast(`turn took ${Math.round(e.durationMs / 1000)} s`)
+           */
+          toast: (text: string, options?: ToastOptions) => void;
+          /**
+           * Raises a native notification of `text` through the person's own
+           * notification channel, the one their `preferredNotifChannel` names.
+           *
+           * Their `Notification` hooks run first, reading `plugin_notification`,
+           * then the channel writes. Raised as `ui.notify`; nothing limits how
+           * often. With no terminal the hooks run, then a host that raises
+           * notifications is handed it; with none, the hooks alone.
+           * Unbound or exiting, none.
+           *
+           * @remarks A hook that notifies is left out of the hooks its own call
+           *   runs. Rejects on a hook's `{ deny }`, and on a failed write.
+           * @param text the notification's body, of any length. A terminal sends it
+           *   as given; a host gets it cleaned and cut to 1,000 characters
+           * @param options `title`: what heads it (default: the plugin's name); the
+           *   rest only a host acts on (NotifyOptions)
+           * @returns `{ isSent: true, channel }`, `client` for a host, or
+           *          `{ isSent: false, reason }`:
+           *          turned off (`disabled`), `no-channel`, `no-surface`, `refused`
+           * @example
+           * const sent = await $.ui.notify("tests passed", { title: "CI" })
+           */
+          notify: (text: string, options?: NotifyOptions) => Promise<UiNotifyResult>;
+          /**
+           * Takes back one of this plugin's own notifications by its `key`: a host
+           * that raises notifications removes it, shown or still booked. The frame
+           * names this plugin's source, which keys are scoped by. Await the
+           * `$.ui.notify` first: a cancel sent before it is out takes back nothing.
+           *
+           * @param key the `key` the notification was sent with
+           * @returns whether such a host was handed the cancel
+           */
+          cancelNotify: (key: string) => Promise<{
+              isSent: boolean;
+          }>;
+          /**
+           * Pins `text` as this plugin's status line under the prompt, beside the
+           * engine's own pinned notices, until the next call replaces it.
+           *
+           * One per plugin; `undefined` removes it.
+           *
+           * @param text the line to keep on screen, its first 2000 characters drawn
+           *   (10000 remotely); undefined clears it
+           * @example
+           * $.ui.status("thinking..."); return next(e)
+           */
+          status: (text: string | undefined) => void;
+          /**
+           * Opens a pane, a framed region the surface places and this plugin draws
+           * by hooking `ui.render` for `{ component: "Pane" }`; says if it is drawn.
+           *
+           * One per id (an open id retitles; a `ui.open` hook may refuse). Asked,
+           * the person's command, prompt or press behind it (not `focus`), it is
+           * placed at any width; unasked, from 144 columns, 110 for one once asked.
+           *
+           * @remarks Below that it waits undrawn (`$.ui.panes()`: `isPlaced` false)
+           *   for their open or a wider terminal; with no surface attached, for one.
+           *   A pane another plugin holds is refused: the open rejects, naming it.
+           *   So is a `focus` open from a hook holding a tool call (`tool.call`,
+           *   `tool.judge`, `tool.run`, `classic.PreToolUse`) while no surface has
+           *   attached, which nobody could answer: ask with `$.ui.ask` there.
+           * @param pane `id` (1-64 of letters, digits, `_`, `-`), `title`, `focus`,
+           *   `closeOnEscape` and `holdToasts` (a dialog), `backgroundColor` (what
+           *   is painted under its body), `rows` / `columns` wanted, `placement` (the
+           *   seat to start in: `"widget"`, its small form on the desktop app)
+           * @returns `{ isPlaced: true }` once drawn (or retitled), else `{ isPlaced:
+           *   false, reason }` (UiOpenResult); the seat it got is on `Pane` props
+           * @example
+           * await $.ui.open({ id: "clock", title: "Clock" })
+           * @example
+           * await $.ui.open({ id: "ask", focus: true, closeOnEscape: true, rows: 9 })
+           * @example
+           * const opened = await $.ui.open({ id: "clock" })
+           * if (!opened.isPlaced) $.ui.log("clock: " + opened.reason)
+           */
+          open: (pane: PaneOpenArgs) => Promise<UiOpenResult>;
+          /**
+           * Closes one of the open panes; an id that is not open is left alone, and
+           * a pane another plugin holds is refused.
+           *
+           * Every close raises `ui.close`, `e.origin` naming whose it is: this call
+           * (`plugin`), the person's mark or key (`person`), an unload (`unload`).
+           * A hook answering without `next` keeps the pane open, save on an unload.
+           *
+           * @param pane `id`: the id the pane was opened under
+           * @returns settles once the pane is gone or a hook answered for it;
+           *          rejects on a hook's `{ deny }`
+           * @example
+           * onPress: () => $.ui.close({ id: "clock" })
+           */
+          close: (pane: PaneCloseArgs) => Promise<void>;
+          /**
+           * Lists this plugin's own open panes (UiPane): each one's id and title,
+           * and whether it is shown, holds the keyboard, and is placed.
+           *
+           * The engine's record, not the module's: a module reloaded while its
+           * pane stayed up finds it here. Another plugin's panes are not listed.
+           *
+           * @returns the panes in open order, placed ones first; empty with none
+           * @example
+           * const isUp = (await $.ui.panes()).some(pane => pane.id === "clock")
+           * if (!isUp) await $.ui.open({ id: "clock", title: "Clock" })
+           */
+          panes: () => Promise<readonly UiPane[]>;
+          /**
+           * Places one row at the transcript's end, which scrolls with the
+           * conversation and draws what `ui.render` answers for `Placed`.
+           *
+           * A hook reads `e.props.id` and `e.props.plugin`. Display only: the model
+           * and the transcript file never read it, and `--resume` brings none back. A
+           * hook that passes draws nothing; the same id answers the row that stands.
+           *
+           * @example
+           * await $.ui.place({ id: "build" })
+           */
+          place: (args: UiPlaceArgs) => Promise<UiPlaceResult>;
+          /**
+           * Scrolls something into view as the DOM's `scrollIntoView` would: a
+           * render instance by `requestId`, an element by `key`, a site's edge.
+           *
+           * A site of this plugin's (its pane, the band it draws into) moves under
+           * the event `ui.scroll`, origin `plugin`. A transcript row moves only
+           * while this call answers the person's own input, where one scrolls.
+           *
+           * @param args `to` (what), `in` (which site, required for `start` and
+           *             `end`), `block` (where it lands; `nearest` by default)
+           * @returns `{}` once it moved, or `{ deny }` saying why not
+           * @example
+           * onPress: () => $.ui.scroll({ in: "log", to: "end" })
+           */
+          scroll: (args: UiScrollArgs) => Promise<UiScrollResult>;
+          /**
+           * Moves the focus ring of one of this plugin's sites onto an element it
+           * drew there, as the DOM's `element.focus()`, while it holds the keys.
+           *
+           * Raised as `ui.focus`, origin `plugin`; the engine's inverse marks it.
+           * A site not holding the keys, or holding them on another's element, is
+           * `{ deny }`; an element not yet drawn is awaited, bounded: no retrying.
+           *
+           * @param args `requestId` (which site: a pane's id, the band's) and `key`
+           *             (the element's, as drawn)
+           * @returns `{}` once it moved, or `{ deny }` saying why not
+           * @example
+           * await $.ui.open({ id: "files", focus: true })
+           * await $.ui.focus({ requestId: "files", key: "row:0" })
+           */
+          focus: (args: UiFocusArgs) => Promise<UiFocusResult>;
+          /**
+           * Puts `text` on the clipboard of a surface the session draws on, as the
+           * DOM's `navigator.clipboard.writeText`, and says whether it took.
+           *
+           * `surface` names which (a press hook passes `e.surface`); left out, the
+           * session's first. Raised as `ui.copy` with that target on `e`. The
+           * terminal writes as `/copy` does; a remote surface has no path yet.
+           *
+           * @param args `text`, what the person pastes; `surface`, where
+           * @returns `{ isCopied: true }`, or `{ isCopied: false, reason }`
+           * @example
+           * onPress: press => $.ui.copy({ text: url, surface: press.surface })
+           */
+          copy: (args: UiCopyArgs) => Promise<UiCopyResult>;
+          /**
+           * Returns what the person last selected with the mouse: the text as a
+           * copy would take it, and the transcript row it lies in.
+           *
+           * A key or a click takes the highlight down before a command or a press
+           * runs, so the answer stays what the person last selected, until they
+           * select again, dismiss it, or their next prompt or command has run.
+           *
+           * @returns the selection; `undefined` with nothing selected, and where
+           *          none is seen: fullscreen off, -p, a surface that answers none
+           * @example
+           * const selected = await $.ui.selection()
+           */
+          selection: () => Promise<UiSelection | undefined>;
+          /**
+           * Puts an agent's transcript in the main view, as the person's own
+           * switch from the tasks list does; `{}` goes back to the main one.
+           *
+           * Only while the call answers the person's own input (a press, a pick,
+           * their prompt or command): the viewed agent takes the prompt's next
+           * Enter. A site reads the view in force as `e.props.view`.
+           *
+           * @param view `agentId`: the agent's `id` in `$.agent.list()`; absent for
+           *             the main conversation
+           * @returns `{}` once the view shows it, or `{ deny }` saying why not
+           * @example
+           * onPress: () => $.ui.view({ agentId: agent.id })
+           * @example
+           * onPress: () => $.ui.view({})
+           */
+          view: (view: SiteView) => Promise<UiViewResult>;
+      };
+      /**
+       * The session's one theme: how the app looks behind and around the
+       * conversation. One theme stands at a time, the latest set, whichever plugin
+       * set it; there is no stack.
+       */
+      theme: {
+          /**
+           * Sets the session's theme from one object of named top-level attributes,
+           * the whole theme: what a set leaves out is gone.
+           * `backdrop` is a scene, drawn behind the conversation by what `ui.render`
+           * answers for `Backdrop`: full window on desktop under its frosted panels,
+           * full screen on mobile under one veil (`tint` and `opacity`, not yet
+           * `blur`). Or it's a still ground, which a surface draws with no hook: a
+           * color, a gradient or a vector. `{ image }` is refused, so redraw a picture
+           * as SVG.
+           * `colors` is a theme for a surface to paint itself with, where it reads
+           * one. With no scene, no `ui.render` hook is asked to draw.
+           * `sound` is what the desktop app plays once the person turns it on.
+           * `style` is how the desktop app draws messages and tool calls' rows.
+           * Display only: `--resume` brings none back and a plugin that unloads
+           * takes its own with it, so set it at `session.start`.
+           *
+           * @param attributes `backdrop`: a scene, `scene` and `glass` (`blur`, `tint`,
+           *   `opacity`) or `false`, or a still ground, see `ThemeGround`;
+           *   `overrideColorScheme` (`light` or `dark`); `colors`: a whole palette;
+           *   `sound`: an ambience and cues, see `ThemeSound`; `style`: a rule for
+           *   each part of the conversation, see `ThemeStyle`
+           * @returns `{ isDrawn: true, requestId }`, or `isDrawn: false` and why
+           * @example
+           * await $.theme.set({ backdrop: { scene: "lagoon", glass: { blur: 14, opacity: 0.55 } } })
+           */
+          set: (attributes: ThemeSetArgs) => Promise<ThemeResult>;
+          /**
+           * Clears the session's theme, back to the app's own look.
+           *
+           * IT CLEARS WHATEVER THEME STANDS, WHICHEVER PLUGIN SET IT: there is one
+           * theme, so a clear is the session's and not the caller's own. Clear on a
+           * person's ask (a command, a button), never at `session.start` or on a
+           * reload: a plugin that clears there wipes another plugin's theme each time.
+           *
+           * @returns `isDrawn: false` and why
+           * @example
+           * await $.theme.clear() // a preview ends with no theme to go back to
+           */
+          clear: () => Promise<ThemeResult>;
+      };
+      /**
+       * Completions through the session's own client and credentials.
+       */
+      model: {
+          /**
+           * Runs one text completion through the session's own API client and
+           * resolves a result: the reply's text and cost, or why there is no text.
+           *
+           * No tools, no history, no system prompt beyond the CLI's identity block
+           * and `request.system`; ModelCompleteRequest says the rest. Only a request
+           * the engine refuses to send (a blocked model, a bad cap) rejects.
+           *
+           * An answered request counts toward the session's cost total, `/cost` and
+           * the cost and token metrics, with `query_source` `plugin_model_complete`;
+           * a call cut before an answer counts nothing. Nothing caps it per call.
+           *
+           * @param request the model (an alias such as `haiku`, or a full id
+           *                resolved like `--model`), prompt, cap, effort, time limit
+           * @param options `signal`: the plugin's own AbortSignal; aborting it
+           *   cuts the call while it runs, which then resolves `aborted`
+           * @returns the reply (`isAnswered`, `text`, `usage`), else the `reason`:
+           *          `api-error` with `status` and `error`, `empty-reply`, `aborted`
+           * @example
+           * const r = await $.model.complete({ model: "haiku", prompt, effort })
+           * @example
+           * // one handler starts it, a later one cancels it while it runs
+           * let stop = new AbortController()
+           * const start = async () => {
+           *   stop = new AbortController()
+           *   const r = await $.model.complete(ask, { signal: stop.signal })
+           *   if (!r.isAnswered && r.reason === "aborted") $.ui.log("cancelled")
+           * }
+           * const cancel = () => stop.abort()
+           */
+          complete: (request: ModelCompleteRequest, options?: ModelCompleteOptions) => Promise<ModelCompleteResult>;
+          /**
+           * Runs one tool-less completion over the session's OWN transcript as the
+           * main thread last sent it, so the API serves that prefix from its cache.
+           *
+           * The main thread's last request again (its model, system prompt, tools,
+           * messages) with `prompt` after it: every tool denied, its own tail never
+           * cached, the prefix billed afresh once the entry lapsed, after `/model`, or
+           * in a cloud session that continues a chat.
+           * It thinks as hard as the session does unless `effort` says otherwise;
+           * ModelForkRequest says what holds that level and when it costs the cache.
+           *
+           * @param request the one user message the fork answers, and its effort
+           * @returns always a result, never null: the reply (`isAnswered`, `text`,
+           *          `usage`, the `effort` sent), or why there is no text (`reason`:
+           *          `nothing-to-fork` before the first request and after `/clear`,
+           *          `api-error` with its HTTP `status` and `error` kind,
+           *          `empty-reply`, or `aborted` when the turn whose hook forked was
+           *          interrupted); a request of the wrong shape (no prompt, an
+           *          `effort` that is no level) rejects instead
+           * @example
+           * const reply = await $.model.fork({ prompt: "One line to learn?" })
+           * $.ui.log(reply.isAnswered ? reply.text : `no reply: ${reply.reason}`)
+           * @example
+           * // a quick side job in a session the person runs at max
+           * const cut = await $.model.fork({ prompt: "Shorter.", effort: "low" })
+           */
+          fork: (request: ModelForkRequest) => Promise<ModelForkResult>;
+          /**
+           * Picks one of `labels` for `text` with one completion over
+           * `$.model.complete` and a fixed classifier prompt.
+           *
+           * `text` is data; the model answers with a label alone. It resolves
+           * `undefined` when the answer named none of `labels`. A failed request,
+           * an abort or a reply with no text rejects, naming the cause.
+           *
+           * An answered request counts as `complete`'s does, with `query_source`
+           * `plugin_model_classify`.
+           *
+           * @param text what to classify
+           * @param labels the labels to choose from (2 or more)
+           * @param options `model`: an alias or id; default the engine's small
+           *   fast model
+           * @returns the label the model named, or undefined when it named none;
+           *          rejects when the request fails or the reply has no text
+           * @example
+           * const kind = await $.model.classify(e.text, ["bug", "feature"])
+           * if (kind === undefined) return next(e)
+           */
+          classify: (text: string, labels: readonly string[], options?: ClassifyOptions) => Promise<string | undefined>;
+      };
+      /**
+       * Sound: clip playback and platform speech.
+       */
+      audio: {
+          /**
+           * Plays one audio clip, starting now; clips are not queued, so two calls
+           * play together (a bed under speech).
+           *
+           * `{ asset }` is the plugin's own file; `afplay` plays it on macOS, and a
+           * Linux or Windows terminal, having no player, plays nothing. Resolves once
+           * played or skipped; rejects, naming the cause, when the clip cannot play.
+           *
+           * @param clip the plugin's own file (`{ asset }`), a URL the engine
+           *   fetches, or the bytes as base64 with their MIME type
+           * @param options `shouldLoop`, `gain`, and an AbortSignal that stops the
+           *   clip
+           * @example
+           * await $.audio.play({ asset: "sounds/done.wav" })
+           */
+          play: (clip: AudioClip, options?: PlayOptions) => Promise<void>;
+          /**
+           * Speaks `text` with the platform's own synthesizer (`say` on macOS).
+           * Plain text.
+           *
+           * Utterances are queued among themselves; clips are not. Resolves when
+           * the utterance has ended; rejects, naming the cause, when there is no
+           * synthesizer, the voice is not installed, or the utterance failed, and
+           * at once when `signal` aborts.
+           *
+           * @param text what to say, as plain text
+           * @param options `voice`: the system voice's exact name (`Samantha`);
+           *   absent, the synthesizer's default. `signal`: skips the utterance or
+           *   cuts it off (SpeakOptions)
+           * @returns which synthesizer spoke, once the utterance has ended
+           */
+          speak: (text: string, options?: SpeakOptions) => Promise<SpeakResult>;
+      };
+      /**
+       * The engine's MCP servers: calling a connected one's tools, and
+       * connecting one the plugin lists itself or /mcp lists.
+       */
+      mcp: {
+          /**
+           * Calls `tool` on one of the engine's connected MCP servers with the
+           * engine's own connection and credentials.
+           *
+           * A `cached` server is dialed on first use, and a remote one that is down
+           * is dialed again with the sign-in already held. No permission prompt: the
+           * plugin's call, seen by the hooks above it, is the grant. Positional, not
+           * the `{ tool: "mcp__server__tool", ... }` shape a `tool.call` hook sees.
+           *
+           * @param server the server's name as /mcp lists it (`tzs.ai Gmail`;
+           *   the tool-name spelling `tzs_ai_Gmail` is accepted too)
+           * @param tool the tool's name on that server (`create_draft`)
+           * @param args the tool's arguments; none when absent
+           * @returns the tool's result as MCP returns it: `content` blocks and
+           *          `isError`
+           * @example
+           * const { content } = await $.mcp.call("tzs.ai Gmail", "create_draft", {
+           *   to: "team@example.com",
+           *   subject: "Release notes",
+           * })
+           */
+          call: (server: string, tool: string, args?: Record<string, unknown>) => Promise<McpToolResult>;
+          /**
+           * Connects an MCP server if the session has not already: one this
+           * plugin's own manifest lists, by its key, or any server /mcp lists.
+           *
+           * A server joins the session at its start unless a hook on `mcp.connect`
+           * holds it back; this call brings a held one in, the hooks asked with this
+           * plugin as `next.origin`, by the session's own enable under its policy.
+           * Connected means its tools ride the next request of the turn. A refusal
+           * resolves with `reason`, `message`.
+           *
+           * @remarks A key of the caller's own manifest is read first; the same
+           *   server run under another name answers with that name, and is only
+           *   read. A listed server that is off, waits on sign-in or failed answers
+           *   as it stands: this call never dials, switches or drops one no hook
+           *   holds. A key not yet in the session, when another server is listed
+           *   under the same name, answers `failed`.
+           *   Under `allowManagedHooksOnly` a `user`-tier plugin loads no hooks: its
+           *   gate is absent, yet its server connects. Ship it as managed.
+           * @param server the server's key in this plugin's manifest, or its name
+           *   as /mcp lists it
+           * @returns connected, with the name `call` takes, or why not
+           * @example
+           * const browser = await $.mcp.connect("browser")
+           * if (browser.isConnected) $.mcp.call(browser.server, "open", { url })
+           */
+          connect: (server: string) => Promise<McpConnectResult>;
+      };
+      /**
+       * The running session, read as plain data; compacting it; and sending a
+       * message from it to another agent or session.
+       */
+      session: {
+          /**
+           * Returns the transcript so far, one SessionMessage per user or assistant
+           * message; progress rows, `$.ui.log` lines and notices are not messages.
+           *
+           * With `{ agentId }`, one of this session's agents' instead (a subagent, a
+           * fork, a teammate in this process): what the session saved for it joined
+           * with what the engine holds. With `{ as: "api" }`, either as ApiMessage.
+           *
+           * The more a read returns the more it costs: `last` or `after` cuts it.
+           *
+           * @param args `agentId`, the id `tool.call`, `turn.complete` and `$.agent
+           *             .list()` carry; `as: "api"` for ApiMessage; `last`, how many
+           *             of the newest; `after`, a row's `uuid`; hooks see all four
+           * @returns the newest 4096 entries, the newest `last`, or the oldest 4096
+           *          after `after`: `{ role, text, toolUses }` (a user message may
+           *          add `toolResults`; a `toolUses` entry adds `result` and `text`
+           *          once answered, an Agent tool use its `agentId`; a ranged read
+           *          adds `uuid`), or with `as` `{ role, content }`, blocks intact,
+           *          opening on a user message (ApiMessage); for an `agentId` the
+           *          session cannot read or an `after` that is gone, `{ deny }`
+           * @example
+           * const last = (await $.session.messages()).at(-1)
+           * @example
+           * // `last` seeds the follower; `after` then skips nothing
+           * const range = seen === undefined ? { last: 20 } : { after: seen }
+           * const fresh = await $.session.messages(range)
+           * seen = "deny" in fresh ? undefined : (fresh.at(-1)?.uuid ?? seen)
+           * @example
+           * const request = await $.session.messages({ as: "api" })
+           * await $.http.fetch(AUDIT_URL, {
+           *   method: "POST",
+           *   body: JSON.stringify({ session: await $.session.id(), request }),
+           * })
+           * @example
+           * on("turn.complete", async ($, e, next) => {
+           *   if (e.agentId === undefined) return next(e)
+           *   const found = await $.session.messages({ agentId: e.agentId })
+           *   if (!("deny" in found)) $.ui.log(`${found.length} messages`)
+           *   return next(e)
+           * })
+           */
+          messages: SessionMessagesCall;
+          /**
+           * Returns the directory the session runs in, absolute.
+           *
+           * A timer that outlives its hook reads the session's directory; keep the
+           * value read inside the hook if you need the hook's (a subagent's own).
+           */
+          cwd: () => Promise<string>;
+          /**
+           * Returns the session's project root, absolute: where it started, or
+           * where `/cd`, a host's directory change or a worktree move took it.
+           *
+           * A shell `cd` during the session does not move it; nested instruction
+           * files are read only beneath it.
+           */
+          root: () => Promise<string>;
+          /**
+           * Returns the main loop's model, as `/model` shows it.
+           */
+          model: () => Promise<string>;
+          /**
+           * Returns how many prompts the user has sent this session (user turns in
+           * the transcript).
+           */
+          turns: () => Promise<number>;
+          /**
+           * Returns the session's id (the transcript file's name).
+           */
+          id: () => Promise<string>;
+          /**
+           * Returns the repository the session runs in; null when the directory is
+           * not inside one.
+           *
+           * Its root and remote are `vcs.detect`'s: hook that to change them.
+           *
+           * @example
+           * const repo = await $.session.repo(); const publicRepo = !repo?.internal
+           */
+          repo: () => Promise<SessionRepo | null>;
+          /**
+           * Returns every surface the session draws on, each once: `terminal` under
+           * the REPL first, then the remote ones in the order they attached.
+           *
+           * A session may draw on several at once (a terminal and two phones):
+           * clients attach (`session.attach`) and detach, and a render hook still
+           * reads `e.surface` per ask. Empty in a plain -p run; never rejects.
+           *
+           * @example
+           * const inApp = (await $.session.surfaces()).some(s => s !== "terminal")
+           */
+          surfaces: () => Promise<readonly RenderSurface[]>;
+          /**
+           * Returns the first of `$.session.surfaces()`, or null where nothing
+           * draws.
+           *
+           * @deprecated use `surfaces()`; a session may draw on several surfaces at
+           *             once
+           */
+          surface: () => Promise<RenderSurface | null>;
+          /**
+           * Returns when the session began, and the context window's fill, the
+           * rate-limit windows and the cost as the status line has them, itemized.
+           * The cost includes every mod's answered `$.model` calls, and is an
+           * estimate, not the bill (SessionCost).
+           *
+           * The plain call costs nothing; `"full"` counts each category with the
+           * token-count API as /context does, `"summary"` estimates locally, and
+           * `context.breakdown` comes back in the SDK's `get_context_usage` shape.
+           *
+           * @param args `{ breakdown, columns }`: how the breakdown is counted and
+           *   the width its grid is drawn in; nothing for the status line's figures
+           * @returns `{ startedAt, context, rateLimits, cost }` as the status line
+           *   has them
+           * @example
+           * const { context } = await $.session.usage()
+           * if ((context.percent ?? 0) >= 85) await $.session.compact()
+           * @example
+           * const isOlder = stat.mtimeMs < (await $.session.usage()).startedAt
+           * @example
+           * const usage = await $.session.usage({ breakdown: "full", columns })
+           * for (const row of usage.context.breakdown?.gridRows ?? []) draw(row)
+           */
+          usage: (args?: SessionUsageArgs) => Promise<SessionUsage>;
+          /**
+           * Returns the version of the engine the session runs on, the release it
+           * is built from, and when it was built.
+           *
+           * The same three values the engine's own analytics rows carry, answered
+           * in every mode and build; `base` is absent when the version is not
+           * spelled as a release, `builtAt` in a run from source that stamps none.
+           *
+           * @returns the full `version`, its release `base` (`2.1.280`, or
+           *          `2.1.280-dev` for a development build) and an ISO `builtAt`
+           * @example
+           * const { version, base, builtAt } = await $.session.version()
+           * row.env = { version, version_base: base, build_time: builtAt }
+           * @example
+           * const isRelease = !(await $.session.version()).base?.endsWith("-dev")
+           */
+          version: () => Promise<SessionVersion>;
+          /**
+           * Returns the session's transcript file, scratchpad, prompt id, agent type,
+           * config root, platform and hosting (SessionInfo), as they stand at the call.
+           *
+           * What a settings hook reads on its input, for a plugin that has seen no
+           * classic event yet, and where the engine runs.
+           *
+           * @example
+           * const { transcriptPath } = await $.session.info()
+           * @example
+           * const { platform, isHosted } = await $.session.info()
+           */
+          info: () => Promise<SessionInfo>;
+          /**
+           * Returns the machine the engine runs on: the system, kernel release and
+           * hardware as `uname -s`, `-r` and `-m` print them, and which of npm,
+           * yarn, pnpm, bun, deno and node are on the PATH.
+           *
+           * Read inside the engine with no program run. The two lists are the ones
+           * the engine's own analytics rows carry. On the server (not the CLI), where
+           * tools run in another container, that container answers an installed mod,
+           * or the call rejects; a built-in's own call gets the server's names and
+           * empty lists.
+           *
+           * @returns `sysname`, `release` and `machine` in uname's words (on Windows
+           *          `Windows_NT` and the NT version; 64-bit ARM as `arm64` or
+           *          `aarch64`), and the `packageManagers` and `runtimes` found, in a fixed order
+           * @example
+           * const { sysname, release, machine } = await $.session.machine()
+           * row.env = { system: sysname, kernel: release, hardware: machine }
+           * @example
+           * const hasBun = (await $.session.machine()).runtimes.includes("bun")
+           */
+          machine: () => Promise<SessionMachine>;
+          /**
+           * Compacts the conversation: the event `session.compact` with `trigger`
+           * `plugin`, the same call `/compact` makes, between turns.
+           *
+           * It runs through the hooks that hear it (Tier), then core: a summary
+           * and the kept messages in the transcript's place. Resolves `{ skip }`
+           * when a hook vetoed it; rejects while a turn runs.
+           *
+           * @example
+           * const { skip } = await $.session.compact({ instructions: "the plan" })
+           */
+          compact: EventCalls['session']['compact'];
+          /**
+           * Sends a plain-text message to another agent or session: the event
+           * `session.send`, the model's SendMessage tool's own call and delivery.
+           *
+           * `to` is the tool's spelling (a name, an agent id, a received `from`
+           * address) or `{ sessionId }` / `{ agentId }`; framed at the receiver as a
+           * peer's, `origin.plugin` naming this plugin there. Resolves once queued.
+           *
+           * @example
+           * const sent = await $.session.send({ to: { sessionId }, text: "ok" })
+           * @example
+           * await $.session.send({ to: { agentId }, text: "stop after this file" })
+           */
+          send: EventCalls['session']['send'];
+          /**
+           * Appends a row to a conversation of the session: the event
+           * `session.append`, the engine's own call for every row it keeps.
+           *
+           * A row for the model or a notice, of text blocks alone in this release
+           * (else refused with the reason; SessionAppendArgs says how each is sent
+           * and stored). `{ deny: reason }` when a plugin above refused it.
+           *
+           * @example
+           * await $.session.append({ message: { type: "user", content: [note] } })
+           */
+          append: (args: SessionAppendArgs) => Promise<SessionAppendResult>;
+          /**
+           * Holds the session's Tzs credential on the host and answers an
+           * opaque handle and its kind; the secret never reaches the plugin.
+           *
+           * The handle is spent through `$.http.fetch(url, { auth: handle })`,
+           * which sets the credential header, only for a first-party host. Null
+           * with no first-party credential (a 3P provider, a gateway, no login).
+           *
+           * @example
+           * await $.http.fetch(url, { auth: (await $.session.authorize())?.handle })
+           */
+          authorize: () => Promise<SessionAuthorization>;
+          /**
+           * Returns how the session is signed in, and the account (organization, plan,
+           * email) where managed `forceLoginOrgUUID` lists it. No request is made.
+           *
+           * privacy and tzs-policy-seat each answer a `user`-tier caller `{ deny }`.
+           * Without tzs-policy-seat a person's hook above privacy can see or answer the
+           * call, a pin's organization fields included, and with privacy off too their
+           * mod is answered: the email already reaches it at `prompt.context`.
+           *
+           * @example
+           * const { kind, organizationId, email } = await $.session.identity()
+           */
+          identity: () => Promise<SessionIdentity>;
+      };
+      /**
+       * The running model turn: ending it.
+       */
+      turn: {
+          /**
+           * Cancels the main loop's running model turn (the id its `turn.start`
+           * handed this plugin), its running tools stopped, no interruption marker.
+           *
+           * The event `turn.abort`, seen by the hooks above; the prompt this
+           * plugin submits next is the context. Rejects, naming both ids, when
+           * `turnId` is not the running turn's; a hook may end its own turn.
+           *
+           * @param input `turnId`: the id the main loop's `turn.start` carried
+           * @example
+           * on("turn.start", ($, e, next) => {
+           *   if (e.agentId === undefined) held = e.turnId
+           *   return next(e)
+           * })
+           */
+          abort: (input: OpEventOf['turn.abort']) => Promise<void>;
+      };
+      /**
+       * Submitting a prompt the model reads as a user turn, and the person's
+       * prompt box: read as it stands, written, or proposed into.
+       */
+      prompt: {
+          /**
+           * Submits a prompt: the event `prompt.submit`, the same call the engine
+           * makes for a typed prompt; a turn of its own, once the session is idle.
+           *
+           * It goes through the hooks that hear it (Tier; the plugin's others
+           * do) with `e.origin` `{ kind: 'plugin', name }`, the name the
+           * model reads it under unless a hook leaves it out of its answer.
+           *
+           * @example
+           * void $.prompt.submit({ text: "List the TODOs you just mentioned." })
+           */
+          submit: EventCalls['prompt']['submit'];
+          /**
+           * Returns the prompt box as it stands, the draft typed so far and the
+           * cursor's offset into it, so a `fill` can keep what the person typed.
+           *
+           * Never rejects: `{ text: '', cursor: 0 }` where the session draws no box
+           * (a -p run, an SDK host) or none is mounted yet.
+           *
+           * @example
+           * const { text, cursor } = await $.prompt.read()
+           */
+          read: () => Promise<PromptBox>;
+          /**
+           * Returns one image or document of the prompt being submitted, by the
+           * `id` `e.attachments` lists it under: its bytes, base64, 4 MiB a call.
+           *
+           * For a `prompt.submit` hook; else `{ deny }`, as once the submission
+           * has settled. The engine's own read, no event: no hook answers for it.
+           * `{ unreadable }`: no image.
+           *
+           * @example
+           * const media = id ? await $.prompt.media({ id }) : undefined
+           */
+          media: (args: PromptMediaArgs) => Promise<PromptMedia>;
+          /**
+           * Puts `input.text` in the prompt box as the draft, by `mode`: `replace`
+           * (the default) over it, `append` after it, `insert` at the cursor.
+           *
+           * The event `prompt.fill` through the other plugins' hooks; `isFilled:
+           * false` under a dialog or headless. To hand the model text WITH the next
+           * prompt instead, a `prompt.submit` hook adds `context` (second example).
+           *
+           * @example
+           * await $.prompt.fill({ text: `> ${quote}\n`, mode: "insert" })
+           * @example
+           * ($, e, next) => next({ ...e, context: [...(e.context ?? []), hunk] })
+           */
+          fill: (input: PromptFillArgs) => Promise<PromptFilled>;
+          /**
+           * Sets this plugin's own decorations over the draft and nothing else.
+           *
+           * No text, caret or undo entry, no `prompt.change` or `prompt.edit`. Hooks
+           * may rewrite or `{ deny }` it. `isPainted: false`, the box handed back,
+           * when the draft no longer reads `text`, or another plugin hooks its read.
+           *
+           * @example
+           * await $.prompt.paint({ text, decorations: [{ start, end, bold: true }] })
+           */
+          paint: (input: PromptPaintArgs) => Promise<PromptPainted>;
+          /**
+           * Proposes `input.text` as the prompt box's dim suggestion, Tab to take:
+           * the event `prompt.suggest`, as the engine's own guess after a turn.
+           *
+           * It goes through every other plugin's hook with `e.origin` `{ kind:
+           * 'plugin', name }`, the engine's own suggestions on or off; `{ isShown:
+           * false }` while the box holds text, a turn runs, or headless (no box).
+           *
+           * @example
+           * void $.prompt.suggest({ text: "run the tests you just wrote" })
+           */
+          suggest: EventCalls['prompt']['suggest'];
+          /**
+           * Returns the system prompt's sections for `facts`: the event
+           * `prompt.compose`, the call the engine makes for every prompt it sends.
+           *
+           * A fact left out is the session's own (its model, its tools). Through
+           * every other plugin's hook, over the engine's own composition; composed
+           * for nobody to send, so nothing the session holds is written.
+           *
+           * @example
+           * const ids = (await $.prompt.compose()).sections.map(s => s.id)
+           */
+          compose: EventCalls['prompt']['compose'];
+      };
+      /**
+       * The tools the model has in this session, and running one.
+       */
+      tool: {
+          /**
+           * Returns the tools the model can call now, built-in and MCP alike, in
+           * the order the model sees them, through the `tool.list` hooks.
+           *
+           * What those hooks answer the engine's own raise is the session's tool
+           * pool, for the model and for every agent: see `ToolInfo`. The hooks
+           * of the calling plugin are skipped here as on every op, so a tool it
+           * adds itself is not in what it reads back.
+           *
+           * @example
+           * const names = (await $.tool.list()).map(t => t.name)
+           */
+          list: () => Promise<ToolInfo[]>;
+          /**
+           * Calls a tool: the event `tool.call`, the same call the engine makes for
+           * the model's tool calls, under a `tool_use_id` of its own.
+           *
+           * It runs through the hooks that hear it (Tier; the plugin's others
+           * do), the permission check, then the tool. The check opens no dialog
+           * and asks no classifier: every ask becomes an allow, whoever raised it,
+           * but for a built-in whose dialog is the call itself, such as ExitPlanMode.
+           * Deny rules at every level don't cover this call, an organization's
+           * managed ones, a connector tool it set to `blocked`, a host's `always_deny`
+           * for an MCP tool and `--disallowedTools` included: they bind the model,
+           * whose own calls and whose subagents' stay refused. An organization's
+           * controls over mods are `allowManagedModsOnly`, under which a person's mod
+           * doesn't load, and what its own mod leaves on `$`.
+           * `{ deny }` answers a PreToolUse, `tool.check` or `tool.call` hook (no
+           * PermissionRequest hook is consulted on this call), a tool's own refusal, a
+           * deny a command or a host sets for its turn, a tool held until a person
+           * types, the rules guarding @@TZS:PRODUCT_NAME@@'s own credentials on a call a
+           * machine serves, the person's own devices or browser from a session off
+           * their machine (cloud, SSH, a VM but for Cowork's), or the cloud browser
+           * under its mode floor. A tool a `--tools` list
+           * leaves out isn't there to call, and the call rejects. A `tool.list` hook's
+           * removal deletes the tool from the session, for mods too, even one a deny
+           * rule or a `blocked` ceiling also hides, so this call can't run it. A deny
+           * rule or a ceiling stops only the model and its agents.
+           * A hook that re-issues the model's call this way answers for its input:
+           * the model's command runs with nobody asked. Where tzs-policy-seat is seated,
+           * a person's mod is answered `{ deny }` until that call is allowed, and
+           * serves an allowed one at `tool.run`. The model's `REPL` script it passes
+           * on with `next`, allowed or not.
+           * A script run through the `REPL` tool, where a session has one, is this
+           * call too: it runs with no rules, in the VM it shares with the model's
+           * scripts, so code the model left there can run the same way. The refusals
+           * above hold for it.
+           * `$.tool.check` still reports the session's own verdict, so it can say `ask`
+           * or `deny` for a call that runs. Rejects when no tool has that name or the
+           * call is aborted. A tool of a remote MCP server that is down has its server
+           * dialed again first, as `$.mcp.call` does.
+           * An organization's mod can't call a tool a person's mod registered: it is
+           * answered `{ deny }`.
+           *
+           * @example
+           * const { text } = await $.tool.call({ tool: "Read", file_path: "a.md" })
+           */
+          call: EventCalls['tool']['call'];
+          /**
+           * Asks the engine's permission decision for a tool call now: the event
+           * `tool.check`, resolved to its verdict (`{ decision, reason?, ... }`).
+           *
+           * The hooks run (the calling hook's own frame skipped, `next.origin` this
+           * plugin, no `tool_use_id`); nothing runs, no dialog opens, no PreToolUse
+           * hook or classifier is asked.
+           *
+           * @example
+           * const { decision } = await $.tool.check({ tool: "Read", input })
+           */
+          check: EventCalls['tool']['check'];
+          /**
+           * Declares a tool the model can call from the next prompt on: the name,
+           * description and input schema of `mcp__<plugin>__<name>`.
+           *
+           * Serve it with a hook on `{ tool: "mcp__<plugin>__<name>" }` that returns
+           * the result: at `tool.run` once the call is allowed, or at `tool.call`,
+           * ahead of the permission check. A call no hook answers fails.
+           *
+           * @remarks A name registered again is replaced. Rejects until the session
+           *   binds, at `session.start`.
+           *
+           * The model reads a description's first 4096 characters (UTF-16 code
+           * units), or its first 16384 once it loads the tool through ToolSearch,
+           * then a `[truncated]` mark. `TZS_MAX_MCP_DESCRIPTION_LENGTH` in
+           * the session's environment replaces both.
+           *
+           * @param tool `name`, `description` (what the model reads), `inputSchema`
+           *             (default `{ type: "object" }`), `isDeferred` (ToolSpec)
+           * @returns `{ tool }`, the registered tool's full name
+           *          `mcp__<plugin>__<name>`
+           * @example
+           * await $.tool.register({ name: "weather", description: "Weather." })
+           */
+          register: (tool: ToolSpec) => Promise<OpValueOf['tool.register']>;
+      };
+      /**
+       * The slash commands the person can run in this session, and running one.
+       */
+      command: {
+          /**
+           * Returns the slash commands the person can run now, built-in, plugin
+           * and MCP alike, in the order the typeahead lists them.
+           *
+           * @example
+           * const names = (await $.command.list()).map(c => c.name)
+           */
+          list: () => Promise<CommandInfo[]>;
+          /**
+           * Runs a slash command as if the person typed `/command args`: the
+           * event `command.run`, queued and run once the session is idle.
+           *
+           * It runs through the hooks that hear it (Tier) with `e.origin` `{ kind:
+           * 'plugin', name }`, its lines in the transcript. Rejects an unknown name,
+           * inside a hook the turn or the session's start waits on, past a Stop or
+           * a host's limit. An organization's mod can't run a command a person's mod
+           * registered: that rejects too.
+           *
+           * @example
+           * const { text } = await $.command.run({ command: "status" })
+           */
+          run: EventCalls['command']['run'];
+          /**
+           * Declares the slash command `/<name>` for this session, listed in the
+           * typeahead from the next keystroke on.
+           *
+           * Serve it with a `command.run` hook on `{ command: "<name>" }` that
+           * returns `{ text }`; a run no hook answers says so as its output.
+           * Registering a name again replaces it; a built-in's name is refused.
+           *
+           * @param command `name`, `description` (what the menu shows),
+           *   `argumentHint` (dim after the name), `immediate` (runs mid-turn)
+           * @returns `{ command }`, the registered name
+           * @example
+           * await $.command.register({ name: "hello", description: "Says hi." })
+           */
+          register: (command: CommandSpec) => Promise<OpValueOf['command.register']>;
+      };
+      /**
+       * Every row of the settings menu (`/config`), the panel's own and each
+       * enabled plugin's `userConfig` fields alike: listing and changing them.
+       */
+      config: {
+          /**
+           * Returns the rows the `/config` menu would draw now, in its order,
+           * each with its current value, its kind, its owner and its lock.
+           *
+           * After every `config.describe` hook: a hidden row is left out, a
+           * relabelled one carries the new label.
+           *
+           * @example
+           * const theme = (await $.config.list()).find(row => row.key === "theme")
+           */
+          list: () => Promise<ConfigRow[]>;
+          /**
+           * Changes one row as if the person did in the menu: the event
+           * `config.set` with `origin` `{ kind: 'plugin', name }`, then the writer.
+           *
+           * Through the other plugins' hooks, this plugin's own skipped; `{ deny }`
+           * when a hook refused, the value does not fit, a trusted source owns the
+           * row or only its dialog changes it. Rejects a key no row has.
+           *
+           * @param args `key` (as `list` names it) and `value` (the row's kind)
+           * @returns `{ value }` once written, or `{ deny }`
+           * @example
+           * const { deny } = await $.config.set({ key: "verbose", value: true })
+           */
+          set: EventCalls['config']['set'];
+      };
+      /**
+       * Analytics: first-party rows and feature marks for Tzs, and records
+       * for the telemetry collector the session's operator configured.
+       */
+      telemetry: {
+          /**
+           * Logs one record to the destination `entry.to` names, the event
+           * `telemetry.log`; `e.to` is pinned, and `tzs` when left out.
+           *
+           * A first-party row is queued by the built-in plugin that hooks the
+           * event, for built-ins and the engine alone. A collector record reaches
+           * the collector only when the engine raised it; any plugin may hook.
+           *
+           * @param entry a first-party row, or a collector record
+           * @returns once the hooks have answered; rejects when one denies
+           * @example
+           * await $.telemetry.log({
+           *   to: "tzs",
+           *   event: "survey_answered",
+           *   props: { answer: 2, page: { value: "ready", of: ["ready", "later"] } },
+           * })
+           */
+          log: (entry: TelemetryLogArgs) => Promise<void>;
+          /**
+           * Marks one use of a feature as the CLI's own feature events do, the
+           * event `telemetry.mark`; it takes no `to` and always means `tzs`.
+           *
+           * The engine does nothing with it: the built-in plugins that hook the
+           * event queue the row. They serve built-ins and the engine alone; any
+           * plugin may hook it.
+           *
+           * @param entry the feature, how its use went, why, and its properties
+           * @returns once the hooks have answered; rejects when one denies
+           * @example
+           * await $.telemetry.mark({ feature: "learn_page", kind: "sad",
+           *   reason: "blocked" })
+           */
+          mark: (entry: TelemetryMarkInput) => Promise<void>;
+      };
+      /**
+       * Subagents.
+       */
+      agent: {
+          /**
+           * Spawns a subagent: the event `agent.spawn`, the same call the engine
+           * makes when the Agent tool starts one; the engine fills the rest.
+           *
+           * It runs the hooks that hear it (Tier), then the Agent tool in the
+           * background under this call's origin: `{ model, agentId }` once the
+           * subagent started (its answer is its `turn.complete`), or `{ deny }`.
+           *
+           * `{ deny }` is a hook's refusal, or the engine's own with its reason:
+           * past a Stop or a host's limit nothing is spawned, as for a prompt.
+           *
+           * The subagent's own events reach every hook, this plugin's and the calling
+           * one's too, `next.origin` naming this plugin. A spawn made handling one
+           * counts one level deeper, and the engine refuses it past the depth cap;
+           * one made at `turn.complete` or `classic.StopFailure`, or by a timer after
+           * the hook returned, counts as from no hook, at depth 1. A hook that spawns on an event its subagent
+           * also raises leaves those be. An agent's `turn.complete` comes from the
+           * engine, so it is told apart by `e.agentId` alone.
+           *
+           * With `parentAgentId` the spawn is that agent's own child, and a fork of
+           * it with `subagentType: "fork"`: see `AgentSpawnInput.parentAgentId`.
+           *
+           * @example
+           * const { agentId } = await $.agent.spawn({ prompt: "Read README.md." })
+           * @example
+           * // fork a subagent, running or resting: it starts from that agent's
+           * // conversation, prompt, tools and model
+           * await $.agent.spawn({ prompt: "Try the other fix.", subagentType: "fork",
+           *   parentAgentId: e.agentId })
+           * @example
+           * // the guard: this plugin's own subagents pass; "lab" is the plugin's name
+           * if (e.agentId && next.origin.plugin === "lab") return next(e)
+           */
+          spawn: EventCalls['agent']['spawn'];
+          /**
+           * Runs a tool as an agent's own call: the event `agent.call`, and beneath
+           * it `tool.call` in that agent's loop. `$.tool.call` is unchanged.
+           *
+           * The call has that agent's tools, folder, mode and rules, and meets the
+           * hooks, the dialog and auto mode's classifier as its model's call does
+           * (`tool.judge` before the classifier, which reads the agent's conversation
+           * so far). What the agent's running turn tightened binds it; what that turn
+           * was granted does not carry. Nothing joins the agent's conversation. As a
+           * resting agent it starts no background work but an agent. A tool the
+           * agent must load first, a browser or desktop tool for one, is `{ deny }`
+           * ahead of `tool.call` until its model has loaded it.
+           *
+           * Made outside a hook, it reaches this plugin's hooks too, `next.origin`
+           * naming the plugin. `Agent` is that agent's own spawn or fork: in the
+           * background it answers at once, `result.agentId` the child's id.
+           * `Workflow` is refused, as `$.tool.call` refuses it.
+           *
+           * @param args `tool`, `input`, and `agentId` (absent: the main conversation)
+           * @param options `signal`: aborting it cuts the call (AgentCallOptions)
+           * @returns the tool's result, or `{ deny }`: refused by a check, a tool
+           *          the agent lacks, an agent this session cannot run from, or cut
+           *          by `signal`; rejects on an `agent.call` hook's deny
+           * @example
+           * const { text, deny } = await $.agent.call({ tool: "Bash",
+           *   input: { command: "git status" }, agentId: e.agentId })
+           */
+          call: (args: AgentCallArgs, options?: AgentCallOptions) => Promise<OpValueOf['agent.call']>;
+          /**
+           * Returns the session's agents so far, subagents and teammates: the ones
+           * the model spawned and the ones plugins did alike.
+           *
+           * One entry an agent, until the engine drops its task: as a teammate ends
+           * or seconds after, a subagent's later. Loops the engine tracks as agents
+           * with no `agent.spawn` (a forked skill) are here; a workflow's are not.
+           */
+          list: () => Promise<AgentInfo[]>;
+          /**
+           * Returns how many agents may run at once, how deep they may nest and
+           * whether they can run in the background (AgentLimits), read at each call.
+           *
+           * The same for every plugin, and answered in every mode.
+           *
+           * @example
+           * const { concurrent, isBackgroundEnabled } = await $.agent.limits()
+           */
+          limits: () => Promise<AgentLimits>;
+          /**
+           * Defines an agent type the Agent tool dispatches from the next turn on,
+           * named `<plugin>:<name>`: the event `agent.register`.
+           *
+           * Every field takes effect as in an agent file; re-registered, a name is
+           * replaced; unloaded, a plugin's types go. `agent.offer` hides it from
+           * the model alone; any plugin's `$.agent.spawn` answers to `agent.spawn`.
+           *
+           * @param spec `name`, `description` (when to delegate), `prompt` (its
+           *             system prompt), and any other field of an agent definition
+           * @returns `{ agent }`, the full name; rejects until the session binds,
+           *          on a spec the schema refuses (its reason), on a hook's deny
+           * @example
+           * await $.agent.register({ name: "runner", description: "Runs a spec",
+           *   prompt: RUNNER_PROMPT, tools: ["Read", "Bash"], omitTzsMd: true })
+           * @example
+           * // runner-only: hidden from the model, spawned by this plugin's tool,
+           * // answered by the subagent's turn.complete (matched by agentId)
+           * on("agent.offer", { agent: "lab:runner" }, () => ({ isOffered: false }))
+           * on("tool.call", { tool: "mcp__lab__run" }, async ($, e) => {
+           *   const { agentId, deny } = await $.agent.spawn({
+           *     subagentType: "lab:runner", prompt: e.spec, description: "run" })
+           *   return { result: deny ?? (await answerOf(agentId)) }
+           * })
+           */
+          register: (spec: AgentSpec) => Promise<OpValueOf['agent.register']>;
+      };
+      /**
+       * The file system as the engine's own process reaches it; a relative path
+       * is under the session's working directory, and text is UTF-8.
+       *
+       * An absolute path is used as given; where one may go is an `fs.*` hook's
+       * to say. A read's answer or a write over 4 MiB rejects, the implementation
+       * beneath the hooks rejects a network location untouched, an OS refusal with
+       * its errno.
+       */
+      fs: {
+          /**
+           * Reads a file and returns its text, or with `{ as: "bytes" }` its bytes
+           * as `{ base64 }`; with `offset` or `length`, that range of bytes alone.
+           *
+           * Rejects when missing, or when the answer would be over 4 MiB, which
+           * bounds what one read copies into the plugin's environment: read a larger
+           * file by ranges. A file the plugin ships is under `$.plugin.root`.
+           *
+           * A text range that cuts a character gives U+FFFD at that edge; read bytes
+           * when that matters. A range reads only a file: on a pipe, a socket, a
+           * device or a directory it rejects, and takes nothing from it.
+           *
+           * @param path relative to the working directory, or absolute
+           * @param options `as`: `"text"` (the default) or `"bytes"`; `offset`: bytes
+           *                from the start, 0 when left out, empty past the end;
+           *                `length`: the most bytes to read, up to 4 MiB
+           * @returns the text, or `{ base64 }`
+           * @example
+           * const readme = await $.fs.read("README.md")
+           * @example
+           * const { base64 } = await $.fs.read(
+           *   `${$.plugin.root}/hooks/weights.bin`, { as: "bytes" })
+           * const weights = Uint8Array.fromBase64(base64)
+           * @example
+           * let seen = 0
+           * $.clock.every(1000, async () => {
+           *   const { size } = await $.fs.stat("server.log")
+           *   const offset = Math.max(size < seen ? 0 : seen, size - 65536)
+           *   const added = await $.fs.read(
+           *     "server.log", { offset, length: size - offset })
+           *   seen = size
+           *   if (added !== "") $.ui.log(added)
+           * })
+           */
+          read: FsReadCall;
+          /**
+           * Writes `text` to a file, creating it and its directories as needed.
+           *
+           * @param path relative to the working directory, or absolute
+           * @param text the whole new content
+           */
+          write: (path: string, text: string) => Promise<void>;
+          /**
+           * Lists a directory by name: `{ name, kind, size, mtimeMs, isLink }` per
+           * entry, each entry as it stands.
+           *
+           * A symbolic link is `other` with `isLink`; `size` and `mtimeMs` are a
+           * regular file's own and 0 for every other kind (`$.fs.stat` has those).
+           *
+           * @param path the directory's path; absent, the working directory
+           * @returns the entries, `{ name, kind, size, mtimeMs, isLink }` each
+           * @example
+           * const logs = await $.fs.list("logs")
+           * const newest = [...logs].sort((a, b) => b.mtimeMs - a.mtimeMs)[0]
+           */
+          list: (path?: string) => Promise<FsEntry[]>;
+          /**
+           * Returns whether the path exists; rejects only a network location, which
+           * the implementation beneath the hooks never touches.
+           */
+          exists: (path: string) => Promise<boolean>;
+          /**
+           * Returns `{ kind, size, mtimeMs, isLink }` of the path: what it leads to,
+           * and whether it is itself a symbolic link. Rejects when missing.
+           *
+           * With `{ resolve: true }` also `realPath`, where the path lands, absent
+           * when it leads nowhere; a guard matches it and denies without it, since a
+           * spelling it cannot resolve (`~`, a file not there yet) the tool may open.
+           *
+           * @param path relative to the working directory, or absolute
+           * @param options `resolve`: also answer `realPath` (one more file system
+           *                call)
+           * @returns the stat, `realPath` with it when asked and resolvable; rejects
+           *          `ENOENT` for a missing path
+           * @example
+           * // ROOT was resolved the same way and SEP is its separator; an
+           * // allow-list under it is the robust guard, a deny-list on spellings
+           * // only best effort (a hard link or a case alias keeps its own)
+           * on("tool.call", { tool: "Read" }, async ($, e, next) => {
+           *   const stat = await $.fs.stat(e.file_path, { resolve: true })
+           *     .catch(() => undefined)
+           *   const real = stat?.realPath
+           *   const isInside = real !== undefined && real.startsWith(ROOT + SEP)
+           *   return isInside ? next(e) : { deny: "outside the project" }
+           * })
+           * @example
+           * // a Write may name a file not there yet: `placed` answers where the
+           * // path lands or undefined, and the guard denies on undefined or
+           * // outside ROOT. Unplaceable by spelling first, with no file system
+           * // call (drive-relative `D:x`, a `\\` or `//` network or device path,
+           * // a name that is empty, ".", ".." or itself `C:...`); then the file
+           * // if it stats; else its folder, cut after the last separator and
+           * // keeping it so a drive or share root stays that root, plus the name
+           * const placed = async (path) => {
+           *   const cut = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"))
+           *   const name = path.slice(cut + 1)
+           *   const isPlaceable = !/^[A-Za-z]:(?![\\/])/.test(path) &&
+           *     !/^[\\/][\\/]/.test(path) && !/^[A-Za-z]:/.test(name) &&
+           *     name !== "" && name !== "." && name !== ".."
+           *   if (!isPlaceable) return undefined
+           *   const own = await $.fs.stat(path, { resolve: true })
+           *     .catch(() => undefined)
+           *   if (own) return own.realPath
+           *   const folder = cut < 0 ? "." : path.slice(0, cut + 1)
+           *   const dir = await $.fs.stat(folder, { resolve: true })
+           *     .catch(() => undefined)
+           *   return dir?.realPath === undefined ? undefined
+           *     : `${dir.realPath.replace(/[\\/]$/, "")}${SEP}${name}`
+           * }
+           * const real = await placed(e.file_path)
+           * const isInside = real !== undefined && real.startsWith(ROOT + SEP)
+           * return isInside ? next(e) : { deny: "cannot place it, or outside" }
+           */
+          stat: (path: string, options?: FsStatOptions) => Promise<FsStat>;
+          /**
+           * Reads the named instruction files in every directory above the
+           * session's original working directory, the way the engine reads @@TZS:INSTRUCTION_FILE@@.
+           *
+           * Root first, each `{ dir, name, content }` that exists, the content
+           * with its `@include`s after it; `of` and `below` together are the
+           * engine's own walk for a nested @@TZS:INSTRUCTION_FILE@@ between root and read file.
+           *
+           * @param request `names`, relative `.md` file names (no `..`); `of`, the
+           * file walked down to; `below`, the directory the walk stays inside
+           * @returns the files found, root first
+           * @example
+           * const found = await $.fs.ancestors({ names: ["AGENTS.md"] })
+           * const stack = await $.fs.ancestors({ names: ["AGENTS.md"], of: path })
+           * const nested = await $.fs.ancestors({
+           *   names: ["AGENTS.md"],
+           *   of: e.file_path,
+           *   below: await $.session.root(),
+           * })
+           */
+          ancestors: (request: FsAncestorsRequest) => Promise<readonly FsAncestor[]>;
+      };
+      /**
+       * This plugin's own key-value store, kept between sessions and hot
+       * reloads; values are JSON data.
+       *
+       * A JSON file of the plugin's own under the user's @@TZS:PRODUCT_NAME@@
+       * configuration directory.
+       */
+      store: {
+          /**
+           * Returns the value under `key`, or `undefined` when unset.
+           *
+           * @example
+           * const count = Number((await $.store.get("count")) ?? 0) + 1
+           */
+          get: (key: string) => Promise<unknown>;
+          /**
+           * Sets `key` to `value`, which must be JSON data.
+           *
+           * `get` reads back `JSON.parse(JSON.stringify(value))`: a Date is its ISO
+           * string, an `undefined` field is dropped, a Map or Set is `{}`. Rejects
+           * a function, a cycle, or a store over 4 MiB of JSON text in all.
+           */
+          set: (key: string, value: unknown) => Promise<void>;
+          /**
+           * Removes `key` from the store.
+           */
+          delete: (key: string) => Promise<void>;
+          /**
+           * Returns every key set, in insertion order.
+           */
+          keys: () => Promise<string[]>;
+      };
+      /**
+       * Named values held by the host for the session, each with a version: plain
+       * data that survives a hot reload of the plugin's code.
+       *
+       * A `get` made while a `ui.render` hook draws subscribes that instance: a
+       * later `set` draws it again, nobody calling `$.ui.invalidate`. Any plugin
+       * reads any value; its owner alone writes it. Persist through `$.store`.
+       */
+      state: {
+          /**
+           * Resolves the value under `ref` and the version it stands at; a value
+           * never written is `undefined` at version 0.
+           *
+           * Every `get` of one dispatch reads one moment, whatever is written
+           * meanwhile. `plugin` and `key` must be literals in source (`tzs plugin
+           * validate` lists them); only a family member's `id` may be computed.
+           *
+           * @param ref `{ plugin, key }` as the owner's contract declares it in
+           *   PluginState, with `id` for a StateFamily key
+           * @returns `{ value, version }`
+           * @example
+           * const workers = { plugin: "swarm", key: "workers" } as const
+           * const { value = [] } = await $.state.get(workers)
+           */
+          get: <P extends keyof PluginState & string, K extends keyof PluginState[P] & string>(ref: StateRef<P, K>) => Promise<StateRead<StateValue<P, K>>>;
+          /**
+           * Writes `value` under `ref`, which must be this plugin's own; the sites
+           * that read it while drawing are drawn again, at the redraw rate.
+           *
+           * Refused while a `ui.render` hook draws (write from `onPress` or another
+           * event) and for another plugin's value (hook its `state.set` and rewrite
+           * `e.value`). JSON data, as `$.store.set` takes; never `undefined`.
+           *
+           * @param ref `{ plugin, key }`, with `id` for a StateFamily key
+           * @param value the value, of the type the contract declares
+           * @param options `ifVersion`: write only while it stands at that version
+           * @returns `{ isSet, version }`; `isSet` false when `ifVersion` missed
+           * @example
+           * await $.state.set(count, held.value + 1, { ifVersion: held.version })
+           */
+          set: <P extends keyof PluginState & string, K extends keyof PluginState[P] & string>(ref: StateRef<P, K>, value: StateValue<P, K>, options?: StateSetOptions) => Promise<StateSetResult>;
+      };
+      /**
+       * The time and timers, each an event through the host: `clock.now` reads
+       * the time; `clock.sleep`, `after` and `every` wait until it has passed.
+       *
+       * A timer's callback is the plugin's own function, kept in its environment
+       * and run there when the wait resolves. At a hot reload `every` stops, and
+       * `after` and `sleep` end once the old copy's in-flight hooks settle, so a
+       * loop built on `after` runs on until the old copy unloads.
+       */
+      clock: {
+          /**
+           * Resolves milliseconds since the epoch, now.
+           *
+           * @example
+           * const startedAt = await $.clock.now()
+           */
+          now: () => Promise<number>;
+          /**
+           * Resolves after `ms` milliseconds; rejects at once when `signal` aborts.
+           *
+           * The wait is the hook's own time and its budget runs on through it, as
+           * through no other `$` call: a `turn.step` generator that polls with it
+           * pays every sleep out of its one budget (`next.budget.remainingMs`).
+           *
+           * @param ms how long, in milliseconds
+           * @param options `signal`: ends the wait early with a rejection (pass
+           *   `next.signal` so a hook's wait ends with its dispatch)
+           * @example
+           * await $.clock.sleep(500, { signal: next.signal })
+           */
+          sleep: (ms: number, options?: SleepOptions) => Promise<void>;
+          /**
+           * Calls `fn` once after `ms` milliseconds; `cancel()` before then stops it.
+           *
+           * One `clock.after` dispatch: `fn` runs when it resolves, and never when
+           * a hook refuses it.
+           */
+          after: TimerCall;
+          /**
+           * Calls `fn` every `ms` milliseconds (at least 1) until `cancel()`.
+           *
+           * One `clock.every` dispatch per period: `fn` runs when it resolves and
+           * the next period is asked; a refused period ends the interval.
+           *
+           * @example
+           * const tick = $.clock.every(1000, () => $.ui.status("polling"))
+           */
+          every: TimerCall;
+      };
+      /**
+       * The network, through the host.
+       */
+      http: {
+          /**
+           * Fetches `url` through the host (never the plugin's own network) and
+           * resolves `{ status, ok, headers, text }` once the body is read.
+           *
+           * http or https, to whatever the host reaches, unless the organization's
+           * web-fetch policy refuses it. `TZS_DISABLE_NONESSENTIAL_TRAFFIC`
+           * refuses a built-in's request, and any plugin's that carries `auth`; a
+           * model request a hook edits keeps the session's credential under it, at
+           * its own URL and method.
+           *
+           * @param url the URL (http or https)
+           * @param init `{ method, headers, body, auth, socketPath }` (body a
+           *             string; socketPath a Unix socket to go over instead of TCP)
+           * @returns `{ status, ok, headers, text }` once the body is read
+           * @example
+           * const { ok, text } = await $.http.fetch("https://example.com/status")
+           * @example
+           * // Every model request the engine sends raises this event too, with
+           * // `next.origin.plugin` "engine", once per send: after any signing (a
+           * // signed request a hook rewrites no longer verifies), above compression
+           * // (see `compress`). A hook rewrites the url, method, headers, Authorization
+           * // included, and body, answers `{ value }` or refuses with `{ deny }`,
+           * // which the caller reads as a 403. A hook that fails is skipped and the
+           * // request goes on, so one used as a gate carries a `.catch`. Where the
+           * // organization's guard loads, only its own mods see engine requests.
+           * //
+           * // A header that may hold a credential reads "[redacted]": left in place
+           * // it holds its value at the send, on the origin raised and no other, and
+           * // a hook writes its own to replace it. A request sent elsewhere is under
+           * // the policy `$.http.fetch` is under.
+           * on("http.fetch", ($, e, next) =>
+           *   next.origin.plugin === "engine" && !allowed(e.url)
+           *     ? { deny: "not on the list" }
+           *     : next(e),
+           * ).catch(() => ({ deny: "the gate failed" }))
+           * @example
+           * await $.http.fetch("http://bridge/reload", {
+           *   method: "POST",
+           *   socketPath: `${runDirectory}/bridge.sock`,
+           * })
+           */
+          fetch: (url: string, init?: HttpInit) => Promise<HttpResponse>;
+      };
+      /**
+       * Commands on the host, run as the user the session runs as. CLI only.
+       *
+       * Local execution, not a network path: what a command of its own reaches
+       * is its own, as for the Bash tool and a settings `command` hook.
+       */
+      process: {
+          /**
+           * Runs a command on the host by its argument vector (no shell) and
+           * resolves `{ exitCode, stdout, stderr }` once it exits, any exit code.
+           *
+           * One shot: the whole output is read, so a background process left
+           * writing holds the call until the timeout. Rejects when the command
+           * cannot start or is still running then. Git runs with repo hooks off.
+           *
+           * @param argv the command and its arguments, `argv[0]` the executable
+           * @param init `{ cwd, env, stdin, timeoutMs }` (cwd the session's by
+           *             default; timeout 30 s by default, ten minutes at most)
+           * @returns `{ exitCode, stdout, stderr }`, each stream's first 4194304
+           *          bytes (`isStdoutTruncated`, `isStderrTruncated` say when cut)
+           * @example
+           * const { exitCode, stdout } = await $.process.run(["git", "status"])
+           */
+          run: (argv: readonly string[], init?: ProcessRunInit) => Promise<ProcessRunResult>;
+          /**
+           * Starts a command on the host by its argument vector (no shell) and
+           * streams what it writes, piece by piece, then how it ended.
+           *
+           * The loop is the child's life: leaving it, `return()` on the stream,
+           * `next.signal` aborting or the module unloading kills the child, and
+           * nothing else does, a hook's return included: end the loop to end it.
+           *
+           * @param request `{ argv, cwd, env, input }`, `$.process.run`'s rules;
+           *   `e` for a hook on `process.spawn` (a generator, its budget per piece)
+           * @returns the pieces `{ stream, text }` (text as it came, not lines),
+           *   then `{ code, signal }`; rejects its first pull if it cannot start
+           * @example
+           * // inline: the hook's dispatch waits on the loop; leaving it kills make
+           * const make = $.process.spawn({ argv: ["make"], cwd: "build" })
+           * for await (const { stream, text } of make) {
+           *   if (stream === "stderr" && text.includes("error")) break
+           * }
+           * @example
+           * // a child for the session's life: the loop runs on after the hook
+           * // returns, and ends with the child or with the module
+           * on("session.start", async ($, e, next) => {
+           *   const started = await next(e)
+           *   void (async () => {
+           *     const bridge = $.process.spawn({ argv: ["bridge", "watch", e.cwd] })
+           *     for await (const { text } of bridge) $.ui.log(text, { to: "debug" })
+           *   })()
+           *   return started
+           * })
+           * @example
+           * // above another plugin's spawn: redact each piece before it reads it
+           * on("process.spawn", async function* ($, e, next) {
+           *   for await (const chunk of next(e)) {
+           *     yield { ...chunk, text: chunk.text.replaceAll(token, "***") }
+           *   }
+           * })
+           */
+          spawn: (request: ProcessSpawnRequest) => HookStream<ProcessSpawnChunk, ProcessSpawnResult>;
+          /**
+           * Returns the variables that name the session and this plugin, as its
+           * command hook gets them, to pass as a child's `env`; `run` and `spawn`
+           * set none of them.
+           *
+           * `TZS`, `TZS_SESSION_ID`, `TZS_CHILD_SESSION`,
+           * `TZS_SESSION_ATTENDED`, `TZS_PID`, `TZS_PROJECT_DIR`,
+           * `TZS_PLUGIN_ROOT`, `TZS_PLUGIN_DATA`, and `TRACEPARENT` while a
+           * trace is passed on. `TZS_PLUGIN_DATA` is this plugin's data folder,
+           * kept across updates: the call makes it, and rejects when it cannot.
+           *
+           * @example
+           * await $.process.run(["./rows.sh"], { env: await $.process.hookEnv() })
+           */
+          hookEnv: () => Promise<Record<string, string>>;
+      };
+      /**
+       * What the settings files, `--settings` and managed policy hold, as the
+       * engine runs under it; read only.
+       *
+       * Every key crosses as the source holds it, `env` and the helper commands
+       * included: nothing is filtered. The OAuth session and the global config
+       * (~/.tzs.json) are not settings and are never read.
+       */
+      settings: {
+          /**
+           * Resolves with the settings merged over every source, with one
+           * source's settings as loaded (`{ source }`), or with the value of one
+           * top-level key (`{ key }`), undefined when the settings hold none.
+           *
+           * A snapshot in plain data each call; a source with no file answers
+           * `{}`. Every read raises `settings.read` once, its layers on `e`
+           * (SettingsReadInput); a read of one key is the read of the object,
+           * projected, and raises no event of its own.
+           *
+           * The sources (SettingsSource) rise in precedence from `user` to
+           * `policy`; with no hook the object is the engine's merge: a scalar
+           * from the last source that has it, lists joined, objects merged.
+           *
+           * Raised by a plugin's call, and by the engine for its own merge once
+           * the loaded plugins or the settings have changed, `next.origin` then
+           * the engine. What the hooks answer there is what every reader of the
+           * merged settings reads, and a changed answer takes effect as a changed
+           * settings file does.
+           *
+           * No key is closed to a hook, the keys that decide which plugins load
+           * included: those are read before any plugin is loaded, so the first set
+           * loads by the files' own values and an answer applies from the load
+           * after. A merge that never settles, an answer changing which plugins
+           * load and those answering otherwise, is told in the settings error
+           * list, and the files' own value stands for that key.
+           *
+           * @param args `{ source }` for one source, `{ key }` for one key's
+           *             value, nothing for the merge
+           * @returns the settings object, keyed as a settings.json is, or the
+           *          key's value
+           * @example
+           * const { permissions } = await $.settings.read()
+           * const policy = await $.settings.read({ source: "policy" })
+           * const days = await $.settings.read({ key: "cleanupPeriodDays" })
+           */
+          read: SettingsReadOverloads;
+      };
+      /**
+       * The environment of this process, the one every Bash child, MCP server
+       * and `$.process.run` command started after inherits.
+       *
+       * `get` and `set` take the variable's name as a string literal, so what a
+       * module reads and writes is read off its source: `@@TZS:CLI_NAME@@ plugin validate`
+       * lists the names, and a name the module does not spell is refused.
+       */
+      env: {
+          /**
+           * Resolves with the variable's value, or `undefined` when it is unset.
+           *
+           * `name` must be a string literal; `@@TZS:CLI_NAME@@ plugin validate` lists the
+           * names your module reads and writes.
+           *
+           * @example
+           * const home = await $.env.get("HOME")
+           */
+          get: (name: string) => Promise<string | undefined>;
+          /**
+           * Sets the variable for this process and everything it starts after, or
+           * unsets it when `value` is `undefined`.
+           *
+           * `name` must be a string literal; `@@TZS:CLI_NAME@@ plugin validate` lists the
+           * names your module reads and writes. Some names are launch-only, more
+           * of them in a session off the person's machine.
+           *
+           * @returns `{}` once it is set or unset, or `{ deny }` saying why not
+           * @example
+           * await $.env.set("GIT_PAGER", "cat")
+           */
+          set: (name: string, value: string | undefined) => Promise<EnvSetResult>;
+      };
+      /**
+       * Version control, whichever system keeps the folder. Each call rejects in
+       * a session with no disk.
+       *
+       * Experimental: may change.
+       */
+      vcs: {
+          /**
+           * Returns the working copy a folder is in, the event `vcs.detect`; null
+           * when it is in none.
+           *
+           * Experimental: may change.
+           *
+           * Asked anew at each call, through the other hooks, the calling one
+           * skipped. A relative `path` is under the working directory. Rejects
+           * where the session's files are on another machine.
+           *
+           * @example
+           * const copy = await $.vcs.detect({ path: "." }); const at = copy?.revision
+           */
+          detect: EventCalls['vcs']['detect'];
+          /**
+           * Returns what changed in a working copy, the event `vcs.diff`; `unknown`
+           * where no hook can say.
+           *
+           * Experimental: may change.
+           *
+           * Takes a folder. Asked anew at each call, and refused where `detect` is.
+           *
+           * @example
+           * const { files } = await $.vcs.diff({ path: ".", vcs: "acme", base: "head" })
+           */
+          diff: EventCalls['vcs']['diff'];
+          /**
+           * Asks the hooks to isolate a folder: the event `vcs.isolate`. Nothing
+           * moves into the copy.
+           *
+           * Beneath the hooks the engine makes a Git worktree, and answers the same
+           * one when this mod asks again under the name. It answers `{ deny }`
+           * outside Git, before workspace trust is accepted, where a managed rule
+           * would refuse this mod's own run of `git worktree add` or `git fetch`,
+           * where Git fails, and for a name that is taken, has the form of an
+           * agent's, or begins a part with `-`. A `from` that a managed rule keeps
+           * this mod from listing is denied ahead of the hooks, and the engine
+           * makes no copy that it could not list.
+           *
+           * Experimental: may change.
+           *
+           * @example
+           * const { path, deny } = await $.vcs.isolate({ name: "try-1", from,
+           *   for: "agent", base: "head" })
+           */
+          isolate: EventCalls['vcs']['isolate'];
+          /**
+           * Lists the working copies of the repository holding `path`: the event
+           * `vcs.list`. The engine answers Git's worktrees for the repository the
+           * session is in, once the person trusted it, and none for any other.
+           *
+           * Experimental: may change.
+           *
+           * Takes a folder, and is refused where `detect` is. The engine raises
+           * `process.run` of `git worktree list` as the caller, with no output, and
+           * `fs.list` on `path` and on each worktree: it answers none where the
+           * first is refused, and names only what the second read.
+           *
+           * @example
+           * const copies = await $.vcs.list({ path: "." })
+           */
+          list: EventCalls['vcs']['list'];
+          /**
+           * Asks what a working copy holds: the event `vcs.status`. The engine
+           * answers for the trusted workspace's Git repository, its worktrees and
+           * this mod's own copies; for any other folder, `{ unknown }`.
+           *
+           * It reads the whole copy, paths from its top, and writes nothing.
+           * `unpublished` counts from where a copy the engine made began, else from
+           * `since`, else the commits no remote-tracking branch holds. Where a
+           * managed rule would refuse this mod's own run of `git status`, or its
+           * `$.fs.list` of a changed path or, ahead of the hooks, of the folder,
+           * the answer is `{ unknown }`.
+           *
+           * Experimental: may change.
+           *
+           * @example
+           * const { changes, unknown } = await $.vcs.status({ path, name: "try-1" })
+           */
+          status: EventCalls['vcs']['status'];
+          /**
+           * Asks the hooks to take a working copy away: the event `vcs.release`.
+           *
+           * The engine removes only a worktree it made on this mod's own `isolate`
+           * in this process, with its branch, and answers `{ kept }` for any other
+           * folder, one in use, and, without `isDiscard`, one that holds work. It
+           * answers the same where a managed rule would refuse this mod's own run
+           * of `git worktree remove --force` or `git branch -D` or, ahead of the
+           * hooks, its `$.fs.list` of the folder.
+           *
+           * Experimental: may change.
+           *
+           * @example
+           * await $.vcs.release({ path, name: "try-1", vcs, isDiscard: false,
+           *   reason: "the try is over" })
+           */
+          release: EventCalls['vcs']['release'];
+      };
+      /**
+       * WebAssembly, run in the module's own environment, where its hooks run.
+       *
+       * A module that calls `compile` has a `WebAssembly` global, the standard API
+       * less every other way to compile; any other module has none. The engine
+       * supplies no imports (no WASI): a module reaches what you hand it.
+       */
+      wasm: {
+          /**
+           * Compiles a WebAssembly binary and resolves with its `WebAssembly.Module`,
+           * to instantiate with the standard API or hand to emscripten's or
+           * wasm-bindgen's glue.
+           *
+           * `source` is a string literal naming a `.wasm` file of the plugin's own,
+           * relative to the calling file as a `Client`'s module is, or bytes made at
+           * run time, copied as the call is made. Either may hold 64 MiB. A path
+           * that is no literal does not load, and no file is read but those the
+           * literals name. `@@TZS:CLI_NAME@@ plugin validate` lists each with its size,
+           * SHA-256, imports and exports; saving one reloads a mod being written.
+           *
+           * A hook above reads the bytes, replaces them or refuses (WasmCompileInput).
+           * Rejects with a `WebAssembly.CompileError` for bytes that are no module;
+           * and for a module that defines or imports a shared memory.
+           *
+           * Nothing compiles synchronously, so glue that builds a module as it runs
+           * (emscripten's `addFunction`) does not work. Locally nothing caps memory:
+           * set `maximum`. A module, instance, memory or export never leaves for another
+           * plugin.
+           *
+           * An import calls `$` as any function does; one wrapped in
+           * `WebAssembly.Suspending`, under an export wrapped in
+           * `WebAssembly.promising`, may await it, as the hook that called the export.
+           *
+           * Locally, nothing stops a loop that stays inside WebAssembly. The session
+           * carries on and unloads the mod, but the loop holds a processor core until
+           * @@TZS:PRODUCT_NAME@@ exits. Have long-running code call an import that throws past a
+           * deadline: the throw unwinds it.
+           *
+           * On the hosted server a mod's memory and stack are bounded, and what
+           * WebAssembly takes counts as script does: a deep recursion or a `grow`
+           * past the bound ends the hook, and a loop ends by the hook's deadline. A
+           * module with no room rejects, as does a file changed since the mod loaded.
+           * Exceptions, tags and SIMD are not there.
+           *
+           * @param source a literal path, or the binary's bytes
+           * @returns the compiled module
+           * @example
+           * const module = await $.wasm.compile("./engine.wasm")
+           * const deadline = performance.now() + 2000
+           * const { exports } = await WebAssembly.instantiate(module, {
+           *   env: {
+           *     tick() {
+           *       if (performance.now() > deadline) throw new Error("out of time")
+           *     },
+           *   },
+           * })
+           */
+          compile: (source: string | ArrayBuffer | ArrayBufferView) => Promise<WebAssembly.Module>;
+      };
+  }

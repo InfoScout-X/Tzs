@@ -1,0 +1,45 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+
+    {
+      "path": "../../../vendor/cosmokit"
+    },
+    {
+      "path": "../../../vendor/cordis"
+    },
+    {
+      "path": "../../platform/error"
+    },
+    {
+      "path": "../../agent/tools"
+    },
+    {
+      "path": "../../agent/agent"
+    },
+    {
+      "path": "../../session/session"
+    },
+    {
+      "path": "../../agent/system-prompt"
+    },
+    {
+      "path": "../../interaction/user-questions"
+    },
+    {
+      "path": "../../interaction/commands"
+    },
+    {
+      "path": "../../session/session-projection"
+    },
+    { "path": "../../util/brand" },
+    { "path": "../../agent/llm" }
+  ]
+}

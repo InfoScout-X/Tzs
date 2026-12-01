@@ -1,0 +1,42 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+    {
+      "path": "../../../vendor/schemastery"
+    },
+    {
+      "path": "../../../vendor/cosmokit"
+    },
+    {
+      "path": "../../../vendor/cordis"
+    },
+    {
+      "path": "../../agent/llm"
+    },
+    {
+      "path": "../../session/session"
+    },
+    {
+      "path": "../../agent/tools"
+    },
+    {
+      "path": "../subagent"
+    },
+    {
+      "path": "../../agent/agent"
+    },
+    {
+      "path": "../../agent/system-prompt"
+    },
+    {
+      "path": "../../team/agent-team"
+    }
+  ]
+}

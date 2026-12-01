@@ -1,0 +1,48 @@
+{
+  "name": "@tzs/host-authentication-token",
+  "description": "Default token authentication provider and HTTP cookie exchange",
+  "version": "0.2.2-rc.5",
+  "publishConfig": { "access": "public" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://example.invalid/tzs.git",
+    "directory": "packages/host/authentication-token"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": { "types": "./lib/types/index.d.ts", "default": "./lib/index.js" },
+    "./locale/de.json": "./locale/de.json",
+    "./locale/en.json": "./locale/en.json",
+    "./locale/es.json": "./locale/es.json",
+    "./locale/fr.json": "./locale/fr.json",
+    "./locale/ja.json": "./locale/ja.json",
+    "./locale/pt.json": "./locale/pt.json",
+    "./locale/ru.json": "./locale/ru.json",
+    "./locale/zh.json": "./locale/zh.json",
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "files": ["locale/de.json", "locale/en.json", "locale/es.json", "locale/fr.json", "locale/ja.json", "locale/pt.json", "locale/ru.json", "locale/zh.json", "lib/index.js", "lib/types/**/*.d.ts", "lib/types/**/*.d.ts.map", "lib/**/*.js.map", "src"],
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/credentials": "workspace:*",
+    "@tzs/schemastery": "workspace:~"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:~",
+    "@tzs/client-connection": "workspace:*",
+    "@tzs/host-webserver": "workspace:*"
+  },
+  "devDependencies": {
+    "@tzs/cordis": "workspace:~",
+    "@tzs/cordis-plugin-loader": "workspace:~",
+    "@tzs/cordis-plugin-include": "workspace:~",
+    "@tzs/client-connection": "workspace:*",
+    "@tzs/host-webserver": "workspace:*",
+    "@tzs/credentials-local": "workspace:*",
+    "@tzs/typert-protocol": "workspace:*",
+    "@tzs/host-frontend-static": "workspace:*"
+  }
+}

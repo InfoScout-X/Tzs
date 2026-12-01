@@ -1,0 +1,80 @@
+{
+  "name": "@tzs/mcp-client",
+  "description": "MCP client bridge: connects to MCP servers and registers their tools on ctx.tools",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./types": {
+      "types": "./lib/types/types.d.ts",
+      "default": "./lib/types/types.js"
+    },
+    "./src/*": "./src/*",
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/types/**/*.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@modelcontextprotocol/client": "2.2.0",
+    "@modelcontextprotocol/core": "2.2.0",
+    "@tzs/brand": "workspace:*",
+    "@tzs/schemastery": "workspace:*",
+    "@tzs/util-values": "workspace:*",
+    "zod": "4.6.6"
+  },
+  "peerDependencies": {
+    "@tzs/agent": "workspace:*",
+    "@tzs/attachment": "workspace:*",
+    "@tzs/authorization": "workspace:*",
+    "@tzs/cordis": "workspace:*",
+    "@tzs/credentials": "workspace:*",
+    "@tzs/error": "workspace:*",
+    "@tzs/host-webserver": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/mcp-resources": "workspace:*",
+    "@tzs/output-retention": "workspace:*",
+    "@tzs/scope": "workspace:*",
+    "@tzs/subprocess": "workspace:*",
+    "@tzs/system-prompt": "workspace:*",
+    "@tzs/timeout": "workspace:*",
+    "@tzs/tools": "workspace:*"
+  },
+  "devDependencies": {
+    "@tzs/agent": "workspace:*",
+    "@tzs/attachment": "workspace:*",
+    "@tzs/attachment-local": "workspace:*",
+    "@tzs/authorization": "workspace:*",
+    "@tzs/brand": "workspace:*",
+    "@tzs/client-connection": "workspace:*",
+    "@tzs/cordis": "workspace:*",
+    "@tzs/credentials": "workspace:*",
+    "@tzs/credentials-local": "workspace:*",
+    "@tzs/error": "workspace:*",
+    "@tzs/host-webserver": "workspace:*",
+    "@tzs/http-proxy": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/mcp-resources": "workspace:*",
+    "@tzs/output-retention": "workspace:*",
+    "@tzs/scope": "workspace:*",
+    "@tzs/subprocess": "workspace:*",
+    "@tzs/system-prompt": "workspace:*",
+    "@tzs/timeout": "workspace:*",
+    "@tzs/tool-executor-native": "workspace:*",
+    "@tzs/tools": "workspace:*"
+  }
+}

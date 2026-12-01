@@ -1,0 +1,48 @@
+{
+  "name": "@tzs/goal-round-driver",
+  "description": "Race-fenced same-session goal-round driver",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ],
+  "license": "MIT",
+  "peerDependencies": {
+    "@tzs/agent": "workspace:*",
+    "@tzs/goal": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/cordis": "workspace:*",
+    "@tzs/subagent": "workspace:*"
+  },
+  "devDependencies": {
+    "@tzs/brand": "workspace:*",
+    "@tzs/agent": "workspace:*",
+    "@tzs/agent-loop": "workspace:*",
+    "@tzs/goal": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/system-prompt": "workspace:*",
+    "@tzs/tools": "workspace:*",
+    "@tzs/cordis": "workspace:*",
+    "@tzs/session-projection": "workspace:*",
+    "@tzs/subagent": "workspace:*"
+  }
+}

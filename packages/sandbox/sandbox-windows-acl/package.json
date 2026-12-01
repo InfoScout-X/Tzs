@@ -1,0 +1,53 @@
+{
+  "name": "@tzs/sandbox-windows-acl",
+  "description": "Windows ACL write-restriction sandbox backend (restricted-token spawn with capability-SID write allowlist) for the Tzs sandbox seam",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./runner": {
+      "types": "./lib/types/runner.d.ts",
+      "default": "./lib/runner.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/index.js",
+    "lib/runner.js",
+    "lib/types-*.js",
+    "assets",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/lazy-require": "workspace:*",
+    "@tzs/win32-process": "workspace:*",
+    "koffi": "3.1.1",
+    "yaml": "^2.4.2"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:*",
+    "@tzs/skills": "workspace:*",
+    "@tzs/subprocess": "workspace:*"
+  },
+  "devDependencies": {
+    "@tzs/cordis": "workspace:*",
+    "@tzs/cordis-plugin-include": "workspace:*",
+    "@tzs/cordis-plugin-loader": "workspace:*",
+    "@tzs/pwsh-local": "workspace:*",
+    "@tzs/sandbox-local": "workspace:*",
+    "@tzs/skills": "workspace:*",
+    "@tzs/subprocess": "workspace:*",
+    "@tzs/subprocess-local": "workspace:*"
+  }
+}

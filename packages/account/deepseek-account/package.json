@@ -1,0 +1,81 @@
+{
+  "name": "@tzs/deepseek-account",
+  "description": "Sign in to DeepSeek and manage account credentials and notifications",
+  "version": "0.2.2-rc.5",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://example.invalid/tzs.git",
+    "directory": "packages/account/deepseek-account"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./types": {
+      "types": "./lib/types/types.d.ts",
+      "default": "./lib/types/types.js"
+    },
+    "./client-metadata": {
+      "types": "./lib/types/client-metadata.d.ts",
+      "default": "./lib/types/client-metadata.js"
+    },
+    "./locale/*.json": "./locale/*.json",
+    "./typert": {
+      "types": "./lib/typert.host.d.ts",
+      "default": "./lib/typert.host.js"
+    },
+    "./remote": {
+      "types": "./lib/typert.remote-client.d.ts",
+      "default": "./lib/typert.remote-client.js"
+    }
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/schemastery": "workspace:*",
+    "zod": "4.6.6",
+    "@tzs/brand": "workspace:*",
+    "@tzs/util-values": "workspace:*",
+    "@tzs/authorization": "workspace:*",
+    "@tzs/credentials": "workspace:*",
+    "@tzs/host-webserver": "workspace:*",
+    "@tzs/typert-protocol": "workspace:*",
+    "@tzs/client-connection": "workspace:*"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:~"
+  },
+  "devDependencies": {
+    "@tzs/cordis": "workspace:~",
+    "@tzs/schemastery": "workspace:*",
+    "@tzs/brand": "workspace:*",
+    "@tzs/util-values": "workspace:*",
+    "@tzs/authorization": "workspace:*",
+    "@tzs/credentials": "workspace:*",
+    "@tzs/host-webserver": "workspace:*",
+    "@tzs/typert-protocol": "workspace:*",
+    "@tzs/client-connection": "workspace:*"
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/types/**/*.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "lib/typert.host.js",
+    "lib/typert.host.d.ts",
+    "lib/typert.remote-client.js",
+    "lib/typert.remote-client.d.ts",
+    "lib/typert.remote-client.d.ts.map",
+    "src"
+  ]
+}

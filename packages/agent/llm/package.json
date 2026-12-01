@@ -1,0 +1,67 @@
+{
+  "name": "@tzs/llm",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Canonical LLM provider registry, credential vault, DSML recovery, error classifier, and universal context/wire normalizer.",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./types": {
+      "types": "./lib/types/types.d.ts",
+      "default": "./lib/types/types.js"
+    },
+    "./message": {
+      "types": "./lib/types/message.d.ts",
+      "default": "./lib/types/message.js"
+    },
+    "./assistant-stream": {
+      "types": "./lib/types/assistant-stream.d.ts",
+      "default": "./lib/types/assistant-stream.js"
+    },
+    "./typert": {
+      "types": "./lib/typert.host.d.ts",
+      "default": "./lib/typert.host.js"
+    },
+    "./remote": {
+      "types": "./lib/typert.remote-client.d.ts",
+      "default": "./lib/typert.remote-client.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "license": "MIT",
+  "files": [
+    "lib/index.js",
+    "lib/types/**/*.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "lib/typert.host.js",
+    "lib/typert.host.d.ts",
+    "lib/typert.remote-client.js",
+    "lib/typert.remote-client.d.ts",
+    "lib/typert.remote-client.d.ts.map",
+    "src"
+  ],
+  "dependencies": {
+    "@tzs/attachment": "workspace:*",
+    "@tzs/atomic-write": "workspace:*",
+    "@tzs/brand": "workspace:*",
+    "@tzs/contracts": "workspace:*",
+    "@tzs/cordis": "workspace:*",
+    "@tzs/error": "workspace:*",
+    "@tzs/outbound-guard": "workspace:*",
+    "@tzs/package-manifest": "workspace:*",
+    "@tzs/schemastery": "workspace:*",
+    "@tzs/timeout": "workspace:*",
+    "@tzs/typert-protocol": "workspace:*",
+    "@tzs/util-crypto": "workspace:*",
+    "@tzs/util-values": "workspace:*",
+    "zod": "^4.6.6"
+  }
+}

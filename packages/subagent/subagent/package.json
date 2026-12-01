@@ -1,0 +1,108 @@
+{
+  "name": "@tzs/subagent",
+  "description": "Abstract subagent seam (ctx.subagents): named-provider registry for delegating to child agents",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "types": "./lib/types/client.d.ts",
+      "default": "./lib/types/client.js"
+    },
+    "./typert": {
+      "types": "./lib/typert.host.d.ts",
+      "default": "./lib/typert.host.js"
+    },
+    "./remote": {
+      "types": "./lib/typert.remote-client.d.ts",
+      "default": "./lib/typert.remote-client.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/types/**/*.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "lib/typert.host.js",
+    "lib/typert.host.d.ts",
+    "lib/typert.remote-client.js",
+    "lib/typert.remote-client.d.ts",
+    "lib/typert.remote-client.d.ts.map",
+    "src"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/brand": "workspace:*",
+    "@tzs/chunked-list": "workspace:*",
+    "@tzs/schemastery": "workspace:*",
+    "@tzs/skills": "workspace:*",
+    "@tzs/util-values": "workspace:*",
+    "zod": "4.6.6"
+  },
+  "peerDependencies": {
+    "@tzs/agent": "workspace:*",
+    "@tzs/agent-preset-registry": "workspace:*",
+    "@tzs/attachment": "workspace:*",
+    "@tzs/cordis": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/sandbox": "workspace:*",
+    "@tzs/sandbox-policy": "workspace:*",
+    "@tzs/scope": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/session-persistence": "workspace:*",
+    "@tzs/session-projection": "workspace:*",
+    "@tzs/session-query": "workspace:*",
+    "@tzs/system-prompt": "workspace:*",
+    "@tzs/tools": "workspace:*",
+    "@tzs/typert-protocol": "workspace:*",
+    "@tzs/user-approval": "workspace:*",
+    "@tzs/util-time": "workspace:*",
+    "@tzs/working-directory": "workspace:*",
+    "@tzs/workspace": "workspace:*"
+  },
+  "peerDependenciesMeta": {
+    "@tzs/agent-preset-registry": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@tzs/agent": "workspace:*",
+    "@tzs/agent-loop": "workspace:*",
+    "@tzs/agent-preset-registry": "workspace:*",
+    "@tzs/attachment": "workspace:*",
+    "@tzs/cordis": "workspace:*",
+    "@tzs/cordis-plugin-include": "workspace:*",
+    "@tzs/cordis-plugin-loader": "workspace:*",
+    "@tzs/error": "workspace:*",
+    "@tzs/fs-sandbox": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/permission-presets": "workspace:*",
+    "@tzs/sandbox": "workspace:*",
+    "@tzs/sandbox-policy": "workspace:*",
+    "@tzs/scope": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/session-persistence": "workspace:*",
+    "@tzs/session-persistence-jsonl": "workspace:*",
+    "@tzs/session-projection": "workspace:*",
+    "@tzs/session-query": "workspace:*",
+    "@tzs/system-prompt": "workspace:*",
+    "@tzs/tool-fs": "workspace:*",
+    "@tzs/tools": "workspace:*",
+    "@tzs/typert-protocol": "workspace:*",
+    "@tzs/user-approval": "workspace:*",
+    "@tzs/util-time": "workspace:*",
+    "@tzs/working-directory": "workspace:*",
+    "@tzs/workspace": "workspace:*"
+  }
+}

@@ -1,0 +1,15 @@
+# M0 composition root: the smallest tree that proves the boot path.
+#
+# One row, one plugin. `@tzs/echo` publishes the `echo` service through
+# `ctx.effect`, so the same file proves three things at once: the Loader reads
+# this YAML, applies the module, and the resulting registrations are reversible
+# and live-committable.
+#
+# `label` is a volatile field: editing it here and reloading commits in place
+# instead of restarting the plugin.
+
+- id: echo
+  name: '@tzs/echo'
+  config:
+    label: boot
+    capacity: 8

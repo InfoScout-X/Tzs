@@ -1,0 +1,24 @@
+{
+  "extends": "../../../tsconfig.base.client.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": ["src"],
+  "references": [
+    { "path": "../../../vendor/cordis" },
+    { "path": "../../../vendor/schemastery" },
+    { "path": "../../platform/settings" },
+    { "path": "../../platform/typert-protocol" },
+    { "path": "../../util/values" },
+    { "path": "../store" },
+    { "path": "../ui-slots" },
+    { "path": "../ui-primitives" },
+    { "path": "../ui-dockkit" },
+    { "path": "../modules" },
+    { "path": "../ui-settings/tsconfig.client.json" },
+    { "path": "../ui-theme/tsconfig.client.json" },
+    { "path": "../locale/tsconfig.client.json" },
+    { "path": "../connection/tsconfig.client.json" }
+  ]
+}

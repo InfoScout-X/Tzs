@@ -1,0 +1,128 @@
+{
+  "name": "@tzs/client-ui-sidebar-documentpreview",
+  "description": "Extensible Sidebar previews for Office documents, spreadsheets, Markdown, code, images, PDF, HTML, and plain text",
+  "version": "0.2.2-rc.5",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://example.invalid/tzs.git",
+    "directory": "packages/client/ui-sidebar-documentpreview"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "types": "./lib/types/client/index.d.ts",
+      "default": "./lib/client.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/schemastery": "workspace:*",
+    "@tzs/brand": "workspace:*",
+    "@tzs/api-gateway": "workspace:*",
+    "@tzs/api-remotes": "workspace:*",
+    "@tzs/api-workspace-files": "workspace:*",
+    "@tzs/client-connection": "workspace:*",
+    "@tzs/client-locale": "workspace:*",
+    "@tzs/client-resources": "workspace:*",
+    "@tzs/client-store": "workspace:*",
+    "@tzs/client-ui-dockkit": "workspace:*",
+    "@tzs/client-ui-primitives": "workspace:*",
+    "@tzs/client-ui-renderer": "workspace:*",
+    "@tzs/client-ui-session": "workspace:*",
+    "@tzs/client-ui-settings": "workspace:*",
+    "@tzs/client-ui-sidebar-files": "workspace:*",
+    "@tzs/client-ui-sidebar-right": "workspace:*",
+    "@tzs/client-ui-slots": "workspace:*",
+    "@tzs/office-kit": "workspace:*",
+    "@tzs/host-webserver": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/util-workspace-path": "workspace:*",
+    "@fortune-sheet/core": "1.0.4",
+    "@fortune-sheet/react": "1.0.4",
+    "@testing-library/react": "^16.3.3",
+    "@types/papaparse": "^5.3.16",
+    "clsx": "^2.0.0",
+    "dompurify": "^3.4.16",
+    "exceljs": "4.4.0",
+    "fast-xml-parser": "5.11.1",
+    "fflate": "^0.8.3",
+    "papaparse": "5.7.0",
+    "pdfjs-dist": "6.3.289",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
+    "yaml": "^2.9.0",
+    "@tzs/client-ui-file-drag": "workspace:*",
+    "@tzs/client-ui-context-menu": "workspace:*",
+    "@tzs/client-config": "workspace:*"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:~"
+  },
+  "devDependencies": {
+    "@tzs/cordis": "workspace:~",
+    "@tzs/schemastery": "workspace:*",
+    "@tzs/brand": "workspace:*",
+    "@tzs/api-gateway": "workspace:*",
+    "@tzs/api-remotes": "workspace:*",
+    "@tzs/api-workspace-files": "workspace:*",
+    "@tzs/client-connection": "workspace:*",
+    "@tzs/client-locale": "workspace:*",
+    "@tzs/client-resources": "workspace:*",
+    "@tzs/client-store": "workspace:*",
+    "@tzs/client-ui-dockkit": "workspace:*",
+    "@tzs/client-ui-primitives": "workspace:*",
+    "@tzs/client-ui-renderer": "workspace:*",
+    "@tzs/client-ui-session": "workspace:*",
+    "@tzs/client-ui-settings": "workspace:*",
+    "@tzs/client-ui-sidebar-files": "workspace:*",
+    "@tzs/client-ui-sidebar-right": "workspace:*",
+    "@tzs/client-ui-slots": "workspace:*",
+    "@tzs/office-kit": "workspace:*",
+    "@tzs/host-webserver": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/util-workspace-path": "workspace:*",
+    "@tzs/client-ui-file-drag": "workspace:*",
+    "@tzs/client-ui-context-menu": "workspace:*",
+    "@tzs/client-config": "workspace:*"
+  },
+  "tzs": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@tzs/api-gateway",
+        "@tzs/api-workspace-files",
+        "@tzs/client-resources",
+        "@tzs/client-ui-sidebar-right",
+        "@tzs/client-ui-session",
+        "@tzs/api-remotes",
+        "@tzs/client-locale",
+        "@tzs/client-ui-settings",
+        "@tzs/client-ui-file-drag",
+        "@tzs/client-ui-context-menu"
+      ]
+    }
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/client.js",
+    "lib/client.*.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ]
+}

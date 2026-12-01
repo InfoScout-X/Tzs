@@ -1,0 +1,49 @@
+{
+  "name": "@tzs/mcp-resources",
+  "description": "Scoped MCP resource discovery and reading through shared model tools",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/util-values": "workspace:*"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/scope": "workspace:*",
+    "@tzs/system-prompt": "workspace:*",
+    "@tzs/tools": "workspace:*"
+  },
+  "devDependencies": {
+    "@tzs/brand": "workspace:*",
+    "@tzs/cordis": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/ptc-runtime": "workspace:*",
+    "@tzs/scope": "workspace:*",
+    "@tzs/tool-executor-native": "workspace:*",
+    "@tzs/tool-executor-ptc": "workspace:*",
+    "@tzs/tools": "workspace:*",
+    "@tzs/system-prompt": "workspace:*",
+    "@tzs/agent": "workspace:*"
+  }
+}

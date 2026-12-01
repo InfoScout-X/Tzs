@@ -1,0 +1,21 @@
+{
+  "name": "@tzs/home-paths",
+  "description": "Filesystem path helpers for Tzs user data",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "license": "MIT",
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:*"
+  }
+}

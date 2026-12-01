@@ -1,0 +1,101 @@
+{
+  "name": "@tzs/client-product-analytics",
+  "description": "Desktop product event collection and authenticated Host reporting",
+  "version": "0.2.2-rc.5",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://example.invalid/tzs.git",
+    "directory": "packages/client/product-analytics"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "types": "./lib/types/client/index.d.ts",
+      "default": "./lib/client.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./typert": {
+      "types": "./lib/typert.host.d.ts",
+      "default": "./lib/typert.host.js"
+    },
+    "./remote": {
+      "types": "./lib/typert.remote-client.d.ts",
+      "default": "./lib/typert.remote-client.js"
+    },
+    "./types": {
+      "types": "./lib/types/events.d.ts",
+      "default": ""
+    },
+    "./locale/*.json": "./locale/*.json"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/typert-protocol": "workspace:*",
+    "@tzs/schemastery": "workspace:*",
+    "zod": "4.6.6",
+    "@tzs/brand": "workspace:*",
+    "@tzs/api-gateway": "workspace:*",
+    "@tzs/compaction": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/host-product-telemetry-otel": "workspace:*",
+    "@tzs/deepseek-account": "workspace:*",
+    "@tzs/host-webserver": "workspace:*",
+    "@tzs/settings": "workspace:*",
+    "@tzs/cordis-plugin-loader": "workspace:*",
+    "@tzs/otel": "workspace:*",
+    "@tzs/app-boot": "workspace:*"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:~"
+  },
+  "devDependencies": {
+    "@tzs/cordis": "workspace:~",
+    "@tzs/typert-protocol": "workspace:*",
+    "@tzs/schemastery": "workspace:*",
+    "@tzs/brand": "workspace:*",
+    "@tzs/api-gateway": "workspace:*",
+    "@tzs/compaction": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/host-product-telemetry-otel": "workspace:*",
+    "@tzs/deepseek-account": "workspace:*",
+    "@tzs/host-webserver": "workspace:*",
+    "@tzs/settings": "workspace:*",
+    "@tzs/cordis-plugin-loader": "workspace:*",
+    "@tzs/otel": "workspace:*",
+    "@tzs/app-boot": "workspace:*"
+  },
+  "tzs": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@tzs/api-gateway"
+      ]
+    }
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/client.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "lib/typert.host.js",
+    "lib/typert.host.d.ts",
+    "lib/typert.remote-client.js",
+    "lib/typert.remote-client.d.ts",
+    "lib/typert.remote-client.d.ts.map",
+    "src"
+  ]
+}

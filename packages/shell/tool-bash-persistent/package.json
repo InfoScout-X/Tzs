@@ -1,0 +1,59 @@
+{
+  "name": "@tzs/tool-bash-persistent",
+  "description": "Model-facing owner-scoped persistent Bash tool backed by the Harness PTY service",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/schemastery": "workspace:*"
+  },
+  "peerDependencies": {
+    "@tzs/agent": "workspace:*",
+    "@tzs/cordis": "workspace:*",
+    "@tzs/output-retention": "workspace:*",
+    "@tzs/terminal": "workspace:*",
+    "@tzs/timeout": "workspace:*",
+    "@tzs/tools": "workspace:*",
+    "@tzs/working-directory": "workspace:*"
+  },
+  "devDependencies": {
+    "@tzs/agent": "workspace:*",
+    "@tzs/brand": "workspace:*",
+    "@tzs/cordis": "workspace:*",
+    "@tzs/cordis-plugin-include": "workspace:*",
+    "@tzs/cordis-plugin-loader": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/output-retention": "workspace:*",
+    "@tzs/sandbox": "workspace:*",
+    "@tzs/sandbox-policy": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/session-projection": "workspace:*",
+    "@tzs/subprocess-local": "workspace:*",
+    "@tzs/system-prompt": "workspace:*",
+    "@tzs/terminal": "workspace:*",
+    "@tzs/terminal-bash": "workspace:*",
+    "@tzs/timeout": "workspace:*",
+    "@tzs/tool-executor-native": "workspace:*",
+    "@tzs/tools": "workspace:*",
+    "@tzs/working-directory": "workspace:*"
+  }
+}

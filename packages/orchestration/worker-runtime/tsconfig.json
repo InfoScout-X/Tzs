@@ -1,0 +1,87 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+    {
+      "path": "../../../vendor/cordis"
+    },
+    {
+      "path": "../../../vendor/loader"
+    },
+    {
+      "path": "../../platform/error"
+    },
+    {
+      "path": "../../platform/atomic-write"
+    },
+    {
+      "path": "../../platform/outbound-guard"
+    },
+    {
+      "path": "../store"
+    },
+    {
+      "path": "../contracts"
+    },
+    {
+      "path": "../core"
+    },
+    {
+      "path": "../../agent/llm"
+    },
+    {
+      "path": "../../agent/llm-retry"
+    },
+    {
+      "path": "../../agent/system-prompt"
+    },
+    {
+      "path": "../../agent/tools"
+    },
+    {
+      "path": "../../agent/tool-executor-native"
+    },
+    {
+      "path": "../../agent/token-meter"
+    },
+    {
+      "path": "../../agent/agent"
+    },
+    {
+      "path": "../../agent/agent-loop"
+    },
+    {
+      "path": "../../context/context-forge"
+    },
+    {
+      "path": "../../context/ame-memory"
+    },
+    {
+      "path": "../../fs/fs-local"
+    },
+    {
+      "path": "../../sandbox/sandbox-policy"
+    },
+    {
+      "path": "../../session/session"
+    },
+    {
+      "path": "../../session/session-persistence"
+    },
+    {
+      "path": "../../session/session-persistence-sqlite"
+    },
+    {
+      "path": "../../session/session-projection"
+    },
+    {
+      "path": "../../session/working-directory"
+    }
+  ]
+}

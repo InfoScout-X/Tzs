@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "generator": "scripts/generate-tzs-plugin-dts.mjs",
+  "output": "types/tzs-plugin-api.d.ts",
+  "tokens": {
+    "MODULE_CORE": "@tzs/plugin-api",
+    "MODULE_TESTING": "@tzs/plugin-api/testing",
+    "MODULE_SHADER": "@tzs/plugin-api/shader",
+    "PLUGIN_CONFIG_DIR": ".tzs-plugin",
+    "CONFIG_DIR": ".tzs",
+    "CLI_NAME": "tzs",
+    "PRODUCT_NAME": "Tzs",
+    "INSTRUCTION_FILE": "TZS.md",
+    "GENERATOR_CMD": "node scripts/generate-tzs-plugin-dts.mjs"
+  },
+  "coreNouns": [
+    "plugin",
+    "ui",
+    "theme",
+    "model",
+    "audio",
+    "mcp",
+    "session",
+    "turn",
+    "prompt",
+    "tool",
+    "command",
+    "config",
+    "telemetry",
+    "agent",
+    "fs",
+    "store",
+    "state",
+    "clock",
+    "http",
+    "process",
+    "settings",
+    "env",
+    "vcs",
+    "wasm"
+  ],
+  "blocks": [
+    "header.d.ts.txt",
+    "plugin-api.d.ts.txt",
+    "testing.d.ts.txt",
+    "shader.d.ts.txt"
+  ]
+}

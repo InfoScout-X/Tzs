@@ -1,0 +1,57 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+    {
+      "path": "../../../vendor/cosmokit"
+    },
+    {
+      "path": "../../../vendor/cordis"
+    },
+    {
+      "path": "../../agent/agent"
+    },
+    {
+      "path": "../../agent/agent-loop"
+    },
+    {
+      "path": "../../agent/llm"
+    },
+    {
+      "path": "../../agent/system-prompt"
+    },
+    {
+      "path": "../../agent/tools"
+    },
+    {
+      "path": "../../agent/tool-executor-native"
+    },
+    {
+      "path": "../../agent/tool-executor-ptc"
+    },
+    {
+      "path": "../../session/session"
+    },
+    {
+      "path": "../../session/session-projection"
+    },
+    {
+      "path": "../../session/working-directory"
+    },
+    {
+      "path": "../../fs/fs-local"
+    },
+    {
+      "path": "../../execution/ptc-runtime"
+    },
+    {
+      "path": "../../util/brand"
+    }
+  ]
+}

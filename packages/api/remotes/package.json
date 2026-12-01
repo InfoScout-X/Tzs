@@ -1,0 +1,139 @@
+{
+  "name": "@tzs/api-remotes",
+  "description": "Remote BFF assembly for application-selected Host capabilities",
+  "version": "0.2.2-rc.5",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://example.invalid/tzs.git",
+    "directory": "packages/api/remotes"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "types": "./lib/types/client/index.d.ts",
+      "default": "./lib/client.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./types": {
+      "types": "./lib/types/types.d.ts",
+      "default": "./lib/types/types.js"
+    },
+    "./locale/*.json": "./locale/*.json"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/agent": "workspace:*",
+    "@tzs/agent-preset-registry": "workspace:*",
+    "@tzs/agent-team": "workspace:*",
+    "@tzs/api-gateway": "workspace:*",
+    "@tzs/api-settings-controller": "workspace:*",
+    "@tzs/client-connection": "workspace:*",
+    "@tzs/client-file-upload": "workspace:*",
+    "@tzs/command-feedback": "workspace:*",
+    "@tzs/commands": "workspace:*",
+    "@tzs/compat": "workspace:*",
+    "@tzs/credentials": "workspace:*",
+    "@tzs/deepseek-account": "workspace:*",
+    "@tzs/deque": "workspace:*",
+    "@tzs/file-reference": "workspace:*",
+    "@tzs/goal": "workspace:*",
+    "@tzs/host-plugin-inventory": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/mcp-manager": "workspace:*",
+    "@tzs/message-feedback": "workspace:*",
+    "@tzs/permission-presets": "workspace:*",
+    "@tzs/plugin-market": "workspace:*",
+    "@tzs/schedule": "workspace:*",
+    "@tzs/scope": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/session-reference": "workspace:*",
+    "@tzs/settings": "workspace:*",
+    "@tzs/subagent": "workspace:*",
+    "@tzs/typert-protocol": "workspace:*",
+    "@tzs/user-approval": "workspace:*",
+    "@tzs/user-questions": "workspace:*",
+    "@tzs/util-values": "workspace:*",
+    "@tzs/web": "workspace:*",
+    "zod": "4.6.6"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:~"
+  },
+  "devDependencies": {
+    "@tzs/agent": "workspace:*",
+    "@tzs/agent-preset-registry": "workspace:*",
+    "@tzs/agent-team": "workspace:*",
+    "@tzs/api-gateway": "workspace:*",
+    "@tzs/api-job-controller": "workspace:*",
+    "@tzs/api-session-controller": "workspace:*",
+    "@tzs/api-settings-controller": "workspace:*",
+    "@tzs/api-terminal-controller": "workspace:*",
+    "@tzs/api-workspace-controller": "workspace:*",
+    "@tzs/api-workspace-files": "workspace:*",
+    "@tzs/client-connection": "workspace:*",
+    "@tzs/client-file-upload": "workspace:*",
+    "@tzs/client-product-analytics": "workspace:*",
+    "@tzs/client-ui-connector-account": "workspace:*",
+    "@tzs/client-ui-plugin-manager": "workspace:*",
+    "@tzs/client-ui-session-status": "workspace:*",
+    "@tzs/client-ui-trajectory": "workspace:*",
+    "@tzs/command-feedback": "workspace:*",
+    "@tzs/commands": "workspace:*",
+    "@tzs/compat": "workspace:*",
+    "@tzs/cordis": "workspace:~",
+    "@tzs/cordis-host-runner": "workspace:*",
+    "@tzs/credentials": "workspace:*",
+    "@tzs/deepseek-account": "workspace:*",
+    "@tzs/deque": "workspace:*",
+    "@tzs/file-reference": "workspace:*",
+    "@tzs/goal": "workspace:*",
+    "@tzs/host-plugin-inventory": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/mcp-manager": "workspace:*",
+    "@tzs/message-feedback": "workspace:*",
+    "@tzs/office-kit": "workspace:*",
+    "@tzs/permission-presets": "workspace:*",
+    "@tzs/plugin-manager": "workspace:*",
+    "@tzs/plugin-market": "workspace:*",
+    "@tzs/schedule": "workspace:*",
+    "@tzs/scope": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/session-reference": "workspace:*",
+    "@tzs/settings": "workspace:*",
+    "@tzs/subagent": "workspace:*",
+    "@tzs/typert-protocol": "workspace:*",
+    "@tzs/user-approval": "workspace:*",
+    "@tzs/user-questions": "workspace:*",
+    "@tzs/util-values": "workspace:*",
+    "@tzs/web": "workspace:*"
+  },
+  "tzs": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@tzs/api-gateway"
+      ],
+      "immediately": true
+    }
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/client.js",
+    "lib/types/**/*.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ]
+}

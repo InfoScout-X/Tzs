@@ -1,0 +1,59 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+
+    {
+      "path": "../../util/brand"
+    },
+    {
+      "path": "../../../vendor/cosmokit"
+    },
+    {
+      "path": "../../../vendor/cordis"
+    },
+    {
+      "path": "../../../vendor/schemastery"
+    },
+    {
+      "path": "../llm"
+    },
+    {
+      "path": "../../session/session"
+    },
+    {
+      "path": "../../session/session-persistence"
+    },
+    {
+      "path": "../system-prompt"
+    },
+    {
+      "path": "../tools"
+    },
+    {
+      "path": "../agent"
+    },
+    {
+      "path": "../../platform/scope"
+    },
+    {
+      "path": "../../platform/outbound-guard"
+    },
+    {
+      "path": "../../session/session-projection"
+    },
+    {
+      "path": "../../context/ame-memory"
+    },
+    {
+      "path": "../../context/context-forge"
+    },
+    { "path": "../../util/values" }
+  ]
+}

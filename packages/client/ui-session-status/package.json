@@ -1,0 +1,108 @@
+{
+  "name": "@tzs/client-ui-session-status",
+  "description": "Client Session status table over Host reading records: running state, the effective pending interaction, and read or unread reminders shared by clients of one Host",
+  "version": "0.2.2-rc.5",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://example.invalid/tzs.git",
+    "directory": "packages/client/ui-session-status"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "types": "./lib/types/client/index.d.ts",
+      "default": "./lib/client.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./types": {
+      "types": "./lib/types/types.d.ts",
+      "default": ""
+    },
+    "./typert": {
+      "types": "./lib/typert.host.d.ts",
+      "default": "./lib/typert.host.js"
+    },
+    "./remote": {
+      "types": "./lib/typert.remote-client.d.ts",
+      "default": "./lib/typert.remote-client.js"
+    },
+    "./locale/*.json": "./locale/*.json"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/deque": "workspace:*",
+    "@tzs/typert-protocol": "workspace:*",
+    "zod": "4.6.6",
+    "@tzs/api-gateway": "workspace:*",
+    "@tzs/api-remote-access": "workspace:*",
+    "@tzs/api-remotes": "workspace:*",
+    "@tzs/api-session-controller": "workspace:*",
+    "@tzs/client-connection": "workspace:*",
+    "@tzs/client-store": "workspace:*",
+    "@tzs/client-ui-renderer": "workspace:*",
+    "@tzs/client-ui-session": "workspace:*",
+    "@tzs/client-ui-slots": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/session-persistence": "workspace:*",
+    "@tzs/session-projection": "workspace:*",
+    "@tzs/typert-registry": "workspace:*"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:~"
+  },
+  "devDependencies": {
+    "@tzs/cordis": "workspace:~",
+    "@tzs/deque": "workspace:*",
+    "@tzs/typert-protocol": "workspace:*",
+    "@tzs/api-gateway": "workspace:*",
+    "@tzs/api-remote-access": "workspace:*",
+    "@tzs/api-remotes": "workspace:*",
+    "@tzs/api-session-controller": "workspace:*",
+    "@tzs/client-connection": "workspace:*",
+    "@tzs/client-store": "workspace:*",
+    "@tzs/client-ui-renderer": "workspace:*",
+    "@tzs/client-ui-session": "workspace:*",
+    "@tzs/client-ui-slots": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/session-persistence": "workspace:*",
+    "@tzs/session-projection": "workspace:*",
+    "@tzs/typert-registry": "workspace:*"
+  },
+  "tzs": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@tzs/api-gateway",
+        "@tzs/api-remote-access",
+        "@tzs/api-remotes",
+        "@tzs/api-session-controller",
+        "@tzs/client-ui-renderer",
+        "@tzs/client-ui-session"
+      ]
+    }
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/client.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "lib/typert.host.js",
+    "lib/typert.host.d.ts",
+    "lib/typert.remote-client.js",
+    "lib/typert.remote-client.d.ts",
+    "lib/typert.remote-client.d.ts.map",
+    "src"
+  ]
+}

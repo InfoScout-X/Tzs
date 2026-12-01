@@ -1,0 +1,69 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+    {
+      "path": "../../platform/app-boot"
+    },
+    {
+      "path": "../../../vendor/cosmokit"
+    },
+    {
+      "path": "../../../vendor/cordis"
+    },
+    {
+      "path": "../../../vendor/schemastery"
+    },
+    {
+      "path": "../../../vendor/include"
+    },
+    {
+      "path": "../../../vendor/loader"
+    },
+    {
+      "path": "../../agent/agent"
+    },
+    {
+      "path": "../../platform/scope"
+    },
+    {
+      "path": "../../session/session"
+    },
+    {
+      "path": "../../session/session-projection"
+    },
+    {
+      "path": "../../agent/system-prompt"
+    },
+    {
+      "path": "../../agent/tools"
+    },
+    {
+      "path": "../../platform/typert-protocol"
+    },
+    {
+      "path": "../../platform/settings"
+    },
+    {
+      "path": "../../platform/atomic-write"
+    },
+    {
+      "path": "../../platform/hmr"
+    },
+    {
+      "path": "../../sandbox/sandbox"
+    },
+    {
+      "path": "../../sandbox/sandbox-policy"
+    },
+    {
+      "path": "../../interaction/user-approval"
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+packages:
+  - vendor/*
+  - packages/*/*
+  - native/system
+  - native/system/packages/*
+  - apps/*
+
+# Everything in the vendored set resolves to the checkout, never to a registry copy:
+# a second copy of cordis would create a second module singleton.
+overrides:
+  '@tzs/cosmokit': 'link:vendor/cosmokit'
+  '@tzs/schemastery': 'link:vendor/schemastery'
+
+peerDependencyRules:
+  allowedVersions:
+    typescript: '>=5 <7'
+
+# pnpm 10+ blocks dependency build scripts until they are reviewed here.
+# esbuild ships the native binary tsdown embeds; node-addon-require-builtin is
+# the Loader's optional bare-specifier resolver and its script is a no-op.
+allowBuilds:
+  esbuild: true
+  koffi: true
+  node-pty: true
+  sharp: true
+  '@tzs/subprocess-local@file:packages/subprocess/subprocess-local': true
+  node-addon-require-builtin: false
+
+minimumReleaseAgeExclude:
+  - '@types/node@24.19.4'

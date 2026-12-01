@@ -1,0 +1,28 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types",
+    "tsBuildInfoFile": "lib/tsconfig.host.tsbuildinfo"
+  },
+  "files": [
+    "src/index.ts",
+    "src/events.ts",
+    "src/environment.ts",
+    "src/environment-query.ts"
+  ],
+  "references": [
+    { "path": "../../../vendor/cordis" },
+    { "path": "../../../vendor/schemastery" },
+    { "path": "../../platform/typert-protocol" },
+    { "path": "../../host/product-telemetry-otel" },
+    { "path": "../../credentials/credentials" },
+    { "path": "../../account/deepseek-account" },
+    { "path": "../../host/webserver" },
+    { "path": "../../session/session" },
+    { "path": "../../context/compaction" },
+    { "path": "../../agent/llm" },
+    { "path": "../../platform/settings" },
+    { "path": "../../../vendor/loader" }
+  ]
+}

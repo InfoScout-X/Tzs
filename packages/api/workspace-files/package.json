@@ -1,0 +1,113 @@
+{
+  "name": "@tzs/api-workspace-files",
+  "description": "Workspace file service and Client resource provider: bounded reads, directory listing, and live metadata over the workspaceFiles Remote namespace",
+  "version": "0.2.2-rc.5",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://example.invalid/tzs.git",
+    "directory": "packages/api/workspace-files"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "types": "./lib/types/client/index.d.ts",
+      "default": "./lib/client.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./types": {
+      "types": "./lib/types/types.d.ts",
+      "default": "./lib/types/types.js"
+    },
+    "./typert": {
+      "types": "./lib/typert.host.d.ts",
+      "default": "./lib/typert.host.js"
+    },
+    "./remote": {
+      "types": "./lib/typert.remote-client.d.ts",
+      "default": "./lib/typert.remote-client.js"
+    },
+    "./locale/*.json": "./locale/*.json"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/deque": "workspace:*",
+    "@tzs/typert-protocol": "workspace:*",
+    "@tzs/schemastery": "workspace:*",
+    "zod": "4.6.6",
+    "@tzs/util-ripgrep": "workspace:*",
+    "@tzs/brand": "workspace:*",
+    "@tzs/api-gateway": "workspace:*",
+    "@tzs/api-remote-access": "workspace:*",
+    "@tzs/client-connection": "workspace:*",
+    "@tzs/client-resources": "workspace:*",
+    "@tzs/client-ui-slots": "workspace:*",
+    "@tzs/fs": "workspace:*",
+    "@tzs/sandbox-policy": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/session-persistence": "workspace:*",
+    "@tzs/session-projection-cache": "workspace:*",
+    "@tzs/subprocess": "workspace:*",
+    "@tzs/subprocess-local": "workspace:*",
+    "@tzs/util-workspace-path": "workspace:*",
+    "@tzs/working-directory": "workspace:*"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:~"
+  },
+  "devDependencies": {
+    "@tzs/cordis": "workspace:~",
+    "@tzs/deque": "workspace:*",
+    "@tzs/typert-protocol": "workspace:*",
+    "@tzs/schemastery": "workspace:*",
+    "@tzs/util-ripgrep": "workspace:*",
+    "@tzs/brand": "workspace:*",
+    "@tzs/api-gateway": "workspace:*",
+    "@tzs/api-remote-access": "workspace:*",
+    "@tzs/client-connection": "workspace:*",
+    "@tzs/client-resources": "workspace:*",
+    "@tzs/client-ui-slots": "workspace:*",
+    "@tzs/fs": "workspace:*",
+    "@tzs/sandbox-policy": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/session-persistence": "workspace:*",
+    "@tzs/session-projection-cache": "workspace:*",
+    "@tzs/subprocess": "workspace:*",
+    "@tzs/subprocess-local": "workspace:*",
+    "@tzs/util-workspace-path": "workspace:*",
+    "@tzs/working-directory": "workspace:*"
+  },
+  "tzs": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@tzs/api-gateway",
+        "@tzs/client-resources"
+      ]
+    }
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/client.js",
+    "lib/types/**/*.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "lib/typert.host.js",
+    "lib/typert.host.d.ts",
+    "lib/typert.remote-client.js",
+    "lib/typert.remote-client.d.ts",
+    "lib/typert.remote-client.d.ts.map",
+    "src"
+  ]
+}

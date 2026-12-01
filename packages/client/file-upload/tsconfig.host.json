@@ -1,0 +1,24 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types",
+    "tsBuildInfoFile": "lib/tsconfig.host.tsbuildinfo"
+  },
+  "files": [
+    "src/http-route.ts",
+    "src/index.ts",
+    "src/protocol.ts",
+    "src/types.ts"
+  ],
+  "references": [
+    { "path": "../../../vendor/cordis" },
+    { "path": "../../util/brand" },
+    { "path": "../../agent/agent" },
+    { "path": "../../session/session" },
+    { "path": "../../execution/attachment" },
+    { "path": "../../interaction/commands" },
+    { "path": "../../platform/typert-protocol" },
+    { "path": "../connection/tsconfig.host.json" }
+  ]
+}

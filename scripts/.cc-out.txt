@@ -1,0 +1,29 @@
+The plugin "vite-tsconfig-paths" is detected. Vite now supports tsconfig paths resolution natively via the resolve.tsconfigPaths option. You can remove the plugin and set resolve.tsconfigPaths: true in your Vite config instead.
+
+ RUN  v4.1.11 D:/MyProject/Test.Project/personal-agent/Tzs
+
+stderr | packages/api/session-controller/tests/client-apply.client.spec.ts > Session Controller Client apply > routes Remote events from the $events stream into the object layer and runs handleConnected once per generation
+[connection] connection lost, retry #1
+
+stderr | packages/api/session-controller/tests/client-apply.client.spec.ts > Session Controller Client apply > keeps immediate control projections when the ready notification follows their baseline
+[connection] connection lost, retry #1
+
+stderr | packages/api/session-controller/tests/client-apply.client.spec.ts > Session Controller Client apply > keeps immediate control projections when the ready notification follows their baseline
+[connection] connection lost, retry #1
+
+ ✓ packages/api/session-controller/tests/client-apply.client.spec.ts > Session Controller Client apply > routes Remote events from the $events stream into the object layer and runs handleConnected once per generation 248ms
+ ✓ packages/api/session-controller/tests/client-apply.client.spec.ts > Session Controller Client apply > runs handleConnected at apply when the Host is already connected, as a reload of the row does 8ms
+ ✓ packages/api/session-controller/tests/client-apply.client.spec.ts > Session Controller Client apply > keeps immediate control projections when the ready notification follows their baseline 109ms
+stderr | packages/api/session-controller/tests/client-apply.client.spec.ts > Session Controller Client apply > waits for a Host generation before retrying the control stream
+[connection] connection lost, retry #1
+
+ ✓ packages/api/session-controller/tests/client-apply.client.spec.ts > Session Controller Client apply > accepts the control baseline, retries a carrier loss once, and reports a second opening snapshot as a protocol failure 111ms
+ ✓ packages/api/session-controller/tests/client-apply.client.spec.ts > Session Controller Client apply > materializes Host-addressed Agent scopes before the Session list arrives 61ms
+ ✓ packages/api/session-controller/tests/client-apply.client.spec.ts > Session Controller Client apply > projects Agent Context identity in both directions and withdraws the adapter when the row unloads 7ms
+ ✓ packages/api/session-controller/tests/client-apply.client.spec.ts > Session Controller Client apply > waits for a Host generation before retrying the control stream 57ms
+
+ Test Files  1 passed (1)
+      Tests  7 passed (7)
+   Start at  14:31:16
+   Duration  3.16s (transform 697ms, setup 0ms, import 2.41s, tests 602ms, environment 0ms)
+

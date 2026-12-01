@@ -1,0 +1,80 @@
+{
+  "name": "@tzs/agent-team",
+  "description": "Shared task DAG and change waits for subagent trees",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "types": "./lib/types/client.d.ts",
+      "default": "./lib/types/client.js"
+    },
+    "./types": {
+      "types": "./lib/types/types.d.ts",
+      "default": "./lib/types/types.js"
+    },
+    "./locale/*.json": "./locale/*.json",
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./typert": {
+      "types": "./lib/typert.host.d.ts",
+      "default": "./lib/typert.host.js"
+    },
+    "./remote": {
+      "types": "./lib/typert.remote-client.d.ts",
+      "default": "./lib/typert.remote-client.js"
+    }
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/types/**/*.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "lib/typert.host.js",
+    "lib/typert.host.d.ts",
+    "lib/typert.remote-client.js",
+    "lib/typert.remote-client.d.ts",
+    "lib/typert.remote-client.d.ts.map",
+    "src"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/brand": "workspace:*",
+    "@tzs/schemastery": "workspace:*",
+    "zod": "4.6.6"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:*",
+    "@tzs/agent": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/session-persistence": "workspace:*",
+    "@tzs/session-projection": "workspace:*",
+    "@tzs/subagent": "workspace:*",
+    "@tzs/typert-protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "@tzs/cordis": "workspace:*",
+    "@tzs/agent": "workspace:*",
+    "@tzs/agent-loop": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/session-persistence": "workspace:*",
+    "@tzs/session-persistence-jsonl": "workspace:*",
+    "@tzs/session-projection": "workspace:*",
+    "@tzs/session-query": "workspace:*",
+    "@tzs/subagent": "workspace:*",
+    "@tzs/subagent-fork-in-process": "workspace:*",
+    "@tzs/subagent-spawn-in-process": "workspace:*",
+    "@tzs/commands": "workspace:*",
+    "@tzs/typert-protocol": "workspace:*"
+  }
+}

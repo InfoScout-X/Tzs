@@ -1,0 +1,106 @@
+{
+  "name": "@tzs/session-log-export",
+  "description": "Web Session-log ZIP export and Session Markdown copy",
+  "version": "0.2.2-rc.5",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://example.invalid/tzs.git",
+    "directory": "packages/session-query/session-log-export"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "types": "./lib/types/client/index.d.ts",
+      "default": "./lib/client.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/session-format": "workspace:*",
+    "@tzs/schemastery": "workspace:*",
+    "fflate": "^0.8.2",
+    "@tzs/brand": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/session-persistence": "workspace:*",
+    "@tzs/cordis-plugin-loader": "workspace:*",
+    "@tzs/agent": "workspace:*",
+    "@tzs/attachment": "workspace:*",
+    "@tzs/client-connection": "workspace:*",
+    "@tzs/client-locale": "workspace:*",
+    "@tzs/client-store": "workspace:*",
+    "@tzs/client-ui-commands": "workspace:*",
+    "@tzs/client-ui-context-menu": "workspace:*",
+    "@tzs/client-ui-conversation": "workspace:*",
+    "@tzs/client-ui-layout": "workspace:*",
+    "@tzs/client-ui-message-feedback": "workspace:*",
+    "@tzs/client-ui-primitives": "workspace:*",
+    "@tzs/client-ui-renderer": "workspace:*",
+    "@tzs/client-ui-slots": "workspace:*",
+    "@tzs/commands": "workspace:*",
+    "@tzs/session-query": "workspace:*",
+    "@tzs/session-title": "workspace:*",
+    "react": "^18.2.0"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:~"
+  },
+  "devDependencies": {
+    "@tzs/cordis": "workspace:~",
+    "@tzs/session-format": "workspace:*",
+    "@tzs/schemastery": "workspace:*",
+    "@tzs/brand": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/session-persistence": "workspace:*",
+    "@tzs/cordis-plugin-loader": "workspace:*",
+    "@tzs/agent": "workspace:*",
+    "@tzs/attachment": "workspace:*",
+    "@tzs/client-connection": "workspace:*",
+    "@tzs/client-locale": "workspace:*",
+    "@tzs/client-store": "workspace:*",
+    "@tzs/client-ui-commands": "workspace:*",
+    "@tzs/client-ui-context-menu": "workspace:*",
+    "@tzs/client-ui-conversation": "workspace:*",
+    "@tzs/client-ui-layout": "workspace:*",
+    "@tzs/client-ui-message-feedback": "workspace:*",
+    "@tzs/client-ui-primitives": "workspace:*",
+    "@tzs/client-ui-renderer": "workspace:*",
+    "@tzs/client-ui-slots": "workspace:*",
+    "@tzs/commands": "workspace:*",
+    "@tzs/session-query": "workspace:*",
+    "@tzs/session-title": "workspace:*"
+  },
+  "tzs": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@tzs/client-locale",
+        "@tzs/client-ui-commands",
+        "@tzs/client-ui-context-menu",
+        "@tzs/client-ui-conversation",
+        "@tzs/client-ui-layout",
+        "@tzs/client-ui-renderer"
+      ]
+    }
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/client.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ]
+}

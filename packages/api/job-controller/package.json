@@ -1,0 +1,97 @@
+{
+  "name": "@tzs/api-job-controller",
+  "description": "Job Remote observation stream and the reference-counted client job-output service",
+  "version": "0.2.2-rc.5",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://example.invalid/tzs.git",
+    "directory": "packages/api/job-controller"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "types": "./lib/types/client/index.d.ts",
+      "default": "./lib/client.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./types": {
+      "types": "./lib/types/types.d.ts",
+      "default": "./lib/types/types.js"
+    },
+    "./typert": {
+      "types": "./lib/typert.host.d.ts",
+      "default": "./lib/typert.host.js"
+    },
+    "./remote": {
+      "types": "./lib/typert.remote-client.d.ts",
+      "default": "./lib/typert.remote-client.js"
+    },
+    "./locale/*.json": "./locale/*.json"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/typert-protocol": "workspace:*",
+    "@tzs/schemastery": "workspace:*",
+    "zod": "4.6.6",
+    "@tzs/agent": "workspace:*",
+    "@tzs/api-gateway": "workspace:*",
+    "@tzs/brand": "workspace:*",
+    "@tzs/client-connection": "workspace:*",
+    "@tzs/client-store": "workspace:*",
+    "@tzs/jobs": "workspace:*",
+    "@tzs/jobs-local": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/typert-registry": "workspace:*"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:~"
+  },
+  "devDependencies": {
+    "@tzs/cordis": "workspace:~",
+    "@tzs/typert-protocol": "workspace:*",
+    "@tzs/schemastery": "workspace:*",
+    "@tzs/agent": "workspace:*",
+    "@tzs/api-gateway": "workspace:*",
+    "@tzs/brand": "workspace:*",
+    "@tzs/client-connection": "workspace:*",
+    "@tzs/client-store": "workspace:*",
+    "@tzs/jobs": "workspace:*",
+    "@tzs/jobs-local": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/typert-registry": "workspace:*"
+  },
+  "tzs": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@tzs/api-gateway",
+        "@tzs/client-connection"
+      ]
+    }
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/client.js",
+    "lib/types/**/*.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "lib/typert.host.js",
+    "lib/typert.host.d.ts",
+    "lib/typert.remote-client.js",
+    "lib/typert.remote-client.d.ts",
+    "lib/typert.remote-client.d.ts.map",
+    "src"
+  ]
+}

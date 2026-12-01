@@ -1,0 +1,30 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+    {
+      "path": "../../../vendor/cordis"
+    },
+    {
+      "path": "../../platform/atomic-write"
+    },
+    {
+      "path": "../../platform/error"
+    },
+    {
+      "path": "../../platform/outbound-guard"
+    },
+    {
+      "path": "../../orchestration/contracts"
+    },
+    {
+      "path": "../llm"
+    }
+  ]
+}

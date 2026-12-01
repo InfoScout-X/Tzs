@@ -1,0 +1,14 @@
+# LLM composition profile: mounts the canonical `@tzs/llm` registry together with
+# both upstream-ported provider plugins and their multi-account pools:
+# - `@tzs/llm-workbuddy` (CN `workbuddy` + Global `workbuddy-global`)
+# - `@tzs/llm-our-free-model` (7-lane `our-free-model`, `our-free-model-region`,
+#   `qoder`, `qodercn`, `trae`, `zcode`)
+
+- id: llm
+  name: '@tzs/llm'
+
+- id: llm-workbuddy
+  name: '@tzs/llm-workbuddy'
+
+- id: llm-our-free-model
+  name: '@tzs/llm-our-free-model'

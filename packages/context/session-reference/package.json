@@ -1,0 +1,113 @@
+{
+  "name": "@tzs/session-reference",
+  "description": "Cross-session snapshot references and durable untrusted model context (ctx.sessionReferenceResolver)",
+  "version": "0.2.2-rc.5",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://example.invalid/tzs.git",
+    "directory": "packages/context/session-reference"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./types": {
+      "types": "./lib/types/types.d.ts",
+      "default": "./lib/types/types.js"
+    },
+    "./typert": {
+      "types": "./lib/typert.host.d.ts",
+      "default": "./lib/typert.host.js"
+    },
+    "./remote": {
+      "types": "./lib/typert.remote-client.d.ts",
+      "default": "./lib/typert.remote-client.js"
+    },
+    "./locale/*.json": "./locale/*.json"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/brand": "workspace:*",
+    "@tzs/util-text-search": "workspace:*",
+    "@tzs/util-values": "workspace:*",
+    "@tzs/schemastery": "workspace:*",
+    "zod": "4.6.6",
+    "@tzs/agent": "workspace:*",
+    "@tzs/compaction": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/output-retention": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/session-projection": "workspace:*",
+    "@tzs/session-projection-cache": "workspace:*",
+    "@tzs/session-query": "workspace:*",
+    "@tzs/session-title": "workspace:*",
+    "@tzs/spill": "workspace:*",
+    "@tzs/subagent": "workspace:*",
+    "@tzs/system-prompt": "workspace:*",
+    "@tzs/typert-protocol": "workspace:*",
+    "@tzs/cordis-plugin-include": "workspace:*",
+    "@tzs/cordis-plugin-loader": "workspace:*",
+    "@tzs/fs-local": "workspace:*",
+    "@tzs/session-query-sqlite": "workspace:*",
+    "@tzs/spill-local": "workspace:*",
+    "@tzs/tool-executor-native": "workspace:*",
+    "@tzs/tool-fs": "workspace:*",
+    "@tzs/tools": "workspace:*",
+    "@tzs/working-directory": "workspace:*"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:~"
+  },
+  "devDependencies": {
+    "@tzs/cordis": "workspace:~",
+    "@tzs/brand": "workspace:*",
+    "@tzs/util-text-search": "workspace:*",
+    "@tzs/util-values": "workspace:*",
+    "@tzs/schemastery": "workspace:*",
+    "@tzs/agent": "workspace:*",
+    "@tzs/compaction": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/output-retention": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/session-projection": "workspace:*",
+    "@tzs/session-projection-cache": "workspace:*",
+    "@tzs/session-query": "workspace:*",
+    "@tzs/session-title": "workspace:*",
+    "@tzs/spill": "workspace:*",
+    "@tzs/subagent": "workspace:*",
+    "@tzs/system-prompt": "workspace:*",
+    "@tzs/typert-protocol": "workspace:*",
+    "@tzs/cordis-plugin-include": "workspace:*",
+    "@tzs/cordis-plugin-loader": "workspace:*",
+    "@tzs/fs-local": "workspace:*",
+    "@tzs/session-query-sqlite": "workspace:*",
+    "@tzs/spill-local": "workspace:*",
+    "@tzs/tool-executor-native": "workspace:*",
+    "@tzs/tool-fs": "workspace:*",
+    "@tzs/tools": "workspace:*",
+    "@tzs/working-directory": "workspace:*"
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/types/**/*.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "lib/typert.host.js",
+    "lib/typert.host.d.ts",
+    "lib/typert.remote-client.js",
+    "lib/typert.remote-client.d.ts",
+    "lib/typert.remote-client.d.ts.map",
+    "src"
+  ]
+}

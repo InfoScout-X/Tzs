@@ -1,0 +1,2371 @@
+/**
+ * The `§8` routes.
+ *
+ * One handler per line of the specification, and nothing between them but the shared
+ * preamble: same-origin marker, bearer token, rate limit, body ceiling, then the route.
+ * The order is `§8.0`'s, not an accident of how the handlers were written — an
+ * unauthenticated caller must not learn whether a ticket id exists, so the token is
+ * checked before the path is even matched.
+ *
+ * Every write goes through `Engine`, which owns the transaction and the idempotency ledger.
+ * This layer parses, authorises and renders; it never decides what a command *means*.
+ * @module @tzs/api/routes
+ */
+import { randomUUID } from 'node:crypto'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import {
+  ApiError,
+  FindingListQuery,
+  InterventionDecideRequest,
+  MemorySearchQuery,
+  PluginInstallRequest,
+  TicketDecideRequest,
+  TicketInputRequest,
+  TicketListQuery,
+  TicketStopRequest,
+  TriggerRequest,
+  parseRequest,
+  resolveSearchQuery,
+  type FindingListQueryValue,
+  type MemoryHit,
+  type MemorySearchQueryValue,
+  type Page,
+  type PluginInstallRequestValue,
+  type PluginInstallResponse,
+  type StageFilter,
+  type TicketDecideRequestValue,
+  type TicketDecideResponse,
+  type TicketInputRequestValue,
+  type TicketListQueryValue,
+  type TicketStopRequestValue,
+  type TriggerRequestValue,
+} from '@tzs/contracts'
+import type { CommandContext, Engine, InterventionDecideOptions, TriggerInput } from '@tzs/core'
+import { computeModelContextProfile, type LlmProviderAdapter, type ModelDescriptor } from '@tzs/llm'
+import {
+  API_PREFIX,
+  MAX_BODY_BYTES,
+  readJsonBody,
+  requireSameOrigin,
+  requireToken,
+  writeFailure,
+  writeJson,
+  writeTimeout,
+  type Principal,
+} from './transport.ts'
+import type {
+  AgentMode,
+  ApprovalOutcome,
+  CreateDirectSessionRequest,
+  DirectChatPort,
+  DirectMessageDelivery,
+  DirectSessionEventView,
+  McpServerConfigView,
+  PermissionPreset,
+  UpdateDirectSessionRequest,
+  UpdateUserPreferencesRequest,
+  UpsertMcpServerRequest,
+  UserPreferencesView,
+} from './direct-chat-types.ts'
+
+/** The read model the routes ask, narrowed to what they actually call. */
+export interface ApiQueries {
+  listTickets(query: { stage?: StageFilter; cursor?: string; limit?: number }): unknown
+  ticketDetail(ticketId: string): unknown
+  stageOf(ticketId: string): unknown
+  listFindings(query: FindingListQueryValue): unknown
+  health(): unknown
+  state(): unknown
+}
+
+/** Sliding-window rate limit configuration (`§8.0`, `§8.1`, `§8.10`). */
+export interface RateLimitOptions {
+  /** Maximum requests allowed per principal within `windowMs`. */
+  readonly maxRequests: number
+  /** Window duration in milliseconds. */
+  readonly windowMs: number
+  /** Wall clock in epoch milliseconds; injected so tests can advance time cleanly. */
+  readonly now?: () => number
+}
+
+/** Resolved search query passed to an optional `§8.9 GET /memory/search` port. */
+export interface MemorySearchInput {
+  readonly q: string
+  readonly trigram: boolean
+  readonly scope?: string
+  readonly limit?: number
+}
+
+/** Optional `§8.9 GET /memory/search` backend port. */
+export type MemorySearchHandler = (
+  query: MemorySearchInput,
+) => Page<MemoryHit> | Promise<Page<MemoryHit>>
+
+/** Request context handed to an optional `§8.10 POST /plugins/install` port. */
+export interface PluginInstallContext {
+  readonly principal: Principal
+  readonly traceId: string
+  readonly idempotencyKey?: string
+}
+
+/** Optional `§8.10 POST /plugins/install` backend port. */
+export type PluginInstallHandler = (
+  request: PluginInstallRequestValue,
+  context: PluginInstallContext,
+) => PluginInstallResponse | Promise<PluginInstallResponse>
+
+/** Read-only summary of one registered LLM provider adapter. */
+export interface LlmProviderSummary {
+  readonly id: string
+  readonly displayName: string
+  readonly routes: readonly string[]
+}
+
+/** Default LLM selection persisted by the Host. */
+export interface LlmDefaultSelection {
+  readonly provider: string
+  readonly modelId: string
+  readonly reasoningEffort?: string
+}
+
+/** Result returned by `POST /api/v1/llm/workbuddy/oauth/start`. */
+export interface WorkBuddyOAuthStartResponse {
+  readonly state: string
+  readonly authUrl: string
+  readonly region: 'cn' | 'global'
+  readonly expiresAtMs: number
+  readonly expiresInSeconds: number
+}
+
+/** Sanitized result returned by `GET /api/v1/llm/workbuddy/oauth/{state}`. */
+export interface WorkBuddyOAuthPollResponse {
+  readonly done: boolean
+  readonly status: 'pending' | 'authenticated' | 'expired' | 'error'
+  readonly accountId?: string
+  readonly label?: string
+  readonly error?: string
+}
+
+/** Input accepted by `POST /api/v1/llm/channel-pack/accounts`. */
+export interface AddChannelPackAccountRequest {
+  readonly id: string
+  readonly provider: string
+  readonly nickname?: string
+  readonly credential: Readonly<Record<string, unknown>>
+}
+
+/** Sanitized summary returned after adding a Channel-Pack account. */
+export interface ChannelPackAccountSummary {
+  readonly id: string
+  readonly provider: string
+  readonly nickname?: string
+  readonly enabled: boolean
+}
+
+/** Optional LLM registry and account-pool read/write port exposed by `/api/v1/llm/*`. */
+export interface LlmManagementPort {
+  listProviders(): readonly LlmProviderSummary[]
+  listModels(filter?: {
+    readonly provider?: string
+    readonly includeHidden?: boolean
+  }): readonly ModelDescriptor[]
+  resolveModel(provider: string, modelId: string): ModelDescriptor | undefined
+  /** Compute a context budget/profile payload for a resolved model (injected by the host composition). */
+  getContextProfile?(provider: string, modelId: string): unknown
+  listPoolStatuses(): Promise<Readonly<Record<string, unknown>>> | Readonly<Record<string, unknown>>
+  /** Start a WorkBuddy QR OAuth login session (`cn` or `global`). */
+  startWorkBuddyOAuth?(region: 'cn' | 'global'): Promise<WorkBuddyOAuthStartResponse>
+  /** Poll a WorkBuddy QR OAuth login session (sanitized; never returns raw tokens). */
+  pollWorkBuddyOAuth?(state: string): Promise<WorkBuddyOAuthPollResponse>
+  /** Add or update a Channel-Pack / OFM account credential in Vault + Pool. */
+  addChannelPackAccount?(input: AddChannelPackAccountRequest): Promise<ChannelPackAccountSummary>
+  /** Remove a Channel-Pack / OFM account from Pool + Vault. */
+  removeChannelPackAccount?(provider: string, accountId: string): Promise<boolean>
+  /** Trigger live probing/refresh of account pools and return sanitized statuses. */
+  probePools?(): Promise<Readonly<Record<string, unknown>>>
+  /** Explicitly import existing local DSH / WorkBuddy / Our-Free-Model pools into Tzs's isolated vault. */
+  importExistingPools?(): Promise<Readonly<Record<string, unknown>>>
+  /** Read current default LLM selection. */
+  getDefaultModel?(): Promise<LlmDefaultSelection | undefined> | LlmDefaultSelection | undefined
+  /** Persist default LLM selection. */
+  setDefaultModel?(
+    input: LlmDefaultSelection,
+  ): Promise<LlmDefaultSelection> | LlmDefaultSelection
+}
+
+/** One persisted workspace directory entry returned by `/api/v1/workspaces`. */
+export interface WorkspaceEntryView {
+  readonly path: string
+  readonly name: string
+  readonly addedAt: string
+  readonly lastUsedAt: string
+}
+
+/** One file/folder entry returned by `GET /api/v1/workspaces/files`. */
+export interface WorkspaceFileEntryView {
+  readonly name: string
+  readonly path: string
+  readonly kind: 'file' | 'dir'
+  readonly size?: number
+}
+
+/** File contents returned by `GET /api/v1/workspaces/file`. */
+export interface WorkspaceFileContentView {
+  readonly path: string
+  readonly content: string
+  readonly truncated: boolean
+  readonly size: number
+}
+
+/** One plugin entry exposed by `/api/v1/plugins`. */
+export interface PluginSummaryView {
+  readonly id: string
+  readonly name: string
+  readonly version: string
+  readonly description: string
+  readonly kind: 'builtin' | 'external'
+  readonly enabled: boolean
+  readonly hasClientUi: boolean
+  readonly clientUrl?: string
+  readonly sourcePath?: string
+  readonly state?: string
+  readonly hasHostEntry?: boolean
+  readonly hostLoaded?: boolean
+  readonly routes?: readonly string[]
+  readonly generation?: string
+  readonly lastError?: string
+}
+
+/** Optional workbench management port (plugins, skills, MCP presets). */
+export interface WorkbenchManagementPort {
+  listPlugins(): Promise<readonly PluginSummaryView[]> | readonly PluginSummaryView[]
+  togglePlugin(id: string, enabled: boolean): Promise<PluginSummaryView> | PluginSummaryView
+  registerLocalPlugin?(dirPath: string): Promise<PluginSummaryView> | PluginSummaryView
+  reportClientPluginStatus?(
+    id: string,
+    ok: boolean,
+    error?: string,
+    generation?: string,
+  ): Promise<PluginSummaryView> | PluginSummaryView
+  listSkills?(): readonly Readonly<Record<string, unknown>>[]
+  listMcpPresets?(): readonly Readonly<Record<string, unknown>>[]
+  getPreferences?(): UserPreferencesView
+  updatePreferences?(patch: UpdateUserPreferencesRequest): UserPreferencesView
+  listMcpServers?(): readonly McpServerConfigView[]
+  upsertMcpServer?(input: UpsertMcpServerRequest): McpServerConfigView
+  removeMcpServer?(name: string): { readonly deleted: true; readonly name: string }
+}
+
+/** One persisted/streamed Coding Agent run event delivered over run-log and SSE. */
+export interface TicketRunEventView {
+  readonly seq: number
+  readonly ticketId: string
+  readonly assignmentId: string
+  readonly kind: string
+  readonly step: number
+  readonly payload: Readonly<Record<string, unknown>>
+  readonly at: string
+}
+
+/** Per-ticket workspace & model binding returned by `POST /tasks` and `GET /tickets/{id}/run-log`. */
+export interface TicketExecutionBindingView {
+  readonly ticketId: string
+  readonly workspaceDir: string
+  readonly provider: string
+  readonly modelId: string
+  readonly reasoningEffort?: string
+  readonly maxSteps: number
+}
+
+/** Optional task workspace binding, run-log, and SSE streaming port. */
+export interface TaskRuntimePort {
+  /** Validate and canonicalize an existing workspace directory before `engine.intake()`. */
+  validateWorkspaceDir(workspaceDir: string): Promise<string>
+  /** Synchronously bind workspace + model config to `ticketId` immediately after `engine.intake()`. */
+  bindTicketExecution(input: {
+    readonly ticketId: string
+    readonly workspaceDir: string
+    readonly provider?: string
+    readonly modelId?: string
+    readonly reasoningEffort?: string
+    readonly maxSteps?: number
+  }): TicketExecutionBindingView
+  /** Read execution config, persisted run events, and read-only git diff snapshot for `ticketId`. */
+  getTicketRunLog(
+    ticketId: string,
+    options?: { readonly afterSeq?: number; readonly limit?: number },
+  ): Promise<{
+    readonly config?: TicketExecutionBindingView
+    readonly events: readonly TicketRunEventView[]
+    readonly git?: Readonly<Record<string, unknown>>
+  }>
+  /** Subscribe to live Coding Agent events for `ticketId`; returns an unsubscribe function. */
+  subscribeTicketEvents(
+    ticketId: string,
+    listener: (event: TicketRunEventView) => void,
+  ): () => void
+  /** Return all persisted ticket->workspace/model bindings for sidebar folder grouping. */
+  listTicketBindings?(): readonly TicketExecutionBindingView[]
+  /** List registered workspaces. */
+  listWorkspaces?(): readonly WorkspaceEntryView[]
+  /** Validate and persist a workspace directory. */
+  addWorkspace?(workspaceDir: string, name?: string): Promise<WorkspaceEntryView>
+  /** Remove a workspace directory from the registry (never deletes files on disk). */
+  removeWorkspace?(workspaceDir: string): boolean
+  /** List files under a workspace-guarded directory. */
+  listWorkspaceFiles?(workspaceDir: string, relPath?: string): Promise<readonly WorkspaceFileEntryView[]>
+  /** Read UTF-8 text file under a workspace-guarded directory. */
+  readWorkspaceFile?(workspaceDir: string, relPath: string): Promise<WorkspaceFileContentView>
+}
+
+/** Options accepted by {@link createLlmManagementPort}. */
+export interface CreateLlmManagementPortOptions {
+  /** Optional model-to-context-profile planner (e.g. `@tzs/context-forge` `planModelContextBudget`). */
+  readonly computeContextProfile?: (model: ModelDescriptor) => unknown
+  readonly startWorkBuddyOAuth?: (region: 'cn' | 'global') => Promise<WorkBuddyOAuthStartResponse>
+  readonly pollWorkBuddyOAuth?: (state: string) => Promise<WorkBuddyOAuthPollResponse>
+  readonly addChannelPackAccount?: (input: AddChannelPackAccountRequest) => Promise<ChannelPackAccountSummary>
+  readonly removeChannelPackAccount?: (provider: string, accountId: string) => Promise<boolean>
+  readonly probePools?: () => Promise<Readonly<Record<string, unknown>>>
+  readonly importExistingPools?: () => Promise<Readonly<Record<string, unknown>>>
+  readonly getDefaultModel?: () => Promise<LlmDefaultSelection | undefined> | LlmDefaultSelection | undefined
+  readonly setDefaultModel?: (input: LlmDefaultSelection) => Promise<LlmDefaultSelection> | LlmDefaultSelection
+}
+
+const POOL_HOST_PATH_FIELDS: ReadonlySet<string> = new Set([
+  'vaultDir',
+  'probeStorePath',
+  'baseDir',
+  'statePath',
+  'permanentLocksPath',
+  'deadModelsPath',
+])
+
+function stripHostPathsFromPoolSnapshot(snapshot: unknown): unknown {
+  if (typeof snapshot !== 'object' || snapshot === null || Array.isArray(snapshot)) {
+    return snapshot
+  }
+  const clean: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(snapshot as Record<string, unknown>)) {
+    if (POOL_HOST_PATH_FIELDS.has(key)) continue
+    clean[key] = value
+  }
+  return clean
+}
+
+/**
+ * Wrap any `@tzs/llm` {@link LlmRegistry} or {@link LlmService} into an {@link LlmManagementPort}
+ * that resolves both synchronous and asynchronous `poolStatus()` snapshots cleanly and strips
+ * host-local filesystem paths before HTTP serialization.
+ * @param llm - Registry or Cordis `LlmService` instance.
+ * @param options - Optional context profile planner hook.
+ * @returns Management port ready for `ApiDeps.llm` / `HostOptions.llm`.
+ */
+export function createLlmManagementPort(
+  llm: {
+    listAdapters(): readonly LlmProviderAdapter[]
+    listModels(filter?: { readonly provider?: string; readonly includeHidden?: boolean }): readonly ModelDescriptor[]
+    resolveModel(provider: string, modelId: string): ModelDescriptor | undefined
+    listPoolStatuses(): Readonly<Record<string, unknown>>
+  },
+  options?: CreateLlmManagementPortOptions,
+): LlmManagementPort {
+  return {
+    listProviders(): readonly LlmProviderSummary[] {
+      return llm.listAdapters().map((provider) => ({
+        id: provider.id,
+        displayName: provider.displayName,
+        routes: [...provider.routes],
+      }))
+    },
+    listModels(filter): readonly ModelDescriptor[] {
+      return llm.listModels(filter)
+    },
+    resolveModel(provider, modelId): ModelDescriptor | undefined {
+      return llm.resolveModel(provider, modelId)
+    },
+    getContextProfile(provider, modelId): unknown {
+      const model = llm.resolveModel(provider, modelId)
+      if (model === undefined) return undefined
+      if (options?.computeContextProfile !== undefined) {
+        return options.computeContextProfile(model)
+      }
+      return { profile: computeModelContextProfile(model) }
+    },
+    async listPoolStatuses(): Promise<Readonly<Record<string, unknown>>> {
+      const raw = llm.listPoolStatuses()
+      const entries = await Promise.all(
+        Object.entries(raw).map(async ([providerId, snapshot]) => [
+          providerId,
+          stripHostPathsFromPoolSnapshot(await Promise.resolve(snapshot)),
+        ] as const),
+      )
+      return Object.fromEntries(entries)
+    },
+    ...(options?.startWorkBuddyOAuth === undefined ? {} : { startWorkBuddyOAuth: options.startWorkBuddyOAuth }),
+    ...(options?.pollWorkBuddyOAuth === undefined ? {} : { pollWorkBuddyOAuth: options.pollWorkBuddyOAuth }),
+    ...(options?.addChannelPackAccount === undefined ? {} : { addChannelPackAccount: options.addChannelPackAccount }),
+    ...(options?.removeChannelPackAccount === undefined
+      ? {}
+      : { removeChannelPackAccount: options.removeChannelPackAccount }),
+    ...(options?.probePools === undefined
+      ? {}
+      : {
+          async probePools(): Promise<Readonly<Record<string, unknown>>> {
+            const raw = await options.probePools!()
+            const entries = Object.entries(raw).map(([providerId, snapshot]) => [
+              providerId,
+              stripHostPathsFromPoolSnapshot(snapshot),
+            ] as const)
+            return Object.fromEntries(entries)
+          },
+        }),
+    ...(options?.importExistingPools === undefined
+      ? {}
+      : { importExistingPools: options.importExistingPools }),
+    ...(options?.getDefaultModel === undefined ? {} : { getDefaultModel: options.getDefaultModel }),
+    ...(options?.setDefaultModel === undefined ? {} : { setDefaultModel: options.setDefaultModel }),
+  }
+}
+
+/** What the routes need from the process around them. */
+export interface ApiDeps {
+  /** The single writer (`§3.7`), narrowed to the commands the wire may issue. */
+  readonly engine: Pick<
+    Engine,
+    'intake' | 'input' | 'stopTicket' | 'decide' | 'decideIntervention' | 'ticket'
+  >
+  /** Read model (`§8.2`, `§8.3`, `§8.7`, `§8.11`). */
+  readonly queries: ApiQueries
+  /** Bearer token to the body it speaks for. Empty means every request is refused. */
+  readonly tokens: ReadonlyMap<string, Principal>
+  /** Ceiling override, for the oversized-body test. */
+  readonly bodyLimit?: number
+  /** Directory where oversized request bodies (`> bodyLimit`) are spilled to disk (`§11.1`). */
+  readonly spillDirectory?: string
+  /** Optional sliding-window rate limit (`§8.0`); defaults to 1,000 requests per 60s. */
+  readonly rateLimit?: RateLimitOptions
+  /** Server processing timeout in milliseconds (`§8.0`); defaults to 30,000 ms. */
+  readonly requestTimeoutMs?: number
+  /** Optional `§8.9` memory search port. */
+  readonly memorySearch?: MemorySearchHandler
+  /** Optional `§8.10` plugin installer port. */
+  readonly pluginInstaller?: PluginInstallHandler
+  /** Optional LLM registry and account-pool inspection/management port. */
+  readonly llm?: LlmManagementPort
+  /** Optional task workspace binding, run-log, and SSE streaming port. */
+  readonly taskRuntime?: TaskRuntimePort
+  /** Optional workbench plugin/skills/MCP management port. */
+  readonly workbench?: WorkbenchManagementPort
+  /** Optional supplier of `§8.8` intervention decision guards and execution callback. */
+  readonly interventionOptions?: () => InterventionDecideOptions
+  /** Optional hook notified immediately after `engine.stopTicket()` commits (`§8.5`). */
+  readonly onTicketStopped?: (ticketId: string) => Promise<void> | void
+  /** Optional §6.2 Direct Chat, Attachment, PTY, Browser, LSP, and Schedule port. */
+  readonly directChat?: DirectChatPort
+}
+
+/** A route's answer, before it becomes HTTP. */
+interface Reply {
+  readonly status: number
+  readonly body: unknown
+}
+
+/** One parsed request, after the `§8.0` preamble has passed. */
+interface Call {
+  readonly method: string
+  readonly segments: readonly string[]
+  readonly query: URLSearchParams
+  readonly request: IncomingMessage
+  readonly principal: Principal
+  readonly traceId: string
+}
+
+/** `§8.0`: default server processing ceiling in milliseconds. */
+const DEFAULT_REQUEST_TIMEOUT_MS = 30_000
+
+/** `§8.0`: default rate limit per principal when none is explicitly configured. */
+const DEFAULT_RATE_LIMIT: RateLimitOptions = {
+  maxRequests: 1_000,
+  windowMs: 60_000,
+}
+
+/** Principals permitted on human-only write and decision routes (`§8.0`). */
+const HUMAN_PRINCIPALS: readonly Principal[] = ['root_user', 'admin']
+
+/** Principals permitted to read ticket details (`§8.0`, `§8.3`). */
+const TICKET_READ_PRINCIPALS: readonly Principal[] = ['root_user', 'admin', 'watchdog']
+
+/** Internal sentinel thrown when the per-request processing timeout expires. */
+class RequestTimeoutError extends Error {
+  constructor() {
+    super('Request processing timed out')
+    this.name = 'RequestTimeoutError'
+  }
+}
+
+/** Internal wrapper carrying a computed `Retry-After` header alongside a `rate-limited` error. */
+class RateLimitExceededError extends Error {
+  readonly apiError: ApiError
+  readonly retryAfterSeconds: number
+
+  constructor(retryAfterSeconds: number) {
+    const apiError = new ApiError('rate-limited')
+    super(apiError.message)
+    this.name = 'RateLimitExceededError'
+    this.apiError = apiError
+    this.retryAfterSeconds = retryAfterSeconds
+  }
+}
+
+/**
+ * Enforce `§8.0` principal RBAC on a route.
+ * @param call - authenticated request context.
+ * @param allowed - principals permitted on this route.
+ * @throws ApiError `unauthorized` when the caller's principal is outside `allowed`.
+ */
+function requirePrincipal(call: Call, allowed: readonly Principal[]): void {
+  if (!allowed.includes(call.principal)) {
+    throw new ApiError('unauthorized', `Principal ${call.principal} is not permitted on this route`)
+  }
+}
+
+/**
+ * Everything the wire knows about one command.
+ *
+ * The `traceId` is the request's own, so one `curl` and the events it produced share an id
+ * the person can grep for (`§12.4` item 3). `causationId` is the same value: an HTTP request
+ * has no predecessor command, and pointing at a made-up one would read as a chain that never
+ * existed.
+ * @param call - the request being served.
+ * @param idempotencyKey - the key from body or header, when the caller sent one.
+ * @returns the command identity the Engine expects.
+ */
+function commandFor(call: Call, idempotencyKey: string | undefined): CommandContext {
+  return {
+    commandId: randomUUID(),
+    traceId: call.traceId,
+    causationId: call.traceId,
+    actor: { source: 'local', id: call.principal },
+    principal: call.principal,
+    ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
+  }
+}
+
+/**
+ * `§8.0`: every write accepts `Idempotency-Key`, and `§8.1` additionally lets it travel in
+ * the body. The header wins when both are present — it is the one a retrying HTTP client
+ * re-sends without touching the payload it is retrying.
+ * @param request - incoming request.
+ * @param inBody - the body's own key, if the schema has one.
+ * @returns the key to hand the Engine, or `undefined`.
+ */
+function idempotencyKeyOf(
+  request: IncomingMessage,
+  inBody: string | undefined,
+): string | undefined {
+  const header = request.headers['idempotency-key']
+  const value = Array.isArray(header) ? header[0] : header
+  if (value !== undefined && value !== '') return value
+  return inBody
+}
+
+/**
+ * `§8.4`'s `stale-revision` needs a revision the caller was looking at, and the body schema
+ * has no room for it. `If-Match` is the HTTP mechanism built for exactly this claim — "act
+ * on this version or not at all" — so the handler reads it rather than inventing a field the
+ * contract does not define.
+ * @param request - incoming request.
+ * @returns the revision named by `If-Match`, or `undefined` when the caller skipped it.
+ */
+function expectedRevisionOf(request: IncomingMessage): number | undefined {
+  const header = request.headers['if-match']
+  const raw = Array.isArray(header) ? header[0] : header
+  if (raw === undefined || raw === '') return undefined
+  const stripped = raw.replace(/^W\//u, '').replaceAll('"', '').trim()
+  const revision = Number(stripped)
+  if (!Number.isInteger(revision) || revision < 1) {
+    throw new ApiError('invalid-params', 'If-Match must be a positive integer revision', {
+      field: 'If-Match',
+    })
+  }
+  return revision
+}
+
+/** Decode one URL path segment or throw `400 invalid-params` on malformed percent-encoding. */
+function safeDecodeSegment(segment: string, field: string): string {
+  try {
+    return decodeURIComponent(segment)
+  } catch {
+    throw new ApiError('invalid-params', `Malformed URL path encoding in ${field}`, { field })
+  }
+}
+
+/** Flatten a query string into the plain object the request schemas expect. */
+function queryObject(query: URLSearchParams): Record<string, string> {
+  const value: Record<string, string> = {}
+  for (const [key, entry] of query) value[key] = entry
+  return value
+}
+
+/**
+ * `§8.2`: `stage` reaches the read model as the union the contract publishes, so an unknown
+ * value is refused by the schema rather than silently matching nothing.
+ * @param value - parsed list query.
+ * @returns the same query, narrowed for the read model.
+ */
+function listQuery(value: TicketListQueryValue): {
+  stage?: StageFilter
+  cursor?: string
+  limit?: number
+} {
+  return {
+    ...(value.stage === undefined ? {} : { stage: value.stage }),
+    ...(value.cursor === undefined ? {} : { cursor: value.cursor }),
+    ...(value.limit === undefined ? {} : { limit: value.limit }),
+  }
+}
+
+/** HTTP router implementing the `§8.0`–`§8.11` management API. */
+export class Api {
+  private readonly rateBuckets = new Map<Principal, number[]>()
+
+  constructor(private readonly deps: ApiDeps) {}
+
+  /** Admit fallback RPCs under the same credentials and rate bucket as management calls. */
+  admitFallback(request: IncomingMessage, response: ServerResponse, traceId: string): Principal | undefined {
+    try {
+      requireSameOrigin(request)
+      const principal = requireToken(request, this.deps.tokens)
+      this.enforceRateLimit(principal)
+      return principal
+    } catch (error) {
+      if (error instanceof RateLimitExceededError) {
+        writeFailure(response, error.apiError, traceId, { 'retry-after': String(error.retryAfterSeconds) })
+      } else {
+        writeFailure(response, error, traceId)
+      }
+      return undefined
+    }
+  }
+
+  /**
+   * Serve one request.
+   *
+   * Failures never escape: `§8.0` promises an envelope, and an unhandled rejection in a
+   * `node:http` listener terminates the process on modern Node. Processing exceeding
+   * `requestTimeoutMs` answers `504` via {@link writeTimeout} without double-writing if the
+   * underlying handler completes later.
+   * @param request - incoming request.
+   * @param response - server response.
+   */
+  async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const traceId = randomUUID()
+
+    // Long-lived SSE event streams & attachment binary downloads bypass the 30s JSON
+    // request timeout after passing the §8.0 preamble (same-origin / loopback + bearer token).
+    if (this.isTicketEventsStreamRequest(request)) {
+      try {
+        requireSameOrigin(request)
+        const principal = requireToken(request, this.deps.tokens)
+        this.enforceRateLimit(principal)
+        const call = this.parse(request, principal, traceId)
+        requirePrincipal(call, TICKET_READ_PRINCIPALS)
+        const ticketId = safeDecodeSegment(call.segments[1] ?? '', 'ticketId')
+        await this.streamTicketEvents(call, ticketId, response)
+      } catch (error) {
+        if (!response.headersSent && !response.writableEnded) {
+          if (error instanceof RateLimitExceededError) {
+            writeFailure(response, error.apiError, traceId, {
+              'retry-after': String(error.retryAfterSeconds),
+            })
+          } else {
+            writeFailure(response, error, traceId)
+          }
+        }
+      }
+      return
+    }
+
+    if (this.isDirectSessionStreamRequest(request)) {
+      try {
+        requireSameOrigin(request)
+        const principal = requireToken(request, this.deps.tokens)
+        this.enforceRateLimit(principal)
+        const call = this.parse(request, principal, traceId)
+        requirePrincipal(call, TICKET_READ_PRINCIPALS)
+        const sessionId = safeDecodeSegment(call.segments[1] ?? '', 'sessionId')
+        await this.streamDirectSessionEvents(call, sessionId, response)
+      } catch (error) {
+        if (!response.headersSent && !response.writableEnded) {
+          if (error instanceof RateLimitExceededError) {
+            writeFailure(response, error.apiError, traceId, {
+              'retry-after': String(error.retryAfterSeconds),
+            })
+          } else {
+            writeFailure(response, error, traceId)
+          }
+        }
+      }
+      return
+    }
+
+    if (this.isAttachmentDownloadRequest(request)) {
+      try {
+        const principal = this.authenticateStreamOrAsset(request)
+        this.enforceRateLimit(principal)
+        const call = this.parse(request, principal, traceId)
+        requirePrincipal(call, TICKET_READ_PRINCIPALS)
+        const attachmentId = safeDecodeSegment(call.segments[1] ?? '', 'attachmentId')
+        const asset = await this.requireDirectChat().getAttachment(attachmentId)
+        response.writeHead(200, {
+          'content-type': asset.descriptor.mimeType || 'application/octet-stream',
+          'content-length': String(asset.data.byteLength),
+          'cache-control': 'private, max-age=300',
+          'x-content-type-options': 'nosniff',
+        })
+        response.end(asset.data)
+      } catch (error) {
+        if (!response.headersSent && !response.writableEnded) {
+          if (error instanceof RateLimitExceededError) {
+            writeFailure(response, error.apiError, traceId, {
+              'retry-after': String(error.retryAfterSeconds),
+            })
+          } else {
+            writeFailure(response, error, traceId)
+          }
+        }
+      }
+      return
+    }
+
+    const timeoutMs = this.deps.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS
+    let timedOut = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        timedOut = true
+        if (!response.headersSent && !response.writableEnded) {
+          writeTimeout(response, traceId)
+        }
+        reject(new RequestTimeoutError())
+      }, timeoutMs)
+      timer.unref?.()
+    })
+
+    const workPromise = (async (): Promise<Reply> => {
+      requireSameOrigin(request)
+      const principal = requireToken(request, this.deps.tokens)
+      this.enforceRateLimit(principal)
+      return await this.route(this.parse(request, principal, traceId))
+    })()
+    // Absorb late rejections if timeout wins so Node never raises an unhandledRejection.
+    workPromise.catch(() => {})
+
+    try {
+      const reply = await Promise.race([workPromise, timeoutPromise])
+      if (!timedOut && !response.headersSent && !response.writableEnded) {
+        writeJson(response, reply.status, reply.body)
+      }
+    } catch (error) {
+      if (error instanceof RequestTimeoutError || timedOut) {
+        return
+      }
+      if (!response.headersSent && !response.writableEnded) {
+        if (error instanceof RateLimitExceededError) {
+          writeFailure(response, error.apiError, traceId, {
+            'retry-after': String(error.retryAfterSeconds),
+          })
+        } else {
+          writeFailure(response, error, traceId)
+        }
+      }
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+    }
+  }
+
+  /** Sliding-window rate limit check per authenticated principal (`§8.0`). */
+  private enforceRateLimit(principal: Principal): void {
+    const config = this.deps.rateLimit ?? DEFAULT_RATE_LIMIT
+    const now = config.now?.() ?? Date.now()
+    const cutoff = now - config.windowMs
+    const bucket = this.rateBuckets.get(principal) ?? []
+    let firstValid = 0
+    while (firstValid < bucket.length && (bucket[firstValid] ?? 0) <= cutoff) {
+      firstValid += 1
+    }
+    if (firstValid > 0) bucket.splice(0, firstValid)
+    if (bucket.length >= config.maxRequests) {
+      const oldest = bucket[0] ?? now
+      const retryAfterMs = Math.max(1, oldest + config.windowMs - now)
+      this.rateBuckets.set(principal, bucket)
+      throw new RateLimitExceededError(Math.ceil(retryAfterMs / 1000))
+    }
+    bucket.push(now)
+    this.rateBuckets.set(principal, bucket)
+  }
+
+  /** Turn the URL into segments, or refuse a path outside the `§8.0` base. */
+  private parse(request: IncomingMessage, principal: Principal, traceId: string): Call {
+    const url = new URL(request.url ?? '/', 'http://127.0.0.1')
+    if (!url.pathname.startsWith(`${API_PREFIX}/`) && url.pathname !== API_PREFIX) {
+      throw new ApiError('not-found', `no route for ${url.pathname}`)
+    }
+    const rest = url.pathname.slice(API_PREFIX.length).replace(/^\/+|\/+$/gu, '')
+    return {
+      method: request.method ?? 'GET',
+      segments: rest === '' ? [] : rest.split('/'),
+      query: url.searchParams,
+      request,
+      principal,
+      traceId,
+    }
+  }
+
+  private isTicketEventsStreamRequest(request: IncomingMessage): boolean {
+    if ((request.method ?? 'GET') !== 'GET') return false
+    const url = new URL(request.url ?? '/', 'http://127.0.0.1')
+    if (!url.pathname.startsWith(`${API_PREFIX}/`)) return false
+    const rest = url.pathname.slice(API_PREFIX.length).replace(/^\/+|\/+$/gu, '')
+    const segments = rest === '' ? [] : rest.split('/')
+    return segments.length === 3 && segments[0] === 'tickets' && segments[2] === 'events'
+  }
+
+  private async streamTicketEvents(
+    call: Call,
+    ticketId: string,
+    response: ServerResponse,
+  ): Promise<void> {
+    const taskRuntime = this.requireTaskRuntime()
+    // Verify ticket exists before opening the SSE stream.
+    this.deps.queries.ticketDetail(ticketId)
+
+    const rawAfter = call.query.get('afterSeq') ?? call.request.headers['last-event-id']
+    const afterSeqStr = Array.isArray(rawAfter) ? rawAfter[0] : rawAfter
+    const afterSeq =
+      afterSeqStr !== undefined && /^\d+$/u.test(afterSeqStr.trim()) ? Number(afterSeqStr.trim()) : 0
+
+    response.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-cache, no-transform',
+      connection: 'keep-alive',
+      'x-accel-buffering': 'no',
+    })
+    response.write(': connected\n\n')
+
+    const writeEvent = (event: TicketRunEventView): void => {
+      if (response.writableEnded || response.destroyed) return
+      response.write(`id: ${String(event.seq)}\nevent: ${event.kind}\ndata: ${JSON.stringify(event)}\n\n`)
+    }
+
+    const backlog = await taskRuntime.getTicketRunLog(ticketId, { afterSeq, limit: 200 })
+    let lastSentSeq = afterSeq
+    for (const event of backlog.events) {
+      writeEvent(event)
+      if (event.seq > lastSentSeq) lastSentSeq = event.seq
+    }
+
+    let cleanedUp = false
+    const unsubscribe = taskRuntime.subscribeTicketEvents(ticketId, (event) => {
+      if (event.seq <= lastSentSeq) return
+      lastSentSeq = event.seq
+      writeEvent(event)
+    })
+
+    const heartbeat = setInterval(() => {
+      if (!response.writableEnded && !response.destroyed) {
+        response.write(': ping\n\n')
+      }
+    }, 15_000)
+    heartbeat.unref?.()
+
+    await new Promise<void>((resolveDone) => {
+      const cleanup = (): void => {
+        if (cleanedUp) return
+        cleanedUp = true
+        clearInterval(heartbeat)
+        unsubscribe()
+        resolveDone()
+      }
+      call.request.once('close', cleanup)
+      response.once('close', cleanup)
+      response.once('finish', cleanup)
+    })
+  }
+
+  private authenticateStreamOrAsset(request: IncomingMessage): Principal {
+    const authHeader = request.headers['authorization']
+    if (typeof authHeader === 'string' && authHeader.trim().length > 0) {
+      requireSameOrigin(request)
+      return requireToken(request, this.deps.tokens)
+    }
+    const url = new URL(request.url ?? '/', 'http://127.0.0.1')
+    const queryToken = url.searchParams.get('token')?.trim() ?? ''
+    if (queryToken.length === 0) {
+      throw new ApiError('unauthorized')
+    }
+    const principal = this.deps.tokens.get(queryToken)
+    if (principal === undefined) {
+      throw new ApiError('unauthorized')
+    }
+    return principal
+  }
+
+  private isDirectSessionStreamRequest(request: IncomingMessage): boolean {
+    if ((request.method ?? 'GET') !== 'GET') return false
+    const url = new URL(request.url ?? '/', 'http://127.0.0.1')
+    if (!url.pathname.startsWith(`${API_PREFIX}/`)) return false
+    const rest = url.pathname.slice(API_PREFIX.length).replace(/^\/+|\/+$/gu, '')
+    const segments = rest === '' ? [] : rest.split('/')
+    return segments.length === 3 && segments[0] === 'sessions' && segments[2] === 'stream'
+  }
+
+  private isAttachmentDownloadRequest(request: IncomingMessage): boolean {
+    if ((request.method ?? 'GET') !== 'GET') return false
+    const url = new URL(request.url ?? '/', 'http://127.0.0.1')
+    if (!url.pathname.startsWith(`${API_PREFIX}/`)) return false
+    const rest = url.pathname.slice(API_PREFIX.length).replace(/^\/+|\/+$/gu, '')
+    const segments = rest === '' ? [] : rest.split('/')
+    return segments.length === 2 && segments[0] === 'attachments'
+  }
+
+  private async streamDirectSessionEvents(
+    call: Call,
+    sessionId: string,
+    response: ServerResponse,
+  ): Promise<void> {
+    const directChat = this.requireDirectChat()
+    const snapshot = await directChat.getSession(sessionId)
+
+    const rawAfter = call.query.get('afterSeq') ?? call.request.headers['last-event-id']
+    const afterSeqStr = Array.isArray(rawAfter) ? rawAfter[0] : rawAfter
+    const afterSeq =
+      afterSeqStr !== undefined && /^\d+$/u.test(afterSeqStr.trim()) ? Number(afterSeqStr.trim()) : 0
+
+    response.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-cache, no-transform',
+      connection: 'keep-alive',
+      'x-accel-buffering': 'no',
+    })
+    response.write(': connected\n\n')
+
+    const writeEvent = (event: DirectSessionEventView): void => {
+      if (response.writableEnded || response.destroyed) return
+      response.write(`id: ${String(event.seq)}\nevent: ${event.kind}\ndata: ${JSON.stringify(event)}\n\n`)
+    }
+
+    let lastSentSeq = afterSeq
+    for (const event of snapshot.events) {
+      if (event.seq <= afterSeq) continue
+      writeEvent(event)
+      if (event.seq > lastSentSeq) lastSentSeq = event.seq
+    }
+
+    let cleanedUp = false
+    const unsubscribe = directChat.subscribeSessionEvents(sessionId, (event) => {
+      if (event.seq <= lastSentSeq) return
+      lastSentSeq = event.seq
+      writeEvent(event)
+    })
+
+    const heartbeat = setInterval(() => {
+      if (!response.writableEnded && !response.destroyed) {
+        response.write(': ping\n\n')
+      }
+    }, 15_000)
+    heartbeat.unref?.()
+
+    await new Promise<void>((resolveDone) => {
+      const cleanup = (): void => {
+        if (cleanedUp) return
+        cleanedUp = true
+        clearInterval(heartbeat)
+        unsubscribe()
+        resolveDone()
+      }
+      call.request.once('close', cleanup)
+      response.once('close', cleanup)
+      response.once('finish', cleanup)
+    })
+  }
+
+  private async route(call: Call): Promise<Reply> {
+    const [first, second, third, fourth, fifth] = call.segments
+    if (first === 'triggers' && second === undefined && call.method === 'POST') {
+      return this.createTrigger(call)
+    }
+    if (first === 'tasks' && second === undefined && call.method === 'POST') {
+      return this.createTask(call)
+    }
+    if (first === 'tickets') {
+      if (second === undefined && call.method === 'GET') return this.listTickets(call)
+      if (second === 'bindings' && third === undefined && call.method === 'GET') {
+        return this.listTicketBindings(call)
+      }
+      if (second !== undefined && third === undefined && call.method === 'GET') {
+        return this.ticketDetail(call, second)
+      }
+      if (second !== undefined && third === 'run-log' && fourth === undefined && call.method === 'GET') {
+        return this.ticketRunLog(call, safeDecodeSegment(second, 'ticketId'))
+      }
+      if (second !== undefined && third === 'input' && call.method === 'POST') {
+        return this.input(call, second)
+      }
+      if (second !== undefined && third === 'stop' && call.method === 'POST') {
+        return this.stop(call, second)
+      }
+      if (second !== undefined && third === 'decide' && call.method === 'POST') {
+        return this.decide(call, second)
+      }
+    }
+    if (first === 'workspaces') {
+      if (second === undefined && call.method === 'GET') return this.listWorkspaces(call)
+      if (second === undefined && call.method === 'POST') return this.addWorkspace(call)
+      if (second === undefined && call.method === 'DELETE') return this.removeWorkspace(call)
+      if (second === 'files' && third === undefined && call.method === 'GET') {
+        return this.listWorkspaceFiles(call)
+      }
+      if (second === 'file' && third === undefined && call.method === 'GET') {
+        return this.readWorkspaceFile(call)
+      }
+    }
+    if (first === 'watchdog' && second === 'findings' && call.method === 'GET') {
+      return this.listFindings(call)
+    }
+    if (
+      first === 'watchdog' &&
+      second === 'interventions' &&
+      third !== undefined &&
+      fourth === 'decide' &&
+      call.method === 'POST'
+    ) {
+      return this.decideIntervention(call, third)
+    }
+    if (first === 'memory' && second === 'search' && call.method === 'GET') {
+      return this.searchMemory(call)
+    }
+    if (first === 'plugins') {
+      if (second === undefined && call.method === 'GET') return this.listPlugins(call)
+      if (second === 'install' && call.method === 'POST') return this.installPlugin(call)
+      if (second === 'toggle' && third === undefined && call.method === 'POST') {
+        return this.togglePlugin(call)
+      }
+      if (second === 'register-local' && third === undefined && call.method === 'POST') {
+        return this.registerLocalPlugin(call)
+      }
+      if (second === 'client-status' && third === undefined && call.method === 'POST') {
+        return this.reportClientPluginStatus(call)
+      }
+    }
+    if (first === 'skills' && second === undefined && call.method === 'GET') {
+      return this.listSkills(call)
+    }
+    if (first === 'mcp') {
+      if (second === undefined && call.method === 'GET') {
+        return this.listMcpPresets(call)
+      }
+      if (second === 'servers') {
+        if (third === undefined && call.method === 'GET') return this.listMcpServers(call)
+        if (third === undefined && call.method === 'POST') return this.upsertMcpServer(call)
+        if (third !== undefined && fourth === undefined && call.method === 'DELETE') {
+          return this.removeMcpServer(call, safeDecodeSegment(third, 'name'))
+        }
+      }
+    }
+    if (first === 'preferences' && second === undefined) {
+      if (call.method === 'GET') return this.getPreferences(call)
+      if (call.method === 'PUT') return this.updatePreferences(call)
+    }
+    if (first === 'llm') {
+      if (call.method === 'GET') {
+        if (second === 'providers' && third === undefined) {
+          return this.listLlmProviders(call)
+        }
+        if (second === 'models' && third === undefined) {
+          return this.listLlmModels(call)
+        }
+        if (
+          second === 'models' &&
+          third !== undefined &&
+          call.segments.length >= 5 &&
+          call.segments.at(-1) === 'context-profile'
+        ) {
+          const provider = safeDecodeSegment(third, 'provider')
+          const modelId = call.segments
+            .slice(3, -1)
+            .map((segment) => safeDecodeSegment(segment, 'modelId'))
+            .join('/')
+          return this.llmContextProfile(call, provider, modelId)
+        }
+        if (second === 'pools' && third === undefined) {
+          return this.listLlmPools(call)
+        }
+        if (second === 'defaults' && third === undefined) {
+          return this.getLlmDefaults(call)
+        }
+        if (second === 'workbuddy' && third === 'oauth' && fourth !== undefined && fifth === undefined) {
+          return this.pollWorkBuddyOAuth(call, safeDecodeSegment(fourth, 'state'))
+        }
+      }
+      if (call.method === 'POST') {
+        if (second === 'workbuddy' && third === 'oauth' && fourth === 'start' && fifth === undefined) {
+          return this.startWorkBuddyOAuth(call)
+        }
+        if (second === 'channel-pack' && third === 'accounts' && fourth === undefined) {
+          return this.addChannelPackAccount(call)
+        }
+        if (second === 'pools' && third === 'probe' && fourth === undefined) {
+          return this.probeLlmPools(call)
+        }
+        if (second === 'pools' && third === 'import' && fourth === undefined) {
+          return this.importLlmPools(call)
+        }
+      }
+      if (call.method === 'PUT') {
+        if (second === 'defaults' && third === undefined) {
+          return this.setLlmDefaults(call)
+        }
+      }
+      if (call.method === 'DELETE') {
+        if (second === 'channel-pack' && third === 'accounts' && fourth !== undefined && fifth !== undefined) {
+          return this.removeChannelPackAccount(
+            call,
+            safeDecodeSegment(fourth, 'provider'),
+            safeDecodeSegment(fifth, 'accountId'),
+          )
+        }
+      }
+    }
+    if (first === 'sessions') {
+      if (second === undefined && call.method === 'GET') return this.listDirectSessions(call)
+      if (second === undefined && call.method === 'POST') return this.createDirectSession(call)
+      if (second !== undefined && third === undefined && call.method === 'GET') {
+        return this.getDirectSession(call, safeDecodeSegment(second, 'sessionId'))
+      }
+      if (second !== undefined && third === undefined && call.method === 'PATCH') {
+        return this.updateDirectSession(call, safeDecodeSegment(second, 'sessionId'))
+      }
+      if (second !== undefined && third === undefined && call.method === 'DELETE') {
+        return this.deleteDirectSession(call, safeDecodeSegment(second, 'sessionId'))
+      }
+      if (second !== undefined && third === 'messages' && fourth === undefined && call.method === 'POST') {
+        return this.sendDirectMessage(call, safeDecodeSegment(second, 'sessionId'))
+      }
+      if (second !== undefined && third === 'cancel' && fourth === undefined && call.method === 'POST') {
+        return this.cancelDirectTurn(call, safeDecodeSegment(second, 'sessionId'))
+      }
+      if (second !== undefined && third === 'approvals' && fourth !== undefined && fifth === undefined && call.method === 'POST') {
+        return this.decideDirectApproval(
+          call,
+          safeDecodeSegment(second, 'sessionId'),
+          safeDecodeSegment(fourth, 'approvalId'),
+        )
+      }
+      if (second !== undefined && third === 'questions' && fourth !== undefined && fifth === undefined && call.method === 'POST') {
+        return this.answerDirectQuestion(
+          call,
+          safeDecodeSegment(second, 'sessionId'),
+          safeDecodeSegment(fourth, 'questionId'),
+        )
+      }
+    }
+    if (first === 'attachments' && second === undefined && call.method === 'POST') {
+      return this.uploadAttachment(call)
+    }
+    if (first === 'terminals') {
+      if (second === undefined && call.method === 'GET') return this.listTerminals(call)
+      if (second === undefined && call.method === 'POST') return this.createTerminal(call)
+      if (second !== undefined && third === 'input' && fourth === undefined && call.method === 'POST') {
+        return this.writeTerminalInput(call, safeDecodeSegment(second, 'terminalId'))
+      }
+      if (second !== undefined && third === 'resize' && fourth === undefined && call.method === 'POST') {
+        return this.resizeTerminal(call, safeDecodeSegment(second, 'terminalId'))
+      }
+      if (second !== undefined && third === undefined && call.method === 'DELETE') {
+        return this.closeTerminal(call, safeDecodeSegment(second, 'terminalId'))
+      }
+    }
+    if (first === 'browser' && second === 'sessions') {
+      if (third === undefined && call.method === 'GET') return this.listBrowserSessions(call)
+      if (third === undefined && call.method === 'POST') return this.createBrowserSession(call)
+      if (third !== undefined && fourth === 'action' && fifth === undefined && call.method === 'POST') {
+        return this.runBrowserAction(call, safeDecodeSegment(third, 'browserSessionId'))
+      }
+      if (third !== undefined && fourth === undefined && call.method === 'DELETE') {
+        return this.closeBrowserSession(call, safeDecodeSegment(third, 'browserSessionId'))
+      }
+    }
+    if (first === 'lsp' && second === 'status' && third === undefined && call.method === 'GET') {
+      return this.getLspStatus(call)
+    }
+    if (first === 'schedules') {
+      if (second === undefined && call.method === 'GET') return this.listSchedules(call)
+      if (second === undefined && call.method === 'POST') return this.createSchedule(call)
+      if (second !== undefined && third === undefined && call.method === 'DELETE') {
+        return this.deleteSchedule(call, safeDecodeSegment(second, 'scheduleId'))
+      }
+    }
+    if (first === 'health' && second === undefined && call.method === 'GET') {
+      return { status: 200, body: this.deps.queries.health() }
+    }
+    if (first === 'state' && second === undefined && call.method === 'GET') {
+      return { status: 200, body: this.deps.queries.state() }
+    }
+    throw new ApiError('not-found', `no route for ${call.method} ${call.segments.join('/')}`)
+  }
+
+  // ----------------------------------------------------------------- writes
+
+  /** `§8.1 POST /triggers`. */
+  private async createTrigger(call: Call): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    const body = parseRequest<TriggerRequestValue>(TriggerRequest, await this.body(call))
+    const trigger: TriggerInput = {
+      source: body.source,
+      thread: body.thread,
+      externalId: body.externalId,
+      text: body.text,
+      // `§8.0`: the body is never the identity. A caller that writes `sender` describes the
+      // person in the chat, not the token holder who opened the connection — and the token
+      // holder is who the audit trail needs to name.
+      actor: { source: 'local', id: call.principal },
+      human: true,
+      addressed: 'direct',
+      ...(body.sender === undefined ? {} : { meta: { sender: body.sender } }),
+    }
+    const result = this.deps.engine.intake(
+      trigger,
+      commandFor(call, idempotencyKeyOf(call.request, body.idempotencyKey)),
+    )
+    return {
+      status: 202,
+      body: {
+        triggerId: result.triggerId,
+        disposition: result.disposition,
+        ...(result.ticketId === undefined ? {} : { ticketId: result.ticketId }),
+      },
+    }
+  }
+
+  /** `§8.4 POST /tickets/{id}/input`. */
+  private async input(call: Call, ticketId: string): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    const body = parseRequest<TicketInputRequestValue>(TicketInputRequest, await this.body(call))
+    // `delivered` answers "will a running turn read this", not "did the row land". The row
+    // always lands; whether anybody is holding the pen when it does is the fact the caller
+    // is asking about, and only the attempt's own state can say it.
+    const live = this.deps.engine.ticket(ticketId).assignments.at(-1)?.state === 'running'
+    const inputId = this.deps.engine.input(
+      ticketId,
+      body.text,
+      commandFor(call, idempotencyKeyOf(call.request, body.idempotencyKey)),
+      expectedRevisionOf(call.request),
+    )
+    return { status: 202, body: { inputId, delivered: live } }
+  }
+
+  /** `§8.5 POST /tickets/{id}/stop`. */
+  private async stop(call: Call, ticketId: string): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    const body = parseRequest<TicketStopRequestValue>(TicketStopRequest, await this.body(call))
+    const ticket = this.deps.engine.stopTicket(
+      ticketId,
+      body.reason,
+      commandFor(call, idempotencyKeyOf(call.request, undefined)),
+    )
+    if (this.deps.onTicketStopped !== undefined) {
+      await Promise.resolve(this.deps.onTicketStopped(ticketId)).catch(() => {
+        // Stop fence is already committed in SQLite; background reap failures are recorded separately.
+      })
+    }
+    // `§8.5`: a repeat stop answers with the instant of the first one, so the field reports
+    // the fence that exists rather than the click that just happened.
+    return { status: 202, body: { stopped: true, stopRequestedAt: ticket.ended?.at ?? '' } }
+  }
+
+  /** `§8.6 POST /tickets/{id}/decide`. */
+  private async decide(call: Call, ticketId: string): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    const body = parseRequest<TicketDecideRequestValue>(TicketDecideRequest, await this.body(call))
+    // `§8.6`: two people deciding the same revision is `conflict`. The body has no field for
+    // the view the caller was looking at, so `If-Match` carries it — the same mechanism
+    // `§8.4` uses, answering `conflict` rather than `stale-revision` because a verdict is
+    // contended and typing is not.
+    const expectedRevision = expectedRevisionOf(call.request)
+    const result = this.deps.engine.decide(
+      ticketId,
+      {
+        action: body.action,
+        ...(body.text === undefined ? {} : { text: body.text }),
+        ...(expectedRevision === undefined ? {} : { expectedRevision }),
+      },
+      commandFor(call, idempotencyKeyOf(call.request, body.idempotencyKey)),
+    )
+    // The Engine reports what the domain did (`reopen`), not what the person clicked
+    // (`rework`). `§8.6` names `DecisionKind` in the example, and reporting the request verb
+    // would let a client believe the domain distinguishes two things it does not.
+    const decision: TicketDecideResponse['decision'] = result.decision
+    return {
+      status: 200,
+      body: { decision, ticketStage: this.deps.queries.stageOf(ticketId) },
+    }
+  }
+
+  /** `§8.8 POST /watchdog/interventions/{requestId}/decide`. */
+  private async decideIntervention(call: Call, requestId: string): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    const body = parseRequest<InterventionDecideRequest>(
+      InterventionDecideRequest,
+      await this.body(call),
+    )
+    const result = this.deps.engine.decideIntervention(
+      requestId,
+      body.approve,
+      commandFor(call, undefined),
+      this.deps.interventionOptions?.(),
+    )
+    return {
+      status: 200,
+      body: { executed: result.executed, findingStatus: result.findingStatus },
+    }
+  }
+
+  /**
+   * `§8.10 POST /plugins/install`.
+   *
+   * Parsed before checking whether an installer is wired: a malformed `spec` is
+   * `invalid-params` regardless of host wiring.
+   */
+  private async installPlugin(call: Call): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    const body = parseRequest<PluginInstallRequestValue>(PluginInstallRequest, await this.body(call))
+    if (this.deps.pluginInstaller === undefined) {
+      throw new ApiError('internal', 'Plugin installation is not configured on this host')
+    }
+    const idempotencyKey = idempotencyKeyOf(call.request, undefined)
+    const result = await this.deps.pluginInstaller(body, {
+      principal: call.principal,
+      traceId: call.traceId,
+      ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
+    })
+    return { status: 202, body: result }
+  }
+
+  // ------------------------------------------------------------------ reads
+
+  /** `§8.2 GET /tickets`. */
+  private listTickets(call: Call): Reply {
+    requirePrincipal(call, TICKET_READ_PRINCIPALS)
+    const query = parseRequest<TicketListQueryValue>(TicketListQuery, queryObject(call.query))
+    return { status: 200, body: this.deps.queries.listTickets(listQuery(query)) }
+  }
+
+  /** `§8.3 GET /tickets/{id}`. */
+  private ticketDetail(call: Call, ticketId: string): Reply {
+    requirePrincipal(call, TICKET_READ_PRINCIPALS)
+    return { status: 200, body: this.deps.queries.ticketDetail(ticketId) }
+  }
+
+  /** `§8.7 GET /watchdog/findings`. */
+  private listFindings(call: Call): Reply {
+    requirePrincipal(call, TICKET_READ_PRINCIPALS)
+    const query = parseRequest<FindingListQueryValue>(FindingListQuery, queryObject(call.query))
+    return { status: 200, body: this.deps.queries.listFindings(query) }
+  }
+
+  /**
+   * `§8.9 GET /memory/search`.
+   *
+   * Parsed before checking whether a search backend is wired: an empty `q` is `empty-query`
+   * regardless of host wiring.
+   */
+  private async searchMemory(call: Call): Promise<Reply> {
+    requirePrincipal(call, TICKET_READ_PRINCIPALS)
+    const query = parseRequest<MemorySearchQueryValue>(MemorySearchQuery, queryObject(call.query))
+    const resolved = resolveSearchQuery(query.q)
+    if (this.deps.memorySearch === undefined) {
+      throw new ApiError('internal', 'Memory search is not configured on this host')
+    }
+    const input: MemorySearchInput = {
+      q: resolved.q,
+      trigram: resolved.trigram,
+      ...(query.scope === undefined ? {} : { scope: query.scope }),
+      ...(query.limit === undefined ? {} : { limit: query.limit }),
+    }
+    return { status: 200, body: await this.deps.memorySearch(input) }
+  }
+
+  /** `GET /llm/providers`. */
+  private listLlmProviders(call: Call): Reply {
+    requirePrincipal(call, TICKET_READ_PRINCIPALS)
+    const llm = this.requireLlm()
+    return { status: 200, body: { items: llm.listProviders() } }
+  }
+
+  /** `GET /llm/models`. */
+  private listLlmModels(call: Call): Reply {
+    requirePrincipal(call, TICKET_READ_PRINCIPALS)
+    const llm = this.requireLlm()
+    const provider = call.query.get('provider') ?? undefined
+    const includeHidden = call.query.get('includeHidden') === 'true'
+    const items = llm.listModels({
+      ...(provider === undefined || provider === '' ? {} : { provider }),
+      includeHidden,
+    })
+    return { status: 200, body: { items } }
+  }
+
+  /** `GET /llm/models/{provider}/{modelId}/context-profile`. */
+  private llmContextProfile(call: Call, provider: string, modelId: string): Reply {
+    requirePrincipal(call, TICKET_READ_PRINCIPALS)
+    const llm = this.requireLlm()
+    const profile =
+      llm.getContextProfile !== undefined
+        ? llm.getContextProfile(provider, modelId)
+        : (() => {
+            const model = llm.resolveModel(provider, modelId)
+            return model === undefined ? undefined : { profile: computeModelContextProfile(model) }
+          })()
+    if (profile === undefined) {
+      throw new ApiError('not-found', `LLM model "${modelId}" was not found on provider "${provider}"`)
+    }
+    return { status: 200, body: profile }
+  }
+
+  /** `POST /tasks` — create a ticket bound to a validated workspace directory and LLM model. */
+  private async createTask(call: Call): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    const taskRuntime = this.requireTaskRuntime()
+    const raw = await this.body(call)
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new ApiError('invalid-params', 'Request body must be a JSON object', { field: 'body' })
+    }
+    const obj = raw as Record<string, unknown>
+    const text = typeof obj['text'] === 'string' ? obj['text'].trim() : ''
+    if (text.length === 0) {
+      throw new ApiError('invalid-params', 'text must be a non-empty string', { field: 'text' })
+    }
+    const workspaceDirRaw = typeof obj['workspaceDir'] === 'string' ? obj['workspaceDir'].trim() : ''
+    if (workspaceDirRaw.length === 0) {
+      throw new ApiError('invalid-params', 'workspaceDir must be a non-empty directory path', {
+        field: 'workspaceDir',
+      })
+    }
+    const provider = typeof obj['provider'] === 'string' && obj['provider'].trim().length > 0
+      ? obj['provider'].trim()
+      : undefined
+    const modelId = typeof obj['modelId'] === 'string' && obj['modelId'].trim().length > 0
+      ? obj['modelId'].trim()
+      : undefined
+    if ((provider !== undefined) !== (modelId !== undefined)) {
+      throw new ApiError('invalid-params', 'provider and modelId must be specified together', {
+        field: provider === undefined ? 'provider' : 'modelId',
+      })
+    }
+    if (provider !== undefined && modelId !== undefined && this.deps.llm !== undefined) {
+      const resolved = this.deps.llm.resolveModel(provider, modelId)
+      if (resolved === undefined) {
+        throw new ApiError('not-found', `LLM model "${modelId}" was not found on provider "${provider}"`)
+      }
+    }
+    const reasoningEffort = typeof obj['reasoningEffort'] === 'string' && obj['reasoningEffort'].trim().length > 0
+      ? obj['reasoningEffort'].trim()
+      : undefined
+    const maxSteps = typeof obj['maxSteps'] === 'number' && Number.isInteger(obj['maxSteps']) && obj['maxSteps'] >= 1
+      ? Math.min(100, obj['maxSteps'])
+      : undefined
+
+    const canonicalWorkspace = await taskRuntime.validateWorkspaceDir(workspaceDirRaw)
+    const thread = typeof obj['thread'] === 'string' && obj['thread'].trim().length > 0
+      ? obj['thread'].trim()
+      : `workspace:${randomUUID()}`
+    const externalId = typeof obj['externalId'] === 'string' && obj['externalId'].trim().length > 0
+      ? obj['externalId'].trim()
+      : `task-${randomUUID()}`
+    const inBodyKey = typeof obj['idempotencyKey'] === 'string' ? obj['idempotencyKey'] : undefined
+
+    const result = this.deps.engine.intake(
+      {
+        source: 'local',
+        thread,
+        externalId,
+        text,
+        actor: { source: 'local', id: call.principal },
+        human: true,
+        addressed: 'direct',
+      },
+      commandFor(call, idempotencyKeyOf(call.request, inBodyKey)),
+    )
+
+    let execution: TicketExecutionBindingView | undefined
+    if (result.ticketId !== undefined) {
+      execution = taskRuntime.bindTicketExecution({
+        ticketId: result.ticketId,
+        workspaceDir: canonicalWorkspace,
+        ...(provider === undefined ? {} : { provider }),
+        ...(modelId === undefined ? {} : { modelId }),
+        ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+        ...(maxSteps === undefined ? {} : { maxSteps }),
+      })
+    }
+
+    return {
+      status: 202,
+      body: {
+        triggerId: result.triggerId,
+        disposition: result.disposition,
+        ...(result.ticketId === undefined ? {} : { ticketId: result.ticketId }),
+        ...(execution === undefined ? {} : { execution }),
+      },
+    }
+  }
+
+  /** `GET /tickets/{id}/run-log`. */
+  private async ticketRunLog(call: Call, ticketId: string): Promise<Reply> {
+    requirePrincipal(call, TICKET_READ_PRINCIPALS)
+    const taskRuntime = this.requireTaskRuntime()
+    // Ensure ticket exists before exposing its run log.
+    this.deps.queries.ticketDetail(ticketId)
+    const rawAfter = call.query.get('afterSeq')
+    const rawLimit = call.query.get('limit')
+    const afterSeq = rawAfter !== null && /^\d+$/u.test(rawAfter) ? Number(rawAfter) : undefined
+    const limit = rawLimit !== null && /^\d+$/u.test(rawLimit) ? Number(rawLimit) : undefined
+    const log = await taskRuntime.getTicketRunLog(ticketId, {
+      ...(afterSeq === undefined ? {} : { afterSeq }),
+      ...(limit === undefined ? {} : { limit }),
+    })
+    return { status: 200, body: { ticketId, ...log } }
+  }
+
+  /** `GET /llm/pools`. */
+  private async listLlmPools(call: Call): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    const llm = this.requireLlm()
+    const pools = await llm.listPoolStatuses()
+    return { status: 200, body: { pools } }
+  }
+
+  /** `POST /llm/pools/probe`. */
+  private async probeLlmPools(call: Call): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    const llm = this.requireLlm()
+    const pools = llm.probePools !== undefined
+      ? await llm.probePools()
+      : await llm.listPoolStatuses()
+    return { status: 200, body: { pools } }
+  }
+
+  /** `POST /llm/workbuddy/oauth/start`. */
+  private async startWorkBuddyOAuth(call: Call): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    const llm = this.requireLlm()
+    if (llm.startWorkBuddyOAuth === undefined) {
+      throw new ApiError('internal', 'WorkBuddy OAuth is not configured on this host')
+    }
+    const raw = await this.body(call)
+    const region =
+      typeof raw === 'object' && raw !== null && (raw as Record<string, unknown>)['region'] === 'global'
+        ? 'global'
+        : 'cn'
+    const result = await llm.startWorkBuddyOAuth(region)
+    return { status: 200, body: result }
+  }
+
+  /** `GET /llm/workbuddy/oauth/{state}`. */
+  private async pollWorkBuddyOAuth(call: Call, state: string): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    const llm = this.requireLlm()
+    if (llm.pollWorkBuddyOAuth === undefined) {
+      throw new ApiError('internal', 'WorkBuddy OAuth is not configured on this host')
+    }
+    const result = await llm.pollWorkBuddyOAuth(state)
+    return { status: 200, body: result }
+  }
+
+  /** `POST /llm/channel-pack/accounts`. */
+  private async addChannelPackAccount(call: Call): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    const llm = this.requireLlm()
+    if (llm.addChannelPackAccount === undefined) {
+      throw new ApiError('internal', 'Channel-Pack account management is not configured on this host')
+    }
+    const raw = await this.body(call)
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new ApiError('invalid-params', 'Request body must be a JSON object', { field: 'body' })
+    }
+    const obj = raw as Record<string, unknown>
+    const id = typeof obj['id'] === 'string' ? obj['id'].trim() : ''
+    const provider = typeof obj['provider'] === 'string' ? obj['provider'].trim() : ''
+    const nickname = typeof obj['nickname'] === 'string' && obj['nickname'].trim().length > 0
+      ? obj['nickname'].trim()
+      : undefined
+    const credential = obj['credential']
+    if (id.length === 0) {
+      throw new ApiError('invalid-params', 'id must be a non-empty string', { field: 'id' })
+    }
+    if (provider.length === 0) {
+      throw new ApiError('invalid-params', 'provider must be a non-empty string', { field: 'provider' })
+    }
+    if (typeof credential !== 'object' || credential === null || Array.isArray(credential)) {
+      throw new ApiError('invalid-params', 'credential must be a JSON object', { field: 'credential' })
+    }
+    const created = await llm.addChannelPackAccount({
+      id,
+      provider,
+      ...(nickname === undefined ? {} : { nickname }),
+      credential: credential as Readonly<Record<string, unknown>>,
+    })
+    return { status: 201, body: created }
+  }
+
+  /** `DELETE /llm/channel-pack/accounts/{provider}/{accountId}`. */
+  private async removeChannelPackAccount(
+    call: Call,
+    provider: string,
+    accountId: string,
+  ): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    const llm = this.requireLlm()
+    if (llm.removeChannelPackAccount === undefined) {
+      throw new ApiError('internal', 'Channel-Pack account management is not configured on this host')
+    }
+    const removed = await llm.removeChannelPackAccount(provider, accountId)
+    return { status: 200, body: { removed, provider, id: accountId } }
+  }
+
+  /** `GET /llm/defaults`. */
+  private async getLlmDefaults(call: Call): Promise<Reply> {
+    requirePrincipal(call, TICKET_READ_PRINCIPALS)
+    const llm = this.requireLlm()
+    const defaults = llm.getDefaultModel !== undefined ? await llm.getDefaultModel() : undefined
+    return { status: 200, body: { defaults: defaults ?? null } }
+  }
+
+  /** `PUT /llm/defaults`. */
+  private async setLlmDefaults(call: Call): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    const llm = this.requireLlm()
+    if (llm.setDefaultModel === undefined) {
+      throw new ApiError('internal', 'Default model persistence is not configured on this host')
+    }
+    const raw = await this.body(call)
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new ApiError('invalid-params', 'Request body must be a JSON object', { field: 'body' })
+    }
+    const obj = raw as Record<string, unknown>
+    const provider = typeof obj['provider'] === 'string' ? obj['provider'].trim() : ''
+    const modelId = typeof obj['modelId'] === 'string' ? obj['modelId'].trim() : ''
+    const reasoningEffort = typeof obj['reasoningEffort'] === 'string' && obj['reasoningEffort'].trim().length > 0
+      ? obj['reasoningEffort'].trim()
+      : undefined
+    if (provider.length === 0 || modelId.length === 0) {
+      throw new ApiError('invalid-params', 'provider and modelId must be non-empty strings', {
+        field: provider.length === 0 ? 'provider' : 'modelId',
+      })
+    }
+    if (llm.resolveModel(provider, modelId) === undefined) {
+      throw new ApiError('not-found', `LLM model "${modelId}" was not found on provider "${provider}"`)
+    }
+    const saved = await llm.setDefaultModel({
+      provider,
+      modelId,
+      ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+    })
+    return { status: 200, body: { defaults: saved } }
+  }
+
+  /** `GET /tickets/bindings`. */
+  private listTicketBindings(call: Call): Reply {
+    requirePrincipal(call, TICKET_READ_PRINCIPALS)
+    const items = this.deps.taskRuntime?.listTicketBindings?.() ?? []
+    return { status: 200, body: { items } }
+  }
+
+  /** `GET /workspaces`. */
+  private listWorkspaces(call: Call): Reply {
+    requirePrincipal(call, TICKET_READ_PRINCIPALS)
+    const items = this.deps.taskRuntime?.listWorkspaces?.() ?? []
+    return { status: 200, body: { items } }
+  }
+
+  /** `POST /workspaces`. */
+  private async addWorkspace(call: Call): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    const taskRuntime = this.requireTaskRuntime()
+    if (taskRuntime.addWorkspace === undefined) {
+      throw new ApiError('internal', 'Workspace registry is not configured on this host')
+    }
+    const raw = await this.body(call)
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new ApiError('invalid-params', 'Request body must be a JSON object', { field: 'body' })
+    }
+    const obj = raw as Record<string, unknown>
+    const workspacePath = typeof obj['path'] === 'string' ? obj['path'].trim() : ''
+    const name = typeof obj['name'] === 'string' && obj['name'].trim().length > 0 ? obj['name'].trim() : undefined
+    if (workspacePath.length === 0) {
+      throw new ApiError('invalid-params', 'path must be a non-empty string', { field: 'path' })
+    }
+    const added = await taskRuntime.addWorkspace(workspacePath, name)
+    return { status: 201, body: added }
+  }
+
+  /** `DELETE /workspaces?path=...`. */
+  private removeWorkspace(call: Call): Reply {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    const taskRuntime = this.requireTaskRuntime()
+    const workspacePath = call.query.get('path')?.trim() ?? ''
+    if (workspacePath.length === 0) {
+      throw new ApiError('invalid-params', 'path query parameter is required', { field: 'path' })
+    }
+    const removed = taskRuntime.removeWorkspace?.(workspacePath) ?? false
+    return { status: 200, body: { removed, path: workspacePath } }
+  }
+
+  /** `GET /workspaces/files?workspace=...&path=...`. */
+  private async listWorkspaceFiles(call: Call): Promise<Reply> {
+    requirePrincipal(call, TICKET_READ_PRINCIPALS)
+    const taskRuntime = this.requireTaskRuntime()
+    if (taskRuntime.listWorkspaceFiles === undefined) {
+      throw new ApiError('internal', 'Workspace file browser is not configured on this host')
+    }
+    const workspace = call.query.get('workspace')?.trim() ?? ''
+    const relPath = call.query.get('path')?.trim() ?? ''
+    if (workspace.length === 0) {
+      throw new ApiError('invalid-params', 'workspace query parameter is required', { field: 'workspace' })
+    }
+    const items = await taskRuntime.listWorkspaceFiles(workspace, relPath)
+    return { status: 200, body: { workspace, path: relPath, items } }
+  }
+
+  /** `GET /workspaces/file?workspace=...&path=...`. */
+  private async readWorkspaceFile(call: Call): Promise<Reply> {
+    requirePrincipal(call, TICKET_READ_PRINCIPALS)
+    const taskRuntime = this.requireTaskRuntime()
+    if (taskRuntime.readWorkspaceFile === undefined) {
+      throw new ApiError('internal', 'Workspace file reader is not configured on this host')
+    }
+    const workspace = call.query.get('workspace')?.trim() ?? ''
+    const relPath = call.query.get('path')?.trim() ?? ''
+    if (workspace.length === 0 || relPath.length === 0) {
+      throw new ApiError('invalid-params', 'workspace and path query parameters are required', {
+        field: workspace.length === 0 ? 'workspace' : 'path',
+      })
+    }
+    const file = await taskRuntime.readWorkspaceFile(workspace, relPath)
+    return { status: 200, body: file }
+  }
+
+  /** `POST /llm/pools/import`. */
+  private async importLlmPools(call: Call): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    const llm = this.requireLlm()
+    if (llm.importExistingPools === undefined) {
+      throw new ApiError('internal', 'Pool import is not configured on this host')
+    }
+    const result = await llm.importExistingPools()
+    return { status: 200, body: result }
+  }
+
+  /** `GET /plugins`. */
+  private async listPlugins(call: Call): Promise<Reply> {
+    requirePrincipal(call, TICKET_READ_PRINCIPALS)
+    const items = this.deps.workbench !== undefined ? await this.deps.workbench.listPlugins() : []
+    return { status: 200, body: { items } }
+  }
+
+  /** `POST /plugins/toggle`. */
+  private async togglePlugin(call: Call): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    if (this.deps.workbench === undefined) {
+      throw new ApiError('internal', 'Plugin workbench is not configured on this host')
+    }
+    const raw = await this.body(call)
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new ApiError('invalid-params', 'Request body must be a JSON object', { field: 'body' })
+    }
+    const obj = raw as Record<string, unknown>
+    const id = typeof obj['id'] === 'string' ? obj['id'].trim() : ''
+    const enabled = typeof obj['enabled'] === 'boolean' ? obj['enabled'] : undefined
+    if (id.length === 0 || enabled === undefined) {
+      throw new ApiError('invalid-params', 'id (string) and enabled (boolean) are required', { field: 'id' })
+    }
+    const updated = await this.deps.workbench.togglePlugin(id, enabled)
+    return { status: 200, body: updated }
+  }
+
+  /** `POST /plugins/register-local`. */
+  private async registerLocalPlugin(call: Call): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    if (this.deps.workbench?.registerLocalPlugin === undefined) {
+      throw new ApiError('internal', 'Local plugin registration is not configured on this host')
+    }
+    const raw = await this.body(call)
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new ApiError('invalid-params', 'Request body must be a JSON object', { field: 'body' })
+    }
+    const dirPath = typeof (raw as Record<string, unknown>)['path'] === 'string'
+      ? ((raw as Record<string, unknown>)['path'] as string).trim()
+      : ''
+    if (dirPath.length === 0) {
+      throw new ApiError('invalid-params', 'path must be a non-empty string', { field: 'path' })
+    }
+    const registered = await this.deps.workbench.registerLocalPlugin(dirPath)
+    return { status: 201, body: registered }
+  }
+
+  /** `POST /plugins/client-status`. */
+  private async reportClientPluginStatus(call: Call): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    if (this.deps.workbench?.reportClientPluginStatus === undefined) {
+      throw new ApiError('internal', 'Plugin client status reporting is not configured on this host')
+    }
+    const raw = await this.body(call)
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new ApiError('invalid-params', 'Request body must be a JSON object', { field: 'body' })
+    }
+    const obj = raw as Record<string, unknown>
+    const id = typeof obj['id'] === 'string' ? obj['id'].trim() : ''
+    const ok = typeof obj['ok'] === 'boolean' ? obj['ok'] : undefined
+    const error = typeof obj['error'] === 'string' ? obj['error'] : undefined
+    const generation = obj['generation']
+    if (id.length === 0 || ok === undefined) {
+      throw new ApiError('invalid-params', 'id (string) and ok (boolean) are required', { field: 'id' })
+    }
+    if (generation !== undefined && (typeof generation !== 'string' || generation.trim() === '' || generation.length > 128)) {
+      throw new ApiError('invalid-params', 'generation must be a non-empty string of at most 128 characters', { field: 'generation' })
+    }
+    const updated = await this.deps.workbench.reportClientPluginStatus(id, ok, error, generation)
+    return { status: 200, body: updated }
+  }
+
+  /** `GET /skills`. */
+  private listSkills(call: Call): Reply {
+    requirePrincipal(call, TICKET_READ_PRINCIPALS)
+    const items = this.deps.workbench?.listSkills?.() ?? []
+    return { status: 200, body: { items } }
+  }
+
+  /** `GET /mcp`. */
+  private listMcpPresets(call: Call): Reply {
+    requirePrincipal(call, TICKET_READ_PRINCIPALS)
+    const items = this.deps.workbench?.listMcpPresets?.() ?? []
+    return { status: 200, body: { items } }
+  }
+
+  /** `GET /preferences`. */
+  private getPreferences(call: Call): Reply {
+    requirePrincipal(call, TICKET_READ_PRINCIPALS)
+    const preferences = this.deps.workbench?.getPreferences?.() ?? {
+      defaultMode: 'direct-chat' as AgentMode,
+      lastActiveMode: 'direct-chat' as AgentMode,
+      defaultPermissionPreset: 'workspace-write' as PermissionPreset,
+      theme: 'light' as const,
+      locale: 'zh-Hans' as const,
+    }
+    return { status: 200, body: { preferences } }
+  }
+
+  /** `PUT /preferences`. */
+  private async updatePreferences(call: Call): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    if (this.deps.workbench?.updatePreferences === undefined) {
+      throw new ApiError('internal', 'User preference storage is not configured on this host')
+    }
+    const raw = await this.body(call)
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new ApiError('invalid-params', 'Request body must be a JSON object', { field: 'body' })
+    }
+    const obj = raw as Record<string, unknown>
+    const validMode = (v: unknown, field: string): AgentMode | undefined => {
+      if (v === undefined) return undefined
+      if (v === 'direct-chat' || v === 'superagent') return v
+      throw new ApiError('invalid-params', `${field} must be direct-chat or superagent`, { field })
+    }
+    const defaultMode = validMode(obj['defaultMode'], 'defaultMode')
+    const lastActiveMode = validMode(obj['lastActiveMode'], 'lastActiveMode')
+    const rawPreset = obj['defaultPermissionPreset']
+    let defaultPermissionPreset: PermissionPreset | undefined
+    if (rawPreset !== undefined) {
+      if (rawPreset !== 'read-only' && rawPreset !== 'workspace-write' && rawPreset !== 'auto-review' && rawPreset !== 'full-access') {
+        throw new ApiError('invalid-params', 'Invalid defaultPermissionPreset', { field: 'defaultPermissionPreset' })
+      }
+      defaultPermissionPreset = rawPreset
+    }
+    const rawTheme = obj['theme']
+    let theme: 'light' | 'dark' | 'system' | undefined
+    if (rawTheme !== undefined) {
+      if (rawTheme !== 'light' && rawTheme !== 'dark' && rawTheme !== 'system') {
+        throw new ApiError('invalid-params', 'theme must be light, dark, or system', { field: 'theme' })
+      }
+      theme = rawTheme
+    }
+    const rawLocale = obj['locale']
+    let locale: 'zh-Hans' | 'en' | undefined
+    if (rawLocale !== undefined) {
+      if (rawLocale !== 'zh-Hans' && rawLocale !== 'en') {
+        throw new ApiError('invalid-params', 'locale must be zh-Hans or en', { field: 'locale' })
+      }
+      locale = rawLocale
+    }
+    const updated = this.deps.workbench.updatePreferences({
+      ...(defaultMode === undefined ? {} : { defaultMode }),
+      ...(lastActiveMode === undefined ? {} : { lastActiveMode }),
+      ...(defaultPermissionPreset === undefined ? {} : { defaultPermissionPreset }),
+      ...(theme === undefined ? {} : { theme }),
+      ...(locale === undefined ? {} : { locale }),
+    })
+    return { status: 200, body: { preferences: updated } }
+  }
+
+  /** `GET /mcp/servers`. */
+  private listMcpServers(call: Call): Reply {
+    requirePrincipal(call, TICKET_READ_PRINCIPALS)
+    const items = this.deps.workbench?.listMcpServers?.() ?? []
+    return { status: 200, body: { items } }
+  }
+
+  /** `POST /mcp/servers`. */
+  private async upsertMcpServer(call: Call): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    if (this.deps.workbench?.upsertMcpServer === undefined) {
+      throw new ApiError('internal', 'MCP server persistence is not configured on this host')
+    }
+    const raw = await this.body(call)
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new ApiError('invalid-params', 'Request body must be a JSON object', { field: 'body' })
+    }
+    const obj = raw as Record<string, unknown>
+    const name = typeof obj['name'] === 'string' ? obj['name'].trim() : ''
+    if (!/^[A-Za-z0-9_-]{1,32}$/u.test(name)) {
+      throw new ApiError('invalid-params', 'name must match [A-Za-z0-9_-]{1,32}', { field: 'name' })
+    }
+    const transport = obj['transport']
+    if (transport !== 'stdio' && transport !== 'streamable-http') {
+      throw new ApiError('invalid-params', 'transport must be stdio or streamable-http', { field: 'transport' })
+    }
+    const command = typeof obj['command'] === 'string' ? obj['command'].trim() : undefined
+    const url = typeof obj['url'] === 'string' ? obj['url'].trim() : undefined
+    if (transport === 'stdio' && (!command || command.length === 0)) {
+      throw new ApiError('invalid-params', 'command is required for stdio MCP server', { field: 'command' })
+    }
+    if (transport === 'streamable-http' && (!url || url.length === 0)) {
+      throw new ApiError('invalid-params', 'url is required for streamable-http MCP server', { field: 'url' })
+    }
+    const args = Array.isArray(obj['args'])
+      ? obj['args'].filter((a): a is string => typeof a === 'string')
+      : undefined
+    const env = obj['env'] !== null && typeof obj['env'] === 'object' && !Array.isArray(obj['env'])
+      ? Object.fromEntries(
+          Object.entries(obj['env'] as Record<string, unknown>)
+            .filter(([, v]) => typeof v === 'string')
+            .map(([k, v]) => [k, v as string]),
+        )
+      : undefined
+    const headers = obj['headers'] !== null && typeof obj['headers'] === 'object' && !Array.isArray(obj['headers'])
+      ? Object.fromEntries(
+          Object.entries(obj['headers'] as Record<string, unknown>)
+            .filter(([, v]) => typeof v === 'string')
+            .map(([k, v]) => [k, v as string]),
+        )
+      : undefined
+    const created = this.deps.workbench.upsertMcpServer({
+      name,
+      transport,
+      ...(command === undefined ? {} : { command }),
+      ...(args === undefined ? {} : { args }),
+      ...(env === undefined ? {} : { env }),
+      ...(url === undefined ? {} : { url }),
+      ...(headers === undefined ? {} : { headers }),
+      ...(typeof obj['enabled'] === 'boolean' ? { enabled: obj['enabled'] } : {}),
+      ...(typeof obj['presetId'] === 'string' && obj['presetId'].trim().length > 0
+        ? { presetId: obj['presetId'].trim() }
+        : {}),
+    })
+    return { status: 201, body: created }
+  }
+
+  /** `DELETE /mcp/servers/:name`. */
+  private removeMcpServer(call: Call, name: string): Reply {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    if (this.deps.workbench?.removeMcpServer === undefined) {
+      throw new ApiError('internal', 'MCP server persistence is not configured on this host')
+    }
+    return { status: 200, body: this.deps.workbench.removeMcpServer(name) }
+  }
+
+  private requireLlm(): LlmManagementPort {
+    if (this.deps.llm === undefined) {
+      throw new ApiError('internal', 'LLM subsystem is not configured on this host')
+    }
+    return this.deps.llm
+  }
+
+  private requireTaskRuntime(): TaskRuntimePort {
+    if (this.deps.taskRuntime === undefined) {
+      throw new ApiError('internal', 'Task execution runtime is not configured on this host')
+    }
+    return this.deps.taskRuntime
+  }
+
+  private requireDirectChat(): DirectChatPort {
+    if (this.deps.directChat === undefined) {
+      throw new ApiError('internal', 'Direct Chat runtime is not configured on this host')
+    }
+    return this.deps.directChat
+  }
+
+  private async listDirectSessions(call: Call): Promise<Reply> {
+    requirePrincipal(call, TICKET_READ_PRINCIPALS)
+    const directChat = this.requireDirectChat()
+    const workspaceDir = call.query.get('workspace')?.trim()
+    const cursor = call.query.get('cursor')?.trim()
+    const rawLimit = call.query.get('limit')
+    let limit: number | undefined
+    if (rawLimit !== null && rawLimit.trim().length > 0) {
+      const parsed = Number(rawLimit.trim())
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 200) {
+        throw new ApiError('invalid-params', 'limit must be an integer between 1 and 200', { field: 'limit' })
+      }
+      limit = parsed
+    }
+    const result = await directChat.listSessions({
+      ...(workspaceDir ? { workspaceDir } : {}),
+      ...(cursor ? { cursor } : {}),
+      ...(limit === undefined ? {} : { limit }),
+    })
+    return { status: 200, body: result }
+  }
+
+  private async createDirectSession(call: Call): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    const raw = await this.body(call)
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new ApiError('invalid-params', 'Request body must be a JSON object', { field: 'body' })
+    }
+    const obj = raw as Record<string, unknown>
+    const workspaceDir = typeof obj['workspaceDir'] === 'string' ? obj['workspaceDir'].trim() : ''
+    if (workspaceDir.length === 0) {
+      throw new ApiError('invalid-params', 'workspaceDir must be a non-empty string', { field: 'workspaceDir' })
+    }
+    const preset = typeof obj['permissionPreset'] === 'string' ? obj['permissionPreset'] : undefined
+    if (preset !== undefined && preset !== 'read-only' && preset !== 'workspace-write' && preset !== 'auto-review' && preset !== 'full-access') {
+      throw new ApiError('invalid-params', 'Invalid permissionPreset', { field: 'permissionPreset' })
+    }
+    const req: CreateDirectSessionRequest = {
+      workspaceDir,
+      ...(typeof obj['title'] === 'string' ? { title: obj['title'] } : {}),
+      ...(typeof obj['provider'] === 'string' ? { provider: obj['provider'] } : {}),
+      ...(typeof obj['modelId'] === 'string' ? { modelId: obj['modelId'] } : {}),
+      ...(typeof obj['reasoningEffort'] === 'string' ? { reasoningEffort: obj['reasoningEffort'] } : {}),
+      ...(preset === undefined ? {} : { permissionPreset: preset as PermissionPreset }),
+      ...(typeof obj['maxSteps'] === 'number' && Number.isInteger(obj['maxSteps']) && obj['maxSteps'] > 0
+        ? { maxSteps: obj['maxSteps'] }
+        : {}),
+    }
+    const created = await this.requireDirectChat().createSession(req)
+    return { status: 201, body: created }
+  }
+
+  private async getDirectSession(call: Call, sessionId: string): Promise<Reply> {
+    requirePrincipal(call, TICKET_READ_PRINCIPALS)
+    const session = await this.requireDirectChat().getSession(sessionId)
+    return { status: 200, body: session }
+  }
+
+  private async updateDirectSession(call: Call, sessionId: string): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    const raw = await this.body(call)
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new ApiError('invalid-params', 'Request body must be a JSON object', { field: 'body' })
+    }
+    const obj = raw as Record<string, unknown>
+    const preset = typeof obj['permissionPreset'] === 'string' ? obj['permissionPreset'] : undefined
+    if (preset !== undefined && preset !== 'read-only' && preset !== 'workspace-write' && preset !== 'auto-review' && preset !== 'full-access') {
+      throw new ApiError('invalid-params', 'Invalid permissionPreset', { field: 'permissionPreset' })
+    }
+    const patch: UpdateDirectSessionRequest = {
+      ...(typeof obj['title'] === 'string' ? { title: obj['title'] } : {}),
+      ...(typeof obj['provider'] === 'string' ? { provider: obj['provider'] } : {}),
+      ...(typeof obj['modelId'] === 'string' ? { modelId: obj['modelId'] } : {}),
+      ...(obj['reasoningEffort'] === null || typeof obj['reasoningEffort'] === 'string'
+        ? { reasoningEffort: obj['reasoningEffort'] as string | null }
+        : {}),
+      ...(preset === undefined ? {} : { permissionPreset: preset as PermissionPreset }),
+      ...(typeof obj['maxSteps'] === 'number' && Number.isInteger(obj['maxSteps']) && obj['maxSteps'] > 0
+        ? { maxSteps: obj['maxSteps'] }
+        : {}),
+    }
+    const updated = await this.requireDirectChat().updateSession(sessionId, patch)
+    return { status: 200, body: updated }
+  }
+
+  private async deleteDirectSession(call: Call, sessionId: string): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    const res = await this.requireDirectChat().deleteSession(sessionId)
+    return { status: 200, body: res }
+  }
+
+  private async sendDirectMessage(call: Call, sessionId: string): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    const raw = await this.body(call)
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new ApiError('invalid-params', 'Request body must be a JSON object', { field: 'body' })
+    }
+    const obj = raw as Record<string, unknown>
+    const text = typeof obj['text'] === 'string' ? obj['text'].trim() : ''
+    const attachments = Array.isArray(obj['attachments'])
+      ? obj['attachments'].filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+      : undefined
+    const fileReferences = Array.isArray(obj['fileReferences'])
+      ? obj['fileReferences'].filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+      : undefined
+    if (text.length === 0 && (attachments === undefined || attachments.length === 0)) {
+      throw new ApiError('invalid-params', 'text or non-empty attachments is required', { field: 'text' })
+    }
+    if (attachments !== undefined && attachments.length > 10) {
+      throw new ApiError('invalid-params', 'At most 10 attachments are allowed per message', { field: 'attachments' })
+    }
+    const rawDelivery = typeof obj['delivery'] === 'string' ? obj['delivery'] : undefined
+    if (rawDelivery !== undefined && rawDelivery !== 'prompt' && rawDelivery !== 'steer' && rawDelivery !== 'followup') {
+      throw new ApiError('invalid-params', 'delivery must be prompt, steer, or followup', { field: 'delivery' })
+    }
+    const res = await this.requireDirectChat().sendMessage(sessionId, {
+      text,
+      ...(rawDelivery === undefined ? {} : { delivery: rawDelivery as DirectMessageDelivery }),
+      ...(attachments === undefined ? {} : { attachments }),
+      ...(fileReferences === undefined ? {} : { fileReferences }),
+    })
+    return { status: 202, body: res }
+  }
+
+  private async cancelDirectTurn(call: Call, sessionId: string): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    const res = await this.requireDirectChat().cancelTurn(sessionId)
+    return { status: 200, body: res }
+  }
+
+  private async decideDirectApproval(call: Call, sessionId: string, approvalId: string): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    const raw = await this.body(call)
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new ApiError('invalid-params', 'Request body must be a JSON object', { field: 'body' })
+    }
+    const outcome = (raw as Record<string, unknown>)['outcome']
+    if (outcome !== 'approve-once' && outcome !== 'approve-session' && outcome !== 'deny') {
+      throw new ApiError('invalid-params', 'outcome must be approve-once, approve-session, or deny', {
+        field: 'outcome',
+      })
+    }
+    const res = await this.requireDirectChat().decideApproval(
+      sessionId,
+      approvalId,
+      outcome as Exclude<ApprovalOutcome, 'timeout-deny'>,
+    )
+    return { status: 200, body: res }
+  }
+
+  private async answerDirectQuestion(call: Call, sessionId: string, questionId: string): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    const raw = await this.body(call)
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new ApiError('invalid-params', 'Request body must be a JSON object', { field: 'body' })
+    }
+    const obj = raw as Record<string, unknown>
+    const selectedOptionIds = Array.isArray(obj['selectedOptionIds'])
+      ? obj['selectedOptionIds'].filter((x): x is string => typeof x === 'string')
+      : undefined
+    const text = typeof obj['text'] === 'string' ? obj['text'] : undefined
+    if ((selectedOptionIds === undefined || selectedOptionIds.length === 0) && (!text || text.trim().length === 0)) {
+      throw new ApiError('invalid-params', 'selectedOptionIds or non-empty text is required', { field: 'text' })
+    }
+    const res = await this.requireDirectChat().answerQuestion(sessionId, questionId, {
+      ...(selectedOptionIds === undefined ? {} : { selectedOptionIds }),
+      ...(text === undefined ? {} : { text }),
+    })
+    return { status: 200, body: res }
+  }
+
+  private async uploadAttachment(call: Call): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    // §6.1: attachments may upload up to 50 MiB (base64 overhead ~67 MiB JSON envelope)
+    const raw = await readJsonBody(call.request, 70 * 1024 * 1024, this.deps.spillDirectory)
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new ApiError('invalid-params', 'Request body must be a JSON object', { field: 'body' })
+    }
+    const obj = raw as Record<string, unknown>
+    const name = typeof obj['name'] === 'string' ? obj['name'].trim() : ''
+    const mimeType = typeof obj['mimeType'] === 'string' && obj['mimeType'].trim().length > 0
+      ? obj['mimeType'].trim()
+      : 'application/octet-stream'
+    const contentBase64 = typeof obj['contentBase64'] === 'string' ? obj['contentBase64'] : ''
+    if (name.length === 0 || contentBase64.length === 0) {
+      throw new ApiError('invalid-params', 'name and contentBase64 are required', { field: 'name' })
+    }
+    const created = await this.requireDirectChat().uploadAttachment({ name, mimeType, contentBase64 })
+    return { status: 201, body: created }
+  }
+
+  private async listTerminals(call: Call): Promise<Reply> {
+    requirePrincipal(call, TICKET_READ_PRINCIPALS)
+    const workspaceDir = call.query.get('workspace')?.trim()
+    const items = await this.requireDirectChat().listTerminals(workspaceDir || undefined)
+    return { status: 200, body: { items } }
+  }
+
+  private async createTerminal(call: Call): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    const raw = await this.body(call)
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new ApiError('invalid-params', 'Request body must be a JSON object', { field: 'body' })
+    }
+    const obj = raw as Record<string, unknown>
+    const workspaceDir = typeof obj['workspaceDir'] === 'string' ? obj['workspaceDir'].trim() : ''
+    if (workspaceDir.length === 0) {
+      throw new ApiError('invalid-params', 'workspaceDir must be a non-empty string', { field: 'workspaceDir' })
+    }
+    const created = await this.requireDirectChat().createTerminal({
+      workspaceDir,
+      ...(typeof obj['cols'] === 'number' ? { cols: obj['cols'] } : {}),
+      ...(typeof obj['rows'] === 'number' ? { rows: obj['rows'] } : {}),
+      ...(typeof obj['shell'] === 'string' ? { shell: obj['shell'] } : {}),
+    })
+    return { status: 201, body: created }
+  }
+
+  private async writeTerminalInput(call: Call, terminalId: string): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    const raw = await this.body(call)
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new ApiError('invalid-params', 'Request body must be a JSON object', { field: 'body' })
+    }
+    const data = typeof (raw as Record<string, unknown>)['data'] === 'string'
+      ? ((raw as Record<string, unknown>)['data'] as string)
+      : undefined
+    if (data === undefined) {
+      throw new ApiError('invalid-params', 'data string is required', { field: 'data' })
+    }
+    const res = await this.requireDirectChat().writeTerminalInput(terminalId, data)
+    return { status: 200, body: res }
+  }
+
+  private async resizeTerminal(call: Call, terminalId: string): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    const raw = await this.body(call)
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new ApiError('invalid-params', 'Request body must be a JSON object', { field: 'body' })
+    }
+    const obj = raw as Record<string, unknown>
+    const cols = typeof obj['cols'] === 'number' ? obj['cols'] : 0
+    const rows = typeof obj['rows'] === 'number' ? obj['rows'] : 0
+    if (!Number.isInteger(cols) || cols < 10 || !Number.isInteger(rows) || rows < 4) {
+      throw new ApiError('invalid-params', 'Valid cols and rows are required', { field: 'cols' })
+    }
+    const res = await this.requireDirectChat().resizeTerminal(terminalId, cols, rows)
+    return { status: 200, body: res }
+  }
+
+  private async closeTerminal(call: Call, terminalId: string): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    const res = await this.requireDirectChat().closeTerminal(terminalId)
+    return { status: 200, body: res }
+  }
+
+  private async listBrowserSessions(call: Call): Promise<Reply> {
+    requirePrincipal(call, TICKET_READ_PRINCIPALS)
+    const res = await this.requireDirectChat().listBrowserSessions()
+    return { status: 200, body: res }
+  }
+
+  private async createBrowserSession(call: Call): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    const raw = await this.body(call).catch(() => ({}))
+    const url = typeof raw === 'object' && raw !== null && typeof (raw as Record<string, unknown>)['url'] === 'string'
+      ? ((raw as Record<string, unknown>)['url'] as string)
+      : undefined
+    const res = await this.requireDirectChat().createBrowserSession(url === undefined ? {} : { url })
+    return { status: 201, body: res }
+  }
+
+  private async runBrowserAction(call: Call, browserSessionId: string): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    const raw = await this.body(call)
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new ApiError('invalid-params', 'Request body must be a JSON object', { field: 'body' })
+    }
+    const obj = raw as Record<string, unknown>
+    const action = obj['action']
+    if (action !== 'navigate' && action !== 'screenshot' && action !== 'click' && action !== 'eval') {
+      throw new ApiError('invalid-params', 'action must be navigate, screenshot, click, or eval', {
+        field: 'action',
+      })
+    }
+    const res = await this.requireDirectChat().runBrowserAction(browserSessionId, {
+      action,
+      ...(typeof obj['url'] === 'string' ? { url: obj['url'] } : {}),
+      ...(typeof obj['selector'] === 'string' ? { selector: obj['selector'] } : {}),
+      ...(typeof obj['script'] === 'string' ? { script: obj['script'] } : {}),
+    })
+    return { status: 200, body: res }
+  }
+
+  private async closeBrowserSession(call: Call, browserSessionId: string): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    const res = await this.requireDirectChat().closeBrowserSession(browserSessionId)
+    return { status: 200, body: res }
+  }
+
+  private async getLspStatus(call: Call): Promise<Reply> {
+    requirePrincipal(call, TICKET_READ_PRINCIPALS)
+    const workspaceDir = call.query.get('workspace')?.trim()
+    const res = await this.requireDirectChat().getLspStatus(workspaceDir || undefined)
+    return { status: 200, body: res }
+  }
+
+  private async listSchedules(call: Call): Promise<Reply> {
+    requirePrincipal(call, TICKET_READ_PRINCIPALS)
+    const items = await this.requireDirectChat().listSchedules()
+    return { status: 200, body: { items } }
+  }
+
+  private async createSchedule(call: Call): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    const raw = await this.body(call)
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new ApiError('invalid-params', 'Request body must be a JSON object', { field: 'body' })
+    }
+    const obj = raw as Record<string, unknown>
+    const name = typeof obj['name'] === 'string' ? obj['name'].trim() : ''
+    const prompt = typeof obj['prompt'] === 'string' ? obj['prompt'].trim() : ''
+    const workspaceDir = typeof obj['workspaceDir'] === 'string' ? obj['workspaceDir'].trim() : ''
+    if (name.length === 0 || prompt.length === 0 || workspaceDir.length === 0) {
+      throw new ApiError('invalid-params', 'name, prompt, and workspaceDir are required', { field: 'name' })
+    }
+    const created = await this.requireDirectChat().createSchedule({
+      name,
+      prompt,
+      workspaceDir,
+      ...(typeof obj['cron'] === 'string' ? { cron: obj['cron'] } : {}),
+      ...(typeof obj['runAt'] === 'string' ? { runAt: obj['runAt'] } : {}),
+    })
+    return { status: 201, body: created }
+  }
+
+  private async deleteSchedule(call: Call, scheduleId: string): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    const res = await this.requireDirectChat().deleteSchedule(scheduleId)
+    return { status: 200, body: res }
+  }
+
+  // ------------------------------------------------------------------ body
+
+  private async body(call: Call): Promise<unknown> {
+    return readJsonBody(
+      call.request,
+      this.deps.bodyLimit ?? MAX_BODY_BYTES,
+      this.deps.spillDirectory,
+    )
+  }
+}

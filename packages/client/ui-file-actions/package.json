@@ -1,0 +1,86 @@
+{
+  "name": "@tzs/client-ui-file-actions",
+  "description": "Original-file saving and image clipboard actions for Web and Desktop",
+  "version": "0.2.2-rc.5",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://example.invalid/tzs.git",
+    "directory": "packages/client/ui-file-actions"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "types": "./lib/types/client/index.d.ts",
+      "default": "./lib/client.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./types": {
+      "types": "./lib/types/types.d.ts",
+      "default": ""
+    }
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/brand": "workspace:*",
+    "react": "^18.2.0",
+    "@tzs/client-ui-primitives": "workspace:*",
+    "@tzs/client-ui-slots": "workspace:*",
+    "@tzs/api-session-controller": "workspace:*",
+    "@tzs/util-file-drag": "workspace:*",
+    "@tzs/client-locale": "workspace:*",
+    "@tzs/client-ui-context-menu": "workspace:*",
+    "@tzs/api-workspace-files": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/util-workspace-path": "workspace:*",
+    "mime": "^4.1.0",
+    "@tzs/client-ui-renderer": "workspace:*"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:~"
+  },
+  "devDependencies": {
+    "@tzs/cordis": "workspace:~",
+    "@tzs/brand": "workspace:*",
+    "@tzs/client-ui-primitives": "workspace:*",
+    "@tzs/client-ui-slots": "workspace:*",
+    "@tzs/api-session-controller": "workspace:*",
+    "@tzs/util-file-drag": "workspace:*",
+    "@tzs/client-locale": "workspace:*",
+    "@tzs/client-ui-context-menu": "workspace:*",
+    "@tzs/api-workspace-files": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/util-workspace-path": "workspace:*",
+    "@tzs/client-ui-renderer": "workspace:*"
+  },
+  "tzs": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@tzs/client-locale",
+        "@tzs/client-ui-context-menu",
+        "@tzs/api-workspace-files",
+        "@tzs/api-session-controller"
+      ]
+    }
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/client.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ]
+}

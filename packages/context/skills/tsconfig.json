@@ -1,0 +1,36 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+    {
+      "path": "../../../vendor/cosmokit"
+    },
+    {
+      "path": "../../../vendor/cordis"
+    },
+    {
+      "path": "../../../vendor/schemastery"
+    },
+    {
+      "path": "../../platform/error"
+    },
+    {
+      "path": "../../orchestration/contracts"
+    },
+    {
+      "path": "../../platform/scope"
+    },
+    {
+      "path": "../../agent/llm"
+    },
+    {
+      "path": "../../util/values"
+    }
+  ]
+}

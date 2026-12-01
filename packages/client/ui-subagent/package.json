@@ -1,0 +1,105 @@
+{
+  "name": "@tzs/client-ui-subagent",
+  "description": "Subagent conversation catalog, continuation routing UI, and '@' reference source",
+  "version": "0.2.2-rc.5",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://example.invalid/tzs.git",
+    "directory": "packages/client/ui-subagent"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "types": "./lib/types/client/index.d.ts",
+      "default": "./lib/client.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/api-session-controller": "workspace:*",
+    "@tzs/client-connection": "workspace:*",
+    "@tzs/client-locale": "workspace:*",
+    "@tzs/client-resources": "workspace:*",
+    "@tzs/client-store": "workspace:*",
+    "@tzs/client-ui-chat": "workspace:*",
+    "@tzs/client-ui-conversation": "workspace:*",
+    "@tzs/client-ui-input-trigger": "workspace:*",
+    "@tzs/client-ui-primitives": "workspace:*",
+    "@tzs/client-ui-renderer": "workspace:*",
+    "@tzs/client-ui-session": "workspace:*",
+    "@tzs/client-ui-session-panel": "workspace:*",
+    "@tzs/client-ui-session-status": "workspace:*",
+    "@tzs/client-ui-sidebar-right": "workspace:*",
+    "@tzs/client-ui-slots": "workspace:*",
+    "@tzs/client-ui-workspace": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/subagent": "workspace:*",
+    "@tzs/token-meter": "workspace:*",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:~"
+  },
+  "devDependencies": {
+    "@tzs/cordis": "workspace:~",
+    "@tzs/api-session-controller": "workspace:*",
+    "@tzs/client-connection": "workspace:*",
+    "@tzs/client-locale": "workspace:*",
+    "@tzs/client-resources": "workspace:*",
+    "@tzs/client-store": "workspace:*",
+    "@tzs/client-ui-chat": "workspace:*",
+    "@tzs/client-ui-conversation": "workspace:*",
+    "@tzs/client-ui-input-trigger": "workspace:*",
+    "@tzs/client-ui-primitives": "workspace:*",
+    "@tzs/client-ui-renderer": "workspace:*",
+    "@tzs/client-ui-session": "workspace:*",
+    "@tzs/client-ui-session-panel": "workspace:*",
+    "@tzs/client-ui-session-status": "workspace:*",
+    "@tzs/client-ui-sidebar-right": "workspace:*",
+    "@tzs/client-ui-slots": "workspace:*",
+    "@tzs/client-ui-workspace": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/subagent": "workspace:*",
+    "@tzs/token-meter": "workspace:*"
+  },
+  "tzs": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@tzs/api-session-controller",
+        "@tzs/client-locale",
+        "@tzs/client-resources",
+        "@tzs/client-ui-chat",
+        "@tzs/client-ui-conversation",
+        "@tzs/client-ui-input-trigger",
+        "@tzs/client-ui-primitives",
+        "@tzs/client-ui-session-panel",
+        "@tzs/client-ui-session-status",
+        "@tzs/client-ui-sidebar-right",
+        "@tzs/client-ui-workspace"
+      ]
+    }
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/client.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ]
+}

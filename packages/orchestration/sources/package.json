@@ -1,0 +1,31 @@
+{
+  "name": "@tzs/sources",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Trigger sources (local, GitHub, Feishu), channel outbox transport, and external CLI agent probing.",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "license": "MIT",
+  "files": [
+    "lib/index.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ],
+  "dependencies": {
+    "@tzs/contracts": "workspace:*",
+    "@tzs/core": "workspace:*",
+    "@tzs/error": "workspace:*",
+    "@tzs/orchestration-store": "workspace:*"
+  }
+}

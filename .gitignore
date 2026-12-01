@@ -1,0 +1,33 @@
+# Build output — the artifact plane is regenerated, never committed.
+lib/
+*.tsbuildinfo
+apps/desktop/dist/
+apps/desktop/dist-electron/
+apps/desktop/dist-renderer/
+apps/desktop/dist-runtime/
+apps/web/dist/
+
+# Dependencies
+node_modules/
+
+# Local profile state and secrets
+.env
+.env.*
+!.env.example
+*.local
+*.dsh-bak*
+
+# Scratch trees written by conformance tests
+.tmp-*/
+
+# Local one-off debug logs & probe scripts (keep local files intact, do not commit)
+/.bundle-*.txt
+/.d4-out*.txt
+/.d5-out*.txt
+/.dh-out.txt
+/.s166-out*.txt
+/.tsc-host.txt
+/.probe-*.mjs
+/_slot*.mjs
+/tsconfig.probe*.json
+/scripts/.probe*

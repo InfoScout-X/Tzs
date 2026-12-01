@@ -1,0 +1,49 @@
+{
+  "name": "@tzs/shell-env",
+  "description": "Tool-independent managed DSH_* shell environment registry",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/schemastery": "workspace:*"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:*",
+    "@tzs/app-boot": "workspace:*",
+    "@tzs/home-paths": "workspace:*",
+    "@tzs/shell": "workspace:*",
+    "@tzs/tools": "workspace:*",
+    "@tzs/error": "workspace:*"
+  },
+  "devDependencies": {
+    "@tzs/brand": "workspace:*",
+    "@tzs/cordis": "workspace:*",
+    "@tzs/agent": "workspace:*",
+    "@tzs/app-boot": "workspace:*",
+    "@tzs/home-paths": "workspace:*",
+    "@tzs/error": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/shell": "workspace:*",
+    "@tzs/tools": "workspace:*"
+  }
+}

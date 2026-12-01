@@ -1,0 +1,118 @@
+TZS-SPEC-19 v1.3 · S16 复验记录
+日期 2026-11-30（Asia/Shanghai）
+结论：S16 未通过。S17 的前置条件尚未满足。
+
+依据与环境
+
+验收使用规格 §12.0 样例 B/E、§12.0.1、§12.1 M1/M9/M10、§12.7、§13 S16、
+§13.1 S16.1–S16.6 和配套手册 26B。规格 SHA-256
+7D5FD624615077543C67201802BAC52C81880A2C1B2DB7585A4249351CE5574A。
+测试环境为 Windows、Node 24.22.3、pnpm 11.28.5、Electron 44.7.0。
+本轮使用工作区当前构建，复算的六项 Host、Web、main 和 preload 哈希与既有 S16 矩阵
+重建记录相同。真实窗口用 Electron 启动 dist-electron/main.cjs，实际 Host 为
+dist-runtime/primary-runtime/index.mjs，Web 为 apps/web/dist。使用隔离 State、用户数据
+和工作目录。以本地临时连接进行 REST 取证。真实账号 OAuth 和模型付费请求均未执行。
+
+当前产物 SHA-256
+
+apps/desktop/dist-runtime/primary-runtime/index.mjs
+  D8EBF500EF8E88BF6276904A99DAE0173FAC13D41AF93328D7FC343C157BEA49
+apps/desktop/dist-electron/main.cjs
+  62234AE6FCE13AB598FE5F02BC7417EFC210E6056A0391B0F8F9392C1E7DC213
+apps/desktop/dist-electron/preload.cjs
+  8FFE9F8EBB8EF71D354A80AFEF3C1BB7AC15361BC8DBE425E953454631AB65D6
+apps/desktop-host/lib/index.js
+  B13228C250E2C3AB0A441F3FDBFDE00F4B57FD5432AF15021E2FC38BFBA55967
+apps/web/dist/assets/index-HQzFmd-e.js
+  59B0AC55B820894DA83909F67D9B16EFEEA12D416780AE00F358801962A82F08
+apps/web/dist/assets/vendor-zTj9VziO.js
+  B2B6DE416635CB420E484301ACE7A547DF40E1DF90A54B10F3D7279BC14FE2C3
+
+S16.1 固定输入
+
+dsh-connect-workbuddy 5.18.2。归档 tgz SHA-256
+  E8EA7CB2C84148C38CF0FFDF6EAC6A5930FEB33003AA1B581156684350B5F426
+  package.json F8B0F8BEB4168BF26AFE8983897195EE9950B8614FD291F401DFA215FFC59231
+  来源 pnpm-lock.yaml 格式 9.0，D01562FFEFB294256783BCEB707B007732027CF6A71029932626B7E43569D887
+dsh-our-free-model 2.8.0。归档 tgz SHA-256
+  114BB12A9370E744F5C9465C27EC15CF412DB692AE0FD2372DA4F5733AA21B56
+  package.json F651733E3EDEBE71726B922C512E310E66D70FBE4BB2560846872FCAB86D1FE6
+  来源 package-lock.json 格式 3，067E547F6AFDF529DF9326152DA7BE62549908D6ED72392BB9EBD6CCAC0F0385
+  来源锁根版本仍为 2.7.3。当前验证了已归档 2.8.0 payload 的身份。
+使用既有 npm pack --ignore-scripts --offline 归档。tar -tf 列出的每个文件均与实际登记的
+本地来源目录逐文件比对。WorkBuddy 28/28，OFM 78/78，无差异，退出码 0。
+登记使用与 payload 等值的来源文件及其已有本地依赖。WorkBuddy Host 入口实测成功加载。
+
+当前定向用例与工件冒烟
+
+设置 TZS_WORKBUDDY_CLIENT_BUNDLE 为归档解包目录 dsh-connect-workbuddy/package/lib/client.js，
+从 Tzs 根执行下列 Vitest 文件，参数 --maxWorkers 1 --reporter=verbose。
+  packages/client/web/tests/s13-seven-services.client.spec.ts
+  packages/client/web/tests/s13-seven-services.host.spec.ts
+  apps/desktop-host/tests/s13-seven-services.host.spec.ts
+  apps/web/tests/plugin-client-generation.spec.ts
+  apps/desktop-host/tests/workbench-and-workspaces.spec.ts
+  packages/client/web/tests/s13-plugin-mount-failure.spec.ts
+  apps/desktop-host/tests/s13-plugin-unload-and-reenable.spec.ts
+  packages/client/web/tests/s13-external-plugin-ui.spec.ts
+  packages/agent/llm/tests/s13-list-models-merge.spec.ts
+  apps/desktop-host/tests/s16-shared-llm-catalog.host.spec.ts
+退出码 0。10 文件、21 例通过，0 跳过。E6 fixture 的缺少服务告警为预期输出。
+
+pnpm exec vitest run apps/web/tests/host-transport.spec.ts --maxWorkers 1 --reporter=verbose
+退出码 0。1 文件、7 例通过，0 跳过。覆盖同源凭据、端口不一致与跨源拒绝。
+pnpm run test:e2e apps/desktop/tests/electron-host-smoke.e2e.spec.ts apps/desktop-host/tests/desktop-host.e2e.spec.ts --maxWorkers 1
+退出码 0。2 文件、9 例通过，0 跳过。范围为工件冒烟和宿主 E2E。
+pnpm run verify:cordis-api
+退出码 0。生成 catalog 一致，SHA-256 0F621622D23E6684A2E8A3052ACEC65D17E3DB6A0310EB0516F3DE0DD1F7D11B。
+
+真实 Electron 复现
+
+新建隔离环境，设置 TZS_STATE_DIR、独立 user-data-dir，使用 Electron 可执行文件启动
+apps/desktop/dist-electron/main.cjs 的产品入口。用 preload 的 getHostConnection
+连接隔离的 loopback Host。默认 /tickets 页面读到 77 个 boot graph 入口。
+在观察窗口内重新加载实际页面，记录状态、界面错误和 HTTP/WS 状态，不记录令牌。
+两次完成的隔离探针均正常退出（0）。以下验收结论取实际响应和界面观察。
+
+M1 · 未通过，真实活跃会话的登录与额度另未验证
+  POST /api/v1/plugins/register-local 返回 201、hostLoaded=true、client_mounting。
+  实际页面报 Desktop keyboard bridge unavailable。该代次等待后转 failed，
+  generation 885cb4e0-fdbf-442e-94e6-22b2616e7afd，角标节点数 0。
+  应用 preload 标记 Electron 平台并发布 tzsShell。真实桌面分支的 ShortcutsService
+  要求 window.dshDesktop.keyboard，缺失即抛错，layout 等依赖未完成就绪。
+  对照 apps/desktop/electron/preload.ts:15,43，
+  packages/client/shortcuts/src/client/dom.ts:17 和 src/client/index.ts:52–54。
+  T10 使用真实插件 client.js 的两项受控 DOM 测试通过。
+  历史 Node 模式加载 Electron Host 加独立 Chromium 的角标证据保留其原范围。
+
+样例 B · OFM 未通过
+  2 次 POST /api/v1/plugins/register-local 均返回 422 plugin-host-load-failed。
+  错误为 an adapter for provider "our-free-model" is already registered。
+  trace 43bd7cab-284d-4fa3-af4f-41f1294b251f、edff704a-3b97-4576-8ba7-3c4426a4cd33。
+  当前 Desktop Host 启动时加载内置 OFM，固定外部工件调用同名 registerAdapter，
+  触发 registry.ts:673 的 DUPLICATE_ADAPTER。固定外部工件的标签未完成实机验收。
+
+M9 / R13 · 未通过
+  固定 WorkBuddy 登记前、登记后和停用后，两条目录 API 均为 200，WorkBuddy
+  列表已在登记前存在，同一组 11 个 ID 贯穿三阶段，缺真实插件来源的可归属证据。
+  独立探针用项目实际 LlmService、现有 T12 fixture helpers 和 shared-provider：
+  canonical 模型按 zeta/alpha 注册，外部适配器列出 delta 和同名 alpha。
+  预期 alpha/delta/zeta，实际 zeta/alpha，外部 listModels 调用数 0，退出码 1。
+  直走 registerProvider 后再 registerAdapter，实际返回 DUPLICATE_ADAPTER，退出码 1。
+  为单独验证目录逻辑，另一分支用 registry.registerProvider 放入 canonical 描述符，
+  随后通过 registerAdapter 和 refreshModels 调目录，仍预热 0 次且排序不合规格。
+  源码：packages/agent/llm/src/registry.ts:673、719、767。
+  现有 T12 用例通过，其中排序断言仍保留 provider 内原顺序。
+
+M10 / E6 / E9 / 生命周期
+  M10：受控客户端同一个 ctx 的七个规格键已通过，其中 modules 与 clientModules
+  同一实例。本轮真实 Electron 客户端因启动失败，未取得外部插件装入后的七键及实际调用。
+  传输用例通过，真实 Electron 的 Host WebSocket 握手 HTTP 101。
+  E6、样例 E：缺服务、旧代、终态冲突、独立插件隔离的现有测试通过。
+  真窗口中停用返回 200/disabled，重新启用返回 200 并分配新代次；
+  由于真实客户端启动失败，未完成真实 active → 停用 → 再 active 的出口。
+  E9：固定 WorkBuddy 的宿主入口可成功加载，现有实际 client.js 的 T10 也通过。
+  本轮真实界面的首个阻断来自键盘桥，未取得启动修复后的 E9 实机结论。
+  健康：两次 Host 在启动及操作后均 HTTP 200/status ok。
+
+本轮交付为验收记录，沿用历史台账原文。结论以本次真实入口及现行规格为准。

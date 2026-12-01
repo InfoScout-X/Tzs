@@ -1,0 +1,91 @@
+{
+  "name": "@tzs/api-gateway",
+  "description": "Typert Remote Host dispatcher and Client API endpoint",
+  "version": "0.2.2-rc.5",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://example.invalid/tzs.git",
+    "directory": "packages/api/gateway"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "types": "./lib/types/client/index.d.ts",
+      "default": "./lib/client.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./types": {
+      "types": "./lib/types/types.d.ts",
+      "default": "./lib/types/types.js"
+    },
+    "./stream-protocol": {
+      "types": "./lib/types/stream-protocol.d.ts",
+      "default": "./lib/types/stream-protocol.js"
+    },
+    "./locale/*.json": "./locale/*.json"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/deque": "workspace:*",
+    "@tzs/timeout": "workspace:*",
+    "@tzs/schemastery": "workspace:*",
+    "ws": "^8.21.3",
+    "@tzs/typert-protocol": "workspace:*",
+    "@tzs/api-remote-access": "workspace:*",
+    "@tzs/brand": "workspace:*",
+    "@tzs/cmdline": "workspace:*",
+    "@tzs/client-connection": "workspace:*",
+    "@tzs/host-webserver": "workspace:*",
+    "@tzs/typert-registry": "workspace:*",
+    "@tzs/util-crypto": "workspace:*",
+    "@types/ws": "^8.18.1",
+    "zod": "4.6.6"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:~"
+  },
+  "devDependencies": {
+    "@tzs/cordis": "workspace:~",
+    "@tzs/deque": "workspace:*",
+    "@tzs/timeout": "workspace:*",
+    "@tzs/schemastery": "workspace:*",
+    "@tzs/typert-protocol": "workspace:*",
+    "@tzs/api-remote-access": "workspace:*",
+    "@tzs/brand": "workspace:*",
+    "@tzs/cmdline": "workspace:*",
+    "@tzs/client-connection": "workspace:*",
+    "@tzs/host-webserver": "workspace:*",
+    "@tzs/typert-registry": "workspace:*",
+    "@tzs/util-crypto": "workspace:*"
+  },
+  "tzs": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@tzs/typert-registry",
+        "@tzs/client-connection"
+      ],
+      "immediately": true
+    }
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/client.js",
+    "lib/types/**/*.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ]
+}

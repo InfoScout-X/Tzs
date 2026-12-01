@@ -1,0 +1,70 @@
+{
+  "name": "@tzs/ptc-runtime-node",
+  "description": "Node PTC execution with async function, REPL, scoped REPL and VM Script evaluators and optional retained state",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./package.json": "./package.json",
+    "./configuration": {
+      "types": "./lib/types/configuration.d.ts",
+      "default": "./lib/configuration.js"
+    },
+    "./process": {
+      "types": "./lib/types/process-entry.d.ts",
+      "default": "./lib/process.js"
+    },
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/configuration.js",
+    "lib/process.js",
+    "lib/persistent-process.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/schemastery": "workspace:*",
+    "@tzs/util-values": "workspace:*",
+    "acorn": "^8.18.0",
+    "acorn-walk": "^8.3.5",
+    "birpc": "4.2.0"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:*",
+    "@tzs/fs": "workspace:*",
+    "@tzs/ptc-runtime": "workspace:*",
+    "@tzs/sandbox": "workspace:*",
+    "@tzs/sandbox-policy": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/subprocess": "workspace:*",
+    "@tzs/timeout": "workspace:*"
+  },
+  "devDependencies": {
+    "@tzs/attachment": "workspace:*",
+    "@tzs/brand": "workspace:*",
+    "@tzs/cordis": "workspace:*",
+    "@tzs/fs": "workspace:*",
+    "@tzs/fs-local": "workspace:*",
+    "@tzs/ptc-runtime": "workspace:*",
+    "@tzs/sandbox": "workspace:*",
+    "@tzs/sandbox-local": "workspace:*",
+    "@tzs/sandbox-policy": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/session-projection": "workspace:*",
+    "@tzs/subprocess": "workspace:*",
+    "@tzs/subprocess-local": "workspace:*",
+    "@tzs/timeout": "workspace:*"
+  }
+}

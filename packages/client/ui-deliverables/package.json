@@ -1,0 +1,125 @@
+{
+  "name": "@tzs/client-ui-deliverables",
+  "description": "Changed-files card with per-file comparison tabs, delivery cards, and clickable final-response file references for Web",
+  "version": "0.2.2-rc.5",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://example.invalid/tzs.git",
+    "directory": "packages/client/ui-deliverables"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "types": "./lib/types/client/index.d.ts",
+      "default": "./lib/client.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/typert-protocol": "workspace:*",
+    "@tzs/brand": "workspace:*",
+    "@tzs/api-remotes": "workspace:*",
+    "@tzs/client-connection": "workspace:*",
+    "@tzs/client-locale": "workspace:*",
+    "@tzs/client-store": "workspace:*",
+    "@tzs/client-ui-chat": "workspace:*",
+    "@tzs/client-ui-conversation": "workspace:*",
+    "@tzs/client-ui-dockkit": "workspace:*",
+    "@tzs/client-ui-renderer": "workspace:*",
+    "@tzs/client-ui-sidebar-right": "workspace:*",
+    "@tzs/client-ui-slots": "workspace:*",
+    "react": "^18.2.0",
+    "@tzs/client-ui-primitives": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/system-prompt": "workspace:*",
+    "@tzs/session-query": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/client-ui-tool": "workspace:*",
+    "@tzs/tool-present": "workspace:*",
+    "@tzs/workspace-changes": "workspace:*",
+    "@tzs/api-session-controller": "workspace:*",
+    "@tzs/util-values": "workspace:*",
+    "@tzs/util-workspace-path": "workspace:*",
+    "@tzs/api-workspace-files": "workspace:*",
+    "@tzs/fs": "workspace:*",
+    "@tzs/fs-local": "workspace:*",
+    "@tzs/agent": "workspace:*",
+    "@tzs/sandbox-policy": "workspace:*",
+    "@tzs/client-ui-settings": "workspace:*",
+    "@tzs/client-ui-context-menu": "workspace:*"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:~"
+  },
+  "devDependencies": {
+    "@tzs/cordis": "workspace:~",
+    "@tzs/typert-protocol": "workspace:*",
+    "@tzs/brand": "workspace:*",
+    "@tzs/api-remotes": "workspace:*",
+    "@tzs/client-connection": "workspace:*",
+    "@tzs/client-locale": "workspace:*",
+    "@tzs/client-store": "workspace:*",
+    "@tzs/client-ui-chat": "workspace:*",
+    "@tzs/client-ui-conversation": "workspace:*",
+    "@tzs/client-ui-dockkit": "workspace:*",
+    "@tzs/client-ui-renderer": "workspace:*",
+    "@tzs/client-ui-sidebar-right": "workspace:*",
+    "@tzs/client-ui-slots": "workspace:*",
+    "@tzs/client-ui-primitives": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/system-prompt": "workspace:*",
+    "@tzs/session-query": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/client-ui-tool": "workspace:*",
+    "@tzs/tool-present": "workspace:*",
+    "@tzs/workspace-changes": "workspace:*",
+    "@tzs/api-session-controller": "workspace:*",
+    "@tzs/util-values": "workspace:*",
+    "@tzs/util-workspace-path": "workspace:*",
+    "@tzs/api-workspace-files": "workspace:*",
+    "@tzs/fs": "workspace:*",
+    "@tzs/fs-local": "workspace:*",
+    "@tzs/agent": "workspace:*",
+    "@tzs/sandbox-policy": "workspace:*",
+    "@tzs/client-ui-settings": "workspace:*",
+    "@tzs/client-ui-context-menu": "workspace:*"
+  },
+  "tzs": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@tzs/api-remotes",
+        "@tzs/client-connection",
+        "@tzs/client-locale",
+        "@tzs/client-ui-chat",
+        "@tzs/client-ui-conversation",
+        "@tzs/client-ui-renderer",
+        "@tzs/client-ui-sidebar-right",
+        "@tzs/client-ui-tool",
+        "@tzs/client-ui-settings",
+        "@tzs/client-ui-context-menu"
+      ]
+    }
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/client.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ]
+}

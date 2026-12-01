@@ -1,0 +1,41 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+
+    {
+      "path": "../../../vendor/cordis"
+    },
+    {
+      "path": "../../../vendor/schemastery"
+    },
+    {
+      "path": "../../agent/llm"
+    },
+    {
+      "path": "../../agent/agent"
+    },
+    {
+      "path": "../../session/session"
+    },
+    {
+      "path": "../../agent/tools"
+    },
+    {
+      "path": "../../fs/fs"
+    },
+    {
+      "path": "../../platform/home-paths"
+    },
+    {
+      "path": "../../session/working-directory"
+    },
+    { "path": "../../util/values" }
+  ]
+}

@@ -1,0 +1,45 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+    {
+      "path": "../../util/brand"
+    },
+    {
+      "path": "../../../vendor/cordis"
+    },
+    {
+      "path": "../../../vendor/schemastery"
+    },
+    {
+      "path": "../../agent/agent"
+    },
+    {
+      "path": "../../agent/tools"
+    },
+    {
+      "path": "../../platform/error"
+    },
+    {
+      "path": "../../platform/scope"
+    },
+    {
+      "path": "../../mcp/mcp-client"
+    },
+    {
+      "path": "../../browser-use/browser-use"
+    },
+    {
+      "path": "../../agent/system-prompt"
+    },
+    {
+      "path": "../../session/working-directory"
+    }
+  ]
+}

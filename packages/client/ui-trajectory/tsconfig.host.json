@@ -1,0 +1,38 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types",
+    "tsBuildInfoFile": "lib/tsconfig.host.tsbuildinfo"
+  },
+  "files": [
+    "src/index.ts",
+    "src/types.ts"
+  ],
+  "references": [
+    {
+      "path": "../../../vendor/cordis"
+    },
+    {
+      "path": "../../session/session"
+    },
+    {
+      "path": "../../agent/tools"
+    },
+    {
+      "path": "../../agent/tool-executor-ptc"
+    },
+    {
+      "path": "../../agent/llm"
+    },
+    {
+      "path": "../../util/values"
+    },
+    {
+      "path": "../../platform/typert-protocol"
+    },
+    {
+      "path": "../../../vendor/schemastery"
+    }
+  ]
+}

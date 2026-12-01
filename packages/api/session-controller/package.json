@@ -1,0 +1,175 @@
+{
+  "name": "@tzs/api-session-controller",
+  "description": "Session Remote commands, cold reads, and live control transport",
+  "version": "0.2.2-rc.5",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://example.invalid/tzs.git",
+    "directory": "packages/api/session-controller"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "types": "./lib/types/client/index.d.ts",
+      "default": "./lib/client.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./types": {
+      "types": "./lib/types/types.d.ts",
+      "default": "./lib/types/types.js"
+    },
+    "./remote-events": {
+      "types": "./lib/types/remote-events.d.ts",
+      "default": "./lib/types/remote-events.js"
+    },
+    "./client/directories": {
+      "types": "./lib/types/client/sessions/directories.d.ts",
+      "default": "./lib/types/client/sessions/directories.js"
+    },
+    "./typert": {
+      "types": "./lib/typert.host.d.ts",
+      "default": "./lib/typert.host.js"
+    },
+    "./remote": {
+      "types": "./lib/typert.remote-client.d.ts",
+      "default": "./lib/typert.remote-client.js"
+    },
+    "./locale/*.json": "./locale/*.json"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/brand": "workspace:*",
+    "@tzs/deque": "workspace:*",
+    "@tzs/timeout": "workspace:*",
+    "@tzs/schemastery": "workspace:*",
+    "mime-types": "^3.0.2",
+    "zod": "4.6.6",
+    "@tzs/agent": "workspace:*",
+    "@tzs/agent-default-model": "workspace:*",
+    "@tzs/agent-preset-registry": "workspace:*",
+    "@tzs/api-gateway": "workspace:*",
+    "@tzs/attachment": "workspace:*",
+    "@tzs/client-connection": "workspace:*",
+    "@tzs/client-file-upload": "workspace:*",
+    "@tzs/commands": "workspace:*",
+    "@tzs/credentials": "workspace:*",
+    "@tzs/file-reference": "workspace:*",
+    "@tzs/fs": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/native-command": "workspace:*",
+    "@tzs/scope": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/session-persistence": "workspace:*",
+    "@tzs/session-projection": "workspace:*",
+    "@tzs/session-projection-cache": "workspace:*",
+    "@tzs/session-query": "workspace:*",
+    "@tzs/session-title": "workspace:*",
+    "@tzs/settings": "workspace:*",
+    "@tzs/skills": "workspace:*",
+    "@tzs/subagent": "workspace:*",
+    "@tzs/typert-protocol": "workspace:*",
+    "@tzs/typert-registry": "workspace:*",
+    "@tzs/util-time": "workspace:*",
+    "@tzs/util-values": "workspace:*",
+    "@tzs/util-workspace-path": "workspace:*",
+    "@tzs/workspace": "workspace:*",
+    "@tzs/working-directory": "workspace:*",
+    "@tzs/api-remote-access": "workspace:*",
+    "@tzs/agent-loop": "workspace:*",
+    "@tzs/attachment-local": "workspace:*",
+    "@tzs/client-store": "workspace:*",
+    "@tzs/fs-local": "workspace:*",
+    "@tzs/permission-presets": "workspace:*",
+    "@tzs/session-persistence-jsonl": "workspace:*",
+    "@tzs/storage": "workspace:*",
+    "@tzs/storage-domain": "workspace:*",
+    "@tzs/storage-json": "workspace:*",
+    "@tzs/util-crypto": "workspace:*",
+    "@types/mime-types": "^3.0.1"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:~"
+  },
+  "devDependencies": {
+    "@tzs/cordis": "workspace:~",
+    "@tzs/brand": "workspace:*",
+    "@tzs/deque": "workspace:*",
+    "@tzs/timeout": "workspace:*",
+    "@tzs/schemastery": "workspace:*",
+    "@tzs/agent": "workspace:*",
+    "@tzs/agent-default-model": "workspace:*",
+    "@tzs/agent-preset-registry": "workspace:*",
+    "@tzs/api-gateway": "workspace:*",
+    "@tzs/attachment": "workspace:*",
+    "@tzs/client-connection": "workspace:*",
+    "@tzs/client-file-upload": "workspace:*",
+    "@tzs/commands": "workspace:*",
+    "@tzs/credentials": "workspace:*",
+    "@tzs/file-reference": "workspace:*",
+    "@tzs/fs": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/native-command": "workspace:*",
+    "@tzs/scope": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/session-persistence": "workspace:*",
+    "@tzs/session-projection": "workspace:*",
+    "@tzs/session-projection-cache": "workspace:*",
+    "@tzs/session-query": "workspace:*",
+    "@tzs/session-title": "workspace:*",
+    "@tzs/settings": "workspace:*",
+    "@tzs/skills": "workspace:*",
+    "@tzs/subagent": "workspace:*",
+    "@tzs/typert-protocol": "workspace:*",
+    "@tzs/typert-registry": "workspace:*",
+    "@tzs/util-time": "workspace:*",
+    "@tzs/util-values": "workspace:*",
+    "@tzs/util-workspace-path": "workspace:*",
+    "@tzs/workspace": "workspace:*",
+    "@tzs/working-directory": "workspace:*",
+    "@tzs/api-remote-access": "workspace:*",
+    "@tzs/agent-loop": "workspace:*",
+    "@tzs/attachment-local": "workspace:*",
+    "@tzs/client-store": "workspace:*",
+    "@tzs/fs-local": "workspace:*",
+    "@tzs/permission-presets": "workspace:*",
+    "@tzs/session-persistence-jsonl": "workspace:*",
+    "@tzs/storage": "workspace:*",
+    "@tzs/storage-domain": "workspace:*",
+    "@tzs/storage-json": "workspace:*",
+    "@tzs/util-crypto": "workspace:*"
+  },
+  "tzs": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@tzs/api-gateway",
+        "@tzs/client-file-upload"
+      ]
+    }
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/client.js",
+    "lib/types/**/*.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "lib/typert.host.js",
+    "lib/typert.host.d.ts",
+    "lib/typert.remote-client.js",
+    "lib/typert.remote-client.d.ts",
+    "lib/typert.remote-client.d.ts.map",
+    "src"
+  ]
+}

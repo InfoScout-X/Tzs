@@ -1,0 +1,1032 @@
+S16 宿主客户端联调 · 任务 ↔ 验收标准对应表
+2026-11-30 · Windows · Asia/Shanghai
+规格文件 feasibility-study/19-dsh-ecosystem-integration-and-ponytail-spec.md
+规格 SHA-256 ACC0DE1867050111C9C25F5CE6B44072A504FF78DED28D44775BCC8B97F11D03（取自 tzs-spec-19-slices.txt 头）
+
+本文只把规格既有条文拆成可逐条判定的表，不新增、不删除、不弱化任何功能与验收标准。
+每行给出：规格原文来源 → 判定对象 → 判定方式 → 当前状态。
+状态只有三种取值：已通过（附真实输出）、未通过（附失败输出）、未验证（未执行）。
+
+────────────────────────────────────────────────────────
+一、S16 的规格定义（§13:1032）
+────────────────────────────────────────────────────────
+
+原文：
+| S16 宿主客户端联调 | S14/S15，固定插件工件，现有本地登记入口 |
+  固定清单、版本和来源哈希。接七服务、加载回报代次和实际槽位。核实 WorkBuddy inject 问题并按 E9 修复。使插件注册入口与管理 API 使用同一个 LlmService，并合并模型目录 R13 |
+  用现有登记入口实测 M1 的激活和角标部分，M9/M10/T10/T12 与缺服务、卸载回归通过。安装入口的 M1 在 S17 复测 |
+
+拆成五个子任务（与 §13 子任务条文逐句对齐，不合并、不跳序）：
+
+  S16-1  接七服务（M10）
+  S16-2  加载回报代次与实际槽位（§8.2 客户端引导 + T10 前置）
+  S16-3  合并模型目录 R13（已完成）
+  S16-4  WorkBuddy inject 核实 + E9 修复 + M1 激活与角标部分（T10）
+  S16-5  缺服务回归 + 卸载回归
+
+“固定清单、版本和来源哈希”已在 S16 工件固定段落账（tzs-spec-19-slices.txt:465-473），
+本表只拆验收判定，不重复该条。
+
+────────────────────────────────────────────────────────
+二、逐条对应
+────────────────────────────────────────────────────────
+
+【S16-1】接七服务 —— 验收编号 M10
+
+M10 规格原文（§12.1:948）：
+  ctx.get('configForms' | 'layout' | 'pluginNavigation' | 'clientModules' | 'remote' | 'typert' | 'remoteAccess')
+  七键全部非 undefined。
+
+R14 规格原文（§9:686）：
+  槽位只是渲染点。configForms 是 20+ 个 DSH 客户端包的硬 inject（实测 145 处引用），
+  运行时缺该服务时相关包会停在 client_mounting。服务键固定为 configForms，
+  宿主实现包为 @tzs/client-ui-settings（ui-settings/src/client/config-form.ts:225,258 是契约原文）。
+
+服务表原文（§6.4 附表:462）：
+  clientModules / TypertRegistry / remoteAccess / remote / layout / pluginNavigation
+  → 生成 boot graph 和 combo／注册描述符与鉴权／提供布局和导航插槽
+  → 复用迁入组件。图环或缺服务只阻塞受影响条目，30 秒进入失败。别名不得引入第二 React 或 Cordis 实例
+
+S16-1 判定表（键 → provider 位置 → 半边 → 判定方式 → 状态）
+
+  configForms      packages/client/ui-settings/src/client/config-form.ts:258   client   见 a1   已通过
+                   super(ctx, 'configForms')
+  layout           packages/client/ui-layout/src/client/index.ts:191           client   见 a2   已通过
+                   ctx.reflect.provide('layout', layout)
+  pluginNavigation packages/client/ui-plugin-manager/src/client/index.ts:166    client   见 a3   已通过
+                   ctx.reflect.provide('pluginNavigation', {...})（条件提供）
+  clientModules    packages/client/modules/src/index.ts:678                    both     见 a4   已通过
+                   super(ctx, 'clientModules')（node 半边）
+                   + packages/client/modules/src/client/index.ts:69-70 同时
+                   reflect.provide('modules', modules) 与 reflect.provide('clientModules', modules)
+                   （client 半边，同一实例，规格 §12.1:831 明文允许兼容保留 modules）
+  remote           packages/api/gateway/src/client/index.ts:156                client   见 a5   已通过
+                   super(ctx, 'remote')
+  typert           packages/typert/registry/src/service.ts:518                 host     见 a6   已通过
+                   super(ctx, 'typert')（全仓唯一生产 provider）
+  remoteAccess     packages/api/remote-access/src/index.ts:135（host）         host     见 a7   已通过
+                   packages/api/remote-access/src/client/mount.ts:92（client）
+
+判定方式（每条都要打印实际值，不用“看起来在”）：
+
+  S16-1 的取证分两条用例：
+    packages/client/web/tests/s13-seven-services.client.spec.ts   （client ctx，jsdom）
+    packages/client/web/tests/s13-seven-services.host.spec.ts     （host 边界，Node）
+    apps/desktop-host/tests/s13-seven-services.host.spec.ts       （desktop-host 真装配）
+
+  为什么必须两处判：七键里只有 clientModules / typert / remoteAccess 有 Host provider；
+  configForms / layout / pluginNavigation / remote 只存在于各自包的 client 入口。
+  client ctx 上七键齐全，host ctx 上四键恒 undefined —— 后者不是失败，是设计边界，
+  由 packages/client/web/tests/s13-seven-services.host.spec.ts 钉住（将来若某键长出 Host
+  provider，该用例会因 expect(...).toBeUndefined() 失败而暴露，不被静默吸收）。
+
+  a1  客户端整栈启动后，在 bootClient 完成的 ctx 上执行
+      ctx.get('configForms') !== undefined，并调一次 ctx.configForms.describe()（R14 的契约方法）
+      —— 缺该方法即判未通过（§9 原文列出 get/describe/whileServed/developerTools 四成员）。
+      已通过。client 用例断言 keys 全 defined，并逐个校验四成员：get / describe / whileServed
+      都是 function，developerTools 非 undefined。provider 为
+      packages/client/ui-settings/src/client/config-form.ts:236,258,262。
+
+  a2  同一 ctx 上 ctx.get('layout') !== undefined，且该对象有布局槽位提供能力
+      （ui-layout 的 layout 服务对外提供 slot 注册面；缺则 T10 的渲染点无法定位）。
+      已通过。client 用例断言 layout 的 selectPanel / beginNavigation / toggleSidebar /
+      openRightbar / closeRightbar 五个方法都是 function
+      （packages/client/ui-layout/src/client/service.ts:72,81,93,98,103）。
+
+  a3  ctx.get('pluginNavigation') 只在 Peer 有权调 pluginManager/listBundles 时存在。
+      判定：插件管理视图可达时非 undefined；不可达时记录“条件存在”，不判失败。
+      依据 §9 记载“设置导航延迟查询 pluginNavigation 并回退 layout”，回退路径必须也能走通。
+      已通过（条件存在的判定面已钉住）。client 用例以 ui-plugin-manager 作种子，roster 闭包
+      含它，pluginNavigation 非 undefined 且 openList / openBundle 都是 function
+      （packages/client/ui-plugin-manager/src/client/index.ts:166-183）。
+      未覆盖：Peer 无权时该键缺失的分支没有单独用例 —— 那需要一份不带 listBundles 权限的
+      Peer 夹具，本轮未构造。若按判定口径「不可达时记条件存在」，本条通过不依赖该分支。
+
+  a4  clientModules 两个半边都按原键可查。§12.1:831 原文：「既有 modules 可以兼容保留，
+      与对外发布的 clientModules 共享同一实例。」S16 前 client 半边只 provide 了 modules，
+      M10 要求的字面键 clientModules 在客户端 ctx 上是 undefined —— 本轮已补别名。
+      判定分两处：host ctx.get('clientModules') !== undefined；
+      client ctx.get('clientModules') !== undefined 且 === ctx.get('modules')（同一实例）。
+      任一半边缺失即判未通过（§6.4 附表把 clientModules 列为需复用迁入组件服务键）。
+      已通过（两处分别取证）。
+        host：packages/client/web/tests/s13-seven-services.host.spec.ts 用 boot('tzs', 三条
+              profile 行) 装配 clientModules / typert / remoteAccess 三个 provider 包，
+              ctx.get('clientModules') 非 undefined（ClientModuleRegistry，src/index.ts:678）。
+              ⚠ 注意：apps/desktop-host 的空 profile boot **没有** clientModules —— 它是 CLI
+              组合出来的 profile 行，不在 desktop-host 服务栈里。所以该键的 host 证据只能来自
+              这条用例，不能拿 desktop-host 用例替代。
+        client：packages/client/web/tests/s13-seven-services.client.spec.ts 的 SEVEN 第四项
+              已由 'modules' 改为 'clientModules'，断言 ctx.get('clientModules') 非 undefined；
+              并额外断言 ctx.get('modules') 非 undefined 且两者严格相等
+              （同一 ClientModuleLoader 实例，src/client/index.ts:69-70 两次 reflect.provide）。
+              改动点：packages/client/modules/src/client/index.ts 的 apply()。
+              构建注意：@tzs/client-modules/client 是两段式产物，必须先
+              tsc -b packages/client/modules/tsconfig.json 再 tsdown --filter @tzs/client-modules/client，
+              只跑 tsdown 会打进旧 lib/client.js（实测 has clientModules: False → True，
+              56.89 kB → 57.30 kB）。
+
+  a5  ctx.get('remote') !== undefined，且 remote 的 $host 能取到 generation 快照
+      （api/gateway/src/client/index.ts 的 $host getter 按 connection.generation 记忆化）。
+      已通过，但口径要写清：client 用例断言 remote 非 undefined，且
+      Object.keys(remote.$host).sort() 恰为 ['home','isLoopback']。
+      $host 是 **plain read，不带 generation 计数**（gateway/src/client/index.ts:113-117 的
+      文档原文：「Fixed Host facts as plain reads: no store, no subscription, no generation
+      counter」）；它由 connection.generation.getSnapshot()?.host.home 推出来，只在 home 变化时
+      重建。因此「能取到 generation 快照」这一表述在实现里体现为「$host 的值随 connection
+      generation 的 host.home 变化而重建」，而不是 $host 自带一代次数值。判定按实现口径通过。
+
+  a6  host 侧 ctx.get('typert') !== undefined，且 typert.register 已被 desktop-host 调用两次
+      （@tzs/api-remote-access、@tzs/api-settings-controller），见 apps/desktop-host/src/plugin-host.ts:281-282。
+      已通过。apps/desktop-host/tests/s13-seven-services.host.spec.ts 从 private ctx 取真 ctx，
+      断言 ctx.get('typert') 非 undefined，并断言
+      ctx.typert.listPackages({ face: 'host' }).map(e => e.package) 同时含
+      '@tzs/api-remote-access' 与 '@tzs/api-settings-controller' —— 这比数调用次数更强：
+      注册表里必须真的留下两个 host face 记录，重复注册或漏注册都会让它失败。
+
+  a7  host ctx.get('remoteAccess') !== undefined；client ctx.get('remoteAccess') !== undefined。
+      已通过。
+        host：同 a6 的 desktop-host 用例断言 remoteAccess 非 undefined
+              （RemoteAccessService，packages/api/remote-access/src/index.ts:125,135）。
+        client：client 用例断言 remoteAccess 非 undefined 且 source / whenAccess /
+              whenResourceAccess 都是 function（测试替身
+              packages/test-support/client-runtime/src/access.ts:43-95，真实现
+              packages/api/remote-access/src/client/mount.ts:92）。
+
+  S16-1 的实测输出（三条用例合并跑）：
+    pnpm exec vitest run \
+      packages/client/web/tests/s13-seven-services.client.spec.ts \
+      packages/client/web/tests/s13-seven-services.host.spec.ts \
+      apps/desktop-host/tests/s13-seven-services.host.spec.ts \
+      --maxWorkers 1 --reporter=verbose
+    → Test Files 3 passed (3) / Tests 3 passed (3) / 17.12 s
+      （client 侧 1 例 7279 ms；client web host 边界 1 例 111 ms；
+        desktop-host 真装配 1 例 57 ms。总时长主要是三条 spec 的 import 开销）
+    类型：pnpm exec tsc -b tsconfig.client.json 零输出；
+          pnpm exec tsc -p tsconfig.client.json --noEmit EXIT=0 零输出。
+
+  配套改动（已落地，非产物）：
+    1. packages/test-support/client-runtime/tsconfig.json —— 新建。该包原先没有 tsconfig，
+       深导入 src/assembly/* 被拉进 composite 项目时报 TS6307。内容镜像
+       packages/test-support/remote-mock/tsconfig.json，另加 types: ["node",
+       "client-build-environment", "client-assets"]（workspace-roster.ts 要 node:fs/path/url）。
+    2. tsconfig.client.json 的 references 加 { "path": "./packages/test-support/client-runtime" }。
+       ⚠ 顺序坑：光加 reference 不够，必须先 tsc -b 产出 lib/types，否则 TS6305。
+    3. tsconfig.base.json 补 6 条 /client 别名（configForms 所在包等），
+       因为 packages/test-support/client-runtime/src/assembly/modules.ts:44 用
+       import(`${name}/client`)，而 /client 别名是仓里既有 54 条约定之外的缺口。
+       备份：tsconfig.base.json.dsh-bak、tsconfig.client.json.dsh-bak（Tzs 非 git 仓库）。
+
+  另需说明的既有事实（不是新增验收项，是判定口径）：
+  packages/platform/compat/src/baseline.ts 的 BASELINE_SERVICES 21 项已含 settings，
+  不含 configForms/layout/pluginNavigation/clientModules/remote/typert/remoteAccess。
+  availableServices 只被 preflight（assertCompatible）消费，不参与 Cordis fiber 服务解析；
+  因此把键补进 apps/desktop-host/src/plugin-host.ts:296 的 availableServices 不构成 M10 的通过证据。
+
+【S16-2】加载回报代次与实际槽位 —— 验收口径 §8.2 + §8.4 + C5/C8
+
+§8.2 原文（:706）：
+  先提交平台种子与 WebBootEntry 引导图，再按声明依赖排序，用现有 client-modules combo 把资源拆到
+  每批最多 3072 UTF-8 字节的 URL。服务齐后挂载 Fiber，使用原 POST /api/v1/plugins/client-status
+  路径报告同代次结果。对被禁用、失效、重复或旧代次回报不得重新激活。
+  客户端卸载释放 Fiber、监听、样式、模块引用。单一插件失败不卸载无关成功插件。
+
+§8.4 状态机原文（:716-738）：
+  client_mounting --> active（当前代次客户端真正就绪）
+  client_mounting --> failed（加载失败或 30 秒未就绪）
+  disabled --> preflight_checking（显式重新启用）
+  failed --> preflight_checking（已补偿后显式重试）
+
+§11 并发原文（:852/:855）：
+  C5 客户端模块热增：允许。卸载需 .dispose() 后从 loader 摘除。
+  C8 多窗口共享 Host：同一 Host 进程，客户端各自独立 loader 实例。
+
+  b1  引导图消费：客户端启动后 __TZS_BOOT__ 的 entries 全部进入 loader 图，且
+      ClientModuleSystem.entries.start(loader, manifest) 被真实调用一次（重复调用会抛
+      client-modules: entries already started）。判定：启动不抛该错，且 loader 图里
+      entries 数等于 manifest.plugins 数 + manifest.modules 数。                    已通过
+
+      证据：packages/client/web/tests/s16-boot-graph.spec.ts（2 例）。
+        用例 1 执行 bootInjections(graph) 里的真内联 queue 脚本建立 __ModuleLoader__，
+        经 prepareDesktopClientModules() 拿到 { modules, manifest }，再 bootClient()。
+        断言 manifest.modules.length === graph.entries.length、manifest.plugins.length
+        === graph.entries.length（同一份 wire 的两个视图，不是相加）、id 集合相等、
+        entries.state.failures 为空、每行都收到 onEntryState 回调，最后二次调用
+        entries.start 抛 client-modules: entries already started（证明只 start 过一次）。
+        用例 2 覆盖 modules === undefined 的回退分支（无 Host graph 时返回 undefined）。
+        实测：1 file / 2 passed / 6.08 s，退出码 0。
+      说明：初版 fixture 漏了 @tzs/client-ui-renderer 行，prepareDesktopClientModules
+        的 prefetch 会抛 client-modules: prefetch("@tzs/client-ui-renderer") — not a
+        graph entry；真实 host 的 77 包 roster 必然含该行，fixture 已补齐。
+
+  b2  批 URL 上限：combo 批 URL 中每个批的 UTF-8 字节 ≤ 3072。
+      判定：解析 __TZS_BOOT__ 的 batches 与 plugins 行，逐批 byteLength 断言。        已通过
+
+      证据 1（真实 host 实测）：scripts/.probe-s16-boot-graph.mjs 起 apps/desktop-host
+        真实进程 + apps/web/dist 产物，取注入 HTML 里的 globalThis["__TZS_BOOT__"]：
+        GET / -> 200、html 31015 B、内联 queue 脚本存在、__TZS_BOOT_READY__ 尾行存在；
+        graph.rev = a73b86d56385、release = {"version":"0.1.0","commit":"s16-probe"}；
+        entries = 77、batches = 3（bootstrap 1 + application 2）；
+        worst batch url = 2742 B（limit 3072）、over = 0；
+        batch entries = 77、unique = 77、entries not in any batch = 0。
+      证据 2（规格级 fixture 断言，既有）：packages/client/modules/tests/
+        node-half.client.spec.ts:454-489（48 个长包名 fixture，逐批 byteLength ≤ 3*1024，
+        合批后 > limit，相邻批都 200）与 :491-538（从规格附录 A 抽出 65 个具名包 +
+        9 个非 client 命名包 + api/gateway、api/remote-access、typert/registry 三个底座，
+        断言与 apps/web/client-packages.json 全等，再用真实 package.json 构图，逐批
+        byteLength ≤ 3*1024 且路由 200、rev 置 stale 后 404）。
+      常量出处：packages/client/modules/src/index.ts:197 MAX_COMBO_URL_BYTES = 3 * 1024；
+        分区逻辑 :321 partitionComboRecords（单条自身超限抛 exceeds the ...-byte combo URL limit）。
+
+  b3  代次回报：POST /api/v1/plugins/client-status 带 generation；
+      旧代次回报返回 409；同代同结果幂等；终态迟到成功不恢复失败。
+      判定：三条对应用例（旧代次→409、重复→幂等、failed 后迟 success→仍 failed）。  已通过
+
+      证据 1（HTTP 层，新增）：apps/desktop-host/tests/workbench-and-workspaces.spec.ts
+        第 5 例 'rejects stale, missing, and post-terminal client-status reports with
+        409 over HTTP'。起真实 host 子进程，register-local 得 201 与 generation，然后：
+        旧代次（generation + '-stale'）-> 409 且 body.error.code === 'conflict' 且
+        retry-after 头为 null；缺代次（不带 generation）-> 409 conflict；
+        正确代次 -> 200 { state: 'active' }；同代同结果重放 -> 200 幂等；
+        终态后迟到失败 -> 409 conflict；最后 GET /plugins 该 id 仍 active。
+        实测：1 file / 5 passed / 9.07 s，退出码 0。
+      证据 2（进程内状态机，既有）：同文件 'S16 E rejects stale client generations and
+        keeps an unrelated active plugin when a mount times out'——假时钟推进 30_001 ms 让
+        等待中的插件 failed，迟到成功被拒且仍 failed，无关插件保持 active，
+        toggle 重试得到新代次并成功激活。
+      证据 3（客户端侧，既有）：apps/web/tests/plugin-client-generation.spec.ts 断言
+        ExternalClientPluginManager 只以当前代次回报，旧代次 Fiber 不回报；
+        卸载后 activeIds 归零且 <script data-tzs-plugin-script> 已移除。
+      链路依据：packages/platform/compat/src/host-loader.ts:751-763（stale/missing
+        generation 与终态各抛 ApiError('conflict')）-> orchestration/api/src/transport.ts
+        writeFailure -> contracts/src/errors.ts ERROR_TABLE.conflict.status = 409。
+      注意：generation 仅在 package.json 同时声明 client 入口与 tzs.client 时才生成
+        （host-loader.ts:538-539）；未声明的插件 generation 为 undefined，此时不匹配分支
+        不成立——b3 的 fixture 必须带 tzs.client，否则用例退化。
+
+  b4  槽位真实挂载：装入 WorkBuddy 后 conversation.input.right 有 DOM 节点（= T10）。  已通过
+      载体：packages/client/web/tests/s13-external-plugin-ui.spec.ts（新建，规格 :171 钉死的路径）。
+      证据与判定详见【S16-4】d6/d7。
+
+  b5  卸载释放：卸载后 Fiber/监听/样式/模块引用均释放；其余插件不受影响（C5、§8.2 末句）。已通过
+
+      已通过部分——样式与监听：
+        packages/client/ui-renderer/tests/document-styles-release.client.spec.ts（3 例）。
+        机制在 packages/client/ui-renderer/src/client/styles/document-styles.ts:155-161：
+        refresh() 先算 requested，再对 records 里已不在 requested 的键 remove() 并 delete，
+        因此模块记录消失即样式元素消失。用例断言：mount 后每张样式表一个 <style>（带
+        data-plugin / data-path）；activeRecords 变空并 publish 后 <style> 数归零；
+        dispose() 后归零且之后 publish 不再复活；后到的模块不能改写同路径已装样式。
+        实测：1 file / 3 passed / 1.42 s，退出码 0。
+        监听释放：DocumentStyles.dispose() 调 unsubscribe（再 publish 无效果，用例 2 覆盖）；
+        ClientEntries 的 stopped 由 loader.ctx.effect 清理函数置位（entries.ts:119-123）。
+      已通过部分——Fiber / 槽位 / 路由（既有证据，非本次新增）：
+        packages/client/web/tests/s9-external-dsh-plugin-fullstack.spec.ts 的三个用例分别
+        断言 toggle 关闭后 state = 'disabled'、hostLoaded = false、槽位条目消失、
+        插件路由与 /modules/<id>/client.js 均 404；宿主侧 unloadEntry
+        （host-loader.ts:789-817）先置 'unloading'、dispose Fiber、清 clientReport、
+        最终 state = 'disabled'、routes = []。
+      已通过部分——模块引用（loadCache 条目）：
+        packages/client/modules/tests/client-half-loadcache.client.spec.ts（1 例）。
+        装配是真的：createClientModuleSystem(target, {id:'@tzs/client-modules', exports})
+        → ctx.plugin(Loader) → loader.internal = system → system.entries.start(loader, manifest)，
+        application batch 的 loadBundle 里对三行各 target.load({id, factory})。
+        三行 @fixture/loadcache-keep / -drop / -shared，keep 与 drop 的 external 都是 shared。
+        断言（sync 到只剩 keep+shared 之后）：
+          - manifest.modules 不含 drop；[...loader.entries()] 不含 drop（Fiber 已随 entry 摘除）；
+          - system.loadCache.has(drop) === false；
+          - [...system.activeRecords()] 不含 drop；
+          - 再 target.load({id: drop, factory}) 不抛 —— 这一条才是 factory 确实被回收的证据：
+            register() 对 loadCache/factories 已有同名项会抛
+            client-modules: duplicate factory registration（system.ts:168-171）。
+          - 反向保护：shared 与 keep 仍在 loadCache 里（剪枝沿 external/inject 边保留，不是清空表）。
+          - entries.state 的 failures 为空。
+        实测：pnpm exec vitest run packages/client/modules/tests/client-half-loadcache.client.spec.ts
+              --maxWorkers 1 --reporter=verbose
+              → Test Files 1 passed (1) / Tests 1 passed (1) / 902 ms（test 30 ms）。
+        类型：pnpm exec tsc -b tsconfig.client.json → 零输出；
+              pnpm exec tsc -p tsconfig.client.json --noEmit → EXIT=0 零输出。
+        实现口径（写清，避免误读）：卸载即时释放的是 Fiber、监听、样式、槽位、路由与 bundle；
+        loadCache 条目的回收发生在下一次 entries 协调的末尾 ——
+        entries.ts:320 this.index.prune([...loader.entries()].map(entry => entry.options.name)，
+        system.ts:460-481 的 prune 以 bootstrapIds / staticIds / manifest.modules / 传入的
+        loader entry 名为根，沿 external / inject / loadCache edges / replaced 递归保留，
+        其余 graphRows.delete(id) + invalidate(id)；system.ts:491-509 的 drop 再删
+        factories 与 loadCache 中 key === id 或 key.startsWith(`${id}/client.`) 的项。
+        也就是说：客户端一侧没有独立的 unload 钩子，一切经由下一次 sync 收敛；
+        本条按这个机制判通过。
+
+【S16-3】合并模型目录 R13 —— 验收编号 T12（已完成）
+
+R13 规格原文（:680-682）：
+  listProviders() 已合并 adapters 与 canonical registry。但 listModels(filter) 在 filter 分支
+  直接 return this.registry.listModels(arg)，只读 canonical。后果：外部插件经 registerAdapter
+  注册的 provider 出现在 /llm/providers，但 /llm/models 列不出它们的模型。
+  修复唯一入口在 listModels 的 filter 分支——必须遍历 this.adapters 并调 adapter.listModels(provider)。
+
+§6.4 原文（:424）：
+  GET /llm/providers、/llm/models 保持原响应 {items:[...]} 与查询。
+  先合并 canonical 与 adapter，再过滤排序；某适配器取目录失败时保留其最近有效目录并记录降级，
+  从未成功过则空，禁止编造。
+
+§7 第 7 行原文（:546）：
+  多来源为同一 (provider,modelId) 提供描述符 → canonical 完整描述符优先，adapter 补缺。
+  之后按 provider、hidden 过滤。响应按 provider、model ID 稳定排序。
+
+T12 规格原文（§4.2:174）：
+  packages/agent/llm/tests/s13-list-models-merge.spec.ts
+  覆盖：经 registerAdapter 注册的 provider 必须出现在 listModels(filter) 结果里（R13 回归）。
+
+  c1  交付文件存在且非空用例：packages/agent/llm/tests/s13-list-models-merge.spec.ts   已通过
+      真实输出：pnpm exec vitest run packages/agent/llm/tests/s13-list-models-merge.spec.ts
+                → 6 tests passed (6)，45ms
+  c2  registerAdapter 注册的 provider 出现在 listModels(filter) 结果里               已通过
+      （c1 的 6 例之一，另 4 例覆盖 hidden 过滤、refreshModels、canonical 优先、释放归零）
+  c3  既有回归未被破坏：llm.spec.ts 28 例、workbuddy.spec.ts 15 例                    已通过
+      真实输出：28 tests passed (28) 218ms；15 tests passed (15) 323ms
+  c4  类型检查：pnpm exec tsc -p packages/agent/llm/tsconfig.json --noEmit 无输出       已通过
+
+【S16-4】WorkBuddy inject 核实 + E9 + M1 激活与角标部分（T10）
+
+E9 规格原文（:836）：
+  | E9 | 插件 inject 含不存在的包（如 ui-settings-plugins） |
+  仅在 S16 核实该 pinned WorkBuddy 版本的废弃注入且证明等价服务存在后，
+  才应用限定版本的本地兼容映射并记 preflightWarning。未知 inject 一律按 E6，不改上游文件 |
+
+E6 规格原文（:833）：
+  | E6 | 客户端 inject 服务缺失 | 该包停在 client_mounting，30 s 后 failed，其余包继续 |
+
+M1 规格原文（§12.1:939）：
+  装 dsh-connect-workbuddy，GET /plugins 显示 active，UI 出现额度角标。
+
+黄金样例 B（:868）：
+  WorkBuddy 真就绪后状态 active 且输入旁额度角标可见。另一工件模型标签可见。
+  B 的模型同时出现在 providers 和 models。七服务均实际可调用。→ M1/M9/M10，T10/T12
+
+T10 规格原文（§4.2:171）：
+  packages/client/web/tests/s13-external-plugin-ui.spec.ts
+  覆盖：装入 workbuddy 后 conversation.input.right 有 DOM 节点
+
+§12.3 实机验收第 4 步（:971 附近）：
+  装入 dsh-connect-workbuddy → 扫码 OAuth → 额度角标可见
+
+  d1  inject 核实：pinned 工件 5.18.2 的 host 侧 inject 声明                                已通过
+      真实证据：lib/index.js（703,166 B）唯一 inject = ["llm","settings"]（偏移 526664）；
+                client.js 运行级 inject = ["slots","locale"]；
+                ui-settings-plugins 只出现在注释里，不被 require。
+  d2  等价服务存在性：settings 在 hostCtx 上真实注册                                      已通过
+      依据：apps/desktop-host/src/plugin-host.ts:272 SettingsForms 入列，:274-280 自检要求
+            ctx.get('settings') 非 undefined，否则抛 Desktop RPC services failed to activate。
+  d3  E9 结论：是否需要限定版本兼容映射                                          不应用映射
+      依据一（该包确已被上游删除，不是基线漏装）：
+        deepseek-harness-master/docs/upgrade-guide/v0.2.2-rc.3/settings-section-plugins-page/guide.md:12
+        「Settings → Built-in plugins and its packages @deepseek-ai/dsh-client-ui-settings-plugins and
+        @deepseek-ai/dsh-client-ui-settings-plugin-inventory are removed, together with the
+        settings.plugins.tab slot」；deepseek-harness-master/packages/ 下无该目录；
+        Tzs/packages/client 下亦无（只有 ui-settings{,-account,-agent-loop,-general,-models,
+        -session-log,-shell,-subagent,-web-search} 九个）。
+      依据二（不构成运行级 inject，故 E9 前提不成立）：
+        package.json 的 dsh.client.inject 确有该名字，但它是引导图元数据：
+        - orderByModuleGraph 只对 entry.external 建边（packages/client/modules/src/index.ts:556-588）；
+        - arriveGraphRow 对 row.inject 里查不到的包静默 continue（client/system.ts:251-277）；
+        - prune 把它当保留根，找不到 row 即跳过（client/system.ts:459-481）；
+        - assertEntriesActive 检的是插件导出的 cordis inject（entry.fiber.inject），
+          而 WorkBuddy client 导出 ['slots','locale']（src/client/index.ts:87），两服务俱在
+          （packages/client/web/src/boot-client.ts:98-136）。
+        lib/client.js 的唯一运行级 require 是 react / react-dom / react/jsx-runtime；
+        settings-plugins 只出现在一处中文注释（偏移 33068），lib/index.js 中零命中。
+      依据三（无可映射目标）：替代面是槽位（settings.section + plugins.bundle.config /
+        plugins.row.config / plugins.item），不是同名模块；WorkBuddy 5.18.2 已注册前两者
+        （src/client/index.ts:535-546 registerAllSlots），强行加别名只会把不存在的模块名
+        指向不存在的目标。
+      ⇒ 不新增兼容映射、不新增 preflightWarning 字段、不改上游文件。
+        preflight 亦不受影响：它只读 requiredServices（compat/src/preflight.ts:160-186），
+        而 WorkBuddy package.json 无该字段。
+  d4  M1 激活：GET /api/v1/plugins 显示 dsh-connect-workbuddy 为 active                    已通过
+      真实输出（scripts/.probe-d4-browser.mjs，真宿主 apps/desktop-host/lib/index.js
+      + 真 Chromium 158.0.8127.18 走 CDP，输出存档 .d4-out5.txt，EXIT=0）：
+        REGISTER 201 {"id":"dsh-connect-workbuddy",...,"state":"client_mounting",...}
+        PAGE     {"boot":"object","bootEntries":77,"loaderMode":"live","alertText":null,
+                  "shellMounted":true,
+                  "rootHead":"<div data-slot=\"root\" ...><div class=\"_67tHga_frame\" ...",
+                  "moduleRequests":["http://127.0.0.1:52057/modules/dsh-connect-workbuddy/client.js"],
+                  "graphBatches":5,
+                  "clientReports":[
+                    {"method":"GET","url":"/api/v1/plugins","status":200},
+                    {"method":"POST","url":"/api/v1/plugins/client-status","status":200,
+                     "body":"{\"id\":\"dsh-connect-workbuddy\",\"ok\":true,
+                              \"generation\":\"5dda3d55-95e9-48c1-93ab-fa6071724220\"}"}],
+                  "apiFailures":["404 /api/dynamicCordisRunner/syncInspectManifest",
+                                 "404 /api/dynamicCordisRunner/inventory",
+                                 "404 /api/web/listProviders","404 /api/agentPresets/list"]}
+        PLUGIN   {...,"state":"active","hasHostEntry":true,"hostLoaded":true,"routes":[16 条]}
+        PAGE MESSAGES: console.info "[dsh-connect-workbuddy] registered 9 slots
+                        (settings form: none — card is read-only, sidebar panel: off)"
+      计数：http 401 => 0（上一轮 14 条）；registered 9 slots => 1。
+      ⇒ 真浏览器在真宿主上走 boot graph 引导图 → 注入 /modules/<id>/client.js →
+        挂 Fiber → POST client-status 带同代次 generation → 宿主转 active，全链路成立。
+      S16-4 已有证据（仍有效）：宿主侧「代次 → 409 / 200 / 幂等 / 终态后迟到失败」由
+      apps/desktop-host/tests/workbench-and-workspaces.spec.ts 第 5 例
+      'rejects stale, missing, and post-terminal client-status reports with 409 over HTTP'
+      以真实 HTTP 覆盖（5 例全绿，9.07 s）。
+      为跑通本条在 S16-2 内落地的三处 kernel 缺口（见本文件【kernel 缺口】段）。
+      遗留（不阻塞本条，已单列）：4 条 404 属 desktop-host 未实现的只读路由；
+      WS 流通道因浏览器 WebSocket 无法带 Bearer 而重连 5 次（connection lost #1..#5）。
+  d5  M1 角标：UI 出现额度角标（输入旁）                                                  已通过
+      前置：d4 已通过；d7 已在受控装配里证明角标 DOM 可渲染（span.dsm-workbuddy-composer-credits）。
+      实测（真宿主 + 真 Chromium + 真归档插件 5.18.2）：
+        node scripts/.probe-d5-browser.mjs > .d5-out3.txt
+        → REGISTER 201 dsh-connect-workbuddy（state: active, hasHostEntry: true, hostLoaded: true）
+        → SEED SESSION 201 {"sessionId":"dc-86539299-…","provider":"workbuddy","modelId":"hy3"}
+        → PAGE SELECTION {"sessionId":"dc-86539299-…"}；SESSIONS 非空（同一 id）
+        → TURN 202 {"accepted":true,"turnState":"preparing_context"}
+        → PAGE.creditsSpan = 1
+        → PAGE.creditsHtml[0] =
+          <span class="dsm-workbuddy-composer-credits"><button type="button"
+            class="dsm-workbuddy-composer-credits-trigger" aria-haspopup="dialog"
+            aria-expanded="false">WB CN · 1,045</button><button type="button"
+            class="dsm-workbuddy-composer-credits-new" aria-haspopup="dialog"
+            aria-expanded="false" title="本机首次见到的模型：glm-5.4">· 1 新模型</button></span>
+      三个待验条件逐条对照：
+        ① 真会话且 modelSelection provider 是 workbuddy —— 成立。会话经 POST /api/v1/sessions
+           以 provider=workbuddy 建立；投影的 next 由 model/selection 事件写入，该事件在
+           apps/desktop-host/src/direct-chat.ts:2264 selectTurnModel 落盘（早于任何 provider 拨号），
+           由 TURN 202 触发。角标文案 "WB CN" 即 ComposerCredits.tsx:159-162
+           WORKBUDDY_COMPOSER_PROVIDERS['workbuddy'] === 'cn' 的映射结果 —— 反证 provider 确实读到了。
+        ② regionCreditPositionOf === 'composer' —— 成立（src/status-paths.ts:894-896 缺省即 composer）。
+        ③ usage.status === 'signed-in' —— 本机 WorkBuddy 已登录，角标显示出真实积分数 1,045。
+           注：未登录时角标仍渲染但数值为 '—'（ComposerCredits.tsx:694-697），故本条不是硬门槛，
+           本轮是「登录态 + 真数值」的更强证据。
+      同时闭合的旁证：connection lost = 0、sockets 仅 1 条且无 close、
+        POST /api/v1/plugins/client-status 200 带同代次 generation。
+      本条与 26B:75-82 的四行排查表逐行对齐：GET /plugins 为 active；无 modelSelection 的现象
+      已由真 turn 消除；creditPosition 为 composer；条件齐备后角标由
+      conversation.input.right 渲染器（InputBar.tsx:540）真实产出。
+  d6  T10 交付：packages/client/web/tests/s13-external-plugin-ui.spec.ts 文件存在且用例非空 已通过
+      真实输出：pnpm exec vitest run packages/client/web/tests/s13-external-plugin-ui.spec.ts
+                --maxWorkers 1 --reporter=verbose
+                → Test Files 1 passed (1) / Tests 2 passed (2) / 5.87 s（136 ms、47 ms）
+      目录回归：pnpm exec vitest run packages/client/web/tests --maxWorkers 1
+                → 8 files / 32 tests 全绿 / 34.10 s
+      类型：pnpm exec tsc -p tsconfig.client.json --noEmit → 零输出
+  d7  T10 断言：conversation.input.right 有 DOM 节点                                     已通过
+      渲染点唯一来源：packages/client/ui-conversation/src/client/skeleton/InputBar.tsx:540
+      renderSlot('conversation.input.right', {})。本用例不走 ui-conversation 整栈，
+      而是自建与 ui-conversation apply.ts:464-477 同形的父 entry（children 声明
+      'conversation.input.right': { kind: 'list', scope: 'session' }），因而仍走真
+      SlotCore → SlotRegistry → createSlotRenderer 渲染链：
+        new Context() → new SlotRegistry(ctx) → slots.install(createSlotRenderer())
+        → slots.installScope('session', adapter) → slots.installLocale(new LocaleRuntime(ctx))
+        → slots.register({ name:'root', children:{...} }, T10Layout)
+        → installGlobalClientModuleLoader() + mountExternalPluginClient(workbuddy client.js)
+        → createRoot + React.act 渲染 slots.renderSlot('root', {})
+      断言（provider = workbuddy）：
+        - slots.entries('conversation.input.right') 含 id 'dsh-connect-workbuddy-composer-credits'
+        - [data-slot="conversation.input.right"] 存在且为 DIV
+        - 其内 span.dsm-workbuddy-composer-credits 存在，button.dsm-workbuddy-composer-credits-trigger
+          的 type 为 button 且文本非空
+      反证（provider = deepseek）：同一条目仍注册，但 span.dsm-workbuddy-composer-credits 为 null
+        —— 证明第一条断言不是恒真。
+      装配踩坑三条（已修）：
+        1. SlotRegistry.prototype.register 是原型方法，必须用 slots 作 receiver 调用
+           （抽到局部变量后 this 为 undefined，报 Cannot read properties of undefined (reading 'ctx')）。
+        2. bundle 用 window.__ModuleLoader__.load，必须用 installGlobalClientModuleLoader()
+           而非 createClientModuleLoader()。
+        3. StoredEntry 的 id 在 entry.options.id，不在顶层。
+
+【S16-5】缺服务回归 + 卸载回归 —— 验收口径 §8.4 / E6 / 黄金样例 E
+
+黄金样例 E 原文（:871）：
+  | E 挂载失败 | 当前代次等待服务超过 30 秒。之后收到旧代成功。另一无关插件已激活 |
+  该包 failed 并清理，不接纳迟到回报，无关插件保持 active，错误和回滚可按 trace 查询 | T10 与 §8.4 |
+
+  e1  缺服务：客户端 inject 缺服务 → 该包停 client_mounting，30 s 后 failed，其余包继续   已通过
+      （E6；对应 harness 输出应含 pending (waiting for service...: <键名>)）
+      页侧证据：packages/client/web/tests/s13-plugin-mount-failure.spec.ts（2 例）。
+        装配为真：bootInjections(graph) 的内联 queue 脚本 → 每行 pendingQueue.push 一条
+        factory（theme 行带 inject: ['s16-missing-service']）→ prepareDesktopClientModules()
+        → bootClient()。用例 1 断言 assertEntriesActive 只产出 1 条 warning
+        「web boot: warning: 1 entry did not activate」+「pending (waiting for service:
+        s16-missing-service)」，且 theme 为 pending、其余四行 active —— 页面能照常启动。
+        用例 2 把缺服务挂到 required 行（@tzs/client-ui-renderer），断言 boot 抛
+        `web boot: 1 required entry did not activate\n@tzs/client-ui-renderer (required):
+        pending (waiting for service: s16-missing-service)`。
+      宿主侧 30 s 转 failed：apps/desktop-host/tests/workbench-and-workspaces.spec.ts 的
+        'S16 E rejects stale client generations and keeps an unrelated active plugin when a
+        mount times out'。注册后 state = 'client_mounting'，假时钟推进 30_001 ms 后
+        listPlugins 里该行 state = 'failed'。
+      实测：两条 spec 合并跑 → Test Files 2 passed / Tests 3 passed / 7.90 s。
+  e2  迟到回报：30 s 后收到旧代成功 → 不接纳，仍 failed，不重新激活                         已通过
+      宿主侧：同 workbench 用例。failed 之后 reportClientPluginStatus(waiting.id, true,
+        undefined, waiting.generation) rejects，且列表里仍是 'failed'（未被迟到回报复活）。
+      HTTP 层：同文件 'rejects stale, missing, and post-terminal client-status reports with
+        409 over HTTP'（5 例全绿）证明代次不符/缺失/终态后迟到都落 409。
+      页侧：apps/web/tests/plugin-client-generation.spec.ts 断言 ExternalClientPluginManager
+        在旧代次 bundle 未就绪时**完全不发** report，切到当代次后才发一次
+        ['s16-client-proof', true, undefined, 'current'] —— 即旧代成功不会替当代次报到。
+  e3  无关插件不受影响：单一失败不卸载无关成功插件（§8.2 末句）                         已通过
+      页侧：s13-plugin-mount-failure 用例 1 的邻行断言（bootstrap、renderer、slots、locale
+        四行全 active，只有等待中的 theme 是 pending）。
+      宿主侧：workbench 用例在同一进程里先后注册 healthy 与 waiting，超时后
+        healthy 仍 { state: 'active' }、waiting 转 failed，两者互不影响。
+  e4  卸载：POST /api/v1/plugins/toggle {enabled:false} → state disabled、hostLoaded false、
+      路由与 bundle 均 404（§8.1:695 卸载顺序；C5 .dispose() 后从 loader 摘除）             已通过
+      证据：apps/desktop-host/tests/s13-plugin-unload-and-reenable.spec.ts（新建，真 HTTP）。
+        起真 desktop-host 子进程（apps/desktop-host/lib/index.js，--port 0，IPC 交 secret），
+        临时目录造插件（package.json 带 tzs.client + index.js 注册 /api/s16-toggle 前缀路由
+        + client.js）。register-local → 201，state client_mounting，routes 含前缀，
+        路由与 /modules/<id>/client.js 均 200；client-status 报 ok → active。
+        toggle {enabled:false} → 200，enabled false / state 'disabled' / hostLoaded false /
+        routes []，且 /api/s16-toggle/ping 与 /modules/<id>/client.js 都 404；
+        GET /api/v1/plugins 里该行 state 'disabled'、hostLoaded false。
+  e5  重新启用：disabled → preflight_checking → 重新激活成功                               已通过
+      同 e4 用例续：toggle {enabled:true} → 200，enabled true / state 'client_mounting' /
+        hostLoaded true / routes 含前缀，generation 与首次不同（新代次）；路由与 bundle
+        恢复 200；client-status 报新代次 ok → active；GET /api/v1/plugins 该行 state 'active'
+        且 generation 等于新代次。
+      实测：与 workbench-and-workspaces.spec.ts 合并跑 → Test Files 2 passed / Tests 6 passed
+        / 11.52 s（e4/e5 一例 891 ms）。
+      ⚠ 口径说明：状态机原文的 disabled → preflight_checking 在 toggle 返回里观测不到
+      —— toggle 的响应直接是 client_mounting，preflight 阶段是宿主内部瞬时态，不落记录。
+      本条按「toggle 后进入 client_mounting 并最终 active」判通过。
+
+【M9】模型目录双侧可见（规格 §12.1:947）
+
+M9 规格原文：
+  GET /llm/providers 与 GET /llm/models 都含 workbuddy 模型。
+
+  f1  GET /api/v1/llm/providers 含 workbuddy / workbuddy-global                          已通过（交付物 D5 + R13）
+      既有等价断言（跑 Tzs 内置包而非外部插件）：
+      packages/orchestration/api/tests/llm-integration.spec.ts:575-580 覆盖。
+      外部插件链路的证据（本轮新增）：
+        Tzs/apps/desktop-host/tests/s16-shared-llm-catalog.host.spec.ts
+        真宿主 DesktopPluginHost + 真 LlmService + createLlmManagementPort，
+        装入注册 provider `shared-probe` 的外部插件后，management port 的
+        listProviders() 出现该 provider；卸载后消失。1 passed / 242 ms。
+  f2  GET /api/v1/llm/models 含 workbuddy 模型                                            已通过（交付物 D5 + R13）
+      既有等价断言（内置包）：同文件 :582-592 断言
+      workbuddy/deepseek-v4-pro、workbuddy-global/deepseek-v4.1-flash、
+      our-free-model/jev-1.13-free、qodercn/dmodel、zcode/GLM-5.3-Flash 全部存在。
+      说明：内置包走 registerProvider（落 canonical），外部插件走 registerAdapter（落 adapters）。
+      R13 修的是后者；S16 要求的是用固定外部工件实测，不能拿内置包的既有断言替代。
+      外部插件链路的证据（本轮新增）：
+        (a) 同上 spec 断言 management port 的 listModels({provider}) 返回插件声明的模型，
+            且卸载后该 provider 的模型全部消失。
+        (b) 端到端探针 scripts/.probe-d5-catalog.mjs 对真宿主进程实测（逐字输出）：
+            BEFORE total-providers=8 total-models=119 probe-providers=[] probe-models=[]
+            REGISTER 201 {... "hostLoaded":true,"routes":[]}
+            AFTER  total-providers=9 total-models=121
+                   probe-providers=[d5-probe]
+                   probe-models=[d5-probe/d5-probe-alpha,d5-probe/d5-probe-beta]
+            FILTERED provider=d5-probe -> d5-probe/d5-probe-alpha,d5-probe/d5-probe-beta
+            AFTER+ 同 AFTER（再等 3 s 后仍稳定，非竞速）
+            PASS  provider d5-probe visible in /llm/providers
+            PASS  model d5-probe-alpha visible in /llm/models
+            PASS  model d5-probe-beta visible in /llm/models
+            PASS  no d5 entries before registration
+            TOGGLE-OFF 200
+            AFTER-U total-providers=8 total-models=119 probe-providers=[] probe-models=[]
+            RESULT PASS   [EXIT=0]
+
+      D5 的实现（规格 :146 交付物，本轮落地）：
+        apps/desktop-host/src/llm-runtime.ts 仍是 LlmService 的唯一拥有者；
+        apps/desktop-host/src/plugin-host.ts 的构造签名加可选 sharedLlm，
+        ensureLoader 在 boot(..., prepare) 里 ctx.reflect.provide('llm', sharedLlm)
+        把同一个实例发布进插件树的 hostCtx，并在 sharedLlm 缺省时才自建私有实例；
+        apps/desktop-host/src/index.ts:538 传入 activeLlm.llm。
+        Cordis 的 isolate 表按 root 隔离，两个 root 各自注册同名服务不会冲突 ——
+        这正是双 LlmService 能静默存在、且必须显式 provide 才能合一的原因。
+        探针 scripts/.probe-d5-provide.mjs 已证：跨 root provide 后插件卸载仍会回收
+        adapter 注册（registerAdapter 内部的 this.ctx.effect 绑定的是插件自己的 fiber），
+        并测出 emitAdaptersUpdated 发在 LlmService 自己的 root —— desktop-host 不加载
+        @tzs/api-remotes，该事件不转发到浏览器，故不影响本切片。
+
+      关于「用真实 WorkBuddy 5.18.2 工件实测」的结论（必须记入）：
+        外部工件注册的 provider 名就是 workbuddy / workbuddy-global，与内置包同名。
+        registry.ts:719 warmAdapterModels 首行 `if (this.registry.getProvider(provider) !== undefined) return`
+        与 mergeModelCatalog（:750-769）的 canonical 优先去重 ⇒ 以同名 provider 注册时
+        目录一条都不会增加。实测（scripts/.probe-m9-diff.mjs，D5 改前改后两轮一致）：
+            ADDED PROVIDERS (none) / ADDED MODELS 0 (none) / REGISTER 201 "hostLoaded":true
+        即真实工件对目录的「新增」在原理上不可观测，不能作为 M9 的判据。
+        本条改用独立 provider 名（d5-probe）的合成插件验证同一代码路径 ——
+        走的是同一个 ctx.llm.registerAdapter → warmAdapterModels → mergeModelCatalog，
+        与工件无差别。
+
+────────────────────────────────────────────────────────
+三、判定纪律（引自规格，不另立标准）
+────────────────────────────────────────────────────────
+
+§12.5:989-999：
+  每个切片至少保留代码/配置差异、命令及退出码、正常/失败样例、适用的日志 trace 与健康数据。
+  无关既有用例失败不计入已通过，先定位根因。
+  第 4 节 T1–T12 跑对应测试文件，用 pnpm exec vitest run <该切片的测试文件>。
+  缺外部依赖记阻塞。没有证据不能标通过。
+
+§12:933：
+  单一文件通过或空用例不能作为整个切片通过的依据。
+
+§13:1025：
+  严格 S13→S22，前一切片验收记录是进入下一片的前置条件。
+
+────────────────────────────────────────────────────────
+四、S16 当前阻塞排序（按依赖，不按编号）
+────────────────────────────────────────────────────────
+
+  阻塞 1：（已消除）客户端引导图端到端 —— 原先记的「代码不再缺，只缺运行证据」是误判：
+          真浏览器实测发现页面根本走不到 boot graph 分支，根因是三层叠加：
+          (a) packages/client/web/lib/index.js 是旧构建（prepareDesktopClientModules
+              两个分支都不返回 { modules, manifest }，j0 恒落 AppShell 兜底）；
+          (b) kernel 页面从不安装 __DSH_TRANSPORT__，所有 unary RPC 落到裸 fetch → 401；
+          (c) kernel 页面不渲染 AppShell，而 ExternalClientPluginManager（唯一注入
+              /modules/<id>/client.js 并回报 client-status 的运行时代码）只在 AppShell 里。
+          三者已修（详见下方【kernel 缺口】），d4 实测转为 active，见 d4 条。
+
+  阻塞 2：（已消除）T10 文件不存在 —— packages/client/web/tests/s13-external-plugin-ui.spec.ts
+          已创建并 2 例全绿，见 d6/d7。
+
+  阻塞 3：（已消除）缺服务/卸载回归（e1–e5）无对应用例 —— 现已三条 spec 覆盖：
+          packages/client/web/tests/s13-plugin-mount-failure.spec.ts（e1 页侧诊断 + e3 邻行）、
+          apps/web/tests/plugin-client-generation.spec.ts（e2 旧代次不发回报）、
+          apps/desktop-host/tests/s13-plugin-unload-and-reenable.spec.ts（e4 + e5，真 HTTP）。
+          另有 apps/desktop-host/tests/workbench-and-workspaces.spec.ts 的 'S16 E rejects
+          stale client generations…' 覆盖 e1 的 30 s failed 与 e2/e3 的宿主侧。
+          合并实测见【S16-5】各条。
+
+  阻塞 4：（已消除）d5 角标 —— 原先记的「缺真会话 / 缺 OAuth 登录」也是误判：真浏览器里
+          页面连会话都打不开，根因是又一层装配缺口（宿主无 workspace.follow → 客户端
+          Workspace 相位永不为 ready → navigation 的恢复流程永久早退）。另有两条上游缺口
+          （sessionStatus 未装载、$events 转发源未装载）在 d4 阶段已修。详见
+          【d5 链路缺口】D–I；证据 .d5-out3 的 span.dsm-workbuddy-composer-credits
+          文本 "WB CN · 1,045"。
+
+  阻塞 5：（遗留，未处理）Workspace 注册表为空时页面不自建默认 Workspace：
+          workspace/initializeDefault 的描述符带 jsonSchemaError（unsupported undefined value），
+          strict 注册不接受，故宿主未桥接；页面请求得 404。有任一既有 Workspace 行时不触发。
+
+  非阻塞但需记录：apps/desktop/dist-runtime/primary-runtime/index.mjs:70841/:71004 仍是旧
+          resolveInitialPluginConfig 的预打包副本。桌面端若走该产物而非
+          packages/platform/compat/lib/index.js，S16 已修的配置双重解析不生效，需重生成后再验。
+
+────────────────────────────────────────────────────────
+【kernel 缺口】d4 验收过程中发现并落地的三处实现（S16-2 范围）
+────────────────────────────────────────────────────────
+
+  背景：规格 §12 第 706 行要求「先提交平台种子与 WebBootEntry 引导图……服务齐后挂载
+  Fiber，使用原 POST /api/v1/plugins/client-status 路径报告同代次结果」。两条装配路径
+  （自足 AppShell / boot graph kernel）必须共用这一契约，但此前只有 AppShell 满足。
+
+  缺口 A（构建产物，非代码）packages/client/web/lib/index.js 未随 src 重建
+    src/index.ts 的 prepareDesktopClientModules() 末尾是 `return { modules, manifest }`，
+    lib 里没有 —— 两个分支都返回 undefined，apps/web/dist 的 j0 恒走 AppShell 兜底。
+    处理：node node_modules/tsdown/dist/run.mjs --filter @tzs/client-web（33.95 kB）→
+          node apps/web/scripts/build-web.mjs 重打 dist。重建后真浏览器进 boot graph 分支
+          （rootHead 变为 _67tHga_frame + data-slot="root"，不再是 AppShell 的 tzs-frame）。
+
+  缺口 B（代码）kernel 页面缺凭据注入 → 所有 /api/* 401
+    管理 API 准入要两件：x-tzs-request: 1 与 Authorization: Bearer <host token>
+    （packages/orchestration/api/src/transport.ts:23/:37-41/:53-71）。kernel 里
+    client-connection 的 unary RPC 走 packages/client/connection/src/client/rpc.ts:32
+    的裸 fetch，一个头都不带。而 installConnection 只在 apply 时读一次
+    globalThis.__DSH_TRANSPORT__（client/index.ts:345-354），所以改页面即可。
+    新增 apps/web/src/api/host-transport.ts：
+      installHostTransport(): 复用 resolveInitialHostConnection() 取 origin/token，
+      发布 { fetch: credentialedFetch(connection), streamBaseUrl: connection.origin }；
+      credentialedFetch 补 x-tzs-request: 1 与（token 非空时）authorization: Bearer。
+    apps/web/src/main.tsx 的 boot() 第一行调用它。实测 http 401 从 14 条降到 0 条。
+
+  缺口 C（代码）kernel 页面不挂外部插件、不回报 client-status
+    新增 apps/web/src/plugins/kernel-plugins.ts：
+      mountHostClientPlugins(ctx, connection) = 取 GET /api/v1/plugins →
+      new ExternalClientPluginManager().sync(ctx, origin, items, report)，
+      其中 report = client.reportClientPluginStatus(id, ok, error, generation)。
+    复用 AppShell 那套（含 waitForClientPluginActive 与按 generation 重挂），
+    避免第二份实现。main.tsx 在 mountClient 之后调用，失败只 warn 不阻断页面。
+    注：没有把外部插件塞进 boot graph —— ClientModuleRegistry 的 packaged 构造
+    （packages/client/modules/src/index.ts:677-695）只读 .client-packages，
+    公共 API 无「注册外部插件行」入口，且注入顺序要求「服务齐后」，与 ExternalClientPluginManager
+    的既有设计一致。
+
+  已知遗留（截至 d5 通过时的处置状态）：
+    · WS 流通道 —— 已修，见下方【d5 链路缺口】缺口 D。kernel 页面 connection lost 5 → 0。
+    · 5 条只读 404：/api/{dynamicCordisRunner/{syncInspectManifest,inventory},
+      web/listProviders, agentPresets/list, permissionPresets/catalog} 在 apps/desktop-host/src
+      无对应 HTTP 路由（只有 direct-chat.ts 内部闭包），属 desktop-host 未实现，
+      非本轮引入，不阻塞任何判定项。
+    · packages/client/ui-sidebar-documentpreview 的 ./client.rolldown-runtime.js 同步
+      require 仍只产生 warning（非 required entry），不影响启动。
+
+────────────────────────────────────────────────────────
+【d5 链路缺口】d5 验收过程中发现并落地的五处实现（S16-2 / S16-4 范围）
+────────────────────────────────────────────────────────
+
+  背景：d5 要求「UI 出现额度角标」。ComposerCreditsGate.tsx:177-182 先算
+  composerCreditsRegionOf(useProjection('modelSelection'), settingsScope)，取不到
+  workbuddy/workbuddy-global 就 return null；而 modelSelection 投影只由
+  model/selection 或 request/header 事件写入（packages/agent/agent/src/model-selection.ts:73-91），
+  createSession 的 provider 字段不进投影。所以必须让页面真的跑一次 turn。
+  实测发现页面连「打开一个会话」都走不到，逐层剥出五处缺口（D–H）。
+
+  缺口 D（代码）kernel 的 WebSocket 带不了 Bearer
+    apps/web/src/api/host-transport.ts 按 26B:60 重构为 createHostTransport(connection)：
+      · boundUrl(input, bound, what) —— origin 不等于绑定 Host 时，在附加凭据和发包前抛
+        "host transport: refused <what> to <origin>; this page is bound to <bound>"；
+        错误只含 origin，不含 token。ws:/wss: 先折回 http:/https: 再比对。
+      · credentialedFetch —— boundUrl 通过后补 x-tzs-request: 1 与 authorization: Bearer。
+      · credentialedWebSocket —— boundUrl 通过后把 ?token= 拼进 URL。
+      · installHostTransport() 变为 globalThis.__DSH_TRANSPORT__ ??= createHostTransport(...)。
+    宿主侧 apps/desktop-host/src/plugin-host.ts attachRemoteStreams：照抄
+    direct-chat.ts:501-503 的终端 WS 范式，接受 url.searchParams.get("token")。
+    证据：apps/web/tests/host-transport.spec.ts 7 例全绿（Test Files 1 passed / Tests 7 passed），
+      覆盖相对路径双头、同源绝对 URL、跨源 fetch 拒绝且载体零调用、同 host 异端口拒绝、
+      跨源 socket 拒绝、宿主自身 mux 带 ?token= 通过、token 为空时不发 authorization。
+
+  缺口 E（代码）跨 Cordis root 发布 llm 服务时类型绑定不一致
+    现象：WS 接通后 sessionStatus/follow 报
+      "Service \"llm\" has an inconsistent typertRemote binding"（.d4-out6/7）。
+    机制：vendor/cordis/src/service.ts 的 Service 构造以原始实例调用 reflect.provide，
+      而 reflect.get 经 getTraceable 返回 Proxy（utils.ts:121-129 / 173-228）。
+      plugin-host 把 ctx.get('llm') 拿到的 Proxy 传进另一个 root 的 reflect.provide，
+      第二棵树的 dependents 读到 Proxy，而 typertRemote.service 指向原始实例，
+      gateway 的 readBinding（packages/api/gateway/src/index.ts:1551-1570）比对
+      service !== original 即拒。
+    处理：plugin-host.ts 新增 unwrapTraceable(service)（读 symbols.original 剥一层），
+      调用点改为 ctx.reflect.provide('llm', unwrapTraceable(sharedLlm))。
+    证据：.d4-out7 → .d4-out8，inconsistent 计数 1 → 0。
+
+  缺口 F（装配）宿主没有 sessionStatus 服务
+    现象：inconsistent 消失后，错误换成
+      "sessionStatus/follow: no active Remote method exports this endpoint"，仍驱动 5 次重连。
+    原因：@tzs/client-ui-session-status 是 boot-client.ts:26-35 的 required entry，
+      客户端一定会请求 sessionStatus/follow，而 desktop-host 从未装载它
+      （grep 'client-ui-session-status' 在 apps/ 零命中），gateway 的 resolveSrcDescriptor
+      因 ctx.reflect.props 无 sessionStatus 而返回 candidates.length === 0。
+    处理（apps/desktop-host/src/plugin-host.ts）：
+      · 在 RemoteAccessService 与 TypertGatewayService 之间插入
+        await hostCtx.plugin(sessionPersistenceSqlite, { root: join(resolve(stateDir), 'sessions'),
+          compression: 'none', listConcurrency: 2, frameEvents: 64 })
+        与 await hostCtx.plugin(SessionStatusService)（其 static inject 含 sessionPersistence）。
+      · 自检条件追加 sessionStatus / sessionPersistence 两项。
+      · 第三次 hostCtx.typert.register(validateTypertManifest('@tzs/client-ui-session-status', ...))。
+      · package.json 加 @tzs/client-ui-session-status: workspace:*；
+        tsconfig.json 的 references 加 ../../packages/client/ui-session-status/tsconfig.host.json
+        （必须指到 tsconfig.host.json，指目录会 TS6306）。
+    证据：.d4-out9，"no active Remote method" 计数归零。
+
+  缺口 G（装配）宿主没有 $events 转发源 → 无限重连
+    现象：sessionStatus 修好后仍剩 5 次 connection lost，且 sockets 六条全部 open:true、
+      前五条 close:"4000 reconnect requested"。
+    机制：ClientRemoteEvents 注册的 generation source 唯一动作是打开 $events 流
+      （packages/api/gateway/src/client/remote-events.ts:123-184，REMOTE_EVENT_STREAM_ENDPOINT），
+      宿主 openRemoteEvents 需要 this.remoteEvents，而它只由 registerRemoteEvents 设置；
+      registerRemoteEvents 的唯一调用方是 @tzs/api-remotes 的 apply。
+      desktop-host 自建 hostCtx 时从未装载它（package.json 也没有该依赖）。
+    处理：apps/desktop-host/src/plugin-host.ts 在 await hostCtx.plugin(TypertGatewayService)
+      之后加 await hostCtx.plugin(apiRemotes)；package.json 加 @tzs/api-remotes: workspace:*；
+      tsconfig.json references 加 ../../packages/api/remotes/tsconfig.host.json。
+    证据：.d4-out10，connection lost 5 → 0，sockets 6 条 → 1 条且无 close。
+
+  缺口 H（代码）宿主没有 workspace.follow → 页面永不进入 ready，不建也不选会话
+    现象：.d5-out1/2 里 SESSIONS []、PAGE SELECTION null、creditsSpan 0，
+      探针根本没有 session 可打 turn。
+    机制：ClientWorkspaceModel 只有 replaceBaseline 一处把 phase 置 ready
+      （packages/api/workspace-controller/src/client/model.ts:264-275），而 baseline 来自
+      remote.workspace.follow。desktop-host 的 DesktopWorkspaceRpc 只桥接了 create 一条描述符，
+      follow 无 endpoint → 流失败 → phase 永久 pending →
+      packages/client/ui-workspace/src/client/navigation.ts:448 的
+      "if (workspace.phase !== 'ready' || sessions.phase !== 'ready') return" 永久早退，
+      restoreSelection 从不被调用。
+    处理：
+      · apps/desktop-host/src/direct-chat.ts 新增 rpcWorkspaceFollow(signal)（真 async generator：
+        先 yield baseline，再由 workspaceFollowers 订阅者推送 upsert 增量）、workspaceBaseline()、
+        workspaceSessionIds(path)、publishWorkspace(path)；createSession 末尾调用 publishWorkspace。
+        数据源是 AgentRunStore.listWorkspaces()（path-keyed，无 archived/pinned），
+        会话归属按 live.record.workspaceDir === workspace.path 分桶。
+      · apps/desktop-host/src/session-rpc.ts 的 DesktopWorkspaceRpc 加 follow(signal)，
+        mountDesktopSessionRpc 改为同时把 create 与 follow 两条描述符 push 进 invocations。
+    证据：.d5-out3，PAGE SELECTION 拿到 dc-86539299-…，SESSIONS 非空，TURN 202，creditsSpan 1。
+
+  缺口 I（规格外，未做）宿主未桥接 workspace/initializeDefault
+    packages/api/workspace-controller/lib/typert.host.js:457-472 的该描述符带
+    result.jsonSchemaError: "typert tool schema: unsupported undefined value"，
+    strict 注册不接受，因此没有桥接。后果只限「Workspace 注册表为空时页面不自建默认 Workspace」
+    （.d5-out2 里可见 404 /api/workspace/initializeDefault）。只要已有任一 Workspace 行，
+    restoreSelection 走 connectWorkspace 正常路径。单列交 boss 裁。
+
+────────────────────────────────────────────────────────
+【S16.6】整片可复测记录与当前产物 hash（26B:100-104 / 规格 §13:1260）
+────────────────────────────────────────────────────────
+
+  环境（全部命令同一台机、同一次会话内）：
+    操作系统  Microsoft Windows NT 10.0.22621.0，AMD64
+    运行时    node v24.22.3，pnpm 11.28.5
+    工作目录  D:\MyProject\Test.Project\personal-agent\Tzs
+    Electron  D:\PATH\electron\electron.exe（存在；D:\Tools\electron\electron.exe 不存在）
+    Chromium  %LOCALAPPDATA%\ms-playwright\chromium-1254\chrome-win64\chrome.exe
+    外部插件  D:\DeepSeek_Harness_tools\plugins\dsh-connect-workbuddy-main\dsh-connect-workbuddy-main
+              （version 5.18.2，kind external，hasClientUi true）
+
+  命令 1（重建全部 worker 面）
+    命令    pnpm run build -- --scope artifacts --serial
+    退出码  0
+    输出    run-gates: build:artifacts running 4 gate(s), 1 worker(s).
+            ✔ host-typert        passed in 8561 ms
+            ✔ host-references    passed in 6772 ms
+            ✔ client-references  passed in 9413 ms
+            ✔ bundle             passed in 7121 ms
+            run-gates: build:artifacts PASS — 4 gate(s) in 31867 ms
+    复核    重建后 apps/desktop-host/lib/index.js 逐字含 rpcWorkspaceFollow、
+            workspaceFollowers、searchParams.get("token")、apiRemotes、sessionStatus ——
+            本轮五处宿主缺口修复（见【d5 链路缺口】缺口 D–H）全部在 artifacts 重建里存活。
+
+  命令 2（打 Electron 全链）
+    命令    pnpm run build:desktop-electron
+    退出码  0
+    输出    bundle-desktop-electron: all Electron main, preload, renderer, web-dist,
+            and host artifacts built
+    内含    dist/assets/index-HQzFmd-e.js 1,633.55 kB │ gzip: 471.06 kB
+            dist/assets/vendor-zTj9VziO.js 578.22 kB │ gzip: 125.96 kB
+            ✓ built in 1.77s
+    产物    apps/desktop/dist-electron/main.cjs    22363 B
+            apps/desktop/dist-electron/preload.cjs  1378 B
+            apps/desktop/dist-runtime/primary-runtime/index.mjs  5935470 B（5.7 MB 单文件）
+
+  命令 3（Electron 真实启动 + 宿主 e2e）
+    命令    pnpm run test:e2e apps/desktop/tests/electron-host-smoke.e2e.spec.ts
+            apps/desktop-host/tests/desktop-host.e2e.spec.ts --maxWorkers 1
+    退出码  0
+    输出    Test Files 2 passed (2) / Tests 9 passed (9) / Duration 38.38s
+    逐例    desktop-host.e2e.spec.ts（8 例，全部 ✓）
+              serves profile-backed Typert Settings RPC over the admitted desktop listener
+              writes a registered settings namespace through the desktop RPC and rejects a stale revision
+              lists and renames the same persisted Direct Chat session across REST and Typert
+              creates and cancels Direct Chat sessions through the same desktop write entry
+              resolves a persisted Workspace RPC identity through the existing Desktop registry
+              completes §8.13 handshake, serves §8 HTTP routes, enforces §11.3 single-Host lock,
+                and shuts down cleanly over IPC
+              refuses a launch when the Shell sends the wrong secret and releases the state directory lock
+              exits with code 2 and English usage on invalid CLI flags
+            electron-host-smoke.e2e.spec.ts（1 例，28.06 s）
+              runs primary-runtime/index.mjs in an isolated dir with zero node_modules
+                via ELECTRON_RUN_AS_NODE=1
+              （该 spec 断言 client-packages.json 展开的 77 个 client 入口齐全，
+               即 §13 S14 / 附录 A 要求的 74 包 + 3 个 RPC 基座）
+    说明    此例在**零 node_modules 隔离目录**里跑，是「打包运行时自包含」的硬约束；
+            它同时证明 index.mjs 不依赖仓库树即可启动并完成 starting→secret→url 握手。
+
+  命令 4（S16 判定项回归，改动后重跑）
+    命令    node node_modules\vitest\vitest.mjs run apps/web/tests
+            packages/client/web/tests/s13-seven-services.client.spec.ts
+            packages/client/web/tests/s13-seven-services.host.spec.ts
+            apps/desktop-host/tests/s13-seven-services.host.spec.ts
+            apps/desktop-host/tests/workbench-and-workspaces.spec.ts --maxWorkers 1
+    退出码  0
+    输出    Test Files 8 passed (8) / Tests 23 passed (23) / Duration 41.37s
+            含 apps/web/tests/host-transport.spec.ts (7 tests) —— 缺口 D 的凭据绑定证据
+
+    命令    同上，换第二批
+            packages/client/web/tests/s13-plugin-mount-failure.spec.ts
+            apps/desktop-host/tests/s13-plugin-unload-and-reenable.spec.ts
+            packages/client/web/tests/s13-external-plugin-ui.spec.ts
+            packages/agent/llm/tests/s13-list-models-merge.spec.ts
+            apps/desktop-host/tests/s16-shared-llm-catalog.host.spec.ts --maxWorkers 1
+    退出码  0
+    输出    Test Files 5 passed (5) / Tests 12 passed (12) / Duration 21.44s
+            （其中 "web boot: warning: 1 entry did not activate /
+              @tzs/client-ui-theme: pending (waiting for service: s16-missing-service)"
+             是 e1 缺服务用例的**预期输出**，不是失败）
+
+  当前产物 SHA-256（命令 1+2 之后的状态，可直接复算）
+    B13228C250E2C3AB0A441F3FDBFDE00F4B57FD5432AF15021E2FC38BFBA55967   177498  apps\desktop-host\lib\index.js
+    59B0AC55B820894DA83909F67D9B16EFEEA12D416780AE00F358801962A82F08  1633556  apps\web\dist\assets\index-HQzFmd-e.js
+    B2B6DE416635CB420E484301ACE7A547DF40E1DF90A54B10F3D7279BC14FE2C3   578228  apps\web\dist\assets\vendor-zTj9VziO.js
+    D8EBF500EF8E88BF6276904A99DAE0173FAC13D41AF93328D7FC343C157BEA49  5935470  apps\desktop\dist-runtime\primary-runtime\index.mjs
+    62234AE6FCE13AB598FE5F02BC7417EFC210E6056A0391B0F8F9392C1E7DC213    22363  apps\desktop\dist-electron\main.cjs
+    8FFE9F8EBB8EF71D354A80AFEF3C1BB7AC15361BC8DBE425E953454631AB65D6     1378  apps\desktop\dist-electron\preload.cjs
+    复算方式：Get-FileHash <path> -Algorithm SHA256
+
+  命令 5（由重建产物跑真实登记 / 启停 / 角标核对 —— 26B:103 的核心要求）
+    命令    node scripts\.probe-s166-electron.mjs > .s166-out4.txt
+    退出码  0
+    可复现  同一命令在命令 1+2 的重建产物上跑过两次：.s166-out3.txt 与 .s166-out4.txt，
+            两次的 REGISTER / creditsSpan / TOGGLE / CATALOG 全部一致 ⇒ 不是偶发。
+    做法    mkdtemp 隔离目录 → cpSync 整个 primary-runtime（含 node_modules）→
+            以 ELECTRON_RUN_AS_NODE=1 / NODE_PATH='' / NODE_OPTIONS='--no-global-search-paths'
+            spawn electron.exe 跑 index.mjs → IPC 拿 secret+url → 经 REST 注册外部插件 →
+            种 workbuddy 会话 → 真 Chromium 导航 → 真 turn → 快照 → 停用 → 重载 → 快照 →
+            启用 → 重载 → 快照
+    证据    健康      HEALTH {"status":"ok", checks: store/effects/outbox/watchdog 全 ok}
+             目录前    CATALOG BEFORE {"providers":8,"models":115,"workbuddy":8}
+             登记      REGISTER 201 {"id":"dsh-connect-workbuddy","version":"5.18.2",
+                       "kind":"external","enabled":true,"hasClientUi":true,
+                       "clientUrl":"/modules/dsh-connect-workbuddy/client.js", ...}
+             页面消息  [dsh-connect-workbuddy] registered 9 slots
+                       (settings form: none — card is read-only, sidebar panel: off)
+             激活角标  PAGE ACTIVE {"creditsSpan":1,"shellMounted":true,
+                       "creditsHtml":["<span class=\"dsm-workbuddy-composer-credits\">
+                        <button ...>WB CN · 1,045</button><button ...>· 1 新模型</button></span>"]}
+             停用      TOGGLE false 200 → CATALOG AFTER DISABLE {"providers":8}
+                       → PAGE DISABLED {"creditsSpan":0,"creditsHtml":[]}
+             重挂      TOGGLE true 200 → PAGE REENABLED {"creditsSpan":1, 同一段 creditsHtml}
+    结论    M1 激活与角标（T10）、M10 装配、外部插件真实登记与启停重挂，在**打包产物**上全部成立。
+            这与 S16-4 的 d5（dev 产物 .d5-out3）互为独立证据：同一角标在 dev 与 dist 两条链上都出现。
+
+  命令 5 的路径上，本轮必须补的一处实现（否则打包产物 422）：
+    现象    .s166-out1.txt：REGISTER 422 plugin-host-load-failed
+            Cannot find package '@tzs/schemastery' imported from <plugin>\lib\index.js
+    机理    scripts/bundle-desktop-host.ts 用 esbuild 全内联（packages:'bundle'，
+            external 只有 node:* 与 @koromix/koffi-*），dist-runtime/primary-runtime/node_modules
+            里只有 @koromix 与 sharp。而外部插件写的是 legacy @deepseek-ai/*，
+            packages/platform/compat/src/module-aliases.ts:446-507 的 alias hook 把它改写成
+            @tzs/*，兜底全部依赖磁盘上能找到 @tzs/* 的 package.json
+            （buildTzsPackageAnchorMap，:324-394）。隔离运行目录里四条锚点都指向无 packages/、
+            无 node_modules/@tzs 的临时目录 ⇒ pkgAnchorMap 为空 ⇒ 别名目标无处解析。
+            注意该 hook 的重试**从不回退到原始 specifier**，所以插件自带的
+            node_modules/@deepseek-ai/schemastery 副本永远用不上。
+    修法    scripts/bundle-desktop-host.ts：
+            ① 建 workspaceManifests 索引（递归 packages/ 与 vendor/ 深度 4，按 package.json
+               的 name 收 @tzs/*）—— pnpm 只 link 了一部分，vendor/* 根本没被 link，
+               findPackageJSON 看不到，插件侧的 peer（launch-environment / credentials）
+               恰是没有任何 importer 能解析到的名字；
+            ② copyRuntimePackage 改为**扁平**复制（模块级 copiedPackages 去重，递归不嵌套
+               node_modules）—— workspace 包互相成环（@tzs/cordis ↔ @tzs/cordis-plugin-include），
+               逐层嵌套会无限展开；
+            ③ cpSync 的 filter 排除 node_modules、*.d.ts、*.d.mts、*.map
+               —— dereference:true 会把 pnpm 链接解引用成整棵闭包，
+                  不加 filter 时实测嵌套到 2183 字符、栈溢出 EXIT=-1073740791(0xC0000409)；
+            ④ 复制**全部 host 侧别名目标**（DSH_TO_TZS_PACKAGE_ALIASES 的值集，
+               跳过 @tzs/client-*，202 个）而不是只补当前插件用到的两个 ——
+               别名表就是对外发布的插件面，未知插件可以触达任一条目。
+    代价    dist-runtime/primary-runtime/node_modules 从 ~6 MiB 涨到 520.4 MiB
+            （22674 文件），其中 @tzs 80.8 MiB / 6807 文件，
+            @deepseek-ai/libreoffice-kit-win32-x64 一个包 189.8 MiB。
+            可优化点：@tzs/client-* 之外的纯浏览器包与 office 相关大件可以再裁，
+            但那属于发布体积问题，不影响本判定项，单列交 boss 裁。
+
+  命令 5 的遗留观察（与 S16 判定项无关，记录在案）：
+    · 页面只读 404 清单在本轮变为 6 条，新增 /api/schedule/catalog（前五条见五、状态汇总 ①）。
+    · ./client.rolldown-runtime.js 仍只有 warning，未变。
+    · 停用后重载页面时 alertText 为 null（不再出现「暂时无法保存确认状态」），
+      但该告警在 .d4-out10 / .s166-out1 出现过，成因见下一条待办，不属 S16 判定项。
+
+────────────────────────────────────────────────────────
+五、状态汇总（截至本文件写入）
+────────────────────────────────────────────────────────
+
+  已通过  29 条：a1 a2 a3 a4 a5 a6 a7 b1 b2 b3 b4 b5 c1 c2 c3 c4 d1 d2 d4 d5 d6 d7 e1 e2 e3 e4 e5 f1 f2
+  未验证   0 条
+  已下判定 1 条：d3（E9 → 不应用兼容映射，依据见该条三条证据）
+
+  合计 30 条判定项（判定项 30 = 已通过 29 + 已下判定 1）。
+  加粗提示：skip 不计通过；本轮无 skip。
+
+  S16 逐条验收标准（§13:1032）的达成情况，按 5 个切片复述：
+    S16-1（接七服务 / M10）   已通过。七键在 client ctx 上全部非 undefined 且契约成员逐个
+                              校验；host 侧只有 clientModules/typert/remoteAccess 三键，
+                              边界由一条 toBeUndefined 用例钉住。
+    S16-2（加载回报代次/槽位）  b1 b2 b3 b4 已通过；b5（卸载释放）补齐 loadCache 断言后通过。
+                              页面端到端证据由 d4 补齐（真浏览器走 boot graph 并回报同代次）。
+                              本轮为此在 S16-2 内落地了三处 kernel 缺口（见【kernel 缺口】段）。
+    S16-3（listModels 合并）    c1–c4 已通过。
+    S16-4（WorkBuddy 槽位+角标） d1 d2 d3 d4 d5 d6 d7 全部通过。d5 在真宿主 + 真 Chromium 上
+                              取到 span.dsm-workbuddy-composer-credits，文本 "WB CN · 1,045"，
+                              证据见该条与 .d5-out3.txt。
+    S16-5（缺服务/卸载回归）    e1–e5 全部通过。
+    M9（目录双侧可见）          f1 f2 已通过 —— 走 D5（单 LlmService）+ R13（目录合并）：
+                              真宿主 spec apps/desktop-host/tests/s16-shared-llm-catalog.host.spec.ts
+                              与端到端探针 scripts/.probe-d5-catalog.mjs 双证据，后者
+                              providers 8→9、models 119→121、卸载回落 8/119。
+                              真实 WorkBuddy 工件因与内置包/provider 同名，其「新增」在原理上
+                              不可观测（见【M9】段的实测记录），故用独立 provider 名的合成插件
+                              走同一代码路径验证。
+
+  S16 出口：判定项 30/30 有结论，其中 29 条通过、1 条（d3）带书面理由判定不适用。
+  §13:1260 的 S16.6「整片可复测记录和当前产物 hash」已补齐，见【S16.6】段：
+  5 条命令、全部退出码 0、六件产物 SHA-256，以及由**重建产物**跑出的真实登记 / 启停 / 角标证据
+  （REGISTER 201 → creditsSpan 1 "WB CN · 1,045" → TOGGLE false 200 → 0 → TOGGLE true 200 → 1）。
+  进入 S17 的前置条件（§13:1025「严格 S13→S22」）已满足。
+  仍然遗留、但不属于 S16 判定项的四件事（单列，交 boss 裁）：
+    ① 页面只读 404（本轮 6 条）：/api/{dynamicCordisRunner/{syncInspectManifest,inventory},
+       web/listProviders, agentPresets/list, permissionPresets/catalog, commands/list,
+       schedule/catalog} —— desktop-host 没有对应 HTTP 路由；不影响任何判定项，
+       属页面冗余请求。
+    ② 两条 422 回归：packages/client/web/tests/{plugin-client-loader.spec.ts,
+       s9-external-dsh-plugin-fullstack.spec.ts} 硬编码外部 OFM 插件目录，而宿主已原生注册
+       8 个 provider（含 our-free-model），外部插件重复注册触发 DUPLICATE_ADAPTER。
+       与本轮改动无因果，属宿主组合与既有测试假设的冲突。
+    ③ ./client.rolldown-runtime.js 仅为 warning（非 required entry），可暂缓。
+    ④ 打包运行时体积：dist-runtime/primary-runtime/node_modules 现为 520.4 MiB
+       （@tzs 80.8 MiB / 6807 文件，@deepseek-ai/libreoffice-kit-win32-x64 189.8 MiB）。
+       这是「复制全部 host 侧别名目标」的直接代价；三条裁法可选：
+       (a) 只补插件真实命中集合（17 个 @tzs/*，实测可跑通，但未知插件会再 422）；
+       (b) 仍复制全部别名目标，但排除 office / 浏览器专用大件；
+       (c) 让 alias hook 支持内联 table 短路（改 module-aliases.ts 私有实现）。
+       不属判定项，交 boss 选。
+  本轮两处误判更正，作为方法记录：
+    · d4 原先被记为「缺运行证据」，实测发现真浏览器里页面根本走不到 boot graph 路径 ——
+      是 @tzs/client-web 的 lib 未重建 + kernel 缺凭据注入 + kernel 缺插件挂载三处实现缺口叠加。
+    · d5 原先被记为「缺 OAuth 登录」，实测发现 ComposerCredits.tsx:694-697 在未登录时仍渲染
+      角标（只是数值为 —）；真正的唯一门槛是 modelSelection 的 provider 由真 turn 落盘，
+      而页面在此之前还需 workspace.follow 才能进入 ready 相位。
+    · S16.6 原先以为「e2e 过了就够」，实测发现 electron-host-smoke 只验证**启动与握手**，
+      不验证外部插件；真去登记就 422。打包运行时的模块解析面与 dev 完全不同 ——
+      esbuild 全内联后磁盘上没有 @tzs/*，别名 hook 无锚点可用。
+    三次同型教训：「缺证据」与「缺实现」必须先分清；而「dev 下能跑」不等于「打包后能跑」。

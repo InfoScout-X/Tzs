@@ -1,0 +1,40 @@
+{
+  "name": "@tzs/client-web",
+  "description": "Tzs web client boot kernel: frozen DSH-compatible platform module table, browser __ModuleLoader__, and Cordis client activation",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@tanstack/react-virtual": "3.14.10",
+    "@tzs/client-connection": "workspace:*",
+    "@tzs/client-locale": "workspace:*",
+    "@tzs/client-modules": "workspace:*",
+    "@tzs/client-store": "workspace:*",
+    "@tzs/client-ui-dockkit": "workspace:*",
+    "@tzs/client-ui-primitives": "workspace:*",
+    "@tzs/client-ui-slots": "workspace:*",
+    "@tzs/client-ui-theme": "workspace:*",
+    "@tzs/cordis": "workspace:~",
+    "@tzs/typert-protocol": "workspace:*",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "@tzs/client-ui-renderer": "workspace:*",
+    "@tzs/cordis-plugin-loader": "workspace:*",
+    "@tzs/host-webserver": "workspace:*",
+    "@tzs/package-manifest": "workspace:*"
+  }
+}

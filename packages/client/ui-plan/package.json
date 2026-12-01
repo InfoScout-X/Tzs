@@ -1,0 +1,101 @@
+{
+  "name": "@tzs/client-ui-plan",
+  "description": "Plan mode controls, persistent transcript plan cards, and sidebar Markdown previews",
+  "version": "0.2.2-rc.5",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://example.invalid/tzs.git",
+    "directory": "packages/client/ui-plan"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "types": "./lib/types/client/index.d.ts",
+      "default": "./lib/client.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/client-store": "workspace:*",
+    "@tzs/api-remotes": "workspace:*",
+    "@tzs/client-locale": "workspace:*",
+    "@tzs/client-ui-conversation": "workspace:*",
+    "@tzs/client-ui-primitives": "workspace:*",
+    "@tzs/client-ui-slots": "workspace:*",
+    "@tzs/plan-mode": "workspace:*",
+    "react": "^18.2.0",
+    "@tzs/session": "workspace:*",
+    "@tzs/client-ui-renderer": "workspace:*",
+    "@tzs/client-ui-session": "workspace:*",
+    "@tzs/api-session-controller": "workspace:*",
+    "@tzs/client-ui-chat": "workspace:*",
+    "@tzs/client-ui-sidebar-right": "workspace:*",
+    "@tzs/client-ui-user-questions": "workspace:*",
+    "@tzs/client-resources": "workspace:*",
+    "@tzs/tool-executor-ptc": "workspace:*",
+    "@tzs/typert-protocol": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/util-crypto": "workspace:*"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:~"
+  },
+  "devDependencies": {
+    "@tzs/cordis": "workspace:~",
+    "@tzs/client-store": "workspace:*",
+    "@tzs/api-remotes": "workspace:*",
+    "@tzs/client-locale": "workspace:*",
+    "@tzs/client-ui-conversation": "workspace:*",
+    "@tzs/client-ui-primitives": "workspace:*",
+    "@tzs/client-ui-slots": "workspace:*",
+    "@tzs/plan-mode": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/client-ui-renderer": "workspace:*",
+    "@tzs/client-ui-session": "workspace:*",
+    "@tzs/api-session-controller": "workspace:*",
+    "@tzs/client-ui-chat": "workspace:*",
+    "@tzs/client-ui-sidebar-right": "workspace:*",
+    "@tzs/client-ui-user-questions": "workspace:*",
+    "@tzs/client-resources": "workspace:*",
+    "@tzs/tool-executor-ptc": "workspace:*",
+    "@tzs/typert-protocol": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/util-crypto": "workspace:*"
+  },
+  "tzs": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@tzs/api-remotes",
+        "@tzs/client-locale",
+        "@tzs/client-ui-conversation",
+        "@tzs/client-ui-sidebar-right",
+        "@tzs/client-ui-chat",
+        "@tzs/client-ui-user-questions",
+        "@tzs/client-resources",
+        "@tzs/api-session-controller"
+      ]
+    }
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/client.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ]
+}

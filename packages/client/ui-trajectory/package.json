@@ -1,0 +1,124 @@
+{
+  "name": "@tzs/client-ui-trajectory",
+  "description": "Trajectory event ledger and timing overview with live tool-result inspection",
+  "version": "0.2.2-rc.5",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://example.invalid/tzs.git",
+    "directory": "packages/client/ui-trajectory"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "types": "./lib/types/client/index.d.ts",
+      "default": "./lib/client.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./typert": {
+      "types": "./lib/typert.host.d.ts",
+      "default": "./lib/typert.host.js"
+    },
+    "./remote": {
+      "types": "./lib/typert.remote-client.d.ts",
+      "default": "./lib/typert.remote-client.js"
+    },
+    "./types": {
+      "types": "./lib/types/types.d.ts",
+      "default": ""
+    }
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@tanstack/react-virtual": "3.14.10",
+    "@tzs/agent": "workspace:*",
+    "@tzs/api-gateway": "workspace:*",
+    "@tzs/api-session-controller": "workspace:*",
+    "@tzs/attachment": "workspace:*",
+    "@tzs/brand": "workspace:*",
+    "@tzs/client-locale": "workspace:*",
+    "@tzs/client-store": "workspace:*",
+    "@tzs/client-ui-conversation": "workspace:*",
+    "@tzs/client-ui-primitives": "workspace:*",
+    "@tzs/client-ui-renderer": "workspace:*",
+    "@tzs/client-ui-session": "workspace:*",
+    "@tzs/client-ui-session-status": "workspace:*",
+    "@tzs/client-ui-slots": "workspace:*",
+    "@tzs/compaction": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/schemastery": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/tool-executor-ptc": "workspace:*",
+    "@tzs/tools": "workspace:*",
+    "@tzs/typert-protocol": "workspace:*",
+    "@tzs/util-values": "workspace:*",
+    "diff": "^9.0.0",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "zod": "4.6.6"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:~"
+  },
+  "devDependencies": {
+    "@tzs/agent": "workspace:*",
+    "@tzs/api-gateway": "workspace:*",
+    "@tzs/api-session-controller": "workspace:*",
+    "@tzs/attachment": "workspace:*",
+    "@tzs/brand": "workspace:*",
+    "@tzs/client-locale": "workspace:*",
+    "@tzs/client-store": "workspace:*",
+    "@tzs/client-ui-chat": "workspace:*",
+    "@tzs/client-ui-conversation": "workspace:*",
+    "@tzs/client-ui-primitives": "workspace:*",
+    "@tzs/client-ui-renderer": "workspace:*",
+    "@tzs/client-ui-session": "workspace:*",
+    "@tzs/client-ui-session-status": "workspace:*",
+    "@tzs/client-ui-slots": "workspace:*",
+    "@tzs/compaction": "workspace:*",
+    "@tzs/cordis": "workspace:~",
+    "@tzs/llm": "workspace:*",
+    "@tzs/schemastery": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/tool-executor-ptc": "workspace:*",
+    "@tzs/tools": "workspace:*",
+    "@tzs/typert-protocol": "workspace:*",
+    "@tzs/util-values": "workspace:*"
+  },
+  "tzs": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@tzs/api-session-controller",
+        "@tzs/client-locale",
+        "@tzs/client-ui-conversation",
+        "@tzs/client-ui-renderer",
+        "@tzs/client-ui-session"
+      ]
+    }
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/client.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "lib/typert.host.js",
+    "lib/typert.host.d.ts",
+    "lib/typert.remote-client.js",
+    "lib/typert.remote-client.d.ts",
+    "lib/typert.remote-client.d.ts.map",
+    "src"
+  ]
+}

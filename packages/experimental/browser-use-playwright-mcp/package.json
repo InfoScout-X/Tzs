@@ -1,0 +1,53 @@
+{
+  "name": "@tzs/experimental-browser-use-playwright-mcp",
+  "description": "Experimental per-Session Chromium browser tools through @playwright/mcp",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/experimental-browser-use-runtime": "workspace:*",
+    "@playwright/mcp": "0.0.80"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:*",
+    "@tzs/browser-use": "workspace:*",
+    "@tzs/agent": "workspace:*",
+    "@tzs/tools": "workspace:*",
+    "@tzs/system-prompt": "workspace:*",
+    "@tzs/working-directory": "workspace:*"
+  },
+  "devDependencies": {
+    "@tzs/cordis": "workspace:*",
+    "@tzs/cordis-plugin-loader": "workspace:*",
+    "@tzs/cordis-plugin-include": "workspace:*",
+    "@tzs/browser-use": "workspace:*",
+    "@tzs/agent": "workspace:*",
+    "@tzs/agent-loop": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/tools": "workspace:*",
+    "@tzs/system-prompt": "workspace:*",
+    "@tzs/session-projection": "workspace:*",
+    "@tzs/working-directory": "workspace:*"
+  }
+}

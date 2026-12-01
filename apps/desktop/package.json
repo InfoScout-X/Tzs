@@ -1,0 +1,27 @@
+{
+  "name": "@tzs/desktop",
+  "description": "Tzs desktop Electron shell abstraction and React renderer client composing @tzs/panel",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/*.js",
+    "lib/*.js.map",
+    "electron-builder.yml",
+    "src"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/client-shortcuts": "workspace:*",
+    "@tzs/contracts": "workspace:*",
+    "@tzs/panel": "workspace:*",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  }
+}

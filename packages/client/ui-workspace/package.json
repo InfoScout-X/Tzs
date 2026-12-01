@@ -1,0 +1,132 @@
+{
+  "name": "@tzs/client-ui-workspace",
+  "description": "Workspace picker plugin: one WorkspacePicker registered into the sidebar and empty-state workspace slots",
+  "version": "0.2.2-rc.5",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://example.invalid/tzs.git",
+    "directory": "packages/client/ui-workspace"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "types": "./lib/types/client/index.d.ts",
+      "default": "./lib/client.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/schemastery": "workspace:*",
+    "@tzs/agent": "workspace:*",
+    "@tzs/agent-preset-registry": "workspace:*",
+    "@tzs/api-remote-access": "workspace:*",
+    "@tzs/api-remotes": "workspace:*",
+    "@tzs/api-session-controller": "workspace:*",
+    "@tzs/api-workspace-controller": "workspace:*",
+    "@tzs/brand": "workspace:*",
+    "@tzs/client-config": "workspace:*",
+    "@tzs/client-connection": "workspace:*",
+    "@tzs/client-locale": "workspace:*",
+    "@tzs/client-product-analytics": "workspace:*",
+    "@tzs/client-shortcuts": "workspace:*",
+    "@tzs/client-store": "workspace:*",
+    "@tzs/client-ui-context-menu": "workspace:*",
+    "@tzs/client-ui-conversation": "workspace:*",
+    "@tzs/client-ui-layout": "workspace:*",
+    "@tzs/client-ui-primitives": "workspace:*",
+    "@tzs/client-ui-renderer": "workspace:*",
+    "@tzs/client-ui-session": "workspace:*",
+    "@tzs/client-ui-session-status": "workspace:*",
+    "@tzs/client-ui-sidebar": "workspace:*",
+    "@tzs/client-ui-slots": "workspace:*",
+    "@tzs/jobs": "workspace:*",
+    "@tzs/schedule": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/subagent": "workspace:*",
+    "@tzs/typert-protocol": "workspace:*",
+    "@tzs/util-text-search": "workspace:*",
+    "@tzs/util-values": "workspace:*",
+    "@tzs/util-workspace-path": "workspace:*",
+    "clsx": "^2.0.0",
+    "react": "^18.2.0"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:~"
+  },
+  "devDependencies": {
+    "@tzs/cordis": "workspace:~",
+    "@tzs/schemastery": "workspace:*",
+    "@tzs/agent": "workspace:*",
+    "@tzs/agent-preset-registry": "workspace:*",
+    "@tzs/api-remote-access": "workspace:*",
+    "@tzs/api-remotes": "workspace:*",
+    "@tzs/api-session-controller": "workspace:*",
+    "@tzs/api-workspace-controller": "workspace:*",
+    "@tzs/brand": "workspace:*",
+    "@tzs/client-config": "workspace:*",
+    "@tzs/client-connection": "workspace:*",
+    "@tzs/client-locale": "workspace:*",
+    "@tzs/client-product-analytics": "workspace:*",
+    "@tzs/client-shortcuts": "workspace:*",
+    "@tzs/client-store": "workspace:*",
+    "@tzs/client-ui-context-menu": "workspace:*",
+    "@tzs/client-ui-conversation": "workspace:*",
+    "@tzs/client-ui-layout": "workspace:*",
+    "@tzs/client-ui-primitives": "workspace:*",
+    "@tzs/client-ui-renderer": "workspace:*",
+    "@tzs/client-ui-session": "workspace:*",
+    "@tzs/client-ui-session-status": "workspace:*",
+    "@tzs/client-ui-sidebar": "workspace:*",
+    "@tzs/client-ui-slots": "workspace:*",
+    "@tzs/jobs": "workspace:*",
+    "@tzs/schedule": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/subagent": "workspace:*",
+    "@tzs/typert-protocol": "workspace:*",
+    "@tzs/util-text-search": "workspace:*",
+    "@tzs/util-values": "workspace:*",
+    "@tzs/util-workspace-path": "workspace:*"
+  },
+  "tzs": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@tzs/api-remote-access",
+        "@tzs/api-remotes",
+        "@tzs/api-session-controller",
+        "@tzs/api-workspace-controller",
+        "@tzs/client-connection",
+        "@tzs/client-locale",
+        "@tzs/client-shortcuts",
+        "@tzs/client-ui-conversation",
+        "@tzs/client-ui-layout",
+        "@tzs/client-ui-renderer",
+        "@tzs/client-ui-session",
+        "@tzs/client-ui-session-status",
+        "@tzs/client-ui-sidebar",
+        "@tzs/client-ui-context-menu"
+      ]
+    }
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/client.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ]
+}

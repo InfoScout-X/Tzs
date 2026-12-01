@@ -1,0 +1,32 @@
+{
+  // Client-face program for the whole-client test runtime. It exists so specs
+  // that deep-import `@tzs/client-test-runtime/src/*` land in a referenced
+  // project instead of pulling loose sources into the aggregate (TS6307).
+  // Mirrors `packages/test-support/remote-mock/tsconfig.json`.
+  "extends": "../../../tsconfig.base.client.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types",
+    // The roster reader walks the checkout with node:fs; the client base sets a
+    // browser-only `types` list, so node is added back here.
+    "types": ["node", "client-build-environment", "client-assets"]
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+    { "path": "../../../vendor/cordis" },
+    { "path": "../../../vendor/loader" },
+    { "path": "../../platform/package-manifest" },
+    { "path": "../remote-mock" },
+    { "path": "../../api/gateway/tsconfig.client.json" },
+    { "path": "../../api/remote-access/tsconfig.client.json" },
+    { "path": "../../client/connection/tsconfig.client.json" },
+    { "path": "../../client/modules" },
+    { "path": "../../client/ui-renderer" },
+    { "path": "../../client/ui-session" },
+    { "path": "../../client/ui-slots" },
+    { "path": "../../client/ui-workspace/tsconfig.client.json" },
+    { "path": "../../client/web" }
+  ]
+}

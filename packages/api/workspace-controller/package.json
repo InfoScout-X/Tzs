@@ -1,0 +1,105 @@
+{
+  "name": "@tzs/api-workspace-controller",
+  "description": "Workspace Remote commands and reconnect-safe state transport",
+  "version": "0.2.2-rc.5",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://example.invalid/tzs.git",
+    "directory": "packages/api/workspace-controller"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "types": "./lib/types/client/index.d.ts",
+      "default": "./lib/client.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./types": {
+      "types": "./lib/types/types.d.ts",
+      "default": "./lib/types/types.js"
+    },
+    "./default-workspace": {
+      "types": "./lib/types/default-workspace.d.ts",
+      "default": "./lib/types/default-workspace.js"
+    },
+    "./typert": {
+      "types": "./lib/typert.host.d.ts",
+      "default": "./lib/typert.host.js"
+    },
+    "./remote": {
+      "types": "./lib/typert.remote-client.d.ts",
+      "default": "./lib/typert.remote-client.js"
+    },
+    "./locale/*.json": "./locale/*.json"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/brand": "workspace:*",
+    "@tzs/deque": "workspace:*",
+    "@tzs/native-command": "workspace:*",
+    "@tzs/schemastery": "workspace:*",
+    "zod": "4.6.6",
+    "@tzs/api-gateway": "workspace:*",
+    "@tzs/client-connection": "workspace:*",
+    "@tzs/host-directory-picker": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/storage-domain": "workspace:*",
+    "@tzs/typert-protocol": "workspace:*",
+    "@tzs/workspace": "workspace:*",
+    "@tzs/api-remote-access": "workspace:*",
+    "@tzs/client-store": "workspace:*"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:~"
+  },
+  "devDependencies": {
+    "@tzs/cordis": "workspace:~",
+    "@tzs/brand": "workspace:*",
+    "@tzs/deque": "workspace:*",
+    "@tzs/native-command": "workspace:*",
+    "@tzs/schemastery": "workspace:*",
+    "@tzs/api-gateway": "workspace:*",
+    "@tzs/client-connection": "workspace:*",
+    "@tzs/host-directory-picker": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/storage-domain": "workspace:*",
+    "@tzs/typert-protocol": "workspace:*",
+    "@tzs/workspace": "workspace:*",
+    "@tzs/api-remote-access": "workspace:*",
+    "@tzs/client-store": "workspace:*"
+  },
+  "tzs": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@tzs/api-gateway",
+        "@tzs/client-connection"
+      ]
+    }
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/client.js",
+    "lib/types/**/*.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "lib/typert.host.js",
+    "lib/typert.host.d.ts",
+    "lib/typert.remote-client.js",
+    "lib/typert.remote-client.d.ts",
+    "lib/typert.remote-client.d.ts.map",
+    "src"
+  ]
+}

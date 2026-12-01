@@ -1,0 +1,726 @@
+#!/usr/bin/env node
+/**
+ * Standalone Tzs desktop Host process (`§2.1 #4`, `§8.13`, `§11.3`).
+ *
+ * Opens the AME memory store, wires `§8.9` memory search and `§8.10` plugin installation
+ * preflight, binds the loopback management HTTP API via `startHost` (`@tzs/api`), conducts the
+ * `§8.13` Shell IPC secret handshake, and shuts down strictly in `§8.13` order on Shell
+ * `'shutdown'` IPC message, `SIGTERM`, or `SIGINT`.
+ * @module @tzs/desktop-host
+ */
+
+import { readdir, readFile, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { join, relative, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
+import {
+  AmeMemoryStore,
+  createConsolidateEffectHandler,
+  createMemorySearchHandler,
+} from '@tzs/ame-memory'
+import { startHost, type NonApiFallbackHandler, type RunningHost, type TaskRuntimePort } from '@tzs/api'
+import { PluginInstaller, createPluginInstallHandler } from '@tzs/compat'
+import { ApiError } from '@tzs/contracts'
+import { WorkerSlots } from '@tzs/core'
+import {
+  readLaunchSecret,
+  type HostSpeakChannel,
+  type HostToShell,
+} from '@tzs/desktop-ipc'
+import type { CanonicalEffort } from '@tzs/llm'
+import { DirectoryLockedError, lockHeldBySomeone } from '@tzs/orchestration-store'
+import {
+  AgentRunStore,
+  CODING_TOOL_NAMES,
+  DEFAULT_WORKER_MAX_STEPS,
+  ProcessStallDetector,
+  ReactLoopWorkerAdapter,
+  WorkspaceGuard,
+  WorkerRuntime,
+  inspectWorkspaceGit,
+  resolvePreferredModel,
+  type BackgroundResourcePort,
+} from '@tzs/worker-runtime'
+import { startDesktopLlmRuntime, type DesktopLlmRuntime } from './llm-runtime.ts'
+import { DirectChatService } from './direct-chat.ts'
+import { DesktopPluginHost } from './plugin-host.ts'
+import { LocalManifestResolver } from './plugin-resolver.ts'
+import { createWebFrontendHandler, resolveDefaultWebDistDir } from './web-frontend.ts'
+import { createDesktopWorkbench } from './workbench.ts'
+
+/** Program name used in usage and stderr diagnostics. */
+export const HOST_PROGRAM_NAME = 'tzs-desktop-host'
+
+/** Parsed command-line configuration for the desktop Host process. */
+export interface DesktopHostArguments {
+  readonly stateDir: string
+  readonly memoryDir: string
+  readonly spillDir: string
+  readonly pluginManifestsDir: string
+  readonly webDistDir: string | undefined
+  readonly port: number
+  readonly version: string
+  readonly build: string
+  readonly secret: string | undefined
+}
+
+/** Return the CLI usage line in English. */
+function usage(): string {
+  return (
+    `usage: ${HOST_PROGRAM_NAME} [--state-dir <path>] [--memory-dir <path>] `
+    + `[--spill-dir <path>] [--plugin-manifests-dir <path>] [--web-dist <path>] [--port <n>] `
+    + `[--version <v>] [--build <b>] [--tzs-secret=<secret>]`
+  )
+}
+
+/**
+ * Parse desktop Host CLI arguments.
+ * @param argv - process arguments after the script path.
+ * @returns resolved directories, bind port, build metadata, and optional launch secret.
+ * @throws Error when an unknown flag or invalid port is supplied.
+ */
+export function parseHostArguments(argv: readonly string[]): DesktopHostArguments {
+  const { values } = parseArgs({
+    args: [...argv],
+    allowPositionals: false,
+    strict: true,
+    options: {
+      'state-dir': { type: 'string', multiple: false },
+      'memory-dir': { type: 'string', multiple: false },
+      'spill-dir': { type: 'string', multiple: false },
+      'plugin-manifests-dir': { type: 'string', multiple: false },
+      'web-dist': { type: 'string', multiple: false },
+      port: { type: 'string', multiple: false },
+      version: { type: 'string', multiple: false },
+      build: { type: 'string', multiple: false },
+      'tzs-secret': { type: 'string', multiple: false },
+    },
+  })
+
+  const stateDir = resolve(values['state-dir'] ?? join(homedir(), '.tzs', 'state'))
+  const memoryDir = resolve(values['memory-dir'] ?? join(stateDir, 'memory'))
+  const spillDir = resolve(values['spill-dir'] ?? join(stateDir, 'spill'))
+  const pluginManifestsDir = resolve(
+    values['plugin-manifests-dir'] ?? join(stateDir, 'plugin-manifests'),
+  )
+  const webDistDir =
+    values['web-dist'] !== undefined
+      ? resolve(values['web-dist'])
+      : resolveDefaultWebDistDir(import.meta.dirname)
+  const port = parsePort(values.port)
+  const secret = readLaunchSecret(argv)
+
+  return {
+    stateDir,
+    memoryDir,
+    spillDir,
+    pluginManifestsDir,
+    webDistDir,
+    port,
+    version: values.version ?? '0.0.0',
+    build: values.build ?? 'desktop',
+    secret,
+  }
+}
+
+function parsePort(raw: string | undefined): number {
+  if (raw === undefined) return 0
+  const parsed = Number(raw)
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > 65_535) {
+    throw new Error(`--port must be an integer between 0 and 65535; got ${JSON.stringify(raw)}`)
+  }
+  return parsed
+}
+
+/** Return true when an incoming IPC payload is a Shell shutdown command. */
+function isShutdownMessage(raw: unknown): boolean {
+  if (typeof raw !== 'object' || raw === null) return false
+  return (raw as { readonly type?: unknown }).type === 'shutdown'
+}
+
+/**
+ * Node IPC channel bridging `process.send` / `process.on('message')` to `HostSpeakChannel` (`§8.13`).
+ *
+ * Buffers messages that arrive before `HostSpeaker.handshake()` subscribes so an eager Shell
+ * sending `{ type: 'secret', secret }` immediately after spawn never races database startup.
+ * After the handshake finishes, forwards `{ type: 'shutdown' }` to the shutdown hook and tracks
+ * `process.send` completion callbacks so `shutdown-complete` flushes before disconnect.
+ */
+export class ProcessIpcChannel implements HostSpeakChannel {
+  private receiveHandler: ((raw: unknown) => void) | undefined
+  private shutdownHandler: (() => void) | undefined
+  private handshakeCompleted = false
+  private readonly earlyMessages: unknown[] = []
+  private readonly pendingSends: Promise<void>[] = []
+  private readonly onBeforeShutdownComplete: (() => void) | undefined
+  private readonly boundMessageListener: (raw: unknown) => void
+
+  constructor(onBeforeShutdownComplete?: () => void) {
+    this.onBeforeShutdownComplete = onBeforeShutdownComplete
+    this.boundMessageListener = (raw: unknown): void => {
+      this.handleMessage(raw)
+    }
+    process.on('message', this.boundMessageListener)
+  }
+
+  /** Send one `§8.13` message to the parent Shell and track flush completion. */
+  send(message: HostToShell): void {
+    if (message.type === 'shutdown-complete') {
+      this.onBeforeShutdownComplete?.()
+    }
+    if (typeof process.send !== 'function' || !process.connected) return
+    const delivery = new Promise<void>((resolveSend) => {
+      process.send?.(message, (error: Error | null) => {
+        // Ignore teardown pipe errors if the parent disconnected first.
+        void error
+        resolveSend()
+      })
+    })
+    this.pendingSends.push(delivery)
+  }
+
+  /** Subscribe the `HostSpeaker` handshake handler and flush any buffered early messages. */
+  receive(handler: (raw: unknown) => void): () => void {
+    this.receiveHandler = handler
+    for (const raw of this.earlyMessages.splice(0)) {
+      if (this.receiveHandler !== handler) break
+      handler(raw)
+    }
+    return (): void => {
+      if (this.receiveHandler === handler) {
+        this.receiveHandler = undefined
+        this.handshakeCompleted = true
+      }
+    }
+  }
+
+  /** Register the post-handshake Shell `'shutdown'` message callback. */
+  onShutdown(handler: () => void): void {
+    this.shutdownHandler = handler
+    for (const raw of this.earlyMessages.splice(0)) {
+      if (isShutdownMessage(raw)) {
+        handler()
+        return
+      }
+    }
+  }
+
+  /** Await completion of all queued `process.send` writes. */
+  async flush(): Promise<void> {
+    await Promise.all(this.pendingSends.splice(0))
+  }
+
+  /** Detach the `process` message listener. */
+  detach(): void {
+    this.receiveHandler = undefined
+    this.shutdownHandler = undefined
+    process.off('message', this.boundMessageListener)
+  }
+
+  private handleMessage(raw: unknown): void {
+    if (this.receiveHandler !== undefined) {
+      this.receiveHandler(raw)
+      return
+    }
+    if (this.handshakeCompleted && isShutdownMessage(raw)) {
+      if (this.shutdownHandler !== undefined) {
+        this.shutdownHandler()
+      } else {
+        this.earlyMessages.push(raw)
+      }
+      return
+    }
+    this.earlyMessages.push(raw)
+  }
+}
+
+/**
+ * Create a {@link ProcessIpcChannel} when launched with a Node IPC parent channel.
+ * @param onBeforeShutdownComplete - callback invoked immediately before `shutdown-complete` is sent.
+ * @returns the channel when `process.send` is present, otherwise `undefined`.
+ */
+export function createProcessIpcChannel(
+  onBeforeShutdownComplete?: () => void,
+): ProcessIpcChannel | undefined {
+  if (typeof process.send !== 'function') return undefined
+  return new ProcessIpcChannel(onBeforeShutdownComplete)
+}
+
+/**
+ * Boot the desktop Host, run until shutdown is requested, and exit cleanly.
+ * @param argv - CLI arguments excluding the Node executable and script path.
+ * @returns process exit code (`0` on graceful shutdown, non-zero on startup failure or lock contention).
+ */
+export async function main(argv: readonly string[]): Promise<number> {
+  let args: DesktopHostArguments
+  try {
+    args = parseHostArguments(argv)
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error)
+    process.stderr.write(`${HOST_PROGRAM_NAME}: ${detail}\n${usage()}\n`)
+    return 2
+  }
+
+  // `§11.3`: fail fast when another live Host already holds the state directory lock.
+  if (await lockHeldBySomeone(args.stateDir)) {
+    const lockedError = new DirectoryLockedError(
+      `Another Tzs host holds the state directory ${JSON.stringify(args.stateDir)}.`,
+    )
+    process.stderr.write(`${HOST_PROGRAM_NAME}: ${lockedError.message}\n`)
+    if (process.connected) process.disconnect()
+    return 1
+  }
+
+  let memory: AmeMemoryStore | undefined
+  let memoryClosed = false
+  let runStore: AgentRunStore | undefined
+  let runStoreClosed = false
+  let workerAdapter: ReactLoopWorkerAdapter | undefined
+  let activeDirectChat: DirectChatService | undefined
+  let detachTerminalWs: (() => void) | undefined
+  let detachRemoteStreams: (() => Promise<void>) | undefined
+  let llmRuntime: DesktopLlmRuntime | undefined
+  let pluginHost: DesktopPluginHost | undefined
+  let llmStartupError: string | undefined
+  const closeMemory = (): void => {
+    if (memory === undefined || memoryClosed) return
+    memoryClosed = true
+    memory.close()
+  }
+  const closeRunStore = (): void => {
+    if (runStore === undefined || runStoreClosed) return
+    runStoreClosed = true
+    runStore.close()
+  }
+  const closeAuxiliaryResources = async (): Promise<void> => {
+    try {
+      detachTerminalWs?.()
+      detachTerminalWs = undefined
+      await detachRemoteStreams?.()
+      detachRemoteStreams = undefined
+    } finally {
+      try {
+        await activeDirectChat?.dispose()
+      } finally {
+        try {
+          await workerAdapter?.dispose()
+        } finally {
+          try {
+            await pluginHost?.dispose()
+          } finally {
+            try {
+              await llmRuntime?.dispose()
+            } finally {
+              try {
+                closeRunStore()
+              } finally {
+                closeMemory()
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  const ipcChannel = createProcessIpcChannel()
+
+  let host: RunningHost | undefined
+  try {
+    const memoryPath = join(args.memoryDir, 'ame.sqlite')
+    memory = new AmeMemoryStore(memoryPath)
+    runStore = new AgentRunStore(join(args.stateDir, 'agent-runs.sqlite'))
+    try {
+      llmRuntime = await startDesktopLlmRuntime({ stateDir: args.stateDir, runStore })
+    } catch (error) {
+      llmStartupError = error instanceof Error ? error.message : String(error)
+      process.stderr.write(`${HOST_PROGRAM_NAME}: LLM subsystem degraded on startup: ${llmStartupError}\n`)
+    }
+
+    const resolver = new LocalManifestResolver([
+      args.pluginManifestsDir,
+      join(args.stateDir, 'plugins'),
+    ])
+    const installer = new PluginInstaller({ resolver })
+
+    const activeMemory = memory
+    const activeRunStore = runStore
+    const activeLlm = llmRuntime
+    const noOpBackgroundPort: BackgroundResourcePort = {
+      killJobs: async () => [],
+      drainDescendants: async () => [],
+    }
+
+    const taskRuntime: TaskRuntimePort = {
+      async validateWorkspaceDir(workspaceDir: string): Promise<string> {
+        try {
+          const guard = new WorkspaceGuard(workspaceDir)
+          return await guard.ensureRoot()
+        } catch (error) {
+          throw new ApiError(
+            'invalid-params',
+            error instanceof Error ? error.message : 'Invalid workspace directory',
+            { field: 'workspaceDir' },
+          )
+        }
+      },
+      bindTicketExecution(input) {
+        const savedDefault = activeRunStore.getDefaultLlmConfig()
+        const resolved =
+          activeLlm === undefined
+            ? undefined
+            : resolvePreferredModel(
+                activeLlm.llm,
+                input.provider !== undefined && input.modelId !== undefined
+                  ? { provider: input.provider, modelId: input.modelId }
+                  : savedDefault,
+              )
+        const provider = input.provider ?? resolved?.provider ?? savedDefault?.provider ?? 'workbuddy'
+        const modelId = input.modelId ?? resolved?.model.id ?? savedDefault?.modelId ?? 'hy4-preview'
+        const stored = activeRunStore.setTicketConfig({
+          ticketId: input.ticketId,
+          workspaceDir: input.workspaceDir,
+          provider,
+          modelId,
+          ...(input.reasoningEffort === undefined
+            ? {}
+            : { reasoningEffort: input.reasoningEffort as CanonicalEffort }),
+          ...(input.maxSteps === undefined ? {} : { maxSteps: input.maxSteps }),
+        })
+        return {
+          ticketId: stored.ticketId,
+          workspaceDir: stored.workspaceDir,
+          provider: stored.provider,
+          modelId: stored.modelId,
+          ...(stored.reasoningEffort === undefined ? {} : { reasoningEffort: stored.reasoningEffort }),
+          maxSteps: stored.maxSteps,
+        }
+      },
+      async getTicketRunLog(ticketId, options) {
+        const config = activeRunStore.getTicketConfig(ticketId)
+        const events = activeRunStore.listEvents(ticketId, options)
+        let git: Readonly<Record<string, unknown>> | undefined
+        if (config !== undefined) {
+          try {
+            const snap = await inspectWorkspaceGit(new WorkspaceGuard(config.workspaceDir))
+            git = {
+              isGitRepo: snap.isGitRepo,
+              status: snap.status,
+              diff: snap.diff,
+              truncated: snap.truncated,
+            }
+          } catch {
+            // Workspace may have been moved or removed after completion.
+          }
+        }
+        return {
+          ...(config === undefined
+            ? {}
+            : {
+                config: {
+                  ticketId: config.ticketId,
+                  workspaceDir: config.workspaceDir,
+                  provider: config.provider,
+                  modelId: config.modelId,
+                  ...(config.reasoningEffort === undefined ? {} : { reasoningEffort: config.reasoningEffort }),
+                  maxSteps: config.maxSteps,
+                },
+              }),
+          events,
+          ...(git === undefined ? {} : { git }),
+        }
+      },
+      subscribeTicketEvents(ticketId, listener) {
+        return activeRunStore.subscribe(ticketId, listener)
+      },
+      listTicketBindings() {
+        return activeRunStore.listTicketConfigs().map((cfg) => ({
+          ticketId: cfg.ticketId,
+          workspaceDir: cfg.workspaceDir,
+          provider: cfg.provider,
+          modelId: cfg.modelId,
+          ...(cfg.reasoningEffort === undefined ? {} : { reasoningEffort: cfg.reasoningEffort }),
+          maxSteps: cfg.maxSteps,
+        }))
+      },
+      listWorkspaces() {
+        return activeRunStore.listWorkspaces()
+      },
+      async addWorkspace(workspaceDir, name) {
+        let canonicalRoot: string
+        try {
+          canonicalRoot = await new WorkspaceGuard(workspaceDir).ensureRoot()
+        } catch (error) {
+          throw new ApiError(
+            'invalid-params',
+            error instanceof Error ? error.message : 'Invalid workspace directory',
+            { field: 'path' },
+          )
+        }
+        return activeRunStore.addWorkspace(canonicalRoot, name)
+      },
+      removeWorkspace(workspacePath) {
+        return activeRunStore.removeWorkspace(workspacePath)
+      },
+      async listWorkspaceFiles(workspaceDir, relPath = '') {
+        let rootDir: string
+        let targetDir: string
+        try {
+          const guard = new WorkspaceGuard(workspaceDir)
+          rootDir = await guard.ensureRoot()
+          targetDir = await guard.resolvePath(relPath || '.')
+        } catch (error) {
+          throw new ApiError(
+            'invalid-params',
+            error instanceof Error ? error.message : 'Workspace path escapes sandbox',
+            { field: 'path' },
+          )
+        }
+        const entries = await readdir(targetDir, { withFileTypes: true })
+        const results: Array<{ name: string; path: string; kind: 'file' | 'dir'; size?: number }> = []
+        for (const entry of entries) {
+          if (entry.name === '.git' || entry.name === 'node_modules') continue
+          const abs = join(targetDir, entry.name)
+          const rel = relative(rootDir, abs).replaceAll('\\', '/')
+          if (entry.isDirectory()) {
+            results.push({ name: entry.name, path: rel, kind: 'dir' })
+          } else if (entry.isFile()) {
+            let size: number | undefined
+            try {
+              size = (await stat(abs)).size
+            } catch {
+              size = undefined
+            }
+            results.push({
+              name: entry.name,
+              path: rel,
+              kind: 'file',
+              ...(size === undefined ? {} : { size }),
+            })
+          }
+        }
+        results.sort((a, b) => {
+          if (a.kind !== b.kind) return a.kind === 'dir' ? -1 : 1
+          return a.name.localeCompare(b.name)
+        })
+        return results
+      },
+      async readWorkspaceFile(workspaceDir, relPath) {
+        let absPath: string
+        try {
+          const guard = new WorkspaceGuard(workspaceDir)
+          await guard.ensureRoot()
+          absPath = await guard.resolvePath(relPath)
+        } catch (error) {
+          throw new ApiError(
+            'invalid-params',
+            error instanceof Error ? error.message : 'Workspace path escapes sandbox',
+            { field: 'path' },
+          )
+        }
+        const info = await stat(absPath).catch(() => undefined)
+        if (info === undefined || !info.isFile()) {
+          throw new ApiError('not-found', `Workspace file not found: ${relPath}`)
+        }
+        const MAX_PREVIEW_BYTES = 512 * 1024
+        const buf = await readFile(absPath)
+        const truncated = buf.byteLength > MAX_PREVIEW_BYTES
+        const content = (truncated ? buf.subarray(0, MAX_PREVIEW_BYTES) : buf).toString('utf8')
+        return {
+          path: relPath.replaceAll('\\', '/'),
+          content,
+          truncated,
+          size: info.size,
+        }
+      },
+    }
+
+    const activePluginHost = new DesktopPluginHost(
+      args.stateDir,
+      activeLlm === undefined ? undefined : activeLlm.llm,
+    )
+    pluginHost = activePluginHost
+
+    const workbench = createDesktopWorkbench({
+      stateDir: args.stateDir,
+      runStore: activeRunStore,
+      pluginHost: activePluginHost,
+    })
+
+    const webFallback =
+      args.webDistDir === undefined
+        ? undefined
+        : createWebFrontendHandler({
+            webDistDir: args.webDistDir,
+            version: args.version,
+            build: args.build,
+            getClientModules: () => workbench.getClientModules(),
+          })
+
+    const combinedFallback: NonApiFallbackHandler = async (request, response, authenticate) => {
+      if (await activePluginHost.handleRpc(request, response, authenticate)) return true
+      if (await activePluginHost.handleHttp(request, response)) return true
+      if (webFallback !== undefined) return webFallback(request, response)
+      return false
+    }
+
+    const directChat = new DirectChatService({
+      stateDir: args.stateDir,
+      spillDir: args.spillDir,
+      runStore: activeRunStore,
+      ...(activeLlm === undefined ? {} : { llm: activeLlm.llm }),
+      memory: activeMemory,
+    })
+    activeDirectChat = directChat
+
+    host = await startHost({
+      stateDirectory: args.stateDir,
+      spillDirectory: args.spillDir,
+      memorySearch: createMemorySearchHandler(activeMemory),
+      pluginInstaller: createPluginInstallHandler(installer),
+      ...(activeLlm === undefined ? {} : { llm: activeLlm.port }),
+      taskRuntime,
+      workbench,
+      directChat: directChat.port,
+      listen: {
+        port: args.port,
+        fallbackHandler: combinedFallback,
+      },
+      version: args.version,
+      build: args.build,
+      ...(ipcChannel === undefined ? {} : { channel: ipcChannel }),
+      ...(args.secret === undefined ? {} : { secret: args.secret }),
+      configureRuntime: async ({ store, engine, healthBoard, watchdog, effects }) => {
+        await activePluginHost.start(directChat)
+        await workbench.bootstrapEnabledExternalPlugins()
+        const memoryHandler = createConsolidateEffectHandler(activeMemory)
+        if (activeLlm === undefined) {
+          return {
+            effectHandlers: {
+              'memory-consolidate': memoryHandler,
+            },
+          }
+        }
+        const stallDetector = new ProcessStallDetector({ watchdog })
+        workerAdapter = new ReactLoopWorkerAdapter({
+          llm: activeLlm.llm,
+          runStore: activeRunStore,
+          memory: activeMemory,
+          stateDir: args.stateDir,
+          defaultMaxSteps: DEFAULT_WORKER_MAX_STEPS,
+          resolveOriginPrompt: (triggerId) => {
+            const row = store.one<{ value: string }>('SELECT value FROM trigger WHERE id = ?', triggerId)
+            if (row === undefined) return undefined
+            try {
+              const parsed = JSON.parse(row.value) as { readonly text?: unknown }
+              return typeof parsed.text === 'string' ? parsed.text : undefined
+            } catch {
+              return undefined
+            }
+          },
+          enqueueMemoryConsolidate: (episodeId, scope) => {
+            effects.enqueue('memory-consolidate', `memory-consolidate:${episodeId}`, {
+              episodeId,
+              scope,
+            })
+          },
+        })
+        const workerRuntime = new WorkerRuntime({
+          engine,
+          store,
+          slots: new WorkerSlots(),
+          healthBoard,
+          watchdog,
+          background: noOpBackgroundPort,
+          adapter: workerAdapter,
+          effects,
+          availableTools: [...CODING_TOOL_NAMES],
+        })
+        return {
+          effectHandlers: {
+            ...workerRuntime.createEffectHandlers(),
+            'memory-consolidate': memoryHandler,
+          },
+          onTicketStopped: async (ticketId) => {
+            stallDetector.forget(ticketId)
+            await workerRuntime.stop(ticketId)
+          },
+        }
+      },
+      onBeforeShutdownComplete: closeAuxiliaryResources,
+      onRefused: (reason) => {
+        process.stderr.write(`${HOST_PROGRAM_NAME}: launch refused: ${reason}\n`)
+      },
+    })
+    detachRemoteStreams = activePluginHost.attachRemoteStreams(host.server, host.ready.token)
+    detachTerminalWs = directChat.attachWebSocketServer(host.server, host.ready.token)
+  } catch (error) {
+    await closeAuxiliaryResources().catch(() => {})
+    await host?.shutdown().catch(() => {})
+    ipcChannel?.detach()
+    if (process.connected) process.disconnect()
+    const detail = error instanceof Error ? error.message : String(error)
+    process.stderr.write(`${HOST_PROGRAM_NAME}: startup failed: ${detail}\n`)
+    return 1
+  }
+
+  const runningHost = host
+  if (llmStartupError !== undefined) {
+    runningHost.healthBoard.report('llm', 'down', `LLM runtime degraded on startup: ${llmStartupError}`)
+  }
+  // Complete the initial Watchdog health scan so `GET /api/v1/state` reports `watchdog.status: 'healthy'`.
+  runningHost.watchdog.observe({
+    ticketId: 'watchdog:boot',
+    assignmentId: 'watchdog:boot',
+    leaseEpoch: 0,
+  })
+  return await new Promise<number>((resolveExit) => {
+    let stopping = false
+    const triggerShutdown = (): void => {
+      if (stopping) return
+      stopping = true
+      process.off('SIGTERM', onSignal)
+      process.off('SIGINT', onSignal)
+      ipcChannel?.detach()
+
+      void (async () => {
+        try {
+          // Strict `§8.13` order: watchdog.stop -> passes.stop -> bound.close -> state.close
+          // -> onBeforeShutdownComplete (dispose LLM runtime -> closeMemory()) -> speaker.shutdownComplete().
+          await detachRemoteStreams?.()
+          detachRemoteStreams = undefined
+          await runningHost.shutdown()
+          await ipcChannel?.flush()
+          if (process.connected) process.disconnect()
+          resolveExit(0)
+        } catch (error) {
+          await closeAuxiliaryResources().catch(() => {})
+          if (process.connected) process.disconnect()
+          const detail = error instanceof Error ? error.message : String(error)
+          process.stderr.write(`${HOST_PROGRAM_NAME}: shutdown failed: ${detail}\n`)
+          resolveExit(1)
+        }
+      })()
+    }
+
+    const onSignal = (): void => {
+      triggerShutdown()
+    }
+
+    process.on('SIGTERM', onSignal)
+    process.on('SIGINT', onSignal)
+    ipcChannel?.onShutdown(triggerShutdown)
+  })
+}
+
+export { LocalManifestResolver, parsePluginSpecifier, type ParsedPluginSpec } from './plugin-resolver.ts'
+export { DirectChatService, type DirectChatServiceOptions } from './direct-chat.ts'
+export {
+  startDesktopLlmRuntime,
+  type DesktopLlmRuntime,
+  type DesktopLlmRuntimeOptions,
+} from './llm-runtime.ts'
+
+if (import.meta.main) {
+  process.exitCode = await main(process.argv.slice(2))
+}

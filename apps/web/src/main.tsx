@@ -1,0 +1,84 @@
+import React from 'react'
+import { createRoot } from 'react-dom/client'
+import '@tzs/client-ui-theme/styles/design-platform.css'
+import '@tzs/client-ui-theme/styles/base.css'
+import '@tzs/client-ui-theme/styles/brand-font.css'
+import '@tzs/client-ui-theme/styles/scrollbar.css'
+import '@tzs/client-ui-theme/styles/focus.css'
+import '@tzs/client-ui-theme/styles/corner-shape.css'
+import '@tzs/client-ui-theme/styles/shiki.css'
+import './styles/app-frame.css'
+import { Context } from '@tzs/cordis'
+import { TzsLocaleService, TzsSlotService, prepareDesktopClientModules } from '@tzs/client-web'
+import { bootClient } from '@tzs/client-web/src/boot-client.ts'
+import { mountClient } from '@tzs/client-web/src/mount.ts'
+import { installHostTransport } from './api/host-transport.ts'
+import { mountHostClientPlugins } from './plugins/kernel-plugins.ts'
+import { mountIconSprite } from './brand/icon-sprite.ts'
+import { TzsBrandPlugin } from './brand/TzsBrand.tsx'
+import { AppShell } from './shell/AppShell.tsx'
+
+mountIconSprite()
+
+const ctx = new Context()
+// Spec M10 asks for the seven Client services on the *real* window's Context. The
+// Shell cannot see this object, so the capture probe queries it through this name.
+// Only a Shell capture run appends the flag; a normal boot exposes nothing.
+if (new URLSearchParams(globalThis.location.search).has('dsh-qa')) {
+  (globalThis as { __DSH_QA_CTX__?: Context }).__DSH_QA_CTX__ = ctx
+}
+const mount = document.getElementById('root')
+if (mount !== null) void boot(mount)
+
+function renderFailure(container: HTMLElement, error: unknown): void {
+  createRoot(container).render(<p role="alert">{error instanceof Error ? error.message : String(error)}</p>)
+}
+
+/**
+ * Two compositions share this page.
+ *
+ * With a Host boot graph the page is only a kernel: `bootClient` activates every
+ * manifest row, `mountClient` renders the bundle's `root` seat (ui-layout's
+ * AppFrame) through `ui-renderer`. `slots` and `locale` come from those entries,
+ * so the page must not install its own — a second `ctx.provide` of the same name
+ * throws `service "..." has been registered`.
+ *
+ * Without a boot graph (a bare static build) there is no module system to boot,
+ * so the page keeps the self-contained shell and owns both services itself.
+ */
+async function boot(container: HTMLElement): Promise<void> {
+  try {
+    // The kernel composition boots `client-connection` from a graph row, and that
+    // plugin reads `__DSH_TRANSPORT__` once inside `bootClient`. Without it every
+    // unary RPC falls back to a bare `fetch` and the management API answers 401.
+    const connection = await installHostTransport()
+    const prepared = await prepareDesktopClientModules()
+    if (prepared !== undefined) {
+      await bootClient({ ctx, modules: prepared.modules, manifest: prepared.manifest })
+      ctx.plugin(TzsBrandPlugin)
+      await mountClient(ctx, container)
+      // Spec `:706`: external client plugins mount once their services are ready, then
+      // report through `POST /api/v1/plugins/client-status`. AppShell does this for the
+      // self-contained composition; the kernel renders the bundle's own seat instead.
+      // The mount keeps polling the Host list, so a plugin registered after this point
+      // still mounts instead of hitting the Host's 30 s client_mounting deadline.
+      try {
+        await mountHostClientPlugins(ctx, connection)
+      } catch (error) {
+        ctx.logger.warn('client plugin sync failed: %s', error instanceof Error ? error.message : String(error))
+      }
+      return
+    }
+  } catch (error) {
+    renderFailure(container, error)
+    return
+  }
+  ctx.plugin(TzsSlotService)
+  ctx.plugin(TzsLocaleService)
+  ctx.plugin(TzsBrandPlugin)
+  createRoot(container).render(
+    <React.StrictMode>
+      <AppShell ctx={ctx} />
+    </React.StrictMode>,
+  )
+}

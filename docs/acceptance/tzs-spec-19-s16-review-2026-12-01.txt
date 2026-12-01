@@ -1,0 +1,103 @@
+TZS-SPEC-19 v1.3 · S16 复验
+2026-12-01 Asia/Shanghai
+
+总判定：S16 尚未通过。§12.1 M1 与 §13.1 S16.4 要求的已登录 WorkBuddy
+实机额度显示证据仍缺。S17 前置门槛未满足。本次以验收为范围。
+
+依据与输入
+
+规格 §12.0 样例 B/E、§12.0.1 固定工件、§12.1 M1/M9/M10、§12.7 和 §13/13.1。
+规格 SHA-256 7D5FD624615077543C67201802BAC52C81880A2C1B2DB7585A4249351CE5574A。
+Windows，Node 24.22.3，pnpm 11.28.5，Electron 44.7.0。
+使用当前构建的 Electron main、preload、primary-runtime 和 Web 产物，未重建或改写。
+
+当前工件 SHA-256
+  apps/desktop/dist-electron/main.cjs
+    6BBDC0791F6DC4B2A4CFEE2963617E3DDB6ECE3752B6674EFBAD9D78EC0E9FF1
+  apps/desktop/dist-electron/preload.cjs
+    6C9D5B8F7FF8A807DCF5A84CC436F63262DBC512214992238B0D33196CD15167
+  apps/desktop/dist-runtime/primary-runtime/index.mjs
+    613EAA902B1643FEE74B71E099538254A413B7A5673C9130E371920B1E65388D
+  apps/web/dist/index.html
+    291920485A7663C13A55D7C729E860038C7D0148BBD3C48A457DC6EE6AD8B6C3
+  apps/web/dist/assets/index-DoKStch4.js
+    2FBC3DA1B39300E54C2786F25F79C9A7EF797CA7B092608BB54CAC92A7D931EC
+
+WorkBuddy 5.18.2 与 OFM 2.8.0 的固定 tgz 与原验收归档 SHA 一致。按 tar -tf 文件清单
+比较解包与实际登记来源，WorkBuddy 28/28、OFM 78/78 原字节相同，退出码 0。
+  dsh-connect-workbuddy-5.18.2.tgz
+    E8EA7CB2C84148C38CF0FFDF6EAC6A5930FEB33003AA1B581156684350B5F426
+  dsh-our-free-model-2.8.0.tgz
+    114BB12A9370E744F5C9465C27EC15CF412DB692AE0FD2372DA4F5733AA21B56
+实际登记使用与归档内容相同的本地来源和现有依赖。OFM 来源锁根版本仍为 2.7.3。
+
+自动化复验
+
+设置 TZS_WORKBUDDY_CLIENT_BUNDLE 指向工件展开后的 dsh-connect-workbuddy/package/lib/client.js。
+执行 pnpm exec vitest run <以下 12 文件> --maxWorkers 1 --reporter=verbose：
+  packages/client/web/tests/s13-seven-services.client.spec.ts
+  packages/client/web/tests/s13-seven-services.host.spec.ts
+  apps/desktop-host/tests/s13-seven-services.host.spec.ts
+  apps/web/tests/plugin-client-generation.spec.ts
+  apps/desktop-host/tests/workbench-and-workspaces.spec.ts
+  packages/client/web/tests/s13-plugin-mount-failure.spec.ts
+  apps/desktop-host/tests/s13-plugin-unload-and-reenable.spec.ts
+  packages/client/web/tests/s13-external-plugin-ui.spec.ts
+  packages/agent/llm/tests/s13-list-models-merge.spec.ts
+  apps/desktop-host/tests/s16-shared-llm-catalog.host.spec.ts
+  apps/web/tests/host-transport.spec.ts
+  packages/client/web/tests/s16-boot-graph.spec.ts
+退出码 0，12 文件、32 例通过，0 跳过。缺服务测试中出现预期告警。
+pnpm run test:e2e apps/desktop/tests/electron-host-smoke.e2e.spec.ts apps/desktop-host/tests/desktop-host.e2e.spec.ts --maxWorkers 1
+退出码 0，2 文件、9 例通过，0 跳过。
+pnpm run verify:cordis-api 退出码 0，生成 catalog 与已检入内容一致。
+
+真实 Electron 过程
+
+使用 D:/PATH/electron/electron.exe apps/desktop/dist-electron/main.cjs --user-data-dir=<隔离目录>。
+TZS_STATE_DIR 指向临时 state。Home、AppData 和插件凭据路径单独隔离。QA 入口配置
+TZS_QA_CAPTURE_DIR、TZS_QA_PLUGIN_DIR=固定 WorkBuddy 来源、TZS_QA_PLUGIN_LATE_DIR=固定 OFM 来源。
+另外使用两个不同的隔离窗口，通过 preload 与真实 Host 通信，复核插件停用、重挂、UI 和双 API。
+工件启动、QA 报告与补充探针的退出码均为 0。Host 健康 HTTP 200/status=ok，WS 握手 101。
+原始 QA 记录 C:/Users/Administrator/AppData/Local/Temp/tzs-s16-dec01-6xTiKZ/capture/qa-report.json。
+其 SHA-256 为 418CF3FD647E6DE7D01A511AD7B75DED06D0D2A56EE10A330AF82E1E4F5DC38E。
+
+M1 / T10：宿主登记、实际激活、已选模型与未登录角标已验证。已登录额度仍待验证。
+  固定 WorkBuddy 登记 HTTP 201，从 client_mounting 进入 active。
+  真窗口成功启动，未出现上一轮 Desktop keyboard bridge unavailable。
+  实际会话的 modelSelection.next 为 workbuddy/deepseek-v4-flash。
+  输入旁 DOM 有一个 WorkBuddy 角标，文案为「WB CN · —」。usage HTTP 200，
+  账户状态 signed-out，账户数 0。未执行真实账号 OAuth 或使用账户额度。
+  固定 client.js 的 T10 两例通过。固定 WorkBuddy 的 E9 检查显示 manifest 带
+  ui-settings-plugins，源码对此只有类型导入，实际导出 inject 为 slots/locale。
+  当前固定工件有效激活并渲染角标，E9 的兼容映射仅在实际需要且满足规格条件时适用。
+
+样例 B / OFM：固定 2.8.0 返回 201，真实浏览器迟到登记进入 active。
+  QA 报告测得 client_mounting 到 active 约 2.9 秒，上一轮同名冲突 422 未复现。
+  在真实会话选择该工件声明支持的 qodercn/auto，投影已更新。
+  真实输入旁 .ofm_composerpill 可见，渠道标签「Qoder 中国版」。
+
+M10：真实同一客户端 ctx 的 configForms、layout、pluginNavigation、clientModules、
+  remote、typert、remoteAccess 七项可见，七项读取均成功。configForms.describe 当前 ready，
+  modules 与 clientModules 同一实例，真实 session RPC 可选择模型并读取投影。
+
+M9 / R13：固定 WorkBuddy 来源与双 API、卸载和回归已验证。
+  真 Host 两条目录 API 均 200，workbuddy 与 workbuddy-global 共 30 个模型。
+  启用前 0 个 contested，固定工件激活后 30，停用后归 0，新代次激活后恢复 30。
+  canonical 模型数与顺序稳定。同 provider 合并用例得到 alpha/delta/zeta，
+  canonical alpha 胜出，外部独有 delta 补齐。隐藏过滤、两级排序和归属测试通过。
+  独立 LlmService 边界探针退出码 0。刷新失败保留已缓存的 safe-model，
+  首次失败保留空集，释放后才完成的旧请求未恢复已释放目录。
+
+S16.3 / 生命周期：真实窗口停用 WorkBuddy 时，客户端槽位释放，usage 与 client.js 从
+  200 变 404。同窗口 OFM 仍 active。重新启用分配新代次，WorkBuddy 再次 active，
+  两个资源恢复 200。旧代成功回报返回 409 conflict，trace
+  e5aa0f39-6976-45ae-a8f2-ba12dc2a3632。
+  另在真实 Electron 中以一个隔离测试插件声明始终缺失的服务，复测 §10 E6 与样例 E。
+  登记 HTTP 201，停在 client_mounting，30.147 秒后观察到 failed，错误为
+  Client dependencies did not activate within 30 seconds。客户端资源为 404。
+  对已失败代次发送迟到成功回报返回 409 conflict，trace
+  c295f24b-77f7-42a8-a179-78da78d5986d。同窗口 WorkBuddy 保持 active。
+  同一 WorkBuddy 代次的相同成功回报重放为 200/active。Host 健康 ok，窗口正常退出。
+
+本次保留 11 月 30 日复验记录与既有台账原文。当前产物以本次 SHA-256 和实测为准。

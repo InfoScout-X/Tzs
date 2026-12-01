@@ -1,0 +1,56 @@
+{
+  "name": "@tzs/terminal-bash",
+  "description": "Persistent shell PTY backend over the Tzs subprocess terminal primitive",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/lazy-require": "workspace:*",
+    "@tzs/pwsh-local": "workspace:*",
+    "@tzs/schemastery": "workspace:*",
+    "@xterm/headless": "^6.0.0"
+  },
+  "peerDependencies": {
+    "@tzs/agent": "workspace:*",
+    "@tzs/cordis": "workspace:*",
+    "@tzs/sandbox": "workspace:*",
+    "@tzs/sandbox-policy": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/subprocess": "workspace:*",
+    "@tzs/terminal": "workspace:*",
+    "@tzs/working-directory": "workspace:*"
+  },
+  "devDependencies": {
+    "@tzs/agent": "workspace:*",
+    "@tzs/brand": "workspace:*",
+    "@tzs/cordis": "workspace:*",
+    "@tzs/sandbox": "workspace:*",
+    "@tzs/sandbox-policy": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/session-projection": "workspace:*",
+    "@tzs/subprocess": "workspace:*",
+    "@tzs/subprocess-local": "workspace:*",
+    "@tzs/terminal": "workspace:*",
+    "@tzs/working-directory": "workspace:*"
+  }
+}

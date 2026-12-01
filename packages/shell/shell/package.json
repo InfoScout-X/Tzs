@@ -1,0 +1,35 @@
+{
+  "name": "@tzs/shell",
+  "description": "Abstract bash executor seam (ctx.shell) for the Tzs",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/index.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ],
+  "license": "MIT",
+  "peerDependencies": {
+    "@tzs/subprocess": "workspace:*",
+    "@tzs/sandbox": "workspace:*",
+    "@tzs/cordis": "workspace:*"
+  },
+  "devDependencies": {
+    "@tzs/subprocess": "workspace:*",
+    "@tzs/sandbox": "workspace:*",
+    "@tzs/cordis": "workspace:*"
+  }
+}

@@ -1,0 +1,56 @@
+{
+  "name": "@tzs/settings",
+  "description": "Abstract user-settings seam (ctx.settings) for the Tzs",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./types": {
+      "types": "./lib/types/types.d.ts",
+      "default": "./lib/types/types.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/types/**/*.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/util-values": "workspace:*",
+    "@tzs/config-editor": "workspace:*",
+    "@tzs/cordis-plugin-loader": "workspace:*",
+    "@tzs/cosmokit": "workspace:*",
+    "yaml": "^2.8.1"
+  },
+  "peerDependencies": {
+    "@tzs/cordis": "workspace:*",
+    "@tzs/brand": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/schemastery": "workspace:*"
+  },
+  "devDependencies": {
+    "@tzs/cordis": "workspace:*",
+    "@tzs/brand": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/schemastery": "workspace:*",
+    "@tzs/cordis-plugin-timer": "workspace:*",
+    "@tzs/app-boot": "workspace:*",
+    "@tzs/hmr": "workspace:*",
+    "@tzs/agent-default-model": "workspace:*",
+    "yaml": "^2.8.1"
+  }
+}

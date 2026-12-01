@@ -1,0 +1,50 @@
+appId: app.tzs.desktop
+productName: Tzs
+copyright: Copyright (c) 2026 Tzs Contributors
+asar: true
+
+directories:
+  output: dist
+  buildResources: build
+
+files:
+  - dist-electron/**/*
+  - dist-renderer/**/*
+  - package.json
+
+# Primary Host runtime shipped alongside the Electron shell (`08 §3` #12/#13, `13 M7`).
+# Spawned by the Shell with ELECTRON_RUN_AS_NODE=1 and §8.13 IPC secret handshake.
+extraResources:
+  - from: dist-runtime/primary-runtime
+    to: primary-runtime
+    filter:
+      - index.mjs
+  - from: build/icon.ico
+    to: icon.ico
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  signAndEditExecutable: false
+
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  perMachine: false
+
+mac:
+  category: public.app-category.developer-tools
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  target:
+    - target: dmg
+      arch:
+        - arm64
+    - target: zip
+      arch:
+        - arm64
+
+# Self-hosted release channels are configured per deployment; zero third-party cloud update endpoints.
+publish: []
