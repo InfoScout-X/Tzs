@@ -33,6 +33,7 @@ import type {
   ApiDeps,
   LlmManagementPort,
   MemorySearchHandler,
+  BundleManagementPort,
   PluginInstallHandler,
   RateLimitOptions,
   TaskRuntimePort,
@@ -92,6 +93,8 @@ export interface HostOptions {
   readonly memorySearch?: MemorySearchHandler
   /** Optional `§8.10 POST /plugins/install` backend port. */
   readonly pluginInstaller?: PluginInstallHandler
+  /** Optional `§6.1` bundle transaction port; absent means the bundle routes answer `503`. */
+  readonly pluginBundles?: BundleManagementPort
   /** Optional LLM registry and account-pool inspection/management port. */
   readonly llm?: LlmManagementPort
   /** Optional task workspace binding, run-log, and SSE streaming port. */
@@ -267,6 +270,9 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       ...(options.pluginInstaller === undefined
         ? {}
         : { pluginInstaller: options.pluginInstaller }),
+      ...(options.pluginBundles === undefined
+        ? {}
+        : { pluginBundles: options.pluginBundles }),
       ...(options.llm === undefined ? {} : { llm: options.llm }),
       ...(options.taskRuntime === undefined ? {} : { taskRuntime: options.taskRuntime }),
       ...(options.workbench === undefined ? {} : { workbench: options.workbench }),

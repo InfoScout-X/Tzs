@@ -8,10 +8,13 @@ import type z from '@tzs/schemastery'
 import { interpolate, type Entry } from '@tzs/cordis-plugin-loader'
 import type {} from '@tzs/config-editor'
 import type {} from '@tzs/app-boot'
+import { BUNDLES_READ_ONLY, PLUGINS_NAMESPACE } from './plugins-namespace.ts'
 import { redactSecrets, type RedactedSecret } from './redact.ts'
 import { isVolatilePath, plainConfig, projectForm, volatileForm } from './schema.ts'
 import type { SettingsNamespace } from './types.ts'
 
+export * as PluginsNamespace from './plugins-namespace.ts'
+export { BUNDLES_READ_ONLY, PLUGINS_NAMESPACE } from './plugins-namespace.ts'
 export { redactSecrets } from './redact.ts'
 export type { RedactedSecret, RedactedValue } from './redact.ts'
 export type { SettingsNamespace } from './types.ts'
@@ -340,6 +343,15 @@ export class SettingsForms extends Service {
     return descriptors
   }
 
+  /** Read one namespace's form and live value.
+   * @param ns Entry id of the namespace.
+   * @param options Redaction required for remote callers.
+   * @returns The namespace descriptor, or undefined when no active entry publishes it.
+   */
+  get(ns: SettingsNamespace, options?: SettingsDescribeOptions): SettingsDescriptor | undefined {
+    return this.describe(options).find(item => item.ns === ns)
+  }
+
   /** Merge editable fields into an entry's config.
    * @param ns Profile entry id.
    * @param patch Fields to merge.
@@ -397,6 +409,12 @@ export class SettingsForms extends Service {
       const current = projectForm(form, raw) as Record<string, unknown>
       const base = projectForm(form, inherited) as Record<string, unknown>
       const next = cloneJsonShaped(change(current, base, schema))
+      // `tzs.plugins.bundles` is a projection of the profile manifest, not a setting: a write here
+      // would produce a selection that no S17 transaction snapshotted or committed (§5.8). Only an
+      // actual change is refused, so a read-modify-write round trip of the same list still passes.
+      if (ns === PLUGINS_NAMESPACE && JSON.stringify(next.bundles) !== JSON.stringify(current.bundles)) {
+        throw new Error(BUNDLES_READ_ONLY)
+      }
       const validatePaths = (value: Record<string, unknown>, node: z, path: string[] = []): void => {
         for (const [key, child] of Object.entries(value)) {
           const target = [...path, key]

@@ -37,8 +37,8 @@ export async function writePluginEnabled(profile: ProfileContext, id: string, na
   const error = document.errors[0]
   if (error !== undefined) throw error
   if (!isSeq(document.contents)) throw new Error('Profile patch must be a YAML sequence')
-  const patches = loadOptionalPatches('dsh', filename) ?? []
-  const bundlePatches = readBundlePatches('dsh', profile)
+  const patches = loadOptionalPatches('tzs', filename) ?? []
+  const bundlePatches = readBundlePatches('tzs', profile)
   const items = document.contents.items
   const target = items.findLast((item, index) => {
     if (!isMap(item) || document.getIn([index, 'id']) !== id || item.has('insert')) return false

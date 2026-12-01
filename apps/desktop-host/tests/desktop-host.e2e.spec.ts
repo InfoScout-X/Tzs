@@ -221,11 +221,33 @@ describe('@tzs/desktop-host child-process E2E', () => {
     const described = await apiFetch(url, token, endpoint, options)
     expect(described.status).toBe(200)
     expect(described.headers.get('x-tzs-trace-id')).toMatch(/^[0-9a-f-]{36}$/u)
-    expect(await described.json()).toEqual({
-      type: 'server-response',
-      rpcId: 'settings-e2e',
-      result: { ok: true, value: { writable: true, hasDocument: true, namespaces: [] } },
-    })
+    const describedBody = await described.json() as {
+      readonly type: string
+      readonly rpcId: string
+      readonly result: {
+        readonly ok: boolean
+        readonly value: {
+          readonly writable: boolean
+          readonly hasDocument: boolean
+          readonly namespaces: readonly {
+            readonly ns: string
+            readonly value: Record<string, unknown>
+          }[]
+        }
+      }
+    }
+    expect(describedBody.type).toBe('server-response')
+    expect(describedBody.rpcId).toBe('settings-e2e')
+    expect(describedBody.result.ok).toBe(true)
+    expect(describedBody.result.value.writable).toBe(true)
+    expect(describedBody.result.value.hasDocument).toBe(true)
+    // S18.1 mounts `tzs.plugins` on every Host, so the list is no longer empty; what matters is
+    // that the projection is present and answers the §5.5 keys read-only.
+    const pluginNamespace = describedBody.result.value.namespaces
+      .find(entry => entry.ns === 'tzs.plugins')
+    expect(pluginNamespace).toBeDefined()
+    expect(Object.keys(pluginNamespace!.value).sort()).toEqual(['bundles', 'enabled', 'local', 'permissions'])
+    expect(pluginNamespace!.value.bundles).toEqual([])
     expect(existsSync(join(stateDir, 'profiles', 'desktop', 'cordis.patch.yml'))).toBe(true)
 
     const streamUrl = new URL('/api/remote.mux', url)

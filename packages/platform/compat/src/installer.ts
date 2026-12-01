@@ -164,7 +164,16 @@ function idempotencyKeyOf(spec: string, version: string): string {
   return `${spec}\0${version}`
 }
 
-function buildCompatCandidate(
+/**
+ * Map a resolved package onto the preflight candidate the compatibility gate reads.
+ *
+ * Exported for the bundle path (S17.2), which runs the same gate over a package the caller
+ * resolved itself instead of letting {@link PluginInstaller} resolve it.
+ * @param pkg - resolved package identity and manifest.
+ * @param availableServices - services the host can offer, or `undefined` to skip the check.
+ * @returns the candidate {@link evaluateCompatibility} consumes.
+ */
+export function buildCompatCandidate(
   pkg: ResolvedPluginPackage,
   availableServices: readonly string[] | undefined,
 ): CompatCandidate {

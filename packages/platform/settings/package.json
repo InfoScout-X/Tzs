@@ -34,7 +34,8 @@
     "@tzs/config-editor": "workspace:*",
     "@tzs/cordis-plugin-loader": "workspace:*",
     "@tzs/cosmokit": "workspace:*",
-    "yaml": "^2.8.1"
+    "yaml": "^2.8.1",
+    "@tzs/app-boot": "workspace:*"
   },
   "peerDependencies": {
     "@tzs/cordis": "workspace:*",
@@ -48,7 +49,6 @@
     "@tzs/session": "workspace:*",
     "@tzs/schemastery": "workspace:*",
     "@tzs/cordis-plugin-timer": "workspace:*",
-    "@tzs/app-boot": "workspace:*",
     "@tzs/hmr": "workspace:*",
     "@tzs/agent-default-model": "workspace:*",
     "yaml": "^2.8.1"

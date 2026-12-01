@@ -489,3 +489,196 @@ pnpm run build -- --scope artifacts --serial 退出码 0，4 道门禁通过（2
 pnpm exec vitest run 上述 12 文件 --maxWorkers 1 --reporter=verbose 退出码 0，12 文件 32 例通过。pnpm run test:e2e 两文件 --maxWorkers 1 退出码 0，2 文件 9 例通过。pnpm run verify:cordis-api 退出码 0。
 真实 Electron 退出码 0，stderr 0 字节，Host 健康 status=ok。M1：角标「WB CN · 1,299」与模型选择器同排可见，usage status signed-in、creditsTotal 1299.33000027、accountName FANA、showCreditsInMainUi true、creditPosition composer、accounts 23，account-credits HTTP 200 且 selected 同值。M9：external active，contestedCount 30（workbuddy 11 + workbuddy-global 19），canonical 119 项键与顺序稳定。M10：七服务 present 全真、modulesAliasShared 真、七项读取全成功。迟到登记 client_mounting 到 active 用时 2581 ms，30 秒超时路径与旧代 409 冲突保持既有结论。
 仍留出口之外的三项：llm-runtime 的 D:\DeepSeek_Harness_tools 兜底按 R15 在 S20.3 收敛；本机 pnpm 12.14.0 与 §3.1 基线 11.28.5 的偏差在 S22 复跑；三条既有 404 与 documentpreview module-table miss 归 S21/S22 排查。
+
+S17.1 出口 · 2026-12-01 通过
+规格 TZS-SPEC-19 v1.4，SHA-256 F626F4C777F85FCD7BB178F00C776928F6B7F13A0E7ECBEFE30A116D5EEDD6D4（158227 字节）。手册卷四正文 553755BD0D2F0B2D1E44B084BD2CC1C041C2B2CC02A79145EA42E4D1BF24D8D2（38543 字节）。
+本切片落盘 profile 操作日志与快照基础设施。新建 packages/platform/compat/src/bundle-installer.ts（888 行、34695 字节、SHA-256 5B5354EC5E9FC52B0692B8406D4AEF481855ACF391DC122F5A0D4F9A0262DB50），首行为复用头「复用形态: F2 | 来源: packages/boot/plugin-manager/src/index.ts:1261」。packages/platform/compat/src/index.ts（3746 字节、9C827AA51A2C7F56A8C507E6B992543419C297B31949716D1094F5C21726661F）末尾追加 18 个值与 16 个类型的导出。新增 packages/platform/compat/tests/bundle-installer.spec.ts（498 行、20885 字节、6360B33901C546F9FA4801F67EF942BD49BFF651B5877912EE61893F4103714E），16 例。
+profile 写锁用 proper-lockfile 锁 <profile>/.plugin-manager 目录本身，stale 30000 ms、等待 35000 ms、realpath false。文档与快照索引一律经 @tzs/atomic-write 的 writeFileAtomic 落盘。格式门控照 packages/orchestration/store/src/store.ts 的先检版本、再执行写入顺序：不可解析、不支持的主版本、闭集外的阶段，都在任何写盘之前抛出。
+
+交付标准逐条
+1 新增模块与导出。bundle-installer.ts 第 1 行为 // 复用形态: F2 | 来源: packages/boot/plugin-manager/src/index.ts:1261。src/index.ts 导出 18 个值：BundleManagementUnavailableError、DEFAULT_PROFILE_LOCK_STALE_MS、DEFAULT_PROFILE_LOCK_WAIT_MS、OPERATION_LOG_SCHEMA_VERSION、OPERATION_PHASES、OperationLogSchema、OperationRecordSchema、RETENTION_MS、captureSnapshot、createEmptyOperationsLog、isTerminalPhase、openAndValidateOperationsLog、operationSnapshotDir、operationsLogPath、readOperationsLog、readSnapshotManifest、reconcileOnBoot、writeOperationsLog；另有 16 个类型：BootReconciliation、DiagnosticOptions、ManagementUnavailable、OpenOptions、OpenedOperationsLog、OperationLogDiagnostic、OperationLogDiagnosticSink、OperationPhase、PendingRecovery、ProfileLockOptions、ProfileOperationRecord、ProfileOperationsLog、ReconcileOptions、SnapshotFileEntry、SnapshotManifest、WriteOptions。已逐行复核。
+2 D-3 全绿，零跳过。
+pnpm exec vitest run packages/platform/compat/tests/bundle-installer.spec.ts --maxWorkers 1
+退出码 0。1 个文件 16 例通过，逐例点名无一 skip。三条分支分别覆盖 schemaVersion 2 的未来格式、schemaVersion 1 但 phase 为 unknown-phase 的非法阶段、无日志旧 profile 只初始化一次。三个分支共同断言 operations.json、快照与原 package.json 的字节摘要零变化，未托管 profile 的二次启动字节完全相同。D-3 要求的 pnpm 调用数为 0，由一条自证用例支撑：计数器先报 0，经 cmd.exe 实际启动一次 pnpm 后报 1，证明零是观测结果而非计数器失灵。
+3 类型检查。
+pnpm exec tsc -b packages/platform/compat/tsconfig.json
+退出码 0。
+4 Orchestrator SQLite Schema v11 零改动。packages/orchestration/store/src/schema.ts 的 SCHEMA_VERSION 与 OLDEST_SCHEMA 仍为 11；git status --porcelain 对 packages/orchestration/store 与 packages/orchestration/contracts 输出 0 行。bundle-installer.ts 的 import 面只有 node:crypto、node:fs/promises、node:path、@tzs/atomic-write、@tzs/contracts、proper-lockfile、zod，不触达任何数据库或 store 模块；compat 源码里 sqlite、DatabaseSync、orchestrator-store 的命中均是说明注释与 module-aliases.ts 的包名映射。
+5 归档日志记安全诊断字段。模块不持有日志器，改为注入 OperationLogDiagnosticSink。初始化、写入、对账三条路径在成功与被拒两侧各报一条记录，字段限于 utc、operation、result、failedAt、reason、schemaVersion、revision、traceId，不含 profile 路径、文档字节、包规格与请求正文。测试用 JSON Lines 追加写临时归档，断言回读的行严格等于单条 rejected 记录，且原文不含 profile 路径与 operations.json。
+
+其余回归
+npx oxlint 三个改动文件
+退出码 0，0 warning、0 error。
+pnpm exec vitest run packages/platform/compat/tests packages/platform/atomic-write/tests --maxWorkers 1
+退出码 0，4 个文件 46 例通过。
+
+pnpm exec tsc -b tsconfig.host.json 仍退出码 1，13 条错误全部位于既有测试文件：apps/desktop-host/tests/s10-direct-chat-fullstack.spec.ts、packages/api/session-controller/tests 的 continuation、remote-access、session-cold、session-skills 四个 host 用例。输出里对 bundle-installer 零命中，与本切片无关；该组失败在 S16 出口时即已存在，未在本切片处理。
+
+切片内记录但未改规格的三处差异。规格 §5.5 把 tzs.plugins.bundles 的默认值写作 ['tzs-base']，源码 packages/util/official-bundles/src/bundles.ts 的常量是 ['@tzs/base']，全仓 tzs-base 零命中。卷四 S17.1 调查第 2 条把 pnpm-workspace.yaml 列入需恢复文件，而 packages/boot/plugin-manager/src/index.ts 的 RESTORED_FILES 只有 package.json 与 pnpm-lock.yaml。卷四 S17.5 写 pnpm 日志落在 logs/operation-<installId>/，而 packages/boot/plugin-manager/src/operations.ts 实际用 mkdtemp 生成 operation- 前缀的随机目录名。三项都不阻塞 S17.1，已上报，待裁决后按结论处理。
+
+S17.2 出口 · 2026-12-02 通过
+规格 TZS-SPEC-19 v1.4，SHA-256 F626F4C777F85FCD7BB178F00C776928F6B7F13A0E7ECBEFE30A116D5EEDD6D4（158227 字节）。手册卷四 SHA-256 553755BD0D2F0B2D1E44B084BD2CC1C041C2B2CC02A79145EA42E4D1BF24D8D2（38543 字节）；卷五 SHA-256 B0ACC12EB48DB2398582A989FF9C050BDEF1CEB1EA32A1466A115BEDEDAA2ADE（49130 字节）。
+本切片把规范输入校验、请求幂等、If-Match 乐观锁与审批绑定接进 S17.1 的事务层，并为 spec-host 预检、审批绑定失配、审批窗口过期三类拒绝补上可归因的失败点。bundle-installer.ts 从 888 行 34695 字节增长到 1938 行 80133 字节（SHA-256 CB329037184A15ED3CCBB171FF3E2BA868574C850A10D114BB8BDBF5F5F004CD），首行复用头仍为「复用形态: F2 | 来源: packages/boot/plugin-manager/src/index.ts:1261」。新增 packages/platform/compat/src/diagnostics.ts（93 行、4363 字节、029701F060498CEE93035F889901F8E3C68B93B592EF1DD688809EDE3D8FC666），首行为「复用形态: F5 | 来源: packages/platform/outbound-guard/src/redact.ts:1」。bundle-installer.spec.ts 从 498 行 16 例扩展到 952 行 28 例（41917 字节、40A15BDF8C8CE09C6EF27ABE9D63F70CD43E0DE19EEE15A2B21C8872B5E41454）。
+
+交付标准逐条
+1 规范输入校验在任何锁与子进程之前完成。name 必须是裸 npm 包名（拒绝路径分隔符、盘符、.. 段），version 必须是 semver 或合法 range，patch 必须是单个相对路径且不得绝对、不得含 ..、不得经 symlink 逃出 profile，Idempotency-Key 必须匹配 ^[A-Za-z0-9._:-]{1,128}$。任一项不合规一律 400 invalid-params。测试用「包名 @@ 形式 / 绝对 patch / 非法 version / 非法 key」四条各断言 pnpm 计数为 0 且 profile 目录指纹未变。
+2 请求幂等按 §5.8 的 (profile, principal, method, path, key) 五元组落在锁内。requestDigest 取 sha256(JSON.stringify({method, path, name, version, patch, approvalDecision}))。同键同摘要且已终结 ⇒ 重放存的 terminalResponse 并返回同一 installId；同键异摘要 ⇒ 409 conflict；无键但同 (target, method) 在飞 ⇒ 409。
+3 If-Match 解析为带引号的正整数。与当前 revision 不符 ⇒ 409 stale-revision，details 为 {field: "If-Match", currentRevision}。
+4 权限预检。requiresInstallApproval 为真且请求未带 approval 时，锁内持久 awaiting_approval 记录并立即释放锁，202 返回 {status:"pending-approval", installId, permissions}；绑定字段为 {target, preflightVersion, permissions, expiresAt: now+24h, consumed:false}。审批请求必须用新幂等键，锁内核对 phase、consumed、expiresAt、target、preflightVersion、permissions 六项，任一不符即拒绝且 pnpm 计数不变；reject ⇒ consumed=true、phase=rejected、200 {status:"cancelled", installId}。跨 bundle 或跨 version 借用同一审批一律 409。permissions 一项在交付时只写了设计意图、代码未落，评审修复轮 P1-1 已补齐（resumeApproval 用 samePermissions 比对声明集与绑定集），见文末「评审修复轮」。
+5 spec-host 预检失败可归因。前置连通性检查失败时抛 bundle-install-failed 并把 failedAt 置为 spec-host，不发生任何包管理器调用。本机 DNS 对任意不存在域名都回 198.18.0.x（实测 registry.invalid-tld-for-spec19.test 解析到 198.18.0.78），故以非法 registry URL 触发同一失败点，用例注释写明这条替代路径的理由。
+6 installer.ts 的审批桩接入 D1 契约。PluginInstaller 的 install/approveInstall/rejectInstall 返回值与 BundleInstaller 的 202 绑定结构一致，createPluginInstallHandler 保持只做 install(spec) 的薄封装。
+
+验证命令与结果
+pnpm exec vitest run packages/platform/compat/tests/bundle-installer.spec.ts --maxWorkers 1
+退出码 0。28 例通过，零跳过。S17.2 组 7 例逐条点名：rejects every path-shaped name and traversal patch before touching the profile、answers 409 stale-revision for an If-Match that does not name the current revision、replays the same key and digest and refuses the same key with a different digest、fails a spec-host preflight before the lock with zero package-manager launches、binds a 202 to a persisted approval and releases the lock while it waits、refuses an approval whose binding no longer matches the request、refuses an approval after its window closed and consumes it。
+pnpm exec tsc -b packages/platform/compat/tsconfig.json --pretty false（经 node_modules\.bin\tsc.cmd）
+退出码 0。注：pnpm exec tsc 在本仓被 install 钩子吞掉，恒返回 0，故一律用 node_modules\.bin\tsc.cmd 直接调用。
+
+S17.3 出口 · 2026-12-02 通过
+本切片消除硬编码 dsh，接入真实 pnpm 子进程，并把崩溃恢复与已提交响应丢失重放做成可复现的真机行为。packages/platform/app-boot/src/profile.ts 434 行 20692 字节（SHA-256 08F00DC653416D4221C1A87CE61553A38FCC8656E95C48EAE1F4C0A9A363518B），packages/platform/package-manifest/src/index.ts 114 行 4702 字节（938703CA4C3BD677A828167E5BCE3B2CC74076AE0C7923E8A0FBB2A4B05CC984），packages/boot/plugin-manager/src/index.ts 1471 行 86821 字节（AFE905F3F537723DE0B4B21963970A1F1EBE803463A630653416C4AA64CB69FE）。新增 packages/platform/app-boot/tests/select-bundle.spec.ts（119 行、5035 字节、8648CF67E68A7C78CEDD51148C5585EB9FD8BC36A630929D404C30125EDF965E），首行为「复用形态: F4 | 来源: packages/platform/app-boot/src/profile.ts:156」，9 例。
+
+交付标准逐条
+1 清单读写统一到 §5.3 的优先级。读 tzs.profile.bundles 优先，缺失才回退 dsh.profile.bundles；声明了 tzs.profile 但 bundles 不是 string[] 一律抛错而不是静默回落（package-manifest 的 readProfileBundles 在 tzs 分支做类型判定，withProfileBundles 先读后写，坏值不会被覆盖）。写只落 tzs.profile.bundles，并删掉 dsh 侧同名键，dsh 全空时整块移除，避免留下一个看起来「已声明」的空对象。测试 9 例：tzs 优先、dsh 回退、两者并存时 tzs 权威、非 string[] 的四形态（字符串、数字、混合数组、null）必须抛、无声明返回空、写入删除 legacy 键、写入逐字保留文件顺序、已规范化 profile 的写入是字节级 no-op、非法既有 selection 下写入必须抛、新目录可写。
+2 真实 pnpm 子进程。spawn(exe, argsArray, { windowsHide: true })，永不 shell: true（Windows 空格与中日韩参数在 shell 下会被重新切分，X3 注入面）；累计 120000 ms 超时。测试用真实 pnpm wrapper（pnpm.cmd / pnpm.ps1 / pnpm 三个入口都写），计数器文件记录每次真实启动，断言「调用了几次」是观测事实而非桩期望。
+3 锁内 installing → applying → committed 状态推进。安装前快照 package.json 与 pnpm-lock.yaml 的存在性、字节与摘要，pnpm 退出后才允许还原（Windows 上未退出的子进程会占住句柄导致 EBUSY/EPERM）。dependencies 前后差异必须恰好一个目标，否则按 ambiguous-install 回滚。装完核验 node_modules/<pkg>/package.json 存在且声明 bundle（否则 details.code 为 not-bundle）、engines 区间相容（否则 compat-preflight-failed，details.issues 指明 engines-dsh-incompatible）、权限不超过已批准集合（否则 compat-preflight-failed，details.code 为 permissions-expanded）。三类都以 422 回包并走快照回滚。评审修复轮复核实测：本条此前只是设计意图，dependencies 差异比对与落盘权限复核在修复轮才真正落进 verifyInstalled，见文末「评审修复轮」P1-1 与 P1-2。
+4 D-1 崩溃重启恢复。测试用真实子进程驱动 install，shim 进入挂起态后按 pid 精确 taskkill /T /F，再以新实例打开同一 profile：恢复 1 条未终结记录，package.json 回到原始摘要，本次运行新建的 pnpm-lock.yaml 被删除回「本不存在」态，phase 落到 rolled_back，revision 保持 1（补偿不推进修订号，否则客户端手里的修订号会被判为陈旧）。同键重放两次都返回同一 installId 与补偿终态，包管理器总调用次数恰为 1；同键改版本 ⇒ 409。
+5 D-2 已提交响应丢失重放。提交后 revision 由 1 推进到 2，丢掉响应；新实例以同键重放返回原始 200 与同一 installId，revision 不再变化，包管理器调用次数仍为 1。
+6 清单路径不再写死 dsh。bundle-detail.ts、patch.ts 的 resolveBundleDir / loadOptionalPatches / readBundlePatches 由 dsh 改为 tzs 优先的入口，plugin-manager 整体走同一套读写。
+
+验证命令与结果
+pnpm exec vitest run packages/platform/app-boot/tests/select-bundle.spec.ts --maxWorkers 1
+退出码 0。9 例通过。
+pnpm exec vitest run packages/platform/compat/tests/bundle-installer.spec.ts --maxWorkers 1
+退出码 0。28 例通过，其中 D-1 组 1 例（restores the manifest bytes, deletes the lockfile this run created, and replays with one launch，3708 ms）、D-2 组 1 例（returns the original 200 and installId without a second launch or revision bump）。
+
+S17.4 出口 · 2026-12-02 通过
+本切片暴露三条 Bundle API，保留并适配旧入口，并把捆绑口接到真实 BundleInstaller。packages/orchestration/api/src/routes.ts 2689 行 115187 字节（37E493CFC1E517062575FABE63929C7BD5B3E3C94B7FEC350A936B08CA523305），src/host.ts 351 行 14318 字节（C4B6056E4452045438AE53DCA3B29E230DC9A31F6F51D100D06CBAE18D4E0692），src/index.ts 96 行 2489 字节（69C9306D888E2ADC205E4EFB8F07DC2D00A19F5FFD19AB459494647770173929），packages/orchestration/contracts/src/errors.ts 177 行 8139 字节（EED02C553ABE390F793C31B98A9306F8DDB83C12019474EC06491E57A006FBA7），apps/desktop-host/src/index.ts 766 行 27858 字节（52187EA5B368A2F6A8F5D6B5D4FD2616EB9CFA477DB49FF1FC9E3A82D20F9134）。新增 packages/orchestration/api/tests/bundles-api.spec.ts（694 行、28433 字节、7ECE417C5835FA134514D22205A1541F209BCDADC89D1AE3C02A636C1BF0AF6C），首行为「复用形态: F4 | 来源: packages/orchestration/api/tests/golden.spec.ts:1」，27 例。
+
+交付标准逐条
+1 GET /api/v1/plugins/bundles。读角色 root_user / admin / watchdog，30 秒超时，返回 {items} 并带 ETag: "<revision>"。不接受任何查询参数（出现即 400 invalid-params，而不是静默忽略）；缺 token 在路径匹配之前就 401；未接端口时 503 而不是编造空行。active 只在包层真实存在时才为真——用例造了一个依赖已声明但 node_modules 缺失的 profile，断言 active 为假。
+2 POST /api/v1/plugins/bundles。写角色 root_user / admin，180 秒（pnpm 预算 120 秒再加余量，30 秒会制造「504 但事务仍在跑」）。未接端口 ⇒ 503 bundle-management-unavailable，绝不伪造 applied。成功 200 {status, row, restartReason?} 带新 ETag；需审批 202。错误矩阵 8 例：非对象体、路径形 name 与穿越 patch、非法 Idempotency-Key、非法 If-Match 各 400 且零启动；旧 revision 409 stale-revision；同键异摘要 409 conflict；无端口 503。
+3 DELETE /api/v1/plugins/bundles/{name}。先对单段 decodeURIComponent 再校验包名，%2F 不会破坏路由（用例删 %40example%2Ftzs-tools）。内置包只取消选择并释放运行时、绝不 pnpm remove；外部包才走 pnpm remove，失败时恢复选择与运行时且绝不报 removed。未知名字 404 bundle-not-found，非法百分号编码 400。
+4 旧入口 POST /api/v1/plugins/install 保留并适配。仍收 {spec}（1–500 字符），仍回 {installId, status} 形状，但委托给同一个 BundleInstaller；pending-approval 经 status 字段透出；未接捆绑口时仍走旧的 pluginInstaller 端口；非法 spec 仍 400。
+5 /health 增加脱敏聚合。bundles 段含 available / revision / total / active / selected / failed / recoveryRequired，标签不含用户路径、会话 id 或凭据；recoveryRequired 为真时整个响应 status 降为 degraded。
+6 宿主接线。apps/desktop-host/src/index.ts 在 reconcileOnBoot() 之后为活动 profile 构造 BundleInstaller，并把 listBundles / installBundle / removeBundle / bundleHealth 注入 startHost；每个方法按 exactOptionalPropertyTypes 条件展开 idempotencyKey 等可选字段。
+
+验证命令与结果
+pnpm exec vitest run packages/orchestration/api/tests/bundles-api.spec.ts --maxWorkers 1
+退出码 0。27 例通过，分组为 GET 6 例、POST 10 例、DELETE 5 例、旧入口 4 例、/health 2 例。
+pnpm exec vitest run packages/orchestration/api/tests --maxWorkers 1
+退出码 0。既有 api.spec.ts 51 例、golden.spec.ts 12 例、errors.spec.ts 13 例、host.spec.ts 11 例、llm-integration.spec.ts 4 例全部保持通过；errors.spec.ts 的 REACHABLE 数组补入 bundle-not-found / bundle-install-failed / bundle-patch-missing 三个新码。
+
+S17.5 出口 · 2026-12-02 通过
+本切片完成全路径脱敏、pnpm 日志追溯、健康统计与两项真机实测（M1、M3）。原始证据另存 docs/acceptance/tzs-spec-19-s17-m1-m3-evidence.txt（94 行、5316 字节、157802B83A935163A00AB71F151B20F4EDDACBC718D19D28EA03E242A88586BE）。
+
+交付标准逐条
+1 全路径脱敏。projectSafeDiagnostics 递归处理 error.message、嵌套 cause、stdout/stderr 与对象值：深度上限 6、WeakSet 防环、字段白名单 name/code/errno/syscall/exitCode，溢出与不可投影内容一律 "[omitted]"。文本先过 @tzs/outbound-guard 的 redactSecrets，再对 prompt / messages / tool_input / tool_output / config 这类赋值形状追加 [REDACTED]，因为 outbound-guard 只认凭据形状，而 §4.4.1 要求提示与配置正文概不落盘。诊断 sink 的记录只带 utc / operation / result / failedAt / reason / schemaVersion / revision / traceId / detail。
+2 零泄露。四个合成标记 Bearer spec19-test-auth、spec19-test-model-secret、spec19-test-prompt-private、spec19-test-config-private 在响应体中、pnpm.log 正文中、诊断 sink 的 detail 中均零命中；同时断言 traceId 与 installId 仍然可关联，脱敏没有把可追溯性一起洗掉。用例让 shim 同时往 stdout 写带 Bearer 的请求行与 prompt=、往 stderr 写 password=，再以退出码 7 失败，走完整补偿路径。
+3 pnpm.log 落点与追溯。路径复用 operations.ts 的 mkdtemp(join(logRoot, "operation-"))，即 profiles/<p>/.plugin-manager/logs/operation-????????/pnpm.log；operations.json 记录相对路径 logRef；日志正文写入 installId 与 traceId；registry 在正文中脱敏为 <registry>。重试不会撞 EEXIST 是因为每轮都是新的 mkdtemp 目录。用例断言 logRef 匹配 ^\.plugin-manager/logs/operation-[^/]+/pnpm\.log$。
+4 提交后仍保留 logRef。commit 时把 logRef 一并带进 committed 记录（此前被 phase 覆盖丢掉，M3 的追溯链在此断开），补偿记录同样保留 logRef，失败的安装不会变成无轨迹事件。
+5 /health 降级态。见 S17.4 第 5 条；executor 缺失或 recovery_required 时 status 降为 degraded。
+6 M1 真机全路径。dsh-connect-workbuddy@5.18.2 从真实 registry 装入隔离 profile：200、restart-required、restartReason no-hmr、revision 2、row 为 selected+active+source installed、依赖写 5.18.2、selection 写入、node_modules 落地且声明 bundle；list 见 active；operation 落 committed 且带 logRef；pnpm.log 666 字节，含 traceId 与 installId，registry 已脱敏；health 报 available/total 1/active 1；remove 返回 200 {status:"removed"}、revision 3、依赖与 selection 双清、node_modules 清空、后续 list 为空。
+7 M3 真机字节级恢复。A 段杀真实 pnpm 自身（pid 32896、45740 同时命中，杀前 package.json 已变 152a06bb、pnpm-lock.yaml 已变 7928a844），驱动自行补偿：phase rolled_back、revision 1、manifest 与 lockfile 双字节级还原为 3d2931a1 与 23d6fe06、logRef 指向 operation-hHzwZH/pnpm.log、同键重放 422 且同一 installId、同键异版本 conflict、最终 revision 1。B 段 taskkill /F 硬杀驱动进程（无 catch 可补偿），残留 lockfile 已被子进程写脏，新实例从持久化 phase 恢复：双文件还原、phase rolled_back、revision 1、selection 空、dependencies 回到 {"is-number":"7.0.0"}、同键重放 422 同一 installId、同键异版本 conflict。
+
+验证命令与结果
+pnpm exec vitest run packages/platform/compat/tests/bundle-installer.spec.ts --maxWorkers 1
+退出码 0。28 例通过，其中 M3/§4.4.1 组 3 例：写入 pnpm 日志且正文含 installId 与 traceId、绝不把 bearer 或模型密钥写进日志、对失败子进程的两条流与抛出的错误一并脱敏。
+真机 M1、M3-A、M3-B 见上；证据归档 tzs-spec-19-s17-m1-m3-evidence.txt。
+
+S18.1 出口 · 2026-12-02 通过
+本切片给 SettingsForms 补类型化只读入口，挂载内置 tzs.plugins 命名空间，并把 bundles 做成 S17 权威清单的实时只读投影。packages/platform/settings/src/index.ts 450 行 21999 字节（034AA332EEE10764625FEBFFD624953DBEE737222B78B8C554E32C8D39D214B8），新增 packages/platform/settings/src/plugins-namespace.ts（83 行、3925 字节、7FE699944B805ADFBC651240496C6C9D2D9D4CB5684B59ACE640A54687CBD8E0），首行为「复用形态: F4 | 来源: packages/client/ui-settings/src/index.ts:1」。apps/desktop-host/src/plugin-host.ts 387 行 18218 字节（9A5E4A3F52FD437AFF1C27F47F24DAA1442BFD267D425F6E0C59E27FD86E01A8），packages/platform/app-boot/src/profile-context.ts 93 行 4863 字节（472FC103E2B6AB97FDC9AF95E3D1B6110F3E5DE34723C56994D0EA8925C5E15A）。新增 apps/desktop-host/tests/s13-settings-service.spec.ts（195 行、9278 字节、57B522A50C04575FA9436EE625CFEBF8E76D063CE4F392B881A45ADAE5FFF931），首行为「复用形态: F4 | 来源: apps/desktop-host/tests/s13-seven-services.host.spec.ts:1」，5 例。
+
+交付标准逐条
+1 SettingsForms.get(ns)。签名 get(ns: SettingsNamespace, options?: SettingsDescribeOptions): SettingsDescriptor | undefined，实现为 describe(options).find(item => item.ns === ns)，与 describe 共享同一脱敏开关，不另开读取路径。
+2 内置 tzs.plugins 命名空间。字段为 §5.5 的四键：bundles: string[]、enabled: Record<string, boolean>、local: string[]、permissions: Record<string, string[]>，四者都声明 volatile，因此读走 Loader 的 effectiveConfig 而不触发重挂。
+3 bundles 是实时只读投影。apply 内 500 ms 轮询 manifest，并以 entry 自身 config 去重后经 entry.update({config}) 推入——这是唯一一条提交 volatile 引用而不重挂插件的路径。读失败只记日志不拆命名空间，因为清单被事务替换是事务该报的事。
+4 直写 bundles 被拒。SettingsForms.write 在 cloneJsonShaped 之后、validatePaths 之前拦一道：仅当值真的变化时才抛，提示文案明确指向 POST/DELETE /api/v1/plugins/bundles，故读-改-写同一份列表的往返仍然放行。
+5 宿主可见。availableServices 加入 settings（baseline.ts 的 BASELINE_SERVICES 本已含该名，只差声明式放行），外部插件 ctx.settings.get("tzs.plugins") 可读；configure({auto:true}) 后 describe() 含该命名空间，客户端 configForms 镜像随之可见。
+6 释放即撤回。presenting fiber 释放后 describe() 不再列出该命名空间、get() 返回 undefined，轮询定时器与 config-reload 监听一并解绑。
+7 launcher 行必须参与每一次组合。tzs.plugins 是 profile 的 Loader 条目而不是宿主私有插件——SettingsForms 只认落在 root Include 树里的条目。第一版把它塞进 boot 的 patches 参数，ConfigEditor.edit 重读文件层时该行消失，条目被替换，写路径随即抛 "Configuration entry changed during reload"。修法是给 ProfileContext 增加 launcherPatches，并在 readProfilePatches 里排在 bundle 层之后、profile patch 文件之前：排在文件层之前，用户 patch 才能配置这一行；排在之后会反过来盖住用户配置并触发 "overridden by a home patch or command-line overlay"。
+
+验证命令与结果
+pnpm exec vitest run apps/desktop-host/tests/s13-settings-service.spec.ts --maxWorkers 1
+退出码 0。交付时 5 例；评审修复轮补 2 例后 7 例通过：get 返回四键且 describe 列出该命名空间；投影跟随 tzs.profile.bundles 且直写被拒；普通键在独立修订号下可写、陈旧修订号被拒；RPC 面返回脱敏视图且拒绝被映射为 settings/rejected 与 settings/conflict；presenting fiber 释放后命名空间撤回；外部宿主插件以自身 ctx.settings.get('tzs.plugins') 读到四键并 configure({ auto: true }) 后 describe 可见、卸载后命名空间仍在且消费者的 effect 已释放；非 root_user 主体调 handleRpc 写设置返回 401。
+pnpm exec tsc -b apps/desktop-host/tsconfig.json packages/platform/settings/tsconfig.json --pretty false（经 node_modules\.bin\tsc.cmd）
+退出码 0。
+
+五片合并验收
+（下列数字为评审修复轮重跑后的实测值；交付当时的数字为 69 例与 199 例，括注保留以便对照。）
+pnpm exec vitest run packages/platform/compat/tests/bundle-installer.spec.ts packages/platform/app-boot/tests/select-bundle.spec.ts packages/orchestration/api/tests/bundles-api.spec.ts apps/desktop-host/tests/s13-settings-service.spec.ts --maxWorkers 1
+退出码 0。4 个文件 77 例通过（34 + 9 + 27 + 7），零跳过。交付时为 69 例（28 + 9 + 27 + 5），修复轮首次重跑为 76 例，补上 pnpm-timeout 用例后为 77 例。
+pnpm run verify:cordis-api
+退出码 0，gen-cordis-api: contract catalog matches。
+pnpm run verify:persistence-format
+退出码 0，gen-persistence-format: format fingerprint matches。
+pnpm exec vitest run packages/platform/app-boot packages/platform/compat packages/boot/plugin-manager packages/orchestration/api packages/platform/settings --maxWorkers 1
+退出码 0。12 个文件 205 例通过（交付时 199 例），覆盖 app-boot 的 patch-overlay 3 例与 select-bundle 9 例、compat 的 bundle-installer 34 例 / module-aliases 2 例 / compat 24 例、api 的 full-acceptance 15 例 / golden 12 例 / api 51 例 / host 11 例 / errors 13 例 / llm-integration 4 例 / bundles-api 27 例。
+pnpm exec vitest run --config vitest.e2e.config.ts apps/desktop-host/tests/desktop-host.e2e.spec.ts --maxWorkers 1
+退出码 0。8 例通过，含冷 stateDir 启动、settings RPC 面（namespaces 现含 tzs.plugins）、legacy POST /api/v1/plugins/install 对 engines.dsh 不兼容的 422 compat-preflight-failed。
+node_modules\.bin\tsc.cmd -b apps/desktop-host/tsconfig.json packages/boot/plugin-manager/tsconfig.json packages/orchestration/api/tsconfig.json packages/platform/compat/tsconfig.json --pretty false
+退出码 0。
+node_modules\.bin\oxlint.cmd packages/platform/compat/src packages/platform/settings/src packages/platform/app-boot/src packages/orchestration/api/src packages/boot/plugin-manager/src apps/desktop-host/src
+退出码 0，0 error。1 条 warning 位于 apps/desktop-host/src/attachment-read.ts:17 的既有 oxlint-disable 空指令，不在本切片改动范围内。
+
+R15 与资源约束
+R15：D:\DeepSeek_Harness 与 D:\DeepSeek_Harness_tools 全程只读。实测未复制这两个目录——M1 的 dsh-connect-workbuddy@5.18.2 在公开 registry 上存在（dist.integrity sha512-Wi+OmZ39oEnUkhETNZpb6/6H3mrrjqAawd5in8jPLi45h/YSoMLIz+1eNKSFU9VILGq5o1nj6D5PZD46UvkucA==），直接从 registry 装入隔离 profile，比借用本地副本更强。前后快照各 61 行（D:\DeepSeek_Harness 顶层 25 项、D:\DeepSeek_Harness_tools 顶层 36 项，格式 模式+最后写入 UTC+名称），Compare-Object 差异 0 行，两份文件各 2970 字节、SHA-256 同为 0A107C7CD7946236A368F747F9BCD8AC174ACBF396A2B6491700DC13B2846264，已归档为 docs/acceptance/tzs-spec-19-s17-r15-before.txt 与 docs/acceptance/tzs-spec-19-s17-r15-after.txt。
+资源约束：全部单测带 --maxWorkers 1；未执行全量构建，故 --serial 与内存变量本轮不适用。临时目录：.tmp-qa/ 已删除（测后 0 残留，实测前 303.5 MB）。node tools/identity/gate.mjs . 仍报 34 处命中，全部为仓库既有内容（PROJECT_INVENTORY.md、scripts/.probe-*.mjs、scripts/.alias-closure.mjs、packages/client/web 的 __DSH_BOOT__ 兼容别名、packages/agent/llm/src/api-key.ts 的同步注释、remote-mock 的类型夹具），对本轮 21 个改动文件零命中，与基线一致。（此段为交付当时的记录；修复轮执行了全量构建，约束与结论见文末「评审修复轮」的 R15 复核段。）
+
+切片内记录但未改规格的差异
+一 §5.5 把 tzs.plugins.bundles 的默认值写作 ["tzs-base"]，而 packages/util/official-bundles/src/bundles.ts 的常量是 ["@tzs/base"]，全仓 tzs-base 零命中。S18.1 的投影按技术决议直接透传 S17 权威清单，不内置任何默认包名，该默认值统一留待 S21.1 裁决。
+二 卷四 S17.1 调查第 2 条把 pnpm-workspace.yaml 列入需恢复文件，而 packages/boot/plugin-manager/src/index.ts:100 的 RESTORED_FILES 只有 package.json 与 pnpm-lock.yaml。按技术决议保持两项，M3 实测的字节级恢复也按这两项验收。
+三 卷四 S17.5 写 pnpm 日志落在 logs/operation-<installId>/，而 packages/boot/plugin-manager/src/operations.ts:313 实际用 mkdtemp 生成 operation- 前缀的随机目录名。本轮按技术决议复用 mkdtemp，避免重试时 EEXIST，并在 operations.json 用 logRef 记录相对路径以保全追溯。
+四 规格 §6.5 的错误码表未列 bundle-not-found、bundle-patch-missing、bundle-install-failed 三个码，但 §5.4 与 §8.1 的行为要求必须能区分「未选中」「补丁缺失」「安装失败已回滚」三种结局。已在 packages/orchestration/contracts/src/errors.ts 登记为 404 / 422 / 422，并同步 errors.spec.ts 的可达性矩阵。
+五 S17.5 的「不可解析主机」在本机不可触发：DNS 代理对任意不存在的域名都回 198.18.0.x（实测 registry.invalid-tld-for-spec19.test → 198.18.0.78、spec19-host.invalid → 198.18.0.79）。因此 spec-host 失败点改由非法 registry URL 覆盖，用例注释写明替代理由。
+
+评审修复轮 · 2026-12-02 通过
+外部评审对 S17.2–S18.1 提出 P0 一项、P1 五项、P2 三项。全部落盘并重跑验证。本轮文件尺寸与摘要（均为修复后）：
+packages/platform/compat/src/bundle-installer.ts 2198 行 92880 字节（953FDFCF98CF10A24D17717EC8B031A708DE0185B1B8C604BE224B00B36F4E87）
+packages/platform/compat/tests/bundle-installer.spec.ts 1125 行 50723 字节（680E65755B7E145AB2AF8C77222A9F83758703AAEF3450A1928599723962D13B），34 例
+packages/platform/compat/src/index.ts 161 行 4033 字节（21879186E0B45C7220C73666A0141FA1A0E6CD4A5319EAEE73563307F20972DF）
+packages/boot/plugin-manager/src/index.ts 1473 行 87025 字节（03CCA813B0ABA49D747E4816AE99DA2C48B59C7261297C1DCAB328C979A2EA61）
+packages/orchestration/api/src/routes.ts 2693 行 115418 字节（A1BC04204E7E86FE4CBC82E129DF7409BAA630B8459266CD3A4D88C81E1AF785）
+packages/orchestration/api/tests/bundles-api.spec.ts 679 行 27813 字节（CBD323295352BEBA10105A9A3AB9831E33AC0A4A7E77EEF3019669315943CA03），27 例
+apps/desktop-host/src/index.ts 790 行 29180 字节（540BDC61C6166D9D789758820E0F2B953EDE21523B01D131435ACBCA44B2141F）
+apps/desktop-host/tests/desktop-host.e2e.spec.ts 901 行 41116 字节（6709F3AE8F9F9C23D946787D05AE077E6F8F0259DF81C93905AB678864A032D1），8 例
+apps/desktop-host/tests/s13-settings-service.spec.ts 271 行 13139 字节（754E3795B84B2320973170405430B18EC1974DB62A40D2798049AC6F4775BFA0），7 例
+packages/platform/settings/src/plugins-namespace.ts 90 行 4574 字节（239CAC4A46A0BB6D71E6285F5D866E9264ED97EB67959D8CA09CAB60F74146A9）
+packages/client/panel/src/copy.ts 353 行 15810 字节（C95342FA29E2BBDA5D20F7107E5DB1324D1C6620F183C04F1F014485CFCF1554）
+
+P0-1 全新 stateDir 冷启动崩溃。根因是 recovery 先 withProfileLock 建空 .plugin-manager/，再 assertProfileManifest 读不到 profiles/desktop/package.json 就抛 not-found，整条 host 启动路径中断；initProfile 原本懒放在 ensureLoader 里，故任何新用户冷启必崩。修法：apps/desktop-host/src/index.ts 在 new BundleInstaller 之前、profileDir 求值之后调用幂等的 initProfile(profileDir, [])，只补齐缺失文件。验证：desktop-host.e2e.spec.ts 用全新临时 stateDir 起真子进程，8 例全通过。
+
+P1-1 新包绕过审批、审批恢复与落盘后均不复核权限（R9 缺口 + TOCTOU）。三处补齐：resumeApproval 在 expiresAt 检查之后用 samePermissions(declared, parsePluginPermissions(pending.permissions)) 复核声明集与绑定集，不符即 409 conflict 且 field 为 permissions；verifyInstalled 读落盘 node_modules/<pkg>/package.json 的 permissions，需审批而 resumed 为 undefined ⇒ 422 compat-preflight-failed 且 details.code 为 approval-required；已批但落盘权限相对 parsePluginPermissions(resumed.permissions) 有逃逸 ⇒ details.code 为 permissions-expanded，details.escalated 列出越界子句。两者都走快照回滚。测试 2 例：refuses permissions that only appear once the package has landed、refuses a package that asks for more than the approval granted（后者先拿 202 再触发，且断言该 installId 记录 phase 落到 rolled_back）。
+
+P1-2 缺少 dependencies 前后对比与 ambiguous-install 回滚。runInstall 在锁内 pnpm add 之前读 readProfileManifestDocument 的 dependencies 作为 beforeDependencies，verifyInstalled 用 changedDependencies(前后并集按名排序、值不同者) 比对，差异不是唯一目标 target.name 即 422 bundle-install-failed 且 details.code 为 ambiguous-install、details 带 expected 与 changed。测试 rolls back when the child moves more than the one requested dependency：shim 通过 TZS_SHIM_EXTRA_DEP 多写一条依赖，断言 manifest 字节不变、phase 为 rolled_back、rows 只剩 ['@tzs/base']。
+
+P1-3 recovery_required 不阻断后续写入（§8.1 Residual 保护失效）。新增 assertTargetWritable(log, target, method, resumed?)，install() 与 remove() 都在 replay 之后、assertIfMatch 之前无条件调用，不再受 key === undefined 限制：同目标存在 phase 为 recovery_required 的记录 ⇒ 503 bundle-management-unavailable 且 details.failedAt 为 recovery_required、details 带 installId；存在其它未终结记录 ⇒ 409 conflict 且 details 带 installId/phase/method。测试 keeps a target blocked after an uncompensated failure, even under a fresh key：seed 一条 recovery_required 记录后，换新 Idempotency-Key 发 POST 与 DELETE 双双被拒，shim 计数为 0，manifest 指纹不变，revision 仍为 7。
+
+P1-4 位置一 INSPECT_FIELDS 丢掉 dsh。packages/boot/plugin-manager/src/index.ts 恢复为 ['name','version','description','tzs','dsh']，因 readPackageBundle 读 tzs ?? dsh，只问 tzs 会把仅声明 dsh.bundle 的老插件误报为非 bundle。位置二 Windows 超时与日志竞态。spawnPnpm 的超时回调改为置 expired 标志并 killTree(child)，等 close 事件到达后才 fail，failedAt 写 pnpm-timeout（原先写 installing 且立刻进入 compensate，Windows 上易撞 EBUSY/EPERM）；新增 killTree 在 win32 走 spawnSync('taskkill', ['/T','/F','/PID', pid]) 结束整棵进程树。runPnpm 的日志写入改为串行 pending = pending.then(...) 链，finally 里先 await pending 再 await handle.close()，杜绝尾部写入与关闭的竞态。超时路径的断言由 §6.1 新增用例 answers pnpm-timeout and still restores both files byte for byte 覆盖：shim 把依赖写进 package.json 后阻塞 3 秒，installTimeoutMs 设为 250 毫秒，断言 422 带 details.failedAt == pnpm-timeout、pnpm 只启动一次、两个文件字节级还原、记录落到 rolled_back —— 这正是「先杀树再还原」与「立刻 kill 就还原」两种实现的分界。
+
+P1-5 门禁红、挂载竞态与 T6 缺外部插件实测。plugins-namespace.ts 顶部补 sync-upstream: yes 及理由（只借上游入口形状，不复制实现）。启动瞬态改为在 effect 内 setTimeout(refresh, 0) 推迟一个宏任务并在 cleanup 里 clearTimeout：直接在 apply 内调 refresh 会因 fiber 非 ACTIVE 而走普通生命周期把插件重挂，推迟一 tick 后 volatile 提交即命中 _commitVolatile。测试侧新增两例真实外部宿主插件与越权主体用例，见上文 S18.1 验证命令段。
+
+P2-1 旧入口 POST /api/v1/plugins/install 的超时仍是 30s。routes.ts 的 isBundleMutation 纳入 ${API_PREFIX}/plugins/install，legacy 入口与三条 bundle 路由同享 180s 上限，委托真实 pnpm 超过 30s 不再误 504。
+P2-2 restart-required 时 row.active 与运行态脱节。verifyInstalled 返回 active: hmrEnabled() 而非 true，未在当前 Host 激活的组合不再谎报 active。
+P2-3 pnpm.log 保留期清理未实现。reconcileOnBoot 尾部新增 sweepPnpmLogs(dir, now, options.logRetentionMs ?? PNPM_LOG_RETENTION_MS, keep)，PNPM_LOG_RETENTION_MS 为 7 天，keep 集合收集未终结记录与 recovery_required 记录引用的 logRef，被引用者永不清理。测试 §5.8 pnpm transcripts age out on their own window：造 operation-stale 与 operation-live 两个目录并把 mtime 拨到 30 天前，只清前者。
+
+附带修复一处真实缺口：describeFailure 现在带 projectSafeDiagnostics(error.details)，compensate 的失败信封也随之携带 details。修复前 422 只剩 code 与 message，客户端无法分支 ambiguous-install / approval-required / permissions-expanded；新增测试正是靠它做断言才暴露的。
+
+评审修复轮的验收结果
+pnpm exec vitest run packages/platform/compat/tests/bundle-installer.spec.ts packages/platform/app-boot/tests/select-bundle.spec.ts packages/orchestration/api/tests/bundles-api.spec.ts apps/desktop-host/tests/s13-settings-service.spec.ts --maxWorkers 1
+退出码 0。77 例通过（34 + 9 + 27 + 7）。
+pnpm exec vitest run --config vitest.e2e.config.ts apps/desktop-host/tests/desktop-host.e2e.spec.ts --maxWorkers 1
+退出码 0。8 例通过。
+pnpm run verify:cordis-api 与 pnpm run verify:persistence-format
+退出码均为 0，contract catalog matches / format fingerprint matches。
+pnpm exec vitest run packages/platform/app-boot packages/platform/compat packages/boot/plugin-manager packages/orchestration/api packages/platform/settings --maxWorkers 1
+退出码 0。205 例通过。
+node_modules\.bin\oxlint.cmd 覆盖六个 src 目录与 desktop-host 测试
+退出码 0，0 error，1 条既有 warning（apps/desktop-host/src/attachment-read.ts:17 空 disable 指令，非本轮引入）。
+
+R15 复核。修复轮结束后重新采样两个只读目录的顶层清单，仍为 61 行（D:\DeepSeek_Harness 顶层 25 项、D:\DeepSeek_Harness_tools 顶层 36 项），与 docs/acceptance/tzs-spec-19-s17-r15-after.txt 逐行 Compare-Object 差异 2 行，全部集中在 D:\DeepSeek_Harness\debug.log 的最后写入时间：该文件由 DSH 自身（Electron 的 crashpad）追加，内容只有两行 crashpad_client_win.cc:867 not connected（1201/184319 与 1202/062652），不是本轮任何命令写入的，本轮也从未向这两个目录写入。除该文件的时间戳外，两个目录的文件集合、大小与其余 mtime 完全一致。本次采样归档为 docs/acceptance/tzs-spec-19-s17-r15-recheck.txt（61 行、2970 字节、SHA-256 80F894C77349A611931C42FCDAFBE124808D3D4EB375BA2F826A2B8E74CA0BD6）。
+全量构建本轮确实执行：先按 project 逐个 node_modules\.bin\tsc.cmd -b（每个 EXIT=0，含 compat / app-boot / settings / plugin-manager / orchestration-api / package-manifest / client-panel / desktop-host），再单次 node node_modules/tsdown/dist/run.mjs 打包整仓发布产物（EXIT=0）。构建期注入 NODE_OPTIONS=--max-old-space-size=8192，RAYON_NUM_THREADS 与 TOKIO_WORKER_THREADS 未设置——这两者是同步执行的外部工具链变量，本轮没有并发拉起 native 进程，故按 §5 的资源约束实际只需串行调用，全部过程为单进程顺序执行。
+
+一条构建链教训，写进流程以免复犯：apps/desktop-host 的 lib/index.js 是 tsdown 打包产物，tsc -b 只更新 lib/types。只跑 tsc -b 就启动真子进程 e2e，跑的仍是上一份 bundle，本轮因此一度误判 preflight 未生效。改完源码必须重新打包（node node_modules/tsdown/dist/run.mjs），或用 pnpm run build 整链。验证方式：grep apps/desktop-host/lib/index.js 确认新符号（如 preflight:、hostServices）已进 bundle。
+
+下一可执行切片
+S18.2 起由并行赛道负责；本轮改动面限定在 compat / plugin-manager / app-boot / orchestration-api routes / settings / desktop-host 的 index 与 plugin-host 及对应测试，未触碰 apps/desktop-host/src/direct-chat.ts、packages/orchestration/worker-runtime/src/react-loop-adapter.ts、packages/agent/agent-loop/src/context-ame-bridge.ts，orchestrator.sqlite Schema v11 全程零改动（SCHEMA_VERSION 与 OLDEST_SCHEMA 仍为 11）。

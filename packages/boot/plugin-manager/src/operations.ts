@@ -12,6 +12,7 @@ import {
   evaluatePluginCompatibility, pluginCompatibilityWarning, type ProfileManifest,
 } from '@tzs/app-boot'
 import { PROFILE_TEMPLATES, DEFAULT_PROFILE_BUNDLES } from '@tzs/official-bundles'
+import { readPackageBundle, readProfileBundles, withProfileBundles } from '@tzs/package-manifest'
 import { scrubbedParentEnv } from '@tzs/subprocess'
 import { parseInstallSpec } from './install-spec.ts'
 import { awaitTreeGone, leadsOwnGroup, treeAlive, type RunTree } from './run-tree.ts'
@@ -79,9 +80,9 @@ export function anchorPathSpec(argument: string, cwd: string): string {
  * @returns Resolved metadata, or undefined for packages without bundle metadata.
  */
 export function bundleManifest(name: string, dir: string, anchor: string): ProfileManifest | undefined {
-  const packageDir = resolveBundleDir('dsh', name, anchor, dir)
-  const manifest = readProfileManifest('dsh', packageDir)
-  return manifest.dsh?.bundle?.patch === undefined ? undefined : manifest
+  const packageDir = resolveBundleDir('tzs', name, anchor, dir)
+  const manifest = readProfileManifest('tzs', packageDir)
+  return readPackageBundle(manifest)?.patch === undefined ? undefined : manifest
 }
 
 /** Atomically save a profile manifest while retaining unrelated fields.
@@ -94,10 +95,10 @@ export async function saveManifest(dir: string, manifest: ProfileManifest): Prom
 
 /** Reconcile bundle selection, returning platform denials without saving any selection changes. */
 async function reconcile(before: ProfileManifest, dir: string, anchor: string, options: PackageOperationOptions): Promise<string[]> {
-  const after = readProfileManifest('dsh', dir)
+  const after = readProfileManifest('tzs', dir)
   const dependencies = Object.keys(after.dependencies ?? {})
   const beforeDeps = new Set(Object.keys(before.dependencies ?? {}))
-  const previous = after.dsh?.profile?.bundles ?? []
+  const previous = readProfileBundles(after)
   const unsupported: string[] = []
   const bundles = previous.filter((name) => {
     if (!beforeDeps.has(name) && !dependencies.includes(name)) return true
@@ -106,24 +107,24 @@ async function reconcile(before: ProfileManifest, dir: string, anchor: string, o
   for (const name of dependencies) {
     if (beforeDeps.has(name)) continue
     const metadata = bundleManifest(name, dir, anchor)
-    if (metadata?.dsh?.bundle === undefined) {
-      options.onOutput?.(`dsh: warning: ${name} declares no dsh.bundle — installed as a plain dependency, not a profile layer\n`, 'stderr')
+    const bundle = readPackageBundle(metadata)
+    if (bundle === undefined) {
+      options.onOutput?.(`tzs: warning: ${name} declares no tzs.bundle — installed as a plain dependency, not a profile layer\n`, 'stderr')
       continue
     }
-    try { assertBundlePlatform(metadata.dsh.bundle.platforms, process.platform) } catch (error) {
+    try { assertBundlePlatform(bundle.platforms, process.platform) } catch (error) {
       if (!(error instanceof UnsupportedBundlePlatformError)) throw error
       unsupported.push(`${name}: ${error.message}`)
       continue
     }
-    for (const file of bundlePatchPaths(resolveBundleDir('dsh', name, anchor, dir), metadata.dsh.bundle)) loadOverlayPatches('dsh', file)
+    for (const file of bundlePatchPaths(resolveBundleDir('tzs', name, anchor, dir), bundle)) loadOverlayPatches('tzs', file)
     if (!bundles.includes(name)) {
       bundles.push(name)
     }
   }
   if (unsupported.length > 0) return unsupported
   if (JSON.stringify(previous) === JSON.stringify(bundles)) return []
-  after.dsh = { ...after.dsh, profile: { ...after.dsh?.profile, bundles } }
-  await saveManifest(dir, after)
+  await saveManifest(dir, withProfileBundles(after, bundles))
   return []
 }
 
@@ -262,9 +263,9 @@ function directDependencies(manifest: ProfileManifest): Record<string, string> {
 
 /** Inspect only plugin rows contributed by the changed bundle, not its dependency closure. */
 function bundleComponentManifests(manifest: ProfileManifest, dir: string, anchor: string): ProfileManifest[] {
-  const bundle = manifest.dsh?.bundle
+  const bundle = readPackageBundle(manifest)
   if (bundle === undefined) return []
-  const patches = bundlePatchPaths(dir, bundle).flatMap(file => loadOverlayPatches('dsh', file))
+  const patches = bundlePatchPaths(dir, bundle).flatMap(file => loadOverlayPatches('tzs', file))
   const names = new Set<string>()
   const visit = (rows: EntryOptions[]) => {
     for (const row of rows) {
@@ -277,12 +278,12 @@ function bundleComponentManifests(manifest: ProfileManifest, dir: string, anchor
   visit(composeEntries([patches.filter(patch => patch.insert !== undefined)]))
   return [...names].flatMap((name) => {
     let packageDir: string
-    try { packageDir = resolveBundleDir('dsh', name, anchor, dir) } catch (error) {
+    try { packageDir = resolveBundleDir('tzs', name, anchor, dir) } catch (error) {
       // Resolution errors for uninstalled or dynamic rows remain subject to the startup loader's checks.
       void error
       return []
     }
-    return [readProfileManifest('dsh', packageDir)]
+    return [readProfileManifest('tzs', packageDir)]
   })
 }
 
@@ -320,7 +321,7 @@ export async function runProfilePnpm(
     const bytes = Buffer.from(active)
     return { exitCode: 1, output: bytes.subarray(Math.max(0, bytes.length - options.outputBytes)).toString('utf8'), truncated: bytes.length > options.outputBytes, logPath }
   }
-  const before = readProfileManifest('dsh', dir)
+  const before = readProfileManifest('tzs', dir)
   const savedFiles = ['package.json', 'pnpm-lock.yaml'].map(name => ({ path: join(dir, name), text: optionalFile(join(dir, name)) }))
   const beforeDependencies = directDependencies(before)
   const installedBefore = new Map(Object.keys(beforeDependencies).map(name => [name, optionalFile(join(dir, 'node_modules', name, 'package.json'))]))
@@ -494,7 +495,7 @@ export async function runProfilePnpm(
     }
     // A terminated run's exit status says nothing about what it wrote, so it never reconciles the selection.
     if (exitCode === 0 && !control.stalled) {
-      const after = readProfileManifest('dsh', dir)
+      const after = readProfileManifest('tzs', dir)
       const { expected } = options
       let seen = false
       for (const [name, spec] of Object.entries(directDependencies(after))) {
@@ -506,16 +507,17 @@ export async function runProfilePnpm(
         const found: string[] = []
         const issues: IncompatiblePlugin[] = []
         try {
-          const manifest = readProfileManifest('dsh', packageDir)
+          const manifest = readProfileManifest('tzs', packageDir)
           const installedAs = `${name}@${String(manifest.version)}`
           const wanted = expected === undefined ? undefined : `${expected.name}@${expected.version}`
           // The expected package is checked even when the run left it as it was, as adding its saved spec again does.
           if (name === expected?.name) {
             seen = true
+            const bundle = readPackageBundle(manifest)
             if (installedAs !== wanted) fail('unexpected-package', `${installedAs} is installed where ${String(wanted)} was expected`)
-            else if (manifest.dsh?.bundle === undefined) fail('not-bundle', `${installedAs} declares no bundle`)
+            else if (bundle === undefined) fail('not-bundle', `${installedAs} declares no bundle`)
             // The caller loads these patches next; one that cannot load is refused here, while its modules can go back.
-            else for (const file of bundlePatchPaths(packageDir, manifest.dsh.bundle)) loadOverlayPatches('dsh', file)
+            else for (const file of bundlePatchPaths(packageDir, bundle)) loadOverlayPatches('tzs', file)
           } else if (wanted !== undefined && !untouched) {
             fail('unexpected-package', `${installedAs} is installed where ${wanted} was expected`)
           }

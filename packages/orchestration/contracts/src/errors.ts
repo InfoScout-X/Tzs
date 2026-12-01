@@ -39,6 +39,9 @@ export const ERROR_CODES = [
   'plugin-host-load-failed',
   // Bundle management (Spec §6.5)
   'bundle-management-unavailable',
+  'bundle-not-found',
+  'bundle-patch-missing',
+  'bundle-install-failed',
 ] as const
 
 /** One of the codes in {@link ERROR_CODES}. */
@@ -94,6 +97,9 @@ export const ERROR_TABLE = {
   'plugin-host-load-failed': { status: 422, message: 'External plugin failed to load on the host', retry: { retryable: false } },
   // "恢复后" — the executor is restarting or compensating, so a later attempt can succeed.
   'bundle-management-unavailable': { status: 503, message: 'Bundle management is unavailable', retry: { retryable: true } },
+  'bundle-not-found': { status: 404, message: 'Bundle is not installed in this profile', retry: { retryable: false } },
+  'bundle-patch-missing': { status: 422, message: 'Bundle patch file is missing from the package', retry: { retryable: false } },
+  'bundle-install-failed': { status: 422, message: 'Bundle installation failed; the profile was restored', retry: { retryable: false } },
 } as const satisfies Record<ErrorCode, ErrorDescriptor>
 
 /** The error envelope `§8.0` requires for every failed request. */

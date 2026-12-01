@@ -28,6 +28,7 @@
     "@tzs/cordis": "workspace:*",
     "@tzs/cosmokit": "workspace:*",
     "@tzs/error": "workspace:*",
+    "@tzs/outbound-guard": "workspace:*",
     "@tzs/package-manifest": "workspace:*",
     "@tzs/schemastery": "workspace:*",
     "proper-lockfile": "^4.1.2",
