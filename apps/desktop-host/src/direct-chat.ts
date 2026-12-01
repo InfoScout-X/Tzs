@@ -81,7 +81,7 @@ import type {
   UpdateDirectSessionRequest,
 } from '@tzs/api'
 import { discoverBrowserExecutable } from '@tzs/browser-use'
-import { TokenCalibrator } from '@tzs/context-forge'
+import { TokenCalibrator, createCompactionSnapshotPolicy } from '@tzs/context-forge'
 import { ApiError, workerSessionId } from '@tzs/contracts'
 import type { FileReferenceCandidate } from '@tzs/file-reference/types'
 import { WorkspaceFileSearch } from '@tzs/file-reference-local'
@@ -326,7 +326,7 @@ interface LiveDirectSession {
   readonly approvedTools: Set<string>
   readonly pendingApprovals: Map<string, PendingApprovalEntry>
   readonly pendingQuestions: Map<string, PendingQuestionEntry>
-  readonly followupQueue: SendDirectMessageRequest[]
+  readonly followupQueue: (SendDirectMessageRequest | { compact: string; completion: PromiseWithResolvers<string> })[]
   readonly listeners: Set<(event: DirectSessionEventView) => void>
   deleting: boolean
   running: boolean
@@ -598,6 +598,7 @@ export class DirectChatService {
     for (const live of this.sessions.values()) {
       live.historyLifetime.abort()
       live.activeAbort?.abort('Host shutting down')
+      this.clearFollowups(live, new ApiError('conflict', 'Direct Chat is shutting down'))
       for (const pending of live.pendingApprovals.values()) {
         clearTimeout(pending.timer)
         pending.resolve('timeout-deny')
@@ -1691,7 +1692,7 @@ export class DirectChatService {
           this.sessions.set(sessionId, live)
           throw error
         }
-        live.followupQueue.length = 0
+        this.clearFollowups(live, new ApiError('not-found', 'Direct Chat session not found'))
         live.historyLifetime.abort()
         return { deleted: true, sessionId }
       } finally {
@@ -1709,13 +1710,14 @@ export class DirectChatService {
     if (live.deleting) throw new ApiError('not-found', 'Direct Chat session not found')
     const delivery: DirectMessageDelivery = input.delivery ?? (live.running ? 'steer' : 'prompt')
 
-    if (input.text.startsWith('/') && !live.running) {
+    const queuedCommand = live.running && /^\/compact(?:\s|$)/iu.test(input.text)
+    if (input.text.startsWith('/') && (!live.running || queuedCommand)) {
       const handled = await this.handleSlashCommand(live, input.text)
       if (handled !== undefined) {
         return {
           accepted: true,
           sessionId,
-          delivery,
+          delivery: queuedCommand ? 'followup' : delivery,
           turnState: live.record.turnState,
           commandResult: handled,
         }
@@ -2283,6 +2285,12 @@ export class DirectChatService {
   }
 
   private async compactSession(live: LiveDirectSession, text: string): Promise<string> {
+    if (live.running) {
+      const completion = Promise.withResolvers<string>()
+      live.followupQueue.push({ compact: text, completion })
+      this.appendEvent(live, 'followup-queued', live.activeStep, { text })
+      return completion.promise
+    }
     this.assertTurnCapacity()
     const abort = new AbortController()
     const turn: DirectTurn = { ready: Promise.withResolvers<void>(), accepting: false }
@@ -2611,7 +2619,18 @@ export class DirectChatService {
     if (this.disposed || live.deleting || live.running || this.sessions.get(live.record.sessionId) !== live) return
     const next = live.followupQueue.shift()
     if (next === undefined) return
-    this.startDirectTurn(live, next)
+    if ('compact' in next) {
+      void this.compactSession(live, next.compact).then(next.completion.resolve, next.completion.reject)
+        .finally(() => this.startNextDirectTurn(live))
+    } else {
+      this.startDirectTurn(live, next)
+    }
+  }
+
+  private clearFollowups(live: LiveDirectSession, error: ApiError): void {
+    for (const next of live.followupQueue.splice(0)) {
+      if ('compact' in next) next.completion.reject(error)
+    }
   }
 
   private buildDirectTool(
@@ -2842,12 +2861,20 @@ export class DirectChatService {
           ctx.provide('ameMemory', this.options.memory)
           ctx.provide('ameScopes', (session: import('@tzs/session').Session) => {
             const live = this.sessions.get(session.id)
-            if (live === undefined || live.deleting || session.header.cwd !== live.record.workspaceDir
+            if (live === undefined || live.deleting || session.header.cwd === undefined
               || session.header.ownerKind !== 'direct') return []
-            return [`workspace:${live.record.workspaceDir}`, `session:${session.id}`]
+            const workspace = resolve(live.record.workspaceDir)
+            if (resolve(session.header.cwd) !== workspace) return []
+            return [`workspace:${workspace}`, `session:${session.id}`]
           })
         }
         ctx.provide('contextForge', this.options.contextForge ?? { calibrator: new TokenCalibrator() })
+        if (this.options.contextForge !== undefined) {
+          ctx.provide('compactionSnapshot', {
+            ...createCompactionSnapshotPolicy(this.options.contextForge.calibrator),
+            onCommitted: (session: import('@tzs/session').Session) => reconcileContextCheckpoints(ctx, session),
+          })
+        }
         await ctx.plugin(SessionStore)
         await ctx.plugin(SessionProjectionRegistry)
         await ctx.plugin(sessionPersistenceSqlite, {

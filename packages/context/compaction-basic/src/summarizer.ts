@@ -8,7 +8,7 @@ import type { Context } from '@tzs/cordis'
 import { contentHasImage, BlockAssembler, LlmError } from '@tzs/llm'
 import { deepFreeze } from '@tzs/util-values'
 import type {
-  ContentBlock, FinishReason, GenerateOptions, Message, RequestMessage, TokenUsage, ToolSchema,
+  ContentBlock, FinishReason, GenerateOptions, ReasoningEffortId, RequestMessage, TokenUsage, ToolSchema,
 } from '@tzs/llm'
 import type { Agent } from '@tzs/agent'
 
@@ -73,6 +73,12 @@ const COMPACTION_INSTRUCTION = [
 const CHECKPOINT_PREAMBLE =
   'This is an automatically generated checkpoint condensing an earlier span of the conversation to free up context. Treat the captured context as established background and build on it without restating it. Continue the task directly from the messages that follow, without acknowledging this checkpoint.'
 
+const SNAPSHOT_INSTRUCTION = 'Condense the earlier conversation into one JSON object with these exact fields: '
+  + 'schemaVersion (1), summary (non-empty text), keyFacts (non-empty array of non-empty strings), '
+  + 'openQuestions (array of strings), evidenceRefs (non-empty array of stable reference strings), and '
+  + 'tokenCount (positive integer estimated for the snapshot). Retain decisions, constraints, pending work, '
+  + 'and exact identifiers and paths. Output only the JSON object without Markdown or tool calls.'
+
 /**
  * The replayed conversation surface the summarizer condenses. Reproducing the
  * last routed request's system prompt, tools, and leading messages verbatim
@@ -83,7 +89,7 @@ export interface SummarizationInput {
   /** The conversation's tool schemas, reused for prefix-cache alignment; absent when the request carried none. */
   readonly tools?: readonly ToolSchema[]
   /** The derived system head, when present, followed by the shadowed region in surface order. */
-  readonly messages: readonly Message[]
+  readonly messages: readonly RequestMessage[]
 }
 
 /** Safe summary content plus the exact auxiliary call envelope recorded with it. */
@@ -119,6 +125,7 @@ export type SummaryResult = {
  * @param agent - supplies tool history and session id.
  * @param conversation - route used when `config` names no summary target; `undefined` when the conversation has none.
  * @param signal - optional cancellation forwarded to the adapter.
+ * @param effort - model-compatible reasoning effort for chunked overflow rescue.
  * @returns safe text-only summary blocks and the exact call envelope and output.
  */
 export async function summarizeWithLlm(
@@ -128,6 +135,7 @@ export async function summarizeWithLlm(
   agent: Agent,
   conversation: SummaryRoute | undefined,
   signal?: AbortSignal,
+  effort?: ReasoningEffortId,
 ): Promise<SummaryResult> {
   const configured = config.summarizationProvider.length === 0
     ? undefined
@@ -140,11 +148,12 @@ export async function summarizeWithLlm(
   }
 
   const assembler = new BlockAssembler()
+  const policy = ctx.get('compactionSnapshot')
   const messages: RequestMessage[] = [
     ...input.messages,
     deepFreeze({
       role: 'user',
-      content: [{ type: 'text', text: COMPACTION_INSTRUCTION }],
+      content: [{ type: 'text', text: policy === undefined ? COMPACTION_INSTRUCTION : SNAPSHOT_INSTRUCTION }],
     }),
   ]
   const options: GenerateOptions = {
@@ -156,6 +165,7 @@ export async function summarizeWithLlm(
     maxTokens: config.maxTokens,
     sessionId: agent.session.id,
     purpose: 'compaction',
+    ...(effort === undefined ? {} : { reasoningEffort: effort }),
     ...signal === undefined ? {} : { signal },
   }
   for await (const chunk of ctx.llm.stream(options)) assembler.push(chunk)
@@ -168,7 +178,7 @@ export async function summarizeWithLlm(
     throw new Error('summarization produced no text summary content')
   }
   return {
-    summary,
+    summary: policy === undefined ? summary : [{ type: 'text', text: policy.normalize(summary.map(block => block.text).join('')) }],
     rawOutput,
     llmStreamCall: true,
     provider: options.provider,

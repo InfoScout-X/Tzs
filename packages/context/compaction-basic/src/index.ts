@@ -10,7 +10,8 @@ import { CompactionEngine, ManualCompactionError } from '@tzs/compaction'
 import type { CompactionResult, CompactionTrigger } from '@tzs/compaction'
 import type { EpochHeader, Session, SessionSeq } from '@tzs/session'
 import type { ProjectionHandle } from '@tzs/session-projection'
-import { CONTEXT_WINDOW_EXCEEDED_CODE, LlmError } from '@tzs/llm'
+import { CONTEXT_WINDOW_EXCEEDED_CODE, LlmError, ReasoningEffortId } from '@tzs/llm'
+import { extractTextContent } from '@tzs/llm/message'
 import { assertNever } from '@tzs/util-values'
 import type { Agent, PreStepDecision } from '@tzs/agent'
 import type { CommandId } from '@tzs/commands/types'
@@ -279,17 +280,37 @@ export class BasicCompactionEngine extends CompactionEngine {
    * @param input - replayed conversation prefix (system, tools, and leading messages) to condense.
    * @param agent - supplies the session history, fallback model, and session id.
    * @param signal - optional cancellation forwarded to the adapter.
+   * @param overflow - use the runtime's chunk policy for confirmed overflow.
    * @returns safe text summary blocks and the exact auxiliary call envelope and output.
    */
   protected async summarize(
     input: SummarizationInput,
     agent: Agent,
     signal?: AbortSignal,
+    overflow = false,
   ): Promise<SummaryResult> {
     const target = conversationTarget(agent, (await this.answeredRoute).stateOf(agent.session))
     const config = target === undefined
       ? this.config
       : resolveTargetPolicy(this.config, target)
+    const snapshotPolicy = overflow ? this.ctx.get('compactionSnapshot') : undefined
+    if (snapshotPolicy !== undefined) {
+      const route = config.summarizationProvider.length === 0 ? target
+        : { provider: config.summarizationProvider, model: config.summarizationModel }
+      const model = route === undefined ? undefined : this.ctx.llm.resolveModel(route.provider, route.model)
+      if (model === undefined || route === undefined) throw new Error('No model descriptor for chunked compaction.')
+      const text = await snapshotPolicy.compactOverflow({
+        model, messages: input.messages,
+        summarize: async (messages, effort) => {
+          signal?.throwIfAborted()
+          const result = await summarizeWithLlm(this.ctx, config, { ...input, messages }, agent, target, signal,
+            ReasoningEffortId(effort))
+          return extractTextContent(result.summary)
+        },
+      })
+      // An aggregate checkpoint represents several calls, so it carries no single-call usage attribution.
+      return { ...route, summary: [{ type: 'text', text }] }
+    }
     return summarizeWithLlm(this.ctx, config, input, agent, target, signal)
   }
 
@@ -318,7 +339,7 @@ export class BasicCompactionEngine extends CompactionEngine {
         const measurement = this.ctx.tokenMeter.measure(agent.session)
         const range = selectCompactableRange(agent.session, measurement, 0)
         if (range === null) return null
-        return this.compactRegion(range.start, range.end, agent, signal)
+        return this.compactRegion(range.start, range.end, agent, signal, true)
       }
       /* v8 ignore next -- closed-union exhaustiveness guard */
       default:
@@ -391,6 +412,7 @@ export class BasicCompactionEngine extends CompactionEngine {
    * @param end - inclusive last surface-node seq.
    * @param agent - owner of the target session, used by the summarizer.
    * @param signal - optional summarization cancellation signal.
+   * @param overflow - use validated chunks for a provider-confirmed overflow.
    * @returns the successful durable compaction result.
    */
   override async compactRegion(
@@ -398,16 +420,23 @@ export class BasicCompactionEngine extends CompactionEngine {
     end: SessionSeq,
     agent: Agent,
     signal?: AbortSignal,
+    overflow = false,
   ): Promise<CompactionResult> {
-    return compactSurfaceRegion(
-      this.regionDependencies(),
+    const policy = this.ctx.get('compactionSnapshot')
+    const result = await compactSurfaceRegion(
+      this.regionDependencies(overflow),
       agent.session,
       start,
       end,
       agent,
-      { owner: 'current-turn', stability: 'whole-surface' },
+      {
+        owner: 'current-turn', stability: 'whole-surface',
+        ...(policy === undefined ? {} : { flush: async () => { await this.ctx.sessions.flush(agent.session) } }),
+      },
       signal,
     )
+    policy?.onCommitted(agent.session)
+    return result
   }
 
   /**
@@ -429,6 +458,7 @@ export class BasicCompactionEngine extends CompactionEngine {
         const operationSignal = AbortSignal.any([agentSignal, signal])
         try {
           operationSignal.throwIfAborted()
+          this.ctx.get('toolResultPruner')?.pruneSession(agent.session)
           const range = selectCompactableRange(
             agent.session,
             this.ctx.tokenMeter.measure(agent.session),
@@ -473,10 +503,10 @@ export class BasicCompactionEngine extends CompactionEngine {
   }
 
   /** Bind the effective token meter and dynamically dispatched summarizer hook. */
-  private regionDependencies(): Parameters<typeof compactSurfaceRegion>[0] {
+  private regionDependencies(overflow = false): Parameters<typeof compactSurfaceRegion>[0] {
     return {
       meter: this.ctx.tokenMeter,
-      summarize: (input, owner, abort) => this.summarize(input, owner, abort),
+      summarize: (input, owner, abort) => this.summarize(input, owner, abort, overflow),
       recover: (error, agent, sourceEventSeqs, signal) => this.ctx.waterfall('compaction/summary-error', {
         session: agent.session,
         sourceEventSeqs,

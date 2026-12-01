@@ -43,6 +43,11 @@ describe('Slice S2: Spill Local Storage & Cleanup', () => {
     expect(diskText).toBe(largeText)
     await expect(ctx.spillStore.resolveReadPath!({ sessionId: SessionId('sess-spill-1') }, ref.locator))
       .resolves.toBe(String(ref.locator))
+    if (process.platform === 'win32') {
+      const mixedCase = root.toUpperCase() + String(ref.locator).slice(root.length)
+      await expect(ctx.spillStore.resolveReadPath!({ sessionId: SessionId('sess-spill-1') }, mixedCase))
+        .resolves.toBe(String(ref.locator))
+    }
     await expect(ctx.spillStore.resolveReadPath!({ sessionId: SessionId('another-session') }, ref.locator))
       .rejects.toThrow('Spill is not owned by this session')
     await expect(ctx.spillStore.resolveReadPath!({ sessionId: SessionId('sess-spill-1') }, join(root, '..', 'unrelated.txt')))

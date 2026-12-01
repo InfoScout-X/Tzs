@@ -6,8 +6,8 @@ import { Context } from '@tzs/cordis'
 import AgentRegistry from '@tzs/agent'
 import AgentLoop, { ContextForgeCalibratorBridge } from '@tzs/agent-loop'
 import AgentDefaultModelConfig from '@tzs/agent-default-model'
-import { AmeMemoryStore } from '@tzs/ame-memory'
-import { SelectionLedger, TokenCalibrator, estimateMessagesTokens, planModelContextBudget } from '@tzs/context-forge'
+import { AmeMemoryStore, formatContextSnippet, type MemorySearchable } from '@tzs/ame-memory'
+import { SelectionLedger, TokenCalibrator, estimateMessageTokens, estimateMessagesTokens, planModelContextBudget } from '@tzs/context-forge'
 import BasicCompactionEngine from '@tzs/compaction-basic'
 import LlmService, {
   LlmAdapter,
@@ -23,7 +23,7 @@ import LlmService, {
   type StreamChunk,
 } from '@tzs/llm'
 import * as LlmRetryModule from '@tzs/llm-retry'
-import SessionStore, { SessionId, SessionLogOffset } from '@tzs/session'
+import SessionStore, { Session, SessionId, SessionLogOffset } from '@tzs/session'
 import SessionProjectionRegistry from '@tzs/session-projection'
 import * as SqlitePersistenceModule from '@tzs/session-persistence-sqlite'
 import SystemPrompt from '@tzs/system-prompt'
@@ -285,6 +285,58 @@ describe('Slice S3: Unified ReactLoopAgent + Tool Pipeline + ContextForge / AME 
           && JSON.stringify(e.data.message.content).includes('Confirmed: SQLite WAL journaling mode is active'),
       ),
     ).toBe(true)
+  })
+
+  it.each([1024, 400])('F-2 reserves %i AME tokens from anchors despite oversized history', budget => {
+    const ctx = new Context()
+    const ledger = new SelectionLedger()
+    cleanups.push(() => ledger.close())
+    ctx.provide('contextForge', { calibrator: new TokenCalibrator(), ledger })
+    const bridge = new ContextForgeCalibratorBridge(ctx)
+    const model = makeDescriptor('workbuddy', 'recall-boundary')
+    const session = Session.create(SessionId('f2-recall-boundary'))
+    const user = (text: string) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
+    const query = 'Find journaling policy for this project'
+    const current = user(query)
+    session.append('turn/start', { turn: 1 })
+    session.append('user/message', current, { surfaceOp: 'append' })
+    const scopes = ['workspace:trusted', `session:${session.id}`]
+    const seen: Parameters<MemorySearchable['search']>[0][] = []
+    const item = (memoryId: string, tokens: number, status: 'active' | 'conflicted' | 'archived' = 'active') => {
+      const prefix = `Long-term memory: ${formatContextSnippet(memoryId, 'fact', status === 'archived' ? 'active' : status, 1, '')}`
+      const framing = estimateMessageTokens({ role: 'user', content: '' })
+      const excerpt = 'x'.repeat(4 * (tokens - framing) - prefix.length)
+      expect(estimateMessageTokens({ role: 'user', content: prefix + excerpt })).toBe(tokens)
+      return { memoryId, type: 'fact' as const, status, version: 1, excerpt, evidenceRefs: [], createdAt: new Date().toISOString() }
+    }
+    ctx.provide('ameScopes', () => scopes)
+    ctx.provide('ameMemory', {
+      search(params) {
+        seen.push(params)
+        return {
+          items: params.q === 'journaling' ? [item('archived', 100, 'archived'), item('over', budget + 1),
+            item('exact', budget, 'conflicted'), item('extra', 100)] : [],
+        }
+      },
+    })
+    const ceiling = planModelContextBudget(model).totalBudget
+    const required = estimateMessageTokens({ role: 'user', content: query })
+    const system = 's'.repeat(4 * (ceiling - required - budget - estimateMessageTokens({ role: 'system', content: '' })))
+    const request = { provider: model.provider, model: model.id, sessionId: session.id, system,
+      messages: [user('obsolete '.repeat(1000)), current] }
+    const outbound = bridge.assembleOutboundContext(request, model, session)
+    expect(seen[0]?.q).toBe(query)
+    expect(seen.some(call => call.q === 'journaling')).toBe(true)
+    expect(seen.every(call => call.scopes === scopes)).toBe(true)
+    const formatted = JSON.stringify(outbound.messages)
+    expect(formatted).toContain('memory:exact')
+    expect(formatted).toContain('CONFLICTED')
+    expect(formatted).not.toMatch(/memory:(archived|extra|over)|obsolete/)
+    const row = ledger.queryBySession(session.id)[0]!
+    expect(row.candidates.filter(candidate => candidate.category === 'memory')
+      .map(({ id, calibratedTokens }) => ({ id, calibratedTokens })))
+      .toEqual([{ id: 'memory:exact:v1', calibratedTokens: budget }])
+    expect(row.selectedIds).toContain('memory:exact:v1')
   })
 
   it('F-1 keeps a prompt that fits, excludes complete old turns over budget, and refuses unsendable anchors', () => {

@@ -108,11 +108,12 @@ function selectAmeSnippets(
   calibrator: TokenCalibrator | undefined,
   scopes: readonly string[],
   maxTokens: number,
+  estimate?: NonNullable<Parameters<typeof selectForContext>[1]['tokenEstimator']>,
 ): ReturnType<typeof selectForContext> {
   if (scopes.length === 0 || maxTokens <= 0) return []
-  const tokenEstimator = calibrator !== undefined
+  const tokenEstimator = estimate ?? (calibrator !== undefined
     ? (t: string) => calibrator.calibrateEstimate(estimateRawTokens(t), detectContentProfile(t))
-    : undefined
+    : undefined)
   const direct = selectForContext(store, {
     q: query,
     scopes,
@@ -145,6 +146,12 @@ function selectAmeSnippets(
     }
   }
   return combined
+}
+
+function formatOutboundMemory(snippet: string, evidence: unknown): string | undefined {
+  const refs = EvidenceRefSchema.array().safeParse(evidence)
+  if (!refs.success) return undefined
+  return `Long-term memory: ${snippet}${refs.data.length === 0 ? '' : `\nEvidence: ${JSON.stringify(refs.data)}`}`
 }
 
 function dominantPromptText(messages: GenerateOptions['messages']): string {
@@ -286,25 +293,26 @@ export class ContextForgeCalibratorBridge {
       ),
     }
     const ceiling = planModelContextBudget(descriptor, budgetOptions).totalBudget
-    const grants = new Map<BudgetCategory, { min: number; max: number }>()
-    let requiredTokens = 0
-    let usedTokens = 0
-    for (const candidate of candidates) {
-      const category = candidate.category!
-      const grant = grants.get(category) ?? { min: 0, max: 0 }
-      const tokens = this.calibrator.calibrateEstimate(candidate.tokenCount!, candidate.contentProfile!)
-      if (candidate.required) {
-        grant.min += tokens
-        requiredTokens += tokens
-      }
-      grant.max += tokens
-      usedTokens += tokens
-      grants.set(category, grant)
-    }
+    const priced = candidates.map(candidate => ({
+      candidate,
+      tokens: this.calibrator.calibrateEstimate(candidate.tokenCount!, candidate.contentProfile!),
+    }))
+    const requiredTokens = priced.reduce((sum, { candidate, tokens }) => sum + (candidate.required ? tokens : 0), 0)
     if (requiredTokens > ceiling) {
       throw new LlmError('The active turn exceeds the model input budget.', CONTEXT_WINDOW_EXCEEDED_CODE)
     }
-    const memory = this.recallMemory(session, Math.min(DEFAULT_AME_RECALL_BUDGET_TOKENS, ceiling - usedTokens))
+    const remaining = ceiling - requiredTokens
+    const grants = new Map<BudgetCategory, { min: number; max: number }>()
+    for (const { candidate, tokens } of priced) {
+      // A complete optional group that cannot fit must not claim budget from other categories.
+      if (!candidate.required && tokens > remaining) continue
+      const category = candidate.category!
+      const grant = grants.get(category) ?? { min: 0, max: 0 }
+      if (candidate.required) grant.min += tokens
+      grant.max += tokens
+      grants.set(category, grant)
+    }
+    const memory = this.recallMemory(session, Math.min(DEFAULT_AME_RECALL_BUDGET_TOKENS, remaining))
     for (const entry of memory.values()) {
       candidates.push(entry.candidate)
       const grant = grants.get('memory') ?? { min: 0, max: 0 }
@@ -340,19 +348,23 @@ export class ContextForgeCalibratorBridge {
     try {
       const scopes = this.ctx.get('ameScopes')?.(session)
       if (scopes === undefined || scopes.length === 0) return memory
-      const snippets = selectAmeSnippets(store, extractLatestUserQuery(session), this.calibrator, scopes, budget)
-      for (const snippet of snippets) {
-        const refs = EvidenceRefSchema.array().safeParse(snippet.evidenceRefs)
-        if (!refs.success) continue
-        const text = `Long-term memory: ${snippet.text}${refs.data.length === 0 ? '' : `\nEvidence: ${JSON.stringify(refs.data)}`}`
-        const message = { role: 'user' as const, content: [{ type: 'text' as const, text }] }
+      const price = (text: string) => {
+        const tokenCount = estimateMessageTokens({ role: 'user', content: text })
         const contentProfile = detectContentProfile(text)
-        const tokenCount = estimateMessageTokens(projectCanonicalMessage(message))
         const tokens = this.calibrator.calibrateEstimate(tokenCount, contentProfile)
-        if (tokens > budget) continue
+        return { tokenCount, contentProfile, tokens }
+      }
+      const snippets = selectAmeSnippets(store, extractLatestUserQuery(session), this.calibrator, scopes, budget, (snippet, refs) => {
+        const text = formatOutboundMemory(snippet, refs)
+        return text === undefined ? budget + 1 : price(text).tokens
+      })
+      for (const snippet of snippets) {
+        const text = formatOutboundMemory(snippet.text, snippet.evidenceRefs)
+        if (text === undefined) continue
+        const message = { role: 'user' as const, content: [{ type: 'text' as const, text }] }
+        const { tokenCount, contentProfile, tokens } = price(text)
         const id = `memory:${snippet.memoryId}:v${snippet.version}`
         memory.set(id, { candidate: { id, source: 'memory', content: text, tokenCount, contentProfile }, message, tokens })
-        budget -= tokens
       }
     } catch {
       // A failed recall cannot interfere with the rest of the model request.

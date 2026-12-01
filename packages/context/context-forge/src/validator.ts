@@ -103,6 +103,19 @@ export function validateSnapshot(candidate: unknown): SnapshotValidationResult {
   return { valid: false, errors }
 }
 
+/** Validate the model's raw JSON before it becomes a durable checkpoint. */
+export function normalizeCompactionSnapshot(text: string): string {
+  let candidate: unknown
+  try {
+    candidate = JSON.parse(text)
+  } catch {
+    throw new Error('Compaction snapshot is not valid JSON.')
+  }
+  const result = validateSnapshot(candidate)
+  if (!result.valid) throw new Error('Compaction snapshot failed validation.')
+  return JSON.stringify(result.snapshot)
+}
+
 /**
  * Validate a compaction snapshot and throw {@link ContextForgeError} (`INVALID_SNAPSHOT`) when
  * validation fails.

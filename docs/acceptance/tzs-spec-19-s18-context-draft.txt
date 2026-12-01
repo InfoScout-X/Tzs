@@ -56,8 +56,30 @@ node --experimental-strip-types scripts/build.ts --scope check --serial
 退出 1。Host 聚合检查仍有 13 条基线测试类型错误，未报告本次改动文件的错误。
 git diff --check 通过，用户列出的禁区全量 diff 为空。
 
+2026-12-02 PR #1 复测
+F-2：召回按必选锚点预算计价，旧的不可拆历史不占候选配额。整句和关键词
+沿用同一可信 scope。验证归档排除、1024/1025 边界、400 token、冲突标记与账本。
+Direct Chat 的工作区路径双向规范化，非本工作区仍被拒绝。
+C6：运行中提交 /compact 进入同一会话的等待队列。M5 无效快照保留上次
+checkpoint。T5 实际 Direct Chat 溢出经 compactForOverflow 分块，在原路由
+使用可用推理档位，完整覆盖后写入一个 checkpoint 和账本；后续分块无效时不提交。
+F-3：Direct Chat 和 Worker 的另一会话分别通过实际 read_file 验证拒读。
+Windows 更改根路径大小写后，所有者仍可回读。F-4：禁用外置，压缩保留
+阈值内的完整结果，裁剪超出一个 Unicode 代码点的结果，原 Session 事件可追溯。
+SettingsForms.get 的命名空间及选项签名与 S18.1 对齐，默认脱敏。
+compaction-unavailable 已列入 REACHABLE。
+
+复用上方 Windows 命令，并追加
+  packages/orchestration/api/tests/errors.spec.ts
+pr1-review-red.log：4 失败，退出 1（AME 预算、反向并发、错误码覆盖）。
+pr1-review-phase2-red.log：2 失败，退出 1（M5 无效快照、F-4 历史裁剪）。
+pr1-review-regression-final.log：14 文件、130 通过、0 跳过，退出 0。
+T4 截获的下一轮出站估算 6376 → 253 token（约 96.0%），保留三个标记。
+node --experimental-strip-types scripts/build.ts --scope typecheck --serial
+退出 1，仍为 bundle-installer.ts:604–606 的 5 条基线 TS18048。
+node --experimental-strip-types scripts/build.ts --scope check --serial
+退出 1，Host 聚合检查仍为原有 13 条类型错误。
+
 合并前待验
-等 S17 合并后再 rebase 与接线。生产入口仍需注入同一 LlmService、持久 ledger、
-压缩和外置服务，并接上健康与诊断验证。现有 BasicCompactionEngine 的压缩和
-溢出钩子已由隔离装配覆盖相关测试，ContextForge 的 M5 结构化快照及分块救援
-仍需与生产压缩事务统一取证。此记录为开发分支证据，未签收 S18 全片。
+S17 合并后 rebase，保留一个满足默认脱敏的 SettingsForms.get 实现，合并 S17.4
+错误码覆盖。生产入口共享服务接线、S18.6 两模式健康统计和生产全量复测仍待完成。

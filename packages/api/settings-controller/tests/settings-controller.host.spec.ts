@@ -1,6 +1,7 @@
 /** Remote form operations over real Cordis profile configuration. */
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@tzs/cordis'
+import type { SettingsNamespace } from '@tzs/settings'
 import { remoteErrorOf, remoteMethods } from '@tzs/typert-protocol'
 import SettingsController from '../src/index.ts'
 import { configurationFixture } from '../../../platform/settings/tests/configuration-fixture.ts'
@@ -39,10 +40,12 @@ describe('settings Remote', () => {
 
   it('looks up a fresh, redacted SettingsForms descriptor by namespace', async () => {
     const { ctx } = await boot()
-    expect(ctx.settings.get('missing')).toBeUndefined()
-    const initial = ctx.settings.get('default-model')!
+    expect(ctx.settings.get('missing' as SettingsNamespace)).toBeUndefined()
+    const initial = ctx.settings.get('default-model' as SettingsNamespace)!
     expect(initial.value).toEqual({ provider: 'test', model: 'original' })
-    expect(JSON.stringify(ctx.settings.get('first'))).not.toContain('private')
+    const credentials = 'first' as SettingsNamespace
+    expect(JSON.stringify(ctx.settings.get(credentials))).not.toContain('private')
+    expect(JSON.stringify(ctx.settings.get(credentials, { redactSecrets: false }))).toContain('private')
     await ctx.settings.update(initial.ns, { model: 'next' }, initial.revision)
     expect(ctx.settings.get(initial.ns)?.value).toEqual({ provider: 'test', model: 'next' })
     expect(initial.value).toEqual({ provider: 'test', model: 'original' })

@@ -46,7 +46,7 @@ import {
   type ToolDefinition,
 } from '@tzs/tools'
 import * as nativeToolExecutor from '@tzs/tool-executor-native'
-import { TokenCalibrator } from '@tzs/context-forge'
+import { TokenCalibrator, createCompactionSnapshotPolicy } from '@tzs/context-forge'
 import type { AmeMemoryStore, MemorySearchable } from '@tzs/ame-memory'
 import type { AgentRunStore } from './run-store.ts'
 import type {
@@ -794,6 +794,12 @@ export class ReactLoopWorkerAdapter implements WorkerSessionAdapter {
         })
       }
       ctx.provide('contextForge', this.options.contextForge ?? { calibrator: new TokenCalibrator() })
+      if (this.options.contextForge !== undefined) {
+        ctx.provide('compactionSnapshot', {
+          ...createCompactionSnapshotPolicy(this.options.contextForge.calibrator),
+          onCommitted: (session: import('@tzs/session').Session) => reconcileContextCheckpoints(ctx, session),
+        })
+      }
 
       await ctx.plugin(SessionStore)
       await ctx.plugin(SessionProjectionRegistry)

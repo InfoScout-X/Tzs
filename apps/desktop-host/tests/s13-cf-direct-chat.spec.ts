@@ -2,15 +2,19 @@
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
 import { Context } from '@tzs/cordis'
+import { AmeMemoryStore } from '@tzs/ame-memory'
+import * as commandCompact from '@tzs/command-compact'
+import BasicCompactionEngine from '@tzs/compaction-basic'
 import ToolResultPruner, { PRUNE_MARKER } from '@tzs/compaction-tool-result-pruner'
 import { SelectionLedger, TokenCalibrator, estimateMessagesTokens, planModelContextBudget } from '@tzs/context-forge'
 import { LlmService, type LlmRequest, type ModelDescriptor } from '@tzs/llm'
 import LocalSpillStore from '@tzs/spill-local'
 import * as spillPolicy from '@tzs/spill-policy'
 import SessionProjectionRegistry from '@tzs/session-projection'
+import { Session, SessionId } from '@tzs/session'
 import { estimateContent } from '@tzs/token-meter/estimate'
 import TokenMeter from '@tzs/token-meter'
 import { AgentRunStore, CodingToolExecutor, ReactLoopWorkerAdapter } from '@tzs/worker-runtime'
@@ -78,6 +82,7 @@ it('T5 sends Direct Chat and real Worker requests through the shared ContextForg
   const context = new Context()
   const runStore = new AgentRunStore(join(root, 'runs.sqlite'))
   const ledger = new SelectionLedger({ dbPath: join(root, 'context-ledger.sqlite') })
+  const memory = new AmeMemoryStore(join(root, 'ame.sqlite'))
   const calibrator = new TokenCalibrator()
   const contextForge = { ledger, calibrator }
   const selectedRequests: LlmRequest[] = []
@@ -102,7 +107,9 @@ it('T5 sends Direct Chat and real Worker requests through the shared ContextForg
       }
     },
   })
-  const direct = new DirectChatService({ stateDir: root, spillDir: join(root, 'spill'), runStore, llm, llmService: llm, contextForge })
+  let runtime: Context | undefined
+  const direct = new DirectChatService({ stateDir: root, spillDir: join(root, 'spill'), runStore, llm, llmService: llm,
+    contextForge, memory, configureContext: async ctx => { runtime = ctx } })
   const worker = new ReactLoopWorkerAdapter({ stateDir: root, runStore, llm, llmService: llm, contextForge })
   try {
     const created = await direct.port.createSession({
@@ -110,6 +117,11 @@ it('T5 sends Direct Chat and real Worker requests through the shared ContextForg
     })
     await direct.port.sendMessage(created.sessionId, { text: 'Direct test work item' })
     await expect.poll(async () => (await direct.port.getSession(created.sessionId)).turnState).toBe('idle')
+    const session = runtime!.sessions.get(SessionId(created.sessionId))!
+    const alternate = Session.create(session.id, undefined, { ...session.header, cwd: `${created.workspaceDir}${sep}.${sep}` })
+    expect(runtime!.get('ameScopes')?.(alternate)).toEqual([`workspace:${created.workspaceDir}`, `session:${session.id}`])
+    const foreign = Session.create(session.id, undefined, { ...session.header, cwd: join(created.workspaceDir, 'other') })
+    expect(runtime!.get('ameScopes')?.(foreign)).toEqual([])
     const workerId = await launchWorker(worker, runStore, root)
     expect(ledger.count(created.sessionId)).toBe(1)
     expect(ledger.count(workerId)).toBe(1)
@@ -126,6 +138,7 @@ it('T5 sends Direct Chat and real Worker requests through the shared ContextForg
     await direct.dispose()
     await context.fiber.dispose()
     ledger.close()
+    memory.close()
     runStore.close()
     rmSync(root, { recursive: true, force: true })
   }
@@ -155,6 +168,7 @@ it.each(['below', 'exact', 'above', 'failed', 'absent', 'worker-above'] as const
     const llm = context.llm
     const observed: LlmRequest[] = []
     let locator: string | undefined
+    let foreignReadAt: number | undefined
     llm.registerProvider({
       id: model.provider, displayName: model.displayName, routes: [model.provider],
       listModels: () => [model],
@@ -162,6 +176,11 @@ it.each(['below', 'exact', 'above', 'failed', 'absent', 'worker-above'] as const
       complete: async () => { throw new Error('Expected streaming') },
       async * stream(request) {
         observed.push(request)
+        if (observed.length === foreignReadAt) {
+          yield { type: 'tool-call', id: 'foreign-read', name: 'read_file', arguments: JSON.stringify({ path: locator }) }
+          yield { type: 'finish', finishReason: 'tool-calls' }
+          return
+        }
         if (observed.length === 1) {
           yield { type: 'tool-call', id: 'search', name: 'search_text', arguments: JSON.stringify(args) }
           yield { type: 'finish', finishReason: 'tool-calls' }
@@ -217,6 +236,19 @@ it.each(['below', 'exact', 'above', 'failed', 'absent', 'worker-above'] as const
       expect(readFileSync(locator!, 'utf8')).toBe(expected)
       expect(JSON.stringify(observed[2]?.messages)).toContain('spill marker 🚀')
       expect(JSON.stringify(observed[2]?.messages)).not.toContain('Spill is not owned')
+      foreignReadAt = observed.length + 1
+      if (testCase === 'worker-above') {
+        await launchWorker(worker, runStore, workspace, ['read_file'])
+      } else {
+        const other = await service.port.createSession({
+          title: 'Other session', workspaceDir: workspace, provider: model.provider, modelId: model.id, permissionPreset: 'read-only',
+        })
+        await service.port.sendMessage(other.sessionId, { text: 'Read the specified file.' })
+        await expect.poll(async () => (await service.port.getSession(other.sessionId)).turnState).toBe('idle')
+      }
+      const denied = JSON.stringify(observed[foreignReadAt]?.messages.filter(message => message.role === 'tool'))
+      expect(denied).toContain('Spill is not owned by this session')
+      expect(denied).not.toContain('spill marker 🚀')
     } else {
       expect(second).toContain(JSON.stringify(expected))
       expect(second).not.toContain('Full formatted result stored at:')
@@ -236,4 +268,77 @@ it('F-4 preserves exact code points at the prune threshold and both ends above i
   expect(ctx.toolResultPruner.pruneContent(atLimit)).toBeNull()
   expect(ctx.toolResultPruner.pruneContent(overLimit))
     .toEqual([{ type: 'text', text: `${'𠮷'.repeat(5)}${PRUNE_MARKER}${'𠮷'.repeat(5)}` }])
+})
+
+it('F-4 prunes over-limit history during Direct Chat compaction and keeps the original tool event', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'tzs-s18-prune-'))
+  const workspace = join(root, 'workspace')
+  mkdirSync(workspace)
+  const exact = `start-${'𠮷'.repeat(80)}-end`
+  const over = `start-${'𠮷'.repeat(81)}-end`
+  writeFileSync(join(workspace, 'exact.txt'), exact, 'utf8')
+  writeFileSync(join(workspace, 'above.txt'), over, 'utf8')
+  const executor = new CodingToolExecutor(workspace)
+  const exactOutput = (await executor.execute('read_file', { path: 'exact.txt' })).output
+  const overOutput = (await executor.execute('read_file', { path: 'above.txt' })).output
+  const thresholdChars = Array.from(exactOutput).length
+  expect(Array.from(overOutput)).toHaveLength(thresholdChars + 1)
+
+  const runStore = new AgentRunStore(join(root, 'runs.sqlite'))
+  const context = new Context()
+  await context.plugin(LlmService)
+  const llm = context.llm
+  let ordinaryRequests = 0
+  let summaryRequest: LlmRequest | undefined
+  llm.registerProvider({
+    id: model.provider, displayName: model.displayName, routes: [model.provider],
+    listModels: () => [model], resolveModel: id => id === model.id ? model : undefined,
+    complete: async () => { throw new Error('Expected streaming') },
+    async * stream(request) {
+      if (request.purpose === 'compaction') {
+        summaryRequest = request
+      } else if (++ordinaryRequests === 1) {
+        for (const path of ['exact.txt', 'above.txt']) {
+          yield { type: 'tool-call', id: path, name: 'read_file', arguments: JSON.stringify({ path }) }
+        }
+        yield { type: 'finish', finishReason: 'tool-calls' }
+        return
+      }
+      yield { type: 'text-delta', text: 'Reviewed both inputs.' }
+      yield { type: 'finish', finishReason: 'stop' }
+    },
+  })
+  let runtime: Context | undefined
+  const service = new DirectChatService({ stateDir: root, spillDir: join(root, 'spill'), runStore, llm, llmService: llm,
+    configureContext: async ctx => {
+      runtime = ctx
+      await ctx.plugin(ToolResultPruner, { thresholdChars, headChars: 24, tailChars: 7 })
+      await ctx.plugin(BasicCompactionEngine, { auto: false })
+      await ctx.plugin(commandCompact)
+    } })
+  onTestFinished(async () => {
+    await service.dispose()
+    await context.fiber.dispose()
+    runStore.close()
+    rmSync(root, { recursive: true, force: true })
+  })
+  const { sessionId } = await service.port.createSession({
+    title: 'Prune fixture', workspaceDir: workspace, provider: model.provider, modelId: model.id, permissionPreset: 'read-only',
+  })
+  await service.port.sendMessage(sessionId, { text: `Read both input files. ${'Review details. '.repeat(30)}` })
+  await expect.poll(async () => (await service.port.getSession(sessionId)).turnState).toBe('idle')
+  const session = runtime!.sessions.get(SessionId(sessionId))!
+  const original = session.snapshotEvents().find(event => event.type === 'tool/result' && JSON.stringify(event.data).includes(over))!
+  expect(original).toBeDefined()
+  await expect(service.port.sendMessage(sessionId, { text: '/compact' })).resolves.toMatchObject({
+    commandResult: expect.stringMatching(/^Compacted/),
+  })
+  const sent = JSON.stringify(summaryRequest?.messages)
+  expect(sent).toContain(exact)
+  expect(sent).not.toContain(over)
+  expect(sent).toContain(PRUNE_MARKER.trim())
+  expect(sent).not.toContain('Full formatted result stored at:')
+  const replacement = session.snapshotEvents().find(event => event.type === 'tool/result' && event.sourceEventSeqs?.includes(original.seq))
+  expect(replacement).toBeDefined()
+  expect(session.snapshotEvents()).toContainEqual(original)
 })

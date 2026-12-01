@@ -25,7 +25,7 @@ export interface SelectForContextOptions {
   /** Optional upper bound on candidate rows scanned (defaults to `MAX_PAGE_LIMIT`). */
   readonly limit?: number
   /** Optional token estimator (e.g., context-forge M7 calibrated estimator). */
-  readonly tokenEstimator?: (text: string) => number
+  readonly tokenEstimator?: (text: string, evidenceRefs: readonly EvidenceRef[]) => number
 }
 
 /** One deduplicated, budget-fitted memory snippet ready for runtime context injection. */
@@ -118,7 +118,7 @@ export function selectForContext(
     const status = item.status as Exclude<MemoryStatus, 'archived'>
     const type = item.type as MemoryType
     const text = formatContextSnippet(item.memoryId, type, status, item.version, item.excerpt)
-    const rawEstimate = estimator(text)
+    const rawEstimate = estimator(text, item.evidenceRefs)
     if (!Number.isFinite(rawEstimate) || rawEstimate < 0) {
       throw new ApiError('invalid-params', 'tokenEstimator must return a finite non-negative number', {
         field: 'tokenEstimator',
