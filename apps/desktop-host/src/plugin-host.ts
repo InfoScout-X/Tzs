@@ -42,7 +42,7 @@ import { ApiError } from '@tzs/contracts'
 import { SessionStore } from '@tzs/session'
 import * as sessionPersistenceSqlite from '@tzs/session-persistence-sqlite'
 import { SessionProjectionRegistry } from '@tzs/session-projection'
-import SettingsForms from '@tzs/settings'
+import SettingsForms, { PluginsNamespace, PLUGINS_NAMESPACE } from '@tzs/settings'
 import SystemPrompt from '@tzs/system-prompt'
 import TokenMeter from '@tzs/token-meter'
 import * as nativeToolExecutor from '@tzs/tool-executor-native'
@@ -287,11 +287,17 @@ export class DesktopPluginHost {
         startedBundles: [],
         overlayPaths: [],
         telemetryDisabledEnv: process.env.TZS_TELEMETRY_DISABLED,
+        // `tzs.plugins` (§5.5) is a Loader entry of this profile, not a host-only plugin: a
+        // settings namespace is only visible to `SettingsForms` when its entry sits in the root
+        // Include tree. It stays in memory, so it never lands in the operator's patch file, but it
+        // must be part of every composition — a reload that dropped it would take the namespace down.
+        launcherPatches: [{ insert: [{ id: PLUGINS_NAMESPACE, name: 'cordis:plugins' }] }],
       }
       const sharedLlm = this.sharedLlm
       const hostCtx = await boot('tzs', configPath, readProfilePatches('tzs', profile),
         (ctx) => {
           ctx.provide('profileContext', profile)
+          ctx.loader.builtins.plugins = PluginsNamespace
           // Plugins must register against the LlmService the management API reads. Cordis
           // isolates service tables per root, so publishing the desktop runtime's instance
           // here is the only way to keep one catalog across both trees.
@@ -363,7 +369,7 @@ export class DesktopPluginHost {
         // Expose no Loader through their optional reload probes.
         hostContext: hostCtx.extend({ loader: undefined }),
         ...(capturedWebServer === undefined ? {} : { webServer: capturedWebServer }),
-        availableServices: ['commands', 'agents', 'tools', 'llm', 'webServer', 'typert', 'remoteAccess', 'typertGateway'],
+        availableServices: ['commands', 'agents', 'tools', 'llm', 'webServer', 'typert', 'remoteAccess', 'typertGateway', 'settings'],
         anchorURLs: [import.meta.url],
       })
 

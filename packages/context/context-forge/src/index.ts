@@ -113,6 +113,7 @@ export {
   OVERFLOW_TARGET_FRACTION,
   buildContextForModel,
   compactForOverflow,
+  createCompactionSnapshotPolicy,
   estimateMessageTokens,
   estimateMessagesTokens,
   planModelContextBudget,

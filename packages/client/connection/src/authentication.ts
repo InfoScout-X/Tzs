@@ -48,7 +48,6 @@ export class ConnectionAuthentication extends Service {
         this.owner.logger.warn('Connection authentication provider failed', error)
         failed = true
       }
-      // oxlint-disable-next-line typescript/no-unnecessary-condition -- verification may reenter and dispose the owner.
       if (this.disposed || this.owner.fiber.uid === null || request.signal?.aborted || request.socket?.destroyed) return { rejection: 401 }
       if (this.providers.has(entry) && peer !== undefined && !peer.signal.aborted) return { peer }
     }

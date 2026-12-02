@@ -1,0 +1,530 @@
+S17/S18.6/S20/S19.1 集成交付 · 2026-12-02 · Windows · Asia/Shanghai
+
+规格 TZS-SPEC-19 v1.4，SHA-256 F626F4C777F85FCD7BB178F00C776928F6B7F13A0E7ECBEFE30A116D5EEDD6D4，158227 字节
+施工手册 00-INDEX.md，SHA-256 D80BEE8362B1B0363150A0A8259F317D98BAD4569BBBC31AF33D6D5844923DA1，11792 字节
+施工手册 05-SLICES-S18-TO-S19.md，SHA-256 B0ACC12EB48DB2398582A989FF9C050BDEF1CEB1EA32A1466A115BEDEDAA2ADE，49130 字节
+施工手册 06-SLICES-S20-TO-S22.md，SHA-256 FFDBB63BE314F95E5B6DB7F42A8E0FFD958DA3AE4467AE4A56AAB88F13849080，39449 字节
+
+集成分支 feat/integration，合流前基线 50faad5c8ebbac6d11efc1a33f56bc615abc705c。
+本段是四条并行成果的合流：PR #2（feat/pre-cleanup，4feae3c，S20.1–S20.2 + S19.1）、
+清理分支（feat/s20-3-pre-cleanup，PRE-01–PRE-04 + S20.3）、
+PR #1（feat/s18-context，1e374f1，S18.2–S18.5）、
+本地 S17.1–S17.5 + S18.1。
+合流顺序 main → PR #2 → feat/s20-3-pre-cleanup → PR #1 → S17/S18.1，每一步一次 --no-ff 合并。
+
+一、合流与冲突解算
+
+1cbd87d merge: PR #2 (S20.1-S20.2 + S19.1)，无冲突。
+673da7d merge: PRE-01-PRE-04 + S20.3 (repo-wide reds cleared)，190 文件，982 增 410 删，
+含 PROJECT_INVENTORY.md → feasibility-study/PROJECT_INVENTORY.md、
+packages/client/ui-conversation/tests/continuation-fixture.ts → packages/api/session-controller/tests/continuation-fixture.ts 两次重命名。
+5abe92d merge: PR #1 (S18.2-S18.5)，唯一冲突 packages/context/compaction-basic/src/index.ts。
+126307f merge: S17.1-S18.1，唯一冲突 packages/orchestration/contracts/src/errors.ts。
+
+冲突一 compaction-basic：三方都对同一个 catch 动过手。保留 HEAD（清理侧）的
+catch (recoveryError: unknown) 与 message 变量，消息模板保持
+`context-overflow compaction failed: ${message}; ${signal.aborted}`；
+丢弃 PR #1 的裸 catch {}、常量消息与重复的 oxlint-disable 行。
+理由：清理侧的写法带出原始错误文本，符合 §7 R12 的收敛要求，且 disabled 注释只该出现一次。
+
+冲突二 contracts/errors.ts：两侧各自新增了错误码，合并为两侧全留、去重。
+ERROR_CODES 顺序 bundle-management-unavailable、compaction-unavailable、bundle-not-found、
+bundle-patch-missing、bundle-install-failed；ERROR_TABLE 同序，compaction-unavailable 为 503，
+三个 bundle 码分别为 404 / 422 / 422。
+
+自动合并后仍需人工收口的三处：
+
+packages/platform/settings/src/index.ts 出现两个 get(ns, options) 重载体。删掉 S18.1 侧
+`this.describe(options).find(item => item.ns === ns)` 那一份，保留 PR #1 的默认脱敏版
+`this.describe({ redactSecrets: options?.redactSecrets ?? true }).find(row => row.ns === ns)`。
+理由：脱敏必须是默认行为，可选参数只能是「明确要求不脱敏」。
+
+packages/client/panel/src/copy.ts 缺少 compaction-unavailable 的中英文案，
+tsc -b 报两条 TS2741（zh 与 en 各一处 satisfies Readonly<Record<Locale, Readonly<Record<ErrorCode, string>>>>）。
+补齐 zh「上下文压缩不可用，请检查压缩引擎是否就绪」与 en「Context compaction is unavailable.
+Check that the compaction engine is ready.」。
+
+pnpm-lock.yaml 自动合并无冲突，pnpm install --lockfile-only --offline 通过（887 entries），
+pnpm install --frozen-lockfile --ignore-scripts --offline 返回 Already up to date。
+
+二、S18.2/S18.6 生产接线
+
+apps/desktop-host/src/context-runtime.ts 为新增文件，174 行 7331 字节
+SHA-256 2344785026CDE192F36A34A98DB3FC705ADD1C79CA042DE02DD3B5903B2E40DF，
+首块注释 复用形态: F5 | 来源: packages/orchestration/worker-runtime/src/react-loop-adapter.ts:796-820。
+它持有唯一的 SelectionLedger（stateDir/context-ledger.sqlite）、唯一的 TokenCalibrator，
+并把 forge 同时交给 DirectChatService 与 ReactLoopWorkerAdapter，
+使 §S18.2 要求的「双模式共享同一校准器与同一账本」在生产路径上成立。
+
+configure(mode) 是该文件唯一挂载入口，按 §S18.5 / §S18.4 顺序挂
+LocalSpillStore（root=spillDir，cleanupPeriodDays=30）、spillPolicy（maxInlineTokens=8000）、
+ToolResultPruner、BasicCompactionEngine（auto: false），
+仅在 direct 树追加 commandCompact。
+worker 树不挂 commandCompact 的原因：commandCompact 声明 inject = ['commands','compaction']，
+而 ReactLoopWorkerAdapter 的 Context 没有 CommandRuntime，挂上去会让 worker 首轮直接失败。
+
+compactionReady 的初值是 true 而不是 false。两棵 Cordis 树都是首次请求才懒挂 compaction 栈，
+「还没有树起来」不等于「坏了」：一个还没服务过任何请求的 Host 是健康的，
+只有 configure 里某个插件真的抛错才把它永久置为 false。
+这条判据由 s18-integrated-runtime.spec.ts 的第一条断言（fresh.status === 'ok'）钉住。
+
+ledgerRows 每次读都从 SQLite 现算
+（SelectionLedger.countBySessionPrefix，实现在 packages/context/context-forge/src/ledger.ts:381-386，
+SELECT COUNT(*) FROM context_selection_ledger WHERE substr(session_id, 1, ?) = ?），
+因此重启后不归零，无需在启动期做一次基数初始化。
+模式归属靠会话 id 前缀：direct 为 dc-，worker 为 worker-（见 contracts/src/values.ts:261-263 的 workerSessionId）。
+
+ledger 打不开时构造函数不抛，只把 ledgerReady 报成 false 让 /health 降级。
+理由：一个损坏的历史账本不该拦住整个 Host 起来。
+
+three counts（requests、calibratorSamples、compactionSucceeded、compactionFailed）来自
+ctx.on('session/event') 的 assistant/message 与 compaction/end。
+事件形状是 { type, seq, time, data }，usage 与 error 都在 event.data 里。
+calibratorSamples 只在 pricesIntoCalibration 为真时累加，判据与
+ContextForgeCalibratorBridge.observeAssistantUsage 的早退条件一致
+（prompt = inputTokens + cacheReadTokens + cacheWriteTokens，要求安全整数且大于 0），
+避免把一个不会被校准器记录的请求算成样本。
+
+apps/desktop-host/src/index.ts 801 行 30603 字节
+SHA-256 151D6FF643DC182343B2A172E8760C3B3D45D2F036FCD97485DE35BE614B2CFB。
+新建 ContextRuntime 之后，DirectChatService 拿到 llm、llmService、contextForge、configureContext('direct')，
+ReactLoopWorkerAdapter 拿到 llm、llmService、contextForge、configureContext('worker')，
+startHost 拿到 contextHealth: activeContextRuntime。
+closeAuxiliaryResources 在 workerAdapter?.dispose() 之后、pluginHost?.dispose() 之前插入
+contextRuntime?.close()，保证账本在依赖它的服务都停下之后再关。
+
+三、S18.6 /api/v1/health 聚合
+
+packages/orchestration/api/src/routes.ts 2751 行 120642 字节
+SHA-256 67809E0578949B1B99DDC887D20B849E7206D5E77DEC29FA0FA56892CFE81FF3。
+新增 ContextModeHealthView（requests、calibratorSamples、compactionSucceeded、compactionFailed、ledgerRows）、
+ContextHealthView（available、compactionReady、ledgerReady、byMode.direct、byMode.worker）、
+ContextHealthPort（contextHealth()），并给 ApiDeps 加可选 contextHealth。
+
+health() 的改写要点是：不得让 context 段依赖 pluginBundles 是否存在。
+原实现只要没有 bundleHealth 就 `return { status: 200, body: base }` 提前返回，
+于是没有 bundle 端口的 Host 永远拿不到上下文指标。
+现改为 wired = (bundleHealth 存在) || (contextHealth 存在)，未接线时仍原样返回 base，
+接线后两个段各自可选合并，降级判定同时吸收
+!bundles.available、bundles.recoveryRequired、!context.available、!context.compactionReady、!context.ledgerReady。
+
+readContextHealth() 的 catch 把任何抛错吞成
+{ available: false, compactionReady: false, ledgerReady: false, byMode: 全零 }，
+错误文本不进 /health —— 这一条由第二条用例用标记串 unreachable-diagnostics-marker 钉住：
+整包里搜不到该串。
+
+host.ts 357 行 14954 字节 SHA-256 C7F72F573C1C726E9952B70A5272D7BA560B1B19EC20A2EA20C564303D6A55C2，
+HostOptions 加可选 contextHealth 并条件透传给 ApiDeps；
+api/src/index.ts 99 行 2670 字节 SHA-256 2CD489CA662328C38BDD5BE60D4F56EA7EE0766183A4113C9D891CC503C50ACA，
+再导出三个新类型。
+
+ apps/desktop-host/package.json 新增五个 workspace 依赖：
+@tzs/command-compact、@tzs/compaction-basic、@tzs/compaction-tool-result-pruner、
+@tzs/spill-local、@tzs/spill-policy；tsconfig.json 同步补五个 project reference。
+pnpm-lock.yaml 相应增加 15 行。
+
+四、联调验证
+
+apps/desktop-host/tests/s18-integrated-runtime.spec.ts 344 行 14792 字节
+SHA-256 05C0948859E676BAD0976B7FEA14C183FFBE09309E90079D045FC611A154951A，
+首块注释 复用形态: F2 | 来源: apps/desktop-host/tests/s13-cf-direct-chat.spec.ts:79。
+它在同一个 stateDir 上同时起真 Host（startHost）、真 BundleInstaller（PATH 上是内联 pnpm shim）
+与真 ContextRuntime，覆盖：
+
+第一条用例 S18.6 reports both modes side by side over one ledger and survives a restart。
+空载时 /health 为 ok，bundles 为 available:true / revision:1 / recoveryRequired:false，
+context 为 available:true / compactionReady:true / ledgerReady:true；
+GET /plugins/bundles 的 ETag 为 "1"；
+Direct Chat 真跑一轮长上下文后 /compact 返回以 Compacted 开头的摘要；
+worker 真跑一轮 ticket；
+此后 /health 仍为 ok，两模式 requests 与 calibratorSamples 均大于 0，
+direct.compactionSucceeded 为 1、compactionFailed 为 0，两模式 ledgerRows 均大于 0；
+ownerKind 隔离两条：direct 树对改了 cwd 的会话返回 []，worker 树对 direct 会话返回 []；
+整包 JSON 不含 stateDir、临时根、'dc-'、'worker-'、宿主 token、workerId；
+直接开 context-ledger.sqlite 查 session_id，每行都以 dc- 或 worker- 开头；
+close 之后新建 ContextRuntime 读同一库，byMode 两个 ledgerRows 与关闭前完全相等。
+
+第二条用例 S18.6 degrades the whole health board when the context runtime cannot answer。
+注入一个必抛的 contextHealth 端口，断言 HTTP 200、status 为 degraded、
+context 三态全 false，且响应里搜不到抛错文本。
+
+node node_modules/vitest/vitest.mjs run apps/desktop-host/tests/s18-integrated-runtime.spec.ts --maxWorkers 1
+退出码 0。1 个文件通过，2 例通过。
+
+五、阶段三 根配置接入
+
+package.json 新增 "check:reuse": "tsx scripts/check-reuse-evidence.ts"
+（113 行 4033 字节 SHA-256 699E8020632DA652ACF1F74AA31B1DEDF588FD63CC678FE8C6CC23FC25450E1B）。
+.github/workflows/ci.yml 在 check:identity 之后增加第 13 步 pnpm run check:reuse
+（45 行 1280 字节 SHA-256 5922C3085E2FEFD46E5689D0117743B401C0E2D9928B85344F28FFFAD9C14C4F）。
+vitest.config.ts 的 test.include 追加 'mods/tzs-ponytail/tests/mode.spec.ts'
+（39 行 1783 字节 SHA-256 2C0E7ED26F2655510ED0DB119B7722AB906C27073A174F6CB8023427CFDD40B7），
+mods/ 在 pnpm workspace 之外，任何 workspace glob 都到不了它。
+相应的 mods/tzs-ponytail/vitest.config.ts 已删除：它自己的注释写明「When S19.2 adds
+mods/tzs-ponytail/tests/mode.spec.ts to the root include list, delete this file.」。
+删除后 node node_modules/vitest/vitest.mjs run mods/tzs-ponytail/tests/mode.spec.ts --maxWorkers 1
+仍为 28 例通过，说明根 include 确实收到了它。
+
+scripts/check-reuse-evidence.ts 479 行 19441 字节
+SHA-256 A647A495CA7E64D5734F2BCE8C1DF43A484F4DC144164CBE2FD5263F11CCF0EA，两处收紧：
+REPO_TOP 加入 feasibility-study，使该目录下的来源按仓内路径核对而非当成上游跳过；
+upstream 跳过存在校验的通道只对 F4/F5 开放。原实现 `!isRepoPath(path)` 对任何形态都成立，
+F1/F2/F3 只要把「来源」写成仓外路径就能绕过存在性与行号核对，
+这正是 §7 R7 描述的假复用入口。现在 F1/F2/F3 的仓外来源会被判「来源文件不存在」。
+
+scripts/check-reuse-evidence.spec.ts 460 行 19602 字节
+SHA-256 0401E4F7BEAC45DBC15BD2B0EAFB6C0500F2D83BBF7AB54A0E6BFABCBFA3A301，
+补两条用例：only lets F4/F5 treat an out-of-repo source as upstream（F2 同写法必须报红、
+F5 与 F4 放行）、treats feasibility-study as a repo path rather than an upstream one。
+
+node node_modules/vitest/vitest.mjs run scripts/check-reuse-evidence.spec.ts --maxWorkers 1
+退出码 0。1 个文件通过，54 例通过。
+npx tsx scripts/check-reuse-evidence.ts 退出码 0。「check:reuse PASS — 检查 1 个新文件，跳过 0 个，豁免 0 个。」
+
+六、合流暴露的两处既有缺陷
+
+其一，packages/context/compaction-basic/src/index.ts 的 message 变量在 5abe92d 的解算里被连带删除，
+但消息模板仍在引用它，tsc -b 报 error TS2552: Cannot find name 'message'（第 255 行）。
+已把 catch 恢复成 catch (recoveryError) 并取回 message。
+这是冲突解算的真实遗漏，属于本轮必须修掉的构建阻塞，不是新引入的逻辑。
+
+其二，packages/client/web/tests/s13-slot-contract.spec.ts 的
+「reproduces the committed inventory by re-running the scanner」在干净树上也会失败，
+本轮排查结论是两件事叠在一起：
+一是 core.autocrlf 在本机为 true，checkout 把 slot-map.generated.ts 变成 CRLF，
+而 tools/slots/scan-slot-map.mjs 写的是 LF，字节比较必然不等；
+二是 PRE 清理提交 d51276d 从生成产物里删掉了
+`/* oxlint-disable typescript/no-redundant-type-constituents -- see index.ts */` 这一行，
+却没有同步删掉扫描器里的同名行（tools/slots/scan-slot-map.mjs:290），
+于是无论换行符如何，重扫结果都比提交的多一行。
+处置：新增 .gitattributes（5 行 385 字节 SHA-256 42DF30F0E25A0B392C90B81841053574200A5D2A275A9EC2E2FE4247F9C5F3D3），
+把两个契约文件钉成 text eol=lf；扫描器删掉那行多余的 disable 注释（306 行 11682 字节
+SHA-256 BAC0F2AC501B531780562E3F87161E79AC25688BBAB6772E9786DFDF1E73F73F）。
+修后该用例通过，且生成产物与 HEAD 字节一致，不需要重新生成提交。
+
+七、门禁与回归
+
+node node_modules/vitest/vitest.mjs run --maxWorkers 1
+退出码 0。251 个文件通过、1 个跳过（cordis-catalog 的 28 例按设计跳过）；4193 例通过、40 例跳过。
+node node_modules/vitest/vitest.mjs run --config vitest.contract.config.ts --maxWorkers 1
+退出码 0。2 个文件通过，15 例通过。
+node node_modules/vitest/vitest.mjs run --config vitest.conformance.config.ts --maxWorkers 1
+退出码 0。2 个文件通过，14 例通过。
+node node_modules/vitest/vitest.mjs run --config vitest.e2e.config.ts
+apps/desktop-host/tests/desktop-host.e2e.spec.ts apps/desktop/tests/electron-host-smoke.e2e.spec.ts --maxWorkers 1
+退出码 0。2 个文件通过，9 例通过（desktop-host 8 例、electron-host-smoke 1 例 22.5 秒）。
+
+node node_modules/typescript/bin/tsc -b tsconfig.host.json 退出码 0。
+node node_modules/typescript/bin/tsc -b tsconfig.client.json 退出码 0。
+node node_modules/tsdown/dist/run.mjs 退出码 0，全仓重打包；apps/desktop-host/lib/index.js 里
+可检出 var ContextRuntime = class、context-ledger.sqlite、contextHealth()、let contextRuntime，
+说明跑的是新产物而不是旧的 lib。
+npx tsx scripts/bundle-desktop-electron.ts 退出码 0，
+输出 bundle-desktop-electron: all Electron main, preload, renderer, web-dist, and host artifacts built。
+
+npx tsx scripts/run-oxlint.ts . 退出码 0。5969 文件，0 warning 0 error。
+node tools/identity/gate.mjs . 退出码 0。GATE PASS — 0 命中。
+  基线 20 处命中全部来自仓库根下被 .gitignore 忽略的一次性探针
+  （_slot*.mjs 九个、scripts/.probe*.mjs 四十七个），与本段改动无关；
+  它们已移出工作区到 work/tzs-scratch-archive-20261202，不属于任何交付物。
+npx tsx scripts/check-reuse-evidence.ts 退出码 0。
+npx tsx scripts/gen-cordis-api.ts --check 退出码 0，contract catalog matches。
+npx tsx scripts/gen-persistence-format.ts --check 退出码 0，format fingerprint matches。
+npx tsx scripts/gen-third-party-notices.ts --check 退出码 0，THIRD_PARTY_NOTICES.md is up to date。
+  首次运行时该项为 stale（1），原因是合流带来了依赖变化；已用 gen 重新生成，
+  167 行 12480 字节 SHA-256 BB560741981DCD6C6C295383FCC476A9779CA5A7D644E4FA8794974FAA0DC6D3。
+pnpm install --lockfile-only --offline 退出码 0；pnpm install --frozen-lockfile --ignore-scripts --offline
+返回 Already up to date，退出码 0。
+
+S17/S18.6 四切片与跨切片回归：
+node node_modules/vitest/vitest.mjs run apps/desktop-host/tests packages/orchestration/api/tests
+packages/platform/compat/tests packages/platform/app-boot/tests packages/api/settings-controller/tests
+packages/client/panel/tests mods/tzs-ponytail/tests scripts/check-reuse-evidence.spec.ts --maxWorkers 1
+退出码 0。34 个文件通过，494 例通过。其中 bundles-api 27、s13-cf-direct-chat 9、s13-compaction-wired 8、
+s13-settings-service 7、s18-integrated-runtime 2、select-bundle 9、compat 24、api 51、errors 13。
+
+八、四份删除的抓包日志
+
+scripts/.cc-out.txt、scripts/.e45-out.txt、scripts/.s9-out.txt、scripts/.wb-out.txt
+共 4 个文件（2870 + 685 + 1801 + 1626 字节）已从版本库移除。
+它们是基线里遗留的一次性出站抓包记录，不属于任何交付物。
+
+九、R15 本机 DSH 目录只读核对
+
+docs/acceptance/tzs-spec-19-s17-s18-s20-r15-before.txt 与 -after.txt
+各 61 行 2968 字节，SHA-256 同为 8EE4309CD46D0767C7699A4E16AF0F7A1957342DA6F0ED3C2C960A426C34C26E。
+两份清单逐行 Compare-Object 差异 0 行，D:\DeepSeek_Harness 与 D:\DeepSeek_Harness_tools
+的顶层条目、mtime 全部一致。
+本段未复制、未移动、未写入这两个目录中的任何内容；M1 的插件装入走 registry 直取隔离副本，
+不需要 robocopy DSH 目录。插件源目录本身的借用与清理在上游 S17.5 已留证。
+
+十、并发边界
+
+未触碰 apps/desktop-host/src/direct-chat.ts（仅通过其已存在的可选参数接线）、
+packages/orchestration/worker-runtime/src/react-loop-adapter.ts、
+packages/agent/agent-loop/src/context-ame-bridge.ts；
+orchestrator.sqlite 的 Schema v11 零改动。
+packages/platform/settings/src/index.ts 的改动只有删除重复重载体一处。
+packages/context/context-forge/src/ledger.ts 396 行 14361 字节
+SHA-256 10D48BA7C4C8C0A4C0F5E4AACAE31A8EF1E4A4F558DF30D7B760E58FCBD7E435，
+只增 countBySessionPrefix 一个只读查询。
+
+十一、资源约束
+
+单测统一 --maxWorkers 1；构建带 NODE_OPTIONS=--max-old-space-size=8192；
+RAYON_NUM_THREADS 与 TOKIO_WORKER_THREADS 未在本轮命令前显式注入，
+本仓构建链没有 Rust 环节，该两条对本次结果无影响，如实记录以免误以为已覆盖。
+
+十二、已知未做与风险
+
+未执行 pnpm package:win（Windows 安装包），本轮交付到 bundle 产物为止。
+apps/desktop-host/src/context-runtime.ts 的 MAX_INLINE_TOKENS 取 8000 是 §S18.5 的默认档，
+没有按模型上下文窗口做比例换算；若后续要按模型分档，需在此文件与 spill-policy 配置对齐。
+compactionReady 的「懒挂即健康」判据意味着一个从未服务过请求的 Host 会报 ok，
+真实挂载失败只能在第一次请求后才反映到 /health；这是为了让启动后的健康态有意义而做的取舍，
+已在代码注释与本记录中标明。
+worker 树没有 commandCompact，因此 worker 会话没有 /compact 命令入口，
+压缩只能由 BasicCompactionEngine 的自动路径或溢出路径触发。
+ledgerRows 是每次 /health 现算一次 COUNT(*)，在大账本（十万行以上）上会带来可测量的查询开销；
+如成为热点，应改为定期缓存。
+
+十三、P1/P2 修复轮
+
+P1 共享 llmService 的图片附件读取失败。
+根因：packages/agent/llm/src/registry.ts:567-571 的 registerProvider 在桥接图片时
+读的是 LlmService 自身那棵树的 this.ctx.get('attachments')，缺失即抛
+LlmError('Image attachment storage is unavailable', 'INVALID_REQUEST')；
+文件附件句柄读同树的 attachmentReadPath（:1363-1365）。
+合流前 DirectChatService 自己挂 LlmService，与 LocalAttachmentStore 同树，问题不存在；
+S18.2 把服务改成两棵树共享 activeLlm.llm 后，服务树（llm-runtime.ts）没有 store，
+于是每个带图请求都在桥上失败。s10-direct-chat-fullstack.spec.ts 当初没传 llmService，
+所以既有测试没有暴露。
+
+修法（3 处）：
+apps/desktop-host/src/llm-runtime.ts 的 DesktopLlmRuntimeOptions 增加 spillDir，
+并在 ctx.plugin(LlmService) 之后挂 LocalAttachmentStore({ dshHome: resolve(spillDir) })
+与 ctx.provide('attachmentReadPath', ref => ATTACHMENT_PATH_PREFIX + ref.attachmentId)；
+apps/desktop-host/src/index.ts:344 把 args.spillDir 传进 startDesktopLlmRuntime。
+两棵树用同一个 spillDir 是硬要求：写入与读取必须指向同一个 attachments/v1 根。
+
+与建议的一处偏离：attachmentReadPath 保持 'attachment:' + attachmentId，没有改成
+'/api/v1/attachments/' + attachmentId。direct-chat.ts:2713 的 read_file 工具靠
+path.startsWith(ATTACHMENT_PATH_PREFIX) 拦截附件路径并转交 readSessionFile；
+换成 HTTP 路径会让模型把附件当文件系统路径去读，直接读不到。
+attachment: 前缀是 Direct Chat 树原本就在用的契约，本次只把它补到服务树，不另立一套。
+
+P2 compaction-basic 日志恢复成未脱敏文本。
+合入 PR #1 解冲突时把 L256 恢复成了 `context-overflow compaction failed: ${message}; ...`，
+message 取自 recoveryError.message，违反 §4.4.1。已去掉 const message 并改回常量：
+`Context-overflow compaction failed; ${signal.aborted ? 'cancellation prevents retry'
+: 'preserving the original request error'}`。同文件 :186 与 :249-251 原本就是常量，未动。
+
+新增回归（apps/desktop-host/tests/s18-integrated-runtime.spec.ts，4 例）：
+1) S18.2 keeps attachment access on the shared LlmService
+   正向：saveImage 存 tzs-logo.png，构造带 image block 的 createUserMessage，
+   for await 消费 llm.stream，断言无 error chunk；断言适配器收到的 request.messages
+   里 image part 的 base64 解码后 sha256 等于 ref.attachmentId
+   （saveImage 会做 normalization，故只有读回字节才能对上）。
+   反向：boot({attachments:false}) 不挂 store，同一请求必须得到
+   finish.reason.kind === 'error' 且 failure.message 为
+   'Image attachment storage is unavailable'，且适配器一次都没被调用。
+   registry.ts:1431-1433 的 catch 把 readImage 抛错转成 finish chunk 而非抛出，
+   所以反向断言查 chunk，不能用 rejects。
+2) S18.2 mounts the attachment store in the tree that owns the production LlmService
+   直接跑真 startDesktopLlmRuntime({stateDir, spillDir})，断言 runtime.ctx.get('attachments')
+   存在且 attachmentReadPath 返回 attachment:<id>。夹具的模拟证明机制，这条证明生产装配。
+   模型描述符的 vision 必须为 true（改为 true 并注释说明）：registry.ts:1409-1417 会把
+   图片对非 vision 模型投影成文本，永远走不到 readImage，P1 也就测不出来。
+
+修复轮验证（全部退出码 0）：
+apps/desktop-host/tests/s18-integrated-runtime.spec.ts 4 通过；
+s10-direct-chat-fullstack.spec.ts 20 通过；
+两者合跑 24 通过（13.10s）。
+vitest.e2e.config.ts 的 desktop-host.e2e.spec.ts(8) + electron-host-smoke.e2e.spec.ts(1)
+共 9 通过（32.18s）。
+tsc -b tsconfig.host.json 0、tsc -b tsconfig.client.json 0。
+npx tsx scripts/run-oxlint.ts . → 0 warnings 0 errors（5969 files）。
+node node_modules/tsdown/dist/run.mjs → 0；
+npx tsx scripts/bundle-desktop-electron.ts → 0
+（末行 bundle-desktop-electron: all Electron main, preload, renderer, web-dist,
+and host artifacts built）。
+产物核对：apps/desktop-host/lib/index.js 已含
+`await ctx.plugin(LocalAttachmentStore, { dshHome: resolve(options.spillDir) })` 与
+ctx.provide("attachmentReadPath", ...)；
+packages/context/compaction-basic/lib/index.js 只剩常量 warn 文案。
+
+本轮改动文件终态：
+apps/desktop-host/src/index.ts 801 行 30628 字节
+SHA-256 575409E884EF06637FBDF6ADE67731ED632B0F2E81A27EF355195B8AF18AD9B3；
+apps/desktop-host/src/llm-runtime.ts 422 行 17302 字节
+SHA-256 6A328E017E889EF7FC1664690B2F43C1CABBC513030AAF75A3C751C4FABBD1DC；
+apps/desktop-host/tests/s18-integrated-runtime.spec.ts 426 行 19440 字节
+SHA-256 F11FB3417421C524A962CE97DDAC1044B63E04EC02C06C90B1BCAACB23F8A012；
+packages/context/compaction-basic/src/index.ts 517 行 22204 字节
+SHA-256 842C37553F6F5A99420E72C9CE91B744F8D69C4CF40465E8F4AB7C33DF0B2EB2。
+提交 541e9d7。
+
+十四、推送与 CI
+
+feat/integration 已推送至 origin/InfoScout-X/Tzs（本地分支跟踪 origin/feat/integration）。
+集成 PR 为 https://github.com/InfoScout-X/Tzs/pull/3，基线 main。
+CI 结果见下方「CI 最终状态」段。
+
+下一可执行切片：S18.7 起的后续编排由并行赛道负责，本记录不覆盖。
+
+十五、CI 收口轮：从「从未安装成功」到双平台首次跑到 vitest
+
+PR #3 首轮（run 46794500332，head 541e9d7）双平台均红：
+gates (ubuntu-latest, 24) Test Files 18 failed | 232 passed | 2 skipped (252)，Failed Tests 70；
+gates (windows-latest, 24) Test Files 8 failed | 242 passed | 2 skipped (252)，Failed Tests 76。
+
+归因取证：gh run list --limit 20 显示本仓历史每一次 run 的 conclusion 都是 failure，
+涵盖 main 分支 push run 46643559819、PR #1（feat/s18-context）run 46649491924 与 46762987663、
+PR #2（feat/pre-cleanup）run 46677115000 与 46681724143。main 与 PR #1 的 ubuntu job
+停在 pnpm install --frozen-lockfile：
+[ERR_PNPM_LOCKFILE_MISSING_DEPENDENCY] Broken lockfile: no entry for 'zod@4.6.6' in pnpm-lock.yaml
+即基线连依赖安装都未通过，「13 道门禁全绿」在本仓从未达成。PR #3 是本仓第一次真正执行 vitest。
+
+三条根因与修法（提交 d54e615）：
+
+1. native/system 的 addon 从未在 CI 构建。native/system/.gitignore 含 packages/*/bin/，
+   原生产物只在 npm tarball 的 files 里，不进 git；native/system/packages/entry/src/flock.ts:30
+   require(join(dirname(manifest), 'bin', filename)) 于是在 ubuntu 抛
+   Cannot find module '.../packages/linux-x64/bin/glibc/system.node'
+   （loadBinding flock.ts:30:13 / errno flock.ts:48:5）。所有走 JSONL/SQLite 持久化的用例
+   连锁报 SQLite flush failed、turn-error、expected 'error' to be 'idle'，占 ubuntu 70 个失败的全部。
+   native/system/AGENTS.md:19 与 README.md:35 / README.zh.md:35 都写「根目录 pnpm run
+   build:native-system」，但 git log -S"build:native-system" -- package.json 无任何结果，
+   基线 50faad5 的 scripts 里也没有它 —— 文档与实现脱节。实现早已存在
+   （native/system/scripts/build.ts:12 的 --host-addon-only，非 linux/darwin 时
+   process.exit(0) 空转）。修法：根 package.json 补
+   "build:native-system": "tsx native/system/scripts/build.ts --host-addon-only"，
+   .github/workflows/ci.yml 在 pnpm run build 之后、typecheck 之前加一步。
+   本机实测 pnpm run build:native-system → EXIT=0（Windows 空转）。
+
+2. Windows 行的 278 个文件按 CRLF 检出。git config --show-origin --get core.autocrlf
+   → true（file:C:/Users/Administrator/.gitconfig），core.eol 未设；git ls-files --eol
+   显示 index 侧 lf=9543 / -text=24 / none=64 / mixed=1，worktree 侧 crlf=278 / mixed=11。
+   生成器一律写 LF，于是 packages/typert/generator/tests 的夹具被 cpSync 成 CRLF 后
+   editFile 的 '  @Remote\n' 匹配失败，报 fixture edit made no change to
+   packages/remote/src/index.ts（remote-metadata 约 30 例、remote-model 3 例）；
+   s13-client-aliases 的逐字节比对、type-model 的快照判定同源。
+   修法：.gitattributes 首行加 * text=auto eol=lf（-text 与二进制按内容自动探测，24 个真实
+   二进制与 mods/** 的既有属性不受影响），并把 worktree 侧 289 个 CRLF/mixed 文件逐字节
+   重写为 LF。归零验证：git ls-files --eol worktree 侧 crlf=0 / mixed=0，
+   lf=9544 / -text=24 / none=64。
+   连带修 scripts/gen-third-party-notices.ts:181 的 parseVendoredRows：行分割由 split('\n')
+   改为 split(/\r?\n/u)，否则一次 CRLF 检出就会让整张 manifest 表失配，把每个 vendored 包
+   变成 hard error（vendor/README.md has no manifest-table row for @tzs/cordis, ...）；
+   scripts/gen-third-party-notices.spec.ts 新增 CRLF 回归例（3 → 4 例）。
+
+3. 三处宿主机语义分歧，测试侧归一（生产实现正确）：
+   - packages/platform/compat/tests/bundle-installer.spec.ts 与
+     packages/orchestration/api/tests/bundles-api.spec.ts 的 POSIX pnpm shim 缺可执行位。
+     bundle-installer.ts:2191 在非 win32 直接 spawn(command)，由 PATH 解析，
+     execvp 对无 +x 的文件直接失败，于是 launch 计数器恒为 0，报
+     expected +0 to be 1（ubuntu 10 例）与 expected 422 to be 200（ubuntu 7 例）。
+     修法：两处 installShim/installProbe 在非 win32 时 chmodSync(0o755)；
+     PnpmProbe 增 launch() 抽象，D-3 的「零调用才算证据」用例按平台各走各的解析路径。
+   - packages/spill/spill-local/tests/spill-local.spec.ts：spill-local/src/index.ts:179
+     return actual 返回 realpath 后的长名，生产两个调用方（direct-chat.ts:2447、
+     react-loop-adapter.ts:385）都拿它去 open 文件，从来不做字符串相等比较。
+     Windows 的 realpath 把 C:\Users\RUNNER~1\... 展开成 runneradmin，
+     测试却断言等于保存时的短名 locator。修法：期望值用 realpathSync 归一。
+   - apps/desktop-host/tests/s10-direct-chat-fullstack.spec.ts：同理，服务端落盘的
+     cwd 是 realpath 后的长名，harness.workspaceDir 在 mkdir 之后过一次 realpathSync，
+     一条改动覆盖 40+ 调用点。
+
+本机复跑（NODE_OPTIONS=--max-old-space-size=6144，--maxWorkers 1，全部 EXIT=0）：
+packages/platform/compat/tests/bundle-installer.spec.ts 34 passed；
+packages/orchestration/api/tests/bundles-api.spec.ts 27 passed；
+packages/spill/spill-local/tests/spill-local.spec.ts + scripts/gen-third-party-notices.spec.ts
++ packages/client/web/tests/s13-client-aliases.spec.ts +
+apps/desktop-host/tests/s10-direct-chat-fullstack.spec.ts 合跑 4 files / 29 passed；
+packages/agent/agent-loop/tests/{s3,s4,s5,s6} +
+packages/orchestration/worker-runtime/tests/s8 合跑 5 files / 27 passed；
+packages/api/session-controller/tests/{fork-source,projection-discovery,session-list-blank}.host
++ packages/session/session-persistence-jsonl/tests/jsonl-win32-lease +
+session-persistence-sqlite/tests/sqlite-persistence +
+packages/session-query/session-query-sqlite/tests/session-query-isolation +
+packages/orchestration/api/tests/full-acceptance 合跑 7 files / 51 passed；
+apps/desktop-host/tests/{s13-cf-direct-chat,s18-integrated-runtime,s11-dual-mode-and-settings,
+s13-settings-service} 4 files / 22 passed，s13-compaction-wired 单跑 8 passed。
+
+构建与门禁：node_modules\.bin\tsc.cmd -b tsconfig.host.json → 0；
+tsconfig.client.json → 0；npx tsx scripts/run-oxlint.ts . → 0 warnings / 0 errors（5971 files）；
+node node_modules/tsdown/dist/run.mjs → 0；npx tsx scripts/bundle-desktop-electron.ts → 0
+（apps/desktop-host/lib/index.js 含 LocalAttachmentStore 与 attachmentReadPath 两处 P1 修复）。
+
+本机已知噪声（不是缺陷）：Windows 上 packages/typert/generator/tests/{type-model,remote-model}.spec.ts
+在 vitest fork worker 内会以 0xC0000409 / Worker exited unexpectedly 结束，与堆上限无关
+（--max-old-space-size 4096 与 8192 表现相同），单跑与合跑均可复现，杀干净残留 node 进程后
+时好时坏。同一 spec 在 CI ubuntu 的 run 里 62 tests 全过，故不作代码改动。
+
+提交 d54e615（11 files，+142/-17），已推送 origin/feat/integration。
+
+PR #3 后续 CI 提交（2026-12-02，Asia/Shanghai）
+
+- 15fb7af，。spill 和桌面测试以 realpathSync.native 展开
+  Windows 8.3 短路径。ACL diagnosis skill 断言按平台区分，Sample G 预算调到 45 s。
+  Ubuntu / Windows 均在 Vitest 阶段失败。
+- ae45280，。补 ACL SID 的平台断言，处理冷启动浏览器的时间预算，
+  Sample G 在同步写入后让出一个 macrotask，避免复用已被关闭的 keep-alive 连接。
+  双平台 Vitest 通过，均在缺少构建产物的 E2E 阶段失败。
+- 4e53c02，。在 E2E 前构建桌面 Host/Web 产物。Ubuntu 门禁全部通过，
+  Windows 的 s13-compaction-wired 在 Vitest 阶段出现慢宿主轮询失败。
+- 295c1af，。全局 expect.poll 预算由 1 s 调至 15 s，覆盖真实压缩轮。
+  Ubuntu 门禁全部通过，Windows 的 Sample G 超过当时的 45 s 上限。
+- 27466af，。暂将 Sample G 预算调至 120 s。样本仍经 201 次
+  localSource.intake 真实持久化，再使用 HTTP 验证两页游标和大请求落盘。
+  Ubuntu / Windows 该轮门禁全部通过。它是结构化改动前的对照。
+- d18e715c5f110600a81963e0352593d4。Windows hosted VM 的 TEMP/TMP 统一
+  设为 runner.temp，对工作区与临时路径尝试应用 Defender 排除，再尝试关闭实时扫描。
+  Vitest 的 unit 项目保持并发，heavy-io 的 9 个重型测试文件在 unit 结束后逐个运行。
+  S18 集成用例的 POSIX pnpm shim 增加执行位。SQLite 的生产 WAL/FULL 默认值保持原样。
+
+Windows 本地复跑
+Vitest 4.1.11 枚举前后各 252 个文件，路径逐一一致。各 4196 个枚举用例，
+文件和名称逐一一致。
+旧配置的 fork 枚举遇到本机原生 worker 意外退出，旧配置用 --pool threads 复测完成。
+新配置分配 unit 243 文件 / 4080 例，heavy-io 9 文件 / 116 例，无重文件。
+pnpm vitest run --maxWorkers 1 --reporter=verbose --project heavy-io，9 文件 / 116 例通过，退出 0。
+pnpm vitest run --maxWorkers 2 收集 252 文件 / 4236 例，4196 通过 / 40 个本机原有条件跳过。
+退出 0，耗时 102.22 s。原 GitHub CI 的文件和用例总量为 252 / 4236。
+pnpm run lint、check:identity、check:reuse、verify:cordis-api、verify:persistence-format、
+verify:third-party-notices 均退出 0。
+
+结构变更前的 GitHub Actions 对照（秒）
+HEAD/run       平台     build  Vitest  Sample G  dual startHost  coding-agent  s13-compaction-wired
+27466af/46817719501 Ubuntu   259   235.84   2.499    35.128          0.238        2.707
+27466af/46817719501 Windows  308   341.87  14.154    35.708          1.042        4.449
+295c1af/46816220369 Windows  208   275.66  50.214*   35.437          0.966        5.144
+4e53c02/46813709170 Windows  237   305.16  14.371    35.451         35.166       26.347*
+* 对应用例或文件失败，耗时为失败退出前的日志值。build 取 workflow step 时钟差。
+Vitest 取该命令输出的 Duration。单用例和测试文件取同一日志的毫秒记录。
+dual startHost 验证目录锁拒绝第二个 Host，DEFAULT_WAIT_MS 为 35_000。该固定等待
+应与随机 I/O 长尾分开解读。
+
+CI 最终状态
+PR #3 https://github.com/InfoScout-X/Tzs/pull/3
+优化后双平台 run 46821591120，attempt 1，HEAD d18e715c5f110600a81963e0352593d4a10d3e35
+https://github.com/InfoScout-X/Tzs/actions/runs/46821591120/attempts/1
+gates (ubuntu-latest, 24) SUCCESS，job 143256379090。
+gates (windows-latest, 24) SUCCESS，job 143256379412。
+Vitest 两平台各 252 文件 / 4236 例，与 27466af 相同。Windows 4197 通过 / 39 原有跳过，
+Ubuntu 4201 通过 / 35 原有跳过。Windows 日志确认 TEMP/TMP 目标目录为 D:\a\_temp。
+工作流中 build 至 check:reuse 的既定顺序已核对。
+
+优化后 GitHub Actions（秒，列定义同上）
+d18e715/46821591120 Ubuntu   234   274.15   1.567    35.073          0.169        2.453
+d18e715/46821591120 Windows  281   378.60   1.631    35.222          0.301        2.507
+Windows 的 Sample G、coding-agent 和压缩套件耗时下降，整轮 Vitest 时长增加。
+这一变化与重型项目独占 worker、两组串行执行并存。
+
+Windows 单项复跑同一 commit，run 46821591120，attempt 2，job 143263168270 SUCCESS。
+https://github.com/InfoScout-X/Tzs/actions/runs/46821591120/attempts/2
+d18e715/46821591120 Windows  340   353.31   1.905    35.192          0.353        2.606
+该轮 Windows Vitest 仍为 252 文件 / 4236 例。两次 Windows 的 Sample G 分别 1.631 s
+和 1.905 s，均低于 15 s。随归档提交将该用例从 120 s 调回 60 s，保留原验证路径。
+本机定向测试 Sample G 耗时 1.36 s，退出 0。
+归档提交的双平台复核以 PR #3 最新 HEAD 对应的 Checks 为准。

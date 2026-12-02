@@ -189,11 +189,16 @@ describe('Slice S5: Windows ACL Sandbox, L1–L7 Deny-First Policy, and Credenti
     expect(wsSidA).toBe(wsSidB)
     expect(tmpSid).not.toBe(wsSidA)
 
-    // LocalSandboxProvider automatically registers the ACL diagnosis skill when @tzs/skills is mounted.
+    // LocalSandboxProvider registers the ACL diagnosis skill only where ACLs exist to diagnose
+    // (`sandbox-local/src/index.ts` gates the registration on `win32`), so assert presence there
+    // and absence everywhere else rather than demanding a Windows-only skill on Linux.
     const snapshot = await ctx.skills.snapshot({ cwd: workDir })
-    expect(snapshot.skills.some(skill => skill.name === ACL_DIAGNOSIS_SKILL)).toBe(true)
-    const diagSkill = await ctx.skills.get(ACL_DIAGNOSIS_SKILL, { cwd: workDir })
-    expect(diagSkill?.content.length).toBeGreaterThan(20)
+    const hasDiagSkill = snapshot.skills.some(skill => skill.name === ACL_DIAGNOSIS_SKILL)
+    expect(hasDiagSkill).toBe(process.platform === 'win32')
+    if (process.platform === 'win32') {
+      const diagSkill = await ctx.skills.get(ACL_DIAGNOSIS_SKILL, { cwd: workDir })
+      expect(diagSkill?.content.length).toBeGreaterThan(20)
+    }
 
     // 1. Confined filesystem writes stay strictly inside workspaceRoot (fail-closed outside).
     const insidePath = join(workDir, 'allowed.txt')
@@ -222,13 +227,17 @@ describe('Slice S5: Windows ACL Sandbox, L1–L7 Deny-First Policy, and Credenti
     expect(isWindowsAppsPath(noStoreCandidate)).toBe(false)
 
     // 3. Fail-closed ACL initialization never spawns unrestricted when a SID is invalid.
-    const invalidAcl = new AclSandbox({
-      writableDirs: [workDir],
-      tempDir: null,
-      writeSid: 'S-1-4-bad-sid',
-      mode: 'workspace-write',
-    })
-    await expect(invalidAcl.init()).rejects.toThrow(/ConvertStringSidToSidW/u)
+    // `AclSandbox` is the Win32 sandbox: elsewhere it fails earlier, loading the shared library,
+    // which proves nothing about SID validation.
+    if (process.platform === 'win32') {
+      const invalidAcl = new AclSandbox({
+        writableDirs: [workDir],
+        tempDir: null,
+        writeSid: 'S-1-4-bad-sid',
+        mode: 'workspace-write',
+      })
+      await expect(invalidAcl.init()).rejects.toThrow(/ConvertStringSidToSidW/u)
+    }
 
     // 4. SandboxProvider confines shell commands for workspace-write on the current platform.
     const confined = await ctx.sandbox.confine(['pwsh', '-NoProfile', '-Command', 'Write-Output ok'], policy)

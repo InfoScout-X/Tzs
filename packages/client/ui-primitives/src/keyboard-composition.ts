@@ -21,7 +21,6 @@ export function observeComposition(document: Document): {
   document.defaultView?.addEventListener('blur', blur)
   return {
     guards: (event) => {
-      // oxlint-disable-next-line typescript/no-deprecated -- IME 229 covers engines without isComposing.
       const guarded = composing || ended || event.isComposing || event.keyCode === 229
       ended = false
       return guarded

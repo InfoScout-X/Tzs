@@ -411,7 +411,6 @@ export function bindManagedProcess(
       stopCollectors()
       cleanup()
       // Preserve the exact parent-local AbortSignal reason, including null or undefined.
-      // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- Exact cancellation reason is the contract.
       reject(error)
     }
     launch.direct.then((outcome) => {

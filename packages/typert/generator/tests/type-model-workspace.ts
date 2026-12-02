@@ -204,7 +204,6 @@ function installMemorySystem(): () => void {
   if (matchFiles === undefined) throw new Error('typescript no longer exposes matchFiles for in-memory readDirectory')
   const match = matchFiles
   const system = ts.sys
-  /* oxlint-disable typescript/unbound-method -- Each saved method is invoked with `.call(system)` or restored onto `system`. */
   const original = {
     fileExists: system.fileExists,
     directoryExists: system.directoryExists,
@@ -213,7 +212,6 @@ function installMemorySystem(): () => void {
     readFile: system.readFile,
     realpath: system.realpath,
   }
-  /* oxlint-enable typescript/unbound-method */
   // Every checkProject program re-reads the default libraries from the installed typescript package, which is immutable.
   const libraryRoot = key(dirname(ts.getDefaultLibFilePath({})))
   const libraryFiles = new Map<string, string | undefined>()

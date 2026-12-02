@@ -1060,6 +1060,12 @@ describe('§12.1 Golden Samples A–H through full startHost composition', () =>
       })
     }
     await h.host.effects.idle()
+    // Yield one macrotask before the next request. The Host and this client share one process, so
+    // this loop blocks the event loop for seconds while `node:http` closes the keep-alive socket it
+    // idle-timed out at 5 s; without the yield the FIN is still unread, undici reuses the dead
+    // socket, and the next request fails with `ECONNRESET` — a stale-connection artefact rather
+    // than a pagination defect. Cheap locally, load-bearing on a 2-core CI runner.
+    await new Promise<void>((resolveYield) => { setImmediate(resolveYield) })
 
     const page1Resp = await h.call('/tickets?limit=200')
     expect(page1Resp.status).toBe(200)
@@ -1074,7 +1080,8 @@ describe('§12.1 Golden Samples A–H through full startHost composition', () =>
     const page2 = await readJson(page2Resp)
     expect((page2['items'] as unknown[]).length).toBe(1)
     expect(page2['nextCursor']).toBeNull()
-  })
+    // Leave headroom for shared runners to persist all 201 intakes at the production settings.
+  }, 60_000)
 
   it('Sample H: missing gh CLI degrades source-github on /health while local tickets continue; lost PR-create response reconciles unique PR on restart without duplicate', async () => {
     const h = await createFullHarness()

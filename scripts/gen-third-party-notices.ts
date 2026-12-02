@@ -178,7 +178,9 @@ export interface VendoredRow {
  */
 export function parseVendoredRows(text: string): VendoredRow[] {
   const rows: VendoredRow[] = []
-  for (const line of text.split('\n')) {
+  // `\r?\n`: a checkout with CRLF endings must not silently empty this table, because an empty
+  // table turns every vendored package into a hard "no manifest-table row" error.
+  for (const line of text.split(/\r?\n/u)) {
     const match = /^\| `\S+\/` \| `([^`]+)` \| `([^`]+)` \| \S+ \| (https:\/\/\S+?)(?: \([^)]*\))? \| `[0-9a-f]+` \|$/u.exec(line)
     if (match === null) continue
     const [, npmName, upstreamName, upstream] = match

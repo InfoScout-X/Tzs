@@ -19,16 +19,18 @@ import { readBundleDocument, readBundleImage, type BundleDetailOptions } from '.
 import { pluginEntryId, readPluginInventory } from '@tzs/host-plugin-inventory'
 import {
   readPluginMeta, readProfileManifest, resolveBundleDir, loadOverlayPatches, composeEntries,
-  readProfilePatches, bundlePatchPaths,
+  readProfilePatches, bundlePatchPaths, writeProfileBundles,
   evaluatePluginCompatibility, readProfileCompatibility, readProfileVersionExemptions,
   setProfileVersionExemption, validatePluginVersionExemption, PROFILE_COMPATIBILITY_FILENAME,
   getTzsRuntimeVersion, ResolutionRestartRequired,
   assertBundlePlatform, UnsupportedBundlePlatformError,
 } from '@tzs/app-boot'
+import { readPackageBundle, readProfileBundles } from '@tzs/package-manifest'
+import type { TzsPackageManifest } from '@tzs/package-manifest'
 import { OPTIONAL_BUNDLES, OFFICIAL_ON_DEMAND_CATALOG, PROTECTED_PLUGINS } from '@tzs/official-bundles'
 import type {} from '@tzs/hmr'
 import type { ProfileContext, ProfileManifest } from '@tzs/app-boot'
-import { bundleManifest, readProfileRegistry, registryArguments, runProfilePnpm, saveManifest, viewProfilePackage } from './operations.ts'
+import { bundleManifest, readProfileRegistry, registryArguments, runProfilePnpm, viewProfilePackage } from './operations.ts'
 import { classifyInstallFailure } from './install-failure.ts'
 import { officialBundleInstallTarget } from './official-install-target.ts'
 import { dependencySpec, InvalidInstallSpecError, parseInstallSpec, pinnedGitOrigin, type ParsedInstallSpec } from './install-spec.ts'
@@ -100,7 +102,9 @@ const REGISTRY_URL = /^https?:\/\/\S+$/
 const RESTORED_FILES = ['package.json', 'pnpm-lock.yaml'] as const
 
 /** The manifest fields an inspection reads for a registry spec. */
-const INSPECT_FIELDS = ['name', 'version', 'description', 'dsh'] as const
+// `dsh` stays: `readPackageBundle` reads `tzs ?? dsh`, so a package that only declares the legacy
+// key is a bundle too, and asking the registry for `tzs` alone would misreport it as non-bundle.
+const INSPECT_FIELDS = ['name', 'version', 'description', 'tzs', 'dsh'] as const
 
 /** pnpm's colour escapes, which a JSON answer may be wrapped in. */
 const ANSI_SEQUENCE = /\x1b\[[0-9;]*m/g
@@ -145,9 +149,7 @@ interface InstallationManifest {
 
 /** What a package manifest says about the package: identity, one-liner, and whether it is a bundle. */
 function inspectionOf(kind: 'registry' | 'path', manifest: object, registry: Registry): Extract<PluginSpecInspection, { status: 'accepted' }> {
-  const dsh = (manifest as { dsh?: unknown }).dsh
-  const declared = typeof dsh === 'object' && dsh !== null ? dsh as { bundle?: unknown } : undefined
-  const bundle = declared !== undefined && typeof declared.bundle === 'object' && declared.bundle !== null
+  const bundle = readPackageBundle(manifest as Pick<TzsPackageManifest, 'tzs' | 'dsh'>) !== undefined
   const name = stringField(manifest, 'name')
   const version = stringField(manifest, 'version')
   const description = stringField(manifest, 'description')
@@ -249,9 +251,9 @@ function printedError(printed: string): string {
 /** What applying the saved profile reports into a change result. */
 type Reload = Pick<ChangeResult, 'warnings' | 'restartReason'>
 
-/** The bundles a profile manifest selects. */
+/** The bundles a profile manifest selects (§5.3: `tzs.profile.bundles`, then the legacy `dsh` key). */
 function bundleSelection(manifest: ProfileManifest): readonly string[] {
-  return manifest.dsh?.profile?.bundles ?? []
+  return readProfileBundles(manifest)
 }
 
 /**
@@ -274,7 +276,7 @@ function specPackageName(spec: string, dependencies: Readonly<Record<string, str
 /** The package name a local directory declares, or `undefined` without a readable manifest. */
 function packageName(dir: string): string | undefined {
   try {
-    return readProfileManifest('dsh', dir).name
+    return readProfileManifest('tzs', dir).name
   } catch (_error) {
     // pnpm reports the unreadable directory itself.
     return undefined
@@ -478,7 +480,7 @@ export class PluginManager extends TypertRemoteService {
    */
   @Remote
   async listPlugins(): Promise<PluginInfo[]> {
-    const rows = readProfileState(() => flatten(composeEntries([readProfilePatches('dsh', this.profile)])))
+    const rows = readProfileState(() => flatten(composeEntries([readProfilePatches('tzs', this.profile)])))
     const snapshot = await readPluginInventory(this.ctx)
     return snapshot.entries.map((entry) => {
       const actual = [...this.ctx.loader.entries()].find(row => row.id === entry.entryId)
@@ -513,7 +515,7 @@ export class PluginManager extends TypertRemoteService {
   /** The bundle inventory before update eligibility, which is derived from each listed bundle. */
   private readBundles(): Omit<BundleInfo, 'update'>[] {
     const { manifest, exemptions, installation } = readProfileState(() => ({
-      manifest: readProfileManifest('dsh', this.profile.dir),
+      manifest: readProfileManifest('tzs', this.profile.dir),
       exemptions: readProfileVersionExemptions(this.profile.dir),
       installation: JSON.parse(readFileSync(this.profile.installAnchor, 'utf8')) as InstallationManifest,
     }))
@@ -568,21 +570,22 @@ export class PluginManager extends TypertRemoteService {
           continue
         }
         version = info.version
-        const listedByDefault = info.dsh?.bundle?.listedByDefault
+        const declaredBundle = readPackageBundle(info)
+        const listedByDefault = declaredBundle?.listedByDefault
         // The launcher ignores this display field, so an invalid value is a metadata diagnostic, not a load error.
         const listingDiagnostic = listedByDefault === undefined || typeof listedByDefault === 'boolean'
           ? undefined
-          : 'dsh.bundle.listedByDefault must be a boolean'
+          : 'tzs.bundle.listedByDefault must be a boolean'
         if (typeof listedByDefault === 'boolean') listing = { listedByDefault }
         const compatibility = evaluatePluginCompatibility(info, exemptions)
         if (compatibility !== undefined && !compatibility.exempted) throw new ManagementFailure('incompatible-version', [incompatiblePlugin(compatibility)])
-        const dir = resolveBundleDir('dsh', name, this.profile.installAnchor, this.profile.dir)
+        const dir = resolveBundleDir('tzs', name, this.profile.installAnchor, this.profile.dir)
         const read: BundleInfo['meta'] = offered?.meta ?? readPluginMeta(info.name ?? name, pathToFileURL(join(dir, 'package.json')).href)
         const meta = listingDiagnostic === undefined
           ? read
           : { ...read, error: read?.error === undefined ? listingDiagnostic : `${read.error}; ${listingDiagnostic}` }
         let platformError: ManagementError | undefined
-        try { assertBundlePlatform(info.dsh?.bundle?.platforms, process.platform) }
+        try { assertBundlePlatform(declaredBundle?.platforms, process.platform) }
         catch (error) { platformError = managementError(error) }
         if (platformError?.code === 'unsupported-platform') listing = { listedByDefault: false }
         const error = platformError ?? targetError
@@ -634,7 +637,7 @@ export class PluginManager extends TypertRemoteService {
       if (!(error instanceof InvalidInstallSpecError)) throw error
       return refused('invalid-spec', error.reason)
     }
-    const manifest = readProfileManifest('dsh', this.profile.dir)
+    const manifest = readProfileManifest('tzs', this.profile.dir)
     const installation = JSON.parse(readFileSync(this.profile.installAnchor, 'utf8')) as InstallationManifest
     const known = new Set([
       ...bundleSelection(manifest), ...Object.keys(manifest.dependencies ?? {}), ...Object.keys(installation.dependencies ?? {}),
@@ -657,7 +660,7 @@ export class PluginManager extends TypertRemoteService {
         const inspection = inspectionOf('path', read, registry)
         if (inspection.name === undefined) return refused('not-a-package', 'the package.json names no package')
         if (known.has(inspection.name)) return refused('already-installed', `${inspection.name} is already installed`)
-        if (!inspection.bundle) return refused('not-a-bundle', `${inspection.name} declares no dsh.bundle`)
+        if (!inspection.bundle) return refused('not-a-bundle', `${inspection.name} declares no tzs.bundle`)
         return inspection
       }
       case 'registry': {
@@ -670,7 +673,7 @@ export class PluginManager extends TypertRemoteService {
         if (typeof latest !== 'object' || latest === null) return { status: 'refused', problem: 'unknown', reason: 'pnpm view answered no package', registries }
         const inspection = inspectionOf('registry', latest, asked.registry)
         const named = inspection.name === undefined ? { ...inspection, name: parsed.name } : inspection
-        if (!named.bundle) return { status: 'refused', problem: 'not-a-bundle', reason: `${named.name} declares no dsh.bundle`, registries }
+        if (!named.bundle) return { status: 'refused', problem: 'not-a-bundle', reason: `${named.name} declares no tzs.bundle`, registries }
         return named
       }
     }
@@ -985,7 +988,7 @@ export class PluginManager extends TypertRemoteService {
     const result = this.change(async (result) => {
       if (spec.trim() === '' || spec.startsWith('-')) throw new ManagementFailure('invalid-spec')
       if (stopped()) throw new InstallCancelledError()
-      const before = readProfileManifest('dsh', this.profile.dir).dependencies ?? {}
+      const before = readProfileManifest('tzs', this.profile.dir).dependencies ?? {}
       // With HMR, an installed package is removed before another version is installed, so its plugins stop first.
       const known = specPackageName(spec, before, this.profile.dir)
       if (this.ownerContext.get('hmr') !== undefined && known !== undefined && Object.hasOwn(before, known)) {
@@ -1078,7 +1081,7 @@ export class PluginManager extends TypertRemoteService {
           }
           throw new Error(run.output)
         }
-        const after = readProfileManifest('dsh', this.profile.dir).dependencies ?? {}
+        const after = readProfileManifest('tzs', this.profile.dir).dependencies ?? {}
         const installed = Object.keys(after).filter(name => before[name] !== after[name])
         // Without HMR a repeated installation can leave the saved dependency as it was.
         if (installed.length === 0) {
@@ -1088,12 +1091,13 @@ export class PluginManager extends TypertRemoteService {
         const target = installed[0]
         if (installed.length !== 1 || target === undefined) throw new ManagementFailure('ambiguous-install')
         name = target
-        const dir = resolveBundleDir('dsh', name, this.profile.installAnchor, this.profile.dir)
+        const dir = resolveBundleDir('tzs', name, this.profile.installAnchor, this.profile.dir)
         const manifest = bundleManifest(name, this.profile.dir, this.profile.installAnchor)
-        if (manifest?.dsh?.bundle === undefined) throw new ManagementFailure('not-bundle')
+        const installedBundle = readPackageBundle(manifest)
+        if (manifest === undefined || installedBundle === undefined) throw new ManagementFailure('not-bundle')
         const compatibility = evaluatePluginCompatibility(manifest, readProfileVersionExemptions(this.profile.dir))
         if (compatibility !== undefined && !compatibility.exempted) throw new ManagementFailure('incompatible-version', [incompatiblePlugin(compatibility)])
-        for (const file of bundlePatchPaths(dir, manifest.dsh.bundle)) loadOverlayPatches('dsh', file)
+        for (const file of bundlePatchPaths(dir, installedBundle)) loadOverlayPatches('tzs', file)
         version = manifest.version
         this.installedFrom.set(name, used)
       } catch (error) {
@@ -1112,7 +1116,7 @@ export class PluginManager extends TypertRemoteService {
         // Without HMR the replaced package's plugins keep running until the restart the result already reports.
         if (Object.hasOwn(before, name) && this.ownerContext.get('hmr') === undefined) return
         // A selected bundle's own rows must start.
-        const selected = bundleSelection(readProfileManifest('dsh', this.profile.dir)).includes(name)
+        const selected = bundleSelection(readProfileManifest('tzs', this.profile.dir)).includes(name)
         Object.assign(result, await this.publishAndReload(selected ? this.bundleRows(name).map(row => row.id) : []))
       })
     }, { stage: 'install', target: spec, enabled: options?.enabled !== false }, 'install')
@@ -1189,11 +1193,11 @@ export class PluginManager extends TypertRemoteService {
 
   /** The rows a bundle's patch inserts and the existing rows it changes; an unreadable patch throws. */
   private declaredRows(name: string, info: ProfileManifest): Pick<BundleInfo, 'rows' | 'overrides'> {
-    const bundle = info.dsh?.bundle
+    const bundle = readPackageBundle(info)
     /* v8 ignore next -- bundleManifest answers only manifests that declare a patch */
     if (bundle === undefined) return { rows: [], overrides: [] }
-    const dir = resolveBundleDir('dsh', name, this.profile.installAnchor, this.profile.dir)
-    const patches: PatchOptions[] = bundlePatchPaths(dir, bundle).flatMap(file => loadOverlayPatches('dsh', file))
+    const dir = resolveBundleDir('tzs', name, this.profile.installAnchor, this.profile.dir)
+    const patches: PatchOptions[] = bundlePatchPaths(dir, bundle).flatMap(file => loadOverlayPatches('tzs', file))
     // One entry per row id: the Loader keeps a single entry for an id, whichever layer declared it last.
     const live = new Map<string, { entryId: PluginEntryId; baseUrl: string | undefined }>()
     for (const entry of this.ctx.loader.entries()) {
@@ -1276,13 +1280,13 @@ export class PluginManager extends TypertRemoteService {
   }
 
   private async selectBundle(name: string, enabled: boolean): Promise<void> {
-    const manifest = readProfileManifest('dsh', this.profile.dir)
+    const manifest = readProfileManifest('tzs', this.profile.dir)
     const previous = bundleSelection(manifest)
     if (enabled || !previous.includes(name)) {
       const metadata = bundleManifest(name, this.profile.dir, this.profile.installAnchor)
       if (metadata === undefined) throw new ManagementFailure('not-bundle')
       if (enabled) {
-        assertBundlePlatform(metadata.dsh?.bundle?.platforms, process.platform)
+        assertBundlePlatform(readPackageBundle(metadata)?.platforms, process.platform)
         const compatibility = evaluatePluginCompatibility(metadata, readProfileVersionExemptions(this.profile.dir))
         if (compatibility !== undefined && !compatibility.exempted) throw new ManagementFailure('incompatible-version', [incompatiblePlugin(compatibility)])
         this.bundleRows(name)
@@ -1293,16 +1297,17 @@ export class PluginManager extends TypertRemoteService {
     }
     const bundles = enabled ? [...previous, ...previous.includes(name) ? [] : [name]] : previous.filter(item => item !== name)
     if (JSON.stringify(previous) === JSON.stringify(bundles)) return
-    manifest.dsh = { ...manifest.dsh, profile: { ...manifest.dsh?.profile, bundles } }
-    await saveManifest(this.profile.dir, manifest)
+    // §5.3: the selection lives in `tzs.profile.bundles`; the legacy `dsh.profile.bundles` key is dropped, not mirrored.
+    writeProfileBundles(this.profile.dir, bundles)
     if (enabled) this.protectsManager(name)
   }
 
   private bundleRows(name: string): EntryOptions[] {
     const info = bundleManifest(name, this.profile.dir, this.profile.installAnchor)
-    if (info?.dsh?.bundle === undefined) return []
-    const dir = resolveBundleDir('dsh', name, this.profile.installAnchor, this.profile.dir)
-    return flatten(composeEntries([bundlePatchPaths(dir, info.dsh.bundle).flatMap(file => loadOverlayPatches('dsh', file))]))
+    const bundle = readPackageBundle(info)
+    if (bundle === undefined) return []
+    const dir = resolveBundleDir('tzs', name, this.profile.installAnchor, this.profile.dir)
+    return flatten(composeEntries([bundlePatchPaths(dir, bundle).flatMap(file => loadOverlayPatches('tzs', file))]))
   }
 
   private protectsManager(name: string): boolean {
@@ -1328,7 +1333,7 @@ export class PluginManager extends TypertRemoteService {
    * current table. A publication that needs a restart waits for the restart the result already reports.
    */
   private async refreshPackages(): Promise<void> {
-    const selected = bundleSelection(readProfileManifest('dsh', this.profile.dir))
+    const selected = bundleSelection(readProfileManifest('tzs', this.profile.dir))
     if (this.profile.startedBundles.some(name => !selected.includes(name))) return
     try {
       const packages = this.ownerContext.get('pluginPackages')
@@ -1358,7 +1363,7 @@ export class PluginManager extends TypertRemoteService {
     const hmr = this.ownerContext.get('hmr')
     if (hmr === undefined) {
       // Startup-only profiles recompose at restart; the saved patches still have to compose.
-      composeEntries([readProfilePatches('dsh', this.profile)])
+      composeEntries([readProfilePatches('tzs', this.profile)])
       return { warnings: [] }
     }
     const { warnings, pending, restartReason } = await hmr.reconcileProfile(requiredIds)

@@ -195,7 +195,6 @@ export async function runNodeMain(
             await new Promise<void>((resolve, reject) => {
               programEvaluator.evaluate(initialization, (result) => {
                 if (result.ok) resolve()
-                // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- Programs may throw non-Error values.
                 else reject(result.error)
               })
             })

@@ -360,9 +360,18 @@ importers:
       '@tzs/client-ui-session-status':
         specifier: workspace:*
         version: link:../../packages/client/ui-session-status
+      '@tzs/command-compact':
+        specifier: workspace:*
+        version: link:../../packages/context/command-compact
       '@tzs/commands':
         specifier: workspace:*
         version: link:../../packages/interaction/commands
+      '@tzs/compaction-basic':
+        specifier: workspace:*
+        version: link:../../packages/context/compaction-basic
+      '@tzs/compaction-tool-result-pruner':
+        specifier: workspace:*
+        version: link:../../packages/context/compaction-tool-result-pruner
       '@tzs/compat':
         specifier: workspace:*
         version: link:../../packages/platform/compat
@@ -444,6 +453,12 @@ importers:
       '@tzs/skills':
         specifier: workspace:*
         version: link:../../packages/context/skills
+      '@tzs/spill-local':
+        specifier: workspace:*
+        version: link:../../packages/spill/spill-local
+      '@tzs/spill-policy':
+        specifier: workspace:*
+        version: link:../../packages/spill/spill-policy
       '@tzs/system-prompt':
         specifier: workspace:*
         version: link:../../packages/agent/system-prompt
@@ -6833,9 +6848,6 @@ importers:
       '@tzs/home-paths':
         specifier: workspace:*
         version: link:../../platform/home-paths
-      '@tzs/libreoffice-kit':
-        specifier: npm:@deepseek-ai/libreoffice-kit@0.2.4
-        version: '@deepseek-ai/libreoffice-kit@0.2.4'
       '@tzs/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -6852,6 +6864,9 @@ importers:
       '@tzs/cordis':
         specifier: workspace:~
         version: link:../../../vendor/cordis
+      '@tzs/libreoffice-kit':
+        specifier: npm:@deepseek-ai/libreoffice-kit@0.2.4
+        version: '@deepseek-ai/libreoffice-kit@0.2.4'
 
   packages/execution/attachment:
     devDependencies:
@@ -8928,6 +8943,9 @@ importers:
       '@tzs/error':
         specifier: workspace:*
         version: link:../error
+      '@tzs/outbound-guard':
+        specifier: workspace:*
+        version: link:../outbound-guard
       '@tzs/package-manifest':
         specifier: workspace:*
         version: link:../package-manifest
@@ -9069,6 +9087,9 @@ importers:
 
   packages/platform/settings:
     dependencies:
+      '@tzs/app-boot':
+        specifier: workspace:*
+        version: link:../app-boot
       '@tzs/config-editor':
         specifier: workspace:*
         version: link:../config-editor
@@ -9091,9 +9112,6 @@ importers:
       '@tzs/agent-default-model':
         specifier: workspace:*
         version: link:../../agent/agent-default-model
-      '@tzs/app-boot':
-        specifier: workspace:*
-        version: link:../app-boot
       '@tzs/brand':
         specifier: workspace:*
         version: link:../../util/brand
@@ -20281,3 +20299,14 @@ snapshots:
       compress-commons: 4.1.2
       readable-stream: 3.6.2
 
+  zod@4.6.6: {}
+
+  zustand@4.5.7(@types/react@18.3.32)(immer@10.2.0)(react@18.3.1):
+    dependencies:
+      use-sync-external-store: 1.6.0(react@18.3.1)
+    optionalDependencies:
+      '@types/react': 18.3.32
+      immer: 10.2.0
+      react: 18.3.1
+
+  zwitch@2.0.4: {}

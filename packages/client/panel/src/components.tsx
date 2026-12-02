@@ -582,7 +582,7 @@ export function TaskComposer({
           onChange={(e) => {
             onWorkspaceChange(e.target.value)
           }}
-          placeholder="D:\Projects\my-java-fullstack-app"
+          placeholder="my-java-fullstack-app"
           disabled={busy}
           required
         />

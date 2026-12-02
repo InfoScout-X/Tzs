@@ -137,21 +137,18 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
   }
 
   // node-pty writes synchronously; the seam returns a promise for remote transports.
-  // oxlint-disable-next-line typescript/require-await -- Preserve promise rejection semantics at the async provider contract.
   async write(data: string): Promise<void> {
     if (this.exited) throw new Error('terminal process has exited')
     this.shellActivity?.invalidate()
     this.terminal.write(data)
   }
 
-  // oxlint-disable-next-line typescript/require-await -- Provider operations share promise rejection semantics.
   async resize(cols: number, rows: number): Promise<void> {
     if (this.exited) throw new Error('terminal process has exited')
     this.terminal.resize(cols, rows)
   }
 
   // Local inspection is synchronous; the seam returns a promise for remote transports.
-  // oxlint-disable-next-line typescript/require-await -- Preserve promise rejection semantics at the async provider contract.
   async inspectForeground(): Promise<SubprocessTerminalForeground | undefined> {
     this.descendants(this.inspector.snapshot())
     const processGroupId = this.inspector.foregroundPgid(this.pid)
@@ -162,7 +159,6 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
     }
   }
 
-  // oxlint-disable-next-line typescript/require-await -- Local inspection is synchronous; SSH shares this promise interface.
   async inspectActivity(): Promise<SubprocessTerminalActivity> {
     let state: SubprocessTerminalActivity['state'] = this.quiescent ? 'idle' : 'unknown'
     let revision = 0

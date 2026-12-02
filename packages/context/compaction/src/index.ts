@@ -10,6 +10,7 @@
 import { Context, Service } from '@tzs/cordis'
 import type { Session, SessionSeq } from '@tzs/session'
 import type { CommandId } from '@tzs/commands/types'
+import type { CanonicalEffort, ModelDescriptor, RequestMessage } from '@tzs/llm'
 import type { CompactionResult } from './types.ts'
 import type { CompactionCheckpointSource } from './checkpoint.ts'
 
@@ -88,6 +89,16 @@ export interface ManualCompactAgentContext extends CompactionAgentContext {
 declare module '@tzs/cordis' {
   interface Context {
     compaction: CompactionEngine
+    /** Structured snapshot policy shared by the Direct Chat and Worker runtimes. */
+    compactionSnapshot?: {
+      normalize(text: string): string
+      compactOverflow(input: {
+        model: ModelDescriptor
+        messages: readonly RequestMessage[]
+        summarize(messages: readonly RequestMessage[], effort: CanonicalEffort): Promise<string>
+      }): Promise<string>
+      onCommitted(session: Session): void
+    }
   }
   interface Events {
     /**

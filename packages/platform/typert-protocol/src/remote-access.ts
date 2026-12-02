@@ -6,10 +6,6 @@
  * @module @tzs/typert-protocol/remote-access
  */
 
-/* oxlint-disable typescript/no-redundant-type-constituents --
- * `TypertResourceKind` is the declare-merge key pattern: the resource map is
- * empty in this compilation unit, so the rule sees `never`, while every
- * domain that declares a kind merges its key in. */
 import type {
   TypertResourceId,
   TypertResourceKind,

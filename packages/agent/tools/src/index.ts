@@ -327,7 +327,6 @@ export class ToolsService extends Service {
     const existing = scope === undefined ? this.root : this.scoped.get(scope)
     if (existing?.executor !== undefined) throw new Error('Only one tool executor may be registered in each scope')
     const record: Registration = { executor }
-    // oxlint-disable-next-line typescript/no-misused-promises -- synchronous cleanup; preserve the Cordis disposer identity
     return this.ctx.effect(function* (this: ToolsService) {
       for (const section of executor.sections ?? []) {
         yield this.ctx.systemPrompt.section({

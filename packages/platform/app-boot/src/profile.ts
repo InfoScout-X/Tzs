@@ -26,7 +26,13 @@ import { basename, dirname, join, resolve, sep } from 'node:path'
 import type { EntryOptions } from '@tzs/cordis-plugin-loader'
 import { applyEntryPatches, type PatchOptions } from '@tzs/cordis-plugin-include'
 import { resolveTzsHome } from '@tzs/home-paths'
-import { readPackageTzsManifest, type TzsBundleManifest, type TzsPackageManifest } from '@tzs/package-manifest'
+import {
+  readPackageBundle,
+  readProfileBundles,
+  withProfileBundles,
+  type TzsBundleManifest,
+  type TzsPackageManifest,
+} from '@tzs/package-manifest'
 import { assertBundlePlatform } from './bundle-platform.ts'
 import { evaluatePluginCompatibility, pluginCompatibilityWarning } from './plugin-compatibility.ts'
 import { readProfileVersionExemptions } from './profile-compatibility.ts'
@@ -255,6 +261,37 @@ export function writeProfileManifest(dir: string, manifest: ProfileManifest): vo
 }
 
 /**
+ * Read the `§5.3` bundle selection from a profile, without touching the disk twice.
+ * @param binName - the diagnostic prefix on the thrown error.
+ * @param dir - the profile directory.
+ * @returns the selected bundle names in overlay order.
+ * @throws Error when a declared selection key does not hold a list of package names.
+ */
+export function readProfileBundlesOf(binName: string, dir: string): string[] {
+  const manifest = readProfileManifest(binName, dir)
+  try {
+    return readProfileBundles(manifest)
+  } catch (error) {
+    throw new Error(`${binName}: ${join(dir, 'package.json')}: ${String(error)}`, { cause: error })
+  }
+}
+
+/**
+ * Replace the `§5.3` bundle selection of a profile, keeping exactly one truth source.
+ *
+ * The write goes through {@link writeProfileManifest} so the profile keeps its 2-space layout,
+ * and `dsh.profile.bundles` is dropped rather than mirrored: two lists drift the first time a
+ * writer updates only one of them.
+ *
+ * @param dir - the profile directory.
+ * @param bundles - bundle names to record, in overlay order.
+ */
+export function writeProfileBundles(dir: string, bundles: readonly string[]): void {
+  const manifest = readProfileManifest('tzs', dir)
+  writeProfileManifest(dir, withProfileBundles(manifest, bundles))
+}
+
+/**
  * Resolve a package's root directory from one anchor without depending on the
  * package exporting `./package.json` (`require.resolve` would need that):
  * probe the require resolution paths for a directory holding the named
@@ -351,8 +388,7 @@ export function loadProfileDirectory(
   installAnchor: string,
   options: { userLayer?: boolean } = {},
 ): Profile {
-  const manifest = readProfileManifest(binName, dir)
-  const bundles = readPackageTzsManifest(manifest)?.profile?.bundles ?? []
+  const bundles = readProfileBundlesOf(binName, dir)
   const layers: ProfileLayer[] = []
   const skippedBundles: SkippedBundle[] = []
   const exemptions = bundles.length === 0 ? {} : readProfileVersionExemptions(dir)
@@ -360,7 +396,7 @@ export function loadProfileDirectory(
     try {
       const packageDir = resolveBundleDir(binName, packageName, installAnchor, dir)
       const bundleManifest = readProfileManifest(binName, packageDir)
-      const bundle = readPackageTzsManifest(bundleManifest)?.bundle
+      const bundle = readPackageBundle(bundleManifest)
       if (bundle === undefined) {
         throw new Error(`${binName}: profile bundle ${JSON.stringify(packageName)} declares no tzs.bundle in its package.json`)
       }

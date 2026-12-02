@@ -9,7 +9,6 @@ import { createRequire } from 'node:module'
  * @param parentURL - Caller's `import.meta.url`, which owns package resolution.
  * @returns a zero-argument loader that resolves the dependency on first use.
  */
-// eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- preserves caller-supplied module types
 export function createLazyRequire<T>(specifier: string, parentURL: string | URL): () => T {
   const require = createRequire(parentURL)
   let loaded = false

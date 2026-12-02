@@ -1,5 +1,6 @@
 /**
- * Auto-discovery of local language servers from `D:\Tools\lsp` and ambient `PATH`.
+ * Auto-discovery of local language servers from an operator-configured tools directory
+ * (`TZS_LSP_TOOLS_DIR`) and ambient `PATH`. No directory is assumed by default.
  * Never spawns a shell; checks known tool bundles and executable extensions directly.
  * @module @tzs/lsp-stdio/discovery
  */
@@ -8,15 +9,18 @@ import { existsSync, statSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import type { LspLocalServerConfig } from './index.ts'
 
-/** Default local LSP toolchain directory configured for Tzs on Windows. */
-export const DEFAULT_LSP_TOOLS_DIR = 'D:\\Tools\\lsp'
+/**
+ * There is no default toolchain directory: an operator opts in with `TZS_LSP_TOOLS_DIR` or by
+ * passing `toolsDir`. Kept exported so existing callers that read it keep compiling.
+ */
+export const DEFAULT_LSP_TOOLS_DIR: string | undefined = undefined
 
 /** Supported language-server probe identifiers. */
 export type LspLanguageKey = 'typescript' | 'python' | 'rust' | 'go' | 'java'
 
 /** Options controlling local language-server discovery. */
 export interface LspDiscoveryOptions {
-  /** Root directory holding shared node-based LSP servers (default `D:\Tools\lsp`). */
+  /** Root directory holding shared node-based LSP servers (default: `TZS_LSP_TOOLS_DIR`, else none). */
   readonly toolsDir?: string
   /** Environment variables map for resolving `TZS_LSP_TOOLS_DIR` and `PATH` (default `process.env`). */
   readonly env?: Readonly<Record<string, string | undefined>>
@@ -111,22 +115,30 @@ function findOnPath(
 }
 
 /**
- * Discover installed local language servers in `toolsDir` (default `D:\Tools\lsp`) and `PATH`.
+ * Discover installed local language servers in the configured tools directory
+ * (`toolsDir` / `TZS_LSP_TOOLS_DIR`, default none) and `PATH`.
  * Missing servers are recorded under `missing` with `lsp-server-unavailable` rather than throwing.
  */
 export function discoverLocalLspServers(options: LspDiscoveryOptions = {}): LspDiscoveryResult {
   const env = options.env ?? process.env
   const platform = options.platform ?? process.platform
   const toolsDir = options.toolsDir ?? env['TZS_LSP_TOOLS_DIR'] ?? DEFAULT_LSP_TOOLS_DIR
+  const toolsDirLabel = toolsDir ?? 'TZS_LSP_TOOLS_DIR'
   const nodeExecPath = options.nodeExecPath ?? process.execPath
+
+  const toolsDirFile = (...segments: string[]): string | undefined => {
+    if (toolsDir === undefined) return undefined
+    const candidate = join(toolsDir, ...segments)
+    return isFile(candidate) ? candidate : undefined
+  }
 
   const servers: Record<string, LspLocalServerConfig> = {}
   const detected: DetectedLspServer[] = []
   const missing: MissingLspLanguage[] = []
 
   // 1. TypeScript / JavaScript (`typescript-language-server`)
-  const tsCli = join(toolsDir, 'node_modules', 'typescript-language-server', 'lib', 'cli.mjs')
-  if (isFile(tsCli)) {
+  const tsCli = toolsDirFile('node_modules', 'typescript-language-server', 'lib', 'cli.mjs')
+  if (tsCli !== undefined) {
     const config: LspLocalServerConfig = {
       command: nodeExecPath,
       args: [tsCli, '--stdio'],
@@ -149,14 +161,14 @@ export function discoverLocalLspServers(options: LspDiscoveryOptions = {}): LspD
         id: 'typescript',
         code: 'lsp-server-unavailable',
         extensions: Object.keys(TS_EXTENSIONS),
-        hint: `Install typescript-language-server into ${toolsDir} or add it to PATH.`,
+        hint: `Install typescript-language-server into ${toolsDirLabel} or add it to PATH.`,
       })
     }
   }
 
   // 2. Python (`pyright`)
-  const pyEntry = join(toolsDir, 'node_modules', 'pyright', 'langserver.index.js')
-  if (isFile(pyEntry)) {
+  const pyEntry = toolsDirFile('node_modules', 'pyright', 'langserver.index.js')
+  if (pyEntry !== undefined) {
     const config: LspLocalServerConfig = {
       command: nodeExecPath,
       args: [pyEntry, '--stdio'],
@@ -179,7 +191,7 @@ export function discoverLocalLspServers(options: LspDiscoveryOptions = {}): LspD
         id: 'python',
         code: 'lsp-server-unavailable',
         extensions: Object.keys(PY_EXTENSIONS),
-        hint: `Install pyright into ${toolsDir} or add pyright-langserver to PATH.`,
+        hint: `Install pyright into ${toolsDirLabel} or add pyright-langserver to PATH.`,
       })
     }
   }
@@ -223,10 +235,9 @@ export function discoverLocalLspServers(options: LspDiscoveryOptions = {}): LspD
   }
 
   // 5. Java (`jdtls`)
-  const jdtlsBundled = join(toolsDir, 'jdtls', 'bin', platform === 'win32' ? 'jdtls.bat' : 'jdtls')
-  const jdtlsBundledNoExt = join(toolsDir, 'jdtls', 'bin', 'jdtls')
-  const jdtlsToolPath = isFile(jdtlsBundled) ? jdtlsBundled : (isFile(jdtlsBundledNoExt) ? jdtlsBundledNoExt : undefined)
-  if (jdtlsToolPath) {
+  const jdtlsToolPath = toolsDirFile('jdtls', 'bin', platform === 'win32' ? 'jdtls.bat' : 'jdtls')
+    ?? toolsDirFile('jdtls', 'bin', 'jdtls')
+  if (jdtlsToolPath !== undefined) {
     const config: LspLocalServerConfig = {
       command: jdtlsToolPath,
       args: [],
@@ -249,7 +260,7 @@ export function discoverLocalLspServers(options: LspDiscoveryOptions = {}): LspD
         id: 'java',
         code: 'lsp-server-unavailable',
         extensions: Object.keys(JAVA_EXTENSIONS),
-        hint: `Install Eclipse JDT.LS into ${join(toolsDir, 'jdtls')} or add jdtls to PATH.`,
+        hint: `Install Eclipse JDT.LS into ${toolsDir === undefined ? toolsDirLabel : join(toolsDir, 'jdtls')} or add jdtls to PATH.`,
       })
     }
   }

@@ -1,8 +1,12 @@
 /**
  * 100% offline Windows x64 `.exe` installer packager for `@tzs/desktop`.
  *
- * Uses the local preinstalled toolchain (`D:\PATH\electron` v44.7.0 + `D:\PATH\NSIS\makensis.exe`
- * v3.11) to assemble:
+ * Uses a local preinstalled toolchain — an Electron x64 runtime directory and an
+ * NSIS `makensis.exe` — named through `TZS_ELECTRON_PATH` and `TZS_MAKENSIS_PATH`
+ * (the legacy `TZS_ELECTRON_DIST` / `TZS_MAKENSIS` names still resolve). Nothing
+ * is assumed about where those live, so the script carries no drive letters.
+ *
+ * Assembles:
  * 1. Portable unpacked app: `apps/desktop/dist/win-unpacked/Tzs.exe`
  * 2. Windows NSIS installer: `apps/desktop/dist/Tzs-Setup-<version>-x64.exe`
  * 3. Checksums: `apps/desktop/dist/SHA256SUMS.txt`
@@ -34,8 +38,54 @@ const ICON_PNG_PATH = resolve(BUILD_DIR, 'icon.png')
 
 const APP_NAME = 'Tzs'
 const APP_VERSION = '0.1.0'
-const ELECTRON_DIST_DIR = process.env['TZS_ELECTRON_DIST'] ?? 'D:\\PATH\\electron'
-const MAKENSIS_EXE = process.env['TZS_MAKENSIS'] ?? 'D:\\PATH\\NSIS\\makensis.exe'
+
+/** Local toolchain locations every packaging step must read from. */
+export interface LocalToolchain {
+  /** Directory holding the Electron x64 runtime (`electron.exe` sits inside). */
+  readonly electronDir: string
+  /** Path to the NSIS compiler executable. */
+  readonly makensisExe: string
+}
+
+/**
+ * Resolve the local packaging toolchain from the environment.
+ *
+ * Canonical variables win; the legacy names still work so an existing operator
+ * shell keeps building. A missing value stays `undefined` here — {@link
+ * ensureLocalToolchain} turns it into a configuration error.
+ */
+export function resolveLocalToolchain(env: NodeJS.ProcessEnv): {
+  readonly electronDir: string | undefined
+  readonly makensisExe: string | undefined
+} {
+  return {
+    electronDir: env['TZS_ELECTRON_PATH'] ?? env['TZS_ELECTRON_DIST'],
+    makensisExe: env['TZS_MAKENSIS_PATH'] ?? env['TZS_MAKENSIS'],
+  }
+}
+
+/**
+ * Resolve and verify the local toolchain, failing with an actionable message.
+ *
+ * @param env - Environment to read the toolchain locations from.
+ * @returns Verified {@link LocalToolchain}.
+ */
+export function ensureLocalToolchain(env: NodeJS.ProcessEnv): LocalToolchain {
+  const { electronDir, makensisExe } = resolveLocalToolchain(env)
+  if (electronDir === undefined || electronDir === '') {
+    throw new Error('Electron runtime directory is not configured. Set TZS_ELECTRON_PATH to the directory holding electron.exe.')
+  }
+  if (!existsSync(join(electronDir, 'electron.exe'))) {
+    throw new Error(`Electron runtime not found at ${electronDir}. Set TZS_ELECTRON_PATH to a directory holding electron.exe.`)
+  }
+  if (makensisExe === undefined || makensisExe === '') {
+    throw new Error('NSIS compiler is not configured. Set TZS_MAKENSIS_PATH to makensis.exe.')
+  }
+  if (!existsSync(makensisExe)) {
+    throw new Error(`NSIS compiler makensis.exe not found at ${makensisExe}. Set TZS_MAKENSIS_PATH to makensis.exe.`)
+  }
+  return { electronDir, makensisExe }
+}
 
 function sha256File(filePath: string): string {
   const hash = createHash('sha256')
@@ -43,22 +93,13 @@ function sha256File(filePath: string): string {
   return hash.digest('hex')
 }
 
-function ensureLocalToolchain(): void {
-  if (!existsSync(join(ELECTRON_DIST_DIR, 'electron.exe'))) {
-    throw new Error(`Electron runtime not found at ${ELECTRON_DIST_DIR}. Set TZS_ELECTRON_DIST.`)
-  }
-  if (!existsSync(MAKENSIS_EXE)) {
-    throw new Error(`NSIS compiler makensis.exe not found at ${MAKENSIS_EXE}. Set TZS_MAKENSIS.`)
-  }
-}
-
-function assembleWinUnpacked(): void {
+function assembleWinUnpacked(electronDir: string): void {
   rmSync(UNPACKED_DIR, { recursive: true, force: true })
   mkdirSync(UNPACKED_DIR, { recursive: true })
 
   // Copy Electron x64 runtime files, renaming electron.exe -> Tzs.exe and omitting default_app.asar.
-  for (const entry of readdirSync(ELECTRON_DIST_DIR, { withFileTypes: true })) {
-    const src = join(ELECTRON_DIST_DIR, entry.name)
+  for (const entry of readdirSync(electronDir, { withFileTypes: true })) {
+    const src = join(electronDir, entry.name)
     if (entry.name.toLowerCase() === 'electron.exe') {
       copyFileSync(src, join(UNPACKED_DIR, `${APP_NAME}.exe`))
       continue
@@ -130,7 +171,7 @@ function assembleWinUnpacked(): void {
   }
 }
 
-function buildNsisInstaller(): string {
+function buildNsisInstaller(makensisExe: string): string {
   const installerPath = resolve(DIST_DIR, `${APP_NAME}-Setup-${APP_VERSION}-x64.exe`)
   const nsiPath = resolve(DIST_DIR, 'tzs-installer.nsi')
   const nsiScript = [
@@ -186,7 +227,7 @@ function buildNsisInstaller(): string {
   ].join('\r\n')
 
   writeFileSync(nsiPath, nsiScript, 'utf8')
-  execFileSync(MAKENSIS_EXE, ['/V2', nsiPath], { stdio: 'inherit', windowsHide: true })
+  execFileSync(makensisExe, ['/V2', nsiPath], { stdio: 'inherit', windowsHide: true })
   rmSync(nsiPath, { force: true })
   return installerPath
 }
@@ -195,7 +236,7 @@ export async function packageWindowsExe(): Promise<{
   readonly installerPath: string
   readonly unpackedExePath: string
 }> {
-  ensureLocalToolchain()
+  const toolchain = ensureLocalToolchain(process.env)
   mkdirSync(BUILD_DIR, { recursive: true })
   mkdirSync(DIST_DIR, { recursive: true })
 
@@ -204,8 +245,8 @@ export async function packageWindowsExe(): Promise<{
   }
 
   await buildDesktopElectronArtifacts()
-  assembleWinUnpacked()
-  const installerPath = buildNsisInstaller()
+  assembleWinUnpacked(toolchain.electronDir)
+  const installerPath = buildNsisInstaller(toolchain.makensisExe)
   const unpackedExePath = join(UNPACKED_DIR, `${APP_NAME}.exe`)
 
   const sums = [

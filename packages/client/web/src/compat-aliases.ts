@@ -50,6 +50,18 @@ export function withLegacyPrimitives(legacySpec: string, targetExports: Record<s
   }
 }
 
+/**
+ * Mirror the canonical boot object under the legacy global that external plugin
+ * bundles still read. The Tzs entry point writes `__TZS_BOOT__` only; this is the
+ * single place the legacy name is installed.
+ */
+export function installLegacyBootAlias(): void {
+  const g = globalThis as Record<string, unknown>
+  if (g['__TZS_BOOT__'] !== undefined && g['__DSH_BOOT__'] === undefined) {
+    g['__DSH_BOOT__'] = g['__TZS_BOOT__']
+  }
+}
+
 export interface ClientAliasTarget {
   register(id: string, exports: Readonly<Record<string, unknown>>): void
   require(specifier: string): Record<string, unknown>
@@ -75,10 +87,7 @@ export function installClientCompatAliases(
   }
 
   if (options?.installGlobals === true) {
-    const g = globalThis as Record<string, unknown>
-    g['__ModuleLoader__'] = loader
-    if (g['__TZS_BOOT__'] !== undefined && g['__DSH_BOOT__'] === undefined) {
-      g['__DSH_BOOT__'] = g['__TZS_BOOT__']
-    }
+    ;(globalThis as Record<string, unknown>)['__ModuleLoader__'] = loader
+    installLegacyBootAlias()
   }
 }

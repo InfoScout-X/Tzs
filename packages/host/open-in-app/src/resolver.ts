@@ -287,7 +287,6 @@ export function parseRegistryDump(dump: string): ReadonlyMap<string, ReadonlyMap
     }
     const value = /^\s+(.*?)\s+(REG_SZ|REG_EXPAND_SZ)\s+(.*)$/.exec(line)
     if (value === null || current === undefined) continue
-    // oxlint-disable-next-line typescript/no-non-null-assertion -- both capture groups exist on any match
     const [name, data] = [value[1]!, value[3]!]
     // reg.exe localizes the default-value marker; every locale wraps it in parentheses.
     current.set(/^\(.*\)$/.test(name) ? '(Default)' : name, data.trim())

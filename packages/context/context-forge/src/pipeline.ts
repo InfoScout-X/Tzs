@@ -300,7 +300,9 @@ export function buildContext(input: BuildContextInput): BuildContextResult {
   let totalTokens = 0
   const selected: SelectedCandidate[] = []
 
-  for (const item of unique) {
+  const required = unique.filter(item => item.candidate.required === true)
+  const optional = unique.filter(item => item.candidate.required !== true)
+  for (const item of [...required, ...optional]) {
     const info = calibratedById.get(item.candidate.id)
     const calibratedTokens = info?.calibratedTokens ?? 0
     const rawTokens = info?.rawTokens ?? 0

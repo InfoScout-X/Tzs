@@ -2,6 +2,7 @@
 import { existsSync, globSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { bundlePatchPaths, type ProfileManifest } from '@tzs/app-boot'
+import { readPackageBundle } from '@tzs/package-manifest'
 
 interface WorkspaceManifest extends ProfileManifest {
   main?: string
@@ -42,14 +43,15 @@ export function officialBundleInstallTarget(name: string, installAnchor: string,
   }
   const { file, manifest } = selected
   const directory = realpathSync(dirname(file))
-  if (manifest.version !== version || manifest.private === true || manifest.dsh?.bundle === undefined) {
+  const bundle = readPackageBundle(manifest)
+  if (manifest.version !== version || manifest.private === true || bundle === undefined) {
     throw new Error(`Official bundle ${name}: ${file} must declare a public bundle at DSH version ${version}`)
   }
   const main = typeof manifest.main === 'string' ? resolve(directory, manifest.main) : undefined
   if (main === undefined || !existsSync(main) || !statSync(main).isFile()) {
     throw new Error(`Official bundle ${name}: built runtime is missing in ${directory}; run pnpm install and pnpm run build in ${root}`)
   }
-  for (const patch of bundlePatchPaths(directory, manifest.dsh.bundle)) {
+  for (const patch of bundlePatchPaths(directory, bundle)) {
     if (!existsSync(patch) || !statSync(patch).isFile()) {
       throw new Error(`Official bundle ${name}: bundle patch ${patch} is missing; restore the checkout`)
     }

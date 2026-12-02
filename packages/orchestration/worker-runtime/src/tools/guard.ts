@@ -3,8 +3,8 @@
  *
  * Enforces strict path containment within a designated workspace root (defending against
  * `..` traversal, prefix collision, Windows reserved device names, and symlink escapes)
- * and builds child-process environments that strip host secrets while discovering local
- * developer toolchains (Java/Maven/Gradle/Node/Git).
+ * and builds child-process environments that strip host secrets while appending operator-supplied
+ * developer toolchains (Java/Maven/Gradle/Node/Git) to `PATH`.
  * @module @tzs/worker-runtime/tools/guard
  */
 
@@ -28,16 +28,12 @@ const WINDOWS_RESERVED_BASENAME_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\
 
 const SENSITIVE_ENV_KEY_RE = /(?:^TZS_(?:SECRET|TOKEN)|(?:^|_)(?:SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE_KEY|ACCESS_KEY|API_KEY|COOKIE|CREDENTIAL|AUTH_HEADER)$)/iu
 
-/** Well-known local toolchain bin directories probed on Windows when absent from PATH. */
-export const DEFAULT_WINDOWS_TOOLCHAIN_DIRS: readonly string[] = [
-  'D:\\PATH\\Java\\JDK21\\bin',
-  'D:\\PATH\\Java\\JDK17\\bin',
-  'D:\\PATH\\Java\\Maven\\apache-maven-3.8.6\\bin',
-  'D:\\PATH\\Gradle\\gradle-8.9\\bin',
-  'D:\\PATH\\node',
-  'D:\\PATH\\Git\\cmd',
-  'D:\\PATH\\Git\\bin',
-]
+/**
+ * Well-known local toolchain bin directories probed on Windows when absent from PATH.
+ * Empty by default: nothing outside the operator's own PATH is scanned unless the caller
+ * passes candidates explicitly (see {@link detectLocalToolchainPaths}).
+ */
+export const DEFAULT_WINDOWS_TOOLCHAIN_DIRS: readonly string[] = []
 
 function normalizeForComparison(filePath: string): string {
   const normalized = normalize(filePath)
@@ -201,13 +197,12 @@ export class WorkspaceGuard {
 /**
  * Discover existing local toolchain directories (Java, Maven, Gradle, Node, Git) that
  * can be appended to child-process `PATH` without overriding already-configured entries.
+ * Only the candidates the caller passes are probed: no directory is assumed by default.
  * @param extraCandidates - optional additional directories to probe.
  * @returns list of existing directory paths.
  */
 export function detectLocalToolchainPaths(extraCandidates: readonly string[] = []): string[] {
-  const candidates = process.platform === 'win32'
-    ? [...DEFAULT_WINDOWS_TOOLCHAIN_DIRS, ...extraCandidates]
-    : [...extraCandidates]
+  const candidates = extraCandidates
   const found: string[] = []
   const seen = new Set<string>()
   for (const dir of candidates) {

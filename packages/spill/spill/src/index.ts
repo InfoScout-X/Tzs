@@ -5,17 +5,15 @@
  * subclass {@link SpillStore} and register as the `spillStore` service;
  * `@tzs/spill-local` (host filesystem) is the first.
  *
- * The Service Definition is deliberately minimal: `saveText` and nothing else. It owns NO
- * retention policy (that is `@tzs/output-retention`), NO tool-result
- * replacement (that is `@tzs/spill-policy`), and NO retrieval or
- * search API. The backend supplies the locator and retrieval hint appropriate
- * for its storage substrate.
+ * Backends save text and supply a locator and retrieval hint for their storage
+ * substrate. Local backends can also authorize a locator for an existing read
+ * tool. Retention and result replacement live in the tool policy.
  *
  * @module @tzs/spill
  */
 
 import { Context, Service } from '@tzs/cordis'
-import type { SaveTextSpill, SpillRef } from './types.ts'
+import type { SaveTextSpill, SpillOwner, SpillRef } from './types.ts'
 
 export { SpillLocator } from './types.ts'
 export type { SaveTextSpill, SpillOwner, SpillRef, SpillSource } from './types.ts'
@@ -53,6 +51,9 @@ export abstract class SpillStore extends Service {
    * @returns the saved artifact's {@link SpillRef}; rejects on a storage failure.
    */
   abstract saveText(input: SaveTextSpill): Promise<SpillRef>
+
+  /** Resolve a local locator for its owner. Unrecognized locators return undefined. */
+  resolveReadPath?(owner: SpillOwner, locator: string): Promise<string | undefined>
 }
 
 export default SpillStore

@@ -89,10 +89,7 @@ export class SyncedConfigPublisher {
    * @returns the graph itself for the owner, otherwise a copy whose row values are the schema defaults.
    */
   graphFor(graph: WebBootGraph, principal: Principal | undefined): WebBootGraph {
-    /* oxlint-disable typescript/no-unnecessary-condition -- other packages merge non-owner principal kinds into the map
-       this program sees with only the owner kind. */
     if (principal === undefined || principal.kind === 'owner') return graph
-    /* oxlint-enable typescript/no-unnecessary-condition */
     return {
       ...graph,
       entries: graph.entries.map(({ config: _config, ...row }) => {

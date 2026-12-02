@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtempSync, mkdirSync, readFileSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -119,10 +119,15 @@ function makeHarness(
     const tmpDir = mkdtempSync(join(tmpdir(), 'tzs-s10-dc-'))
     const stateDir = join(tmpDir, 'state')
     const spillDir = join(tmpDir, 'spill')
-    const workspaceDir = join(tmpDir, 'workspace')
+    // The service canonicalises session paths through `realpath`, which expands an 8.3 short temp
+    // root (`C:\Users\RUNNER~1\...`) into its long name. Only `realpathSync.native` asks Windows for
+    // the final name; the JS variant keeps the short spelling, which is exactly the mismatch this
+    // harness used to hand the assertions.
+    let workspaceDir = join(tmpDir, 'workspace')
     mkdirSync(stateDir, { recursive: true })
     mkdirSync(spillDir, { recursive: true })
     mkdirSync(workspaceDir, { recursive: true })
+    workspaceDir = realpathSync.native(workspaceDir)
 
     const runStore = new AgentRunStore(join(stateDir, 'agent-runs.sqlite'))
     const requests: LlmRequest[] = []
@@ -635,7 +640,7 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
       url.searchParams.set('name', options.mediaType === undefined ? 'file.txt' : 'logo.png')
       if (options.mediaType !== undefined) url.searchParams.set('mediaType', options.mediaType)
       return fetch(url, {
-        method: 'POST', body,
+        method: 'POST', body: new Uint8Array(body),
         headers: {
           authorization: 'Bearer ' + (options.token ?? harness.token), 'x-tzs-request': '1',
           'content-type': options.contentType ?? 'application/octet-stream',
@@ -867,8 +872,8 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
     expect(childId).not.toBe(sessionId)
     const child = { kind: 'session', sessionId: SessionId(childId) } as const
     const childEvents = await harness.directChat.rpcEvents({ address: child }, signal)
-    expect(await harness.directChat.rpcEvents({ address: child, throughSeq: cut }, signal)).toEqual(
-      await harness.directChat.rpcEvents({ address: parent, throughSeq: cut }, signal),
+    expect(await harness.directChat.rpcEvents({ address: child, throughSeq: cut! }, signal)).toEqual(
+      await harness.directChat.rpcEvents({ address: parent, throughSeq: cut! }, signal),
     )
     expect(childEvents.records).toEqual(expect.arrayContaining([
       expect.objectContaining({ event: expect.objectContaining({ type: 'session/end-seed' }) }),

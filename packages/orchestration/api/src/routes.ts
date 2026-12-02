@@ -236,6 +236,120 @@ export interface PluginSummaryView {
   readonly lastError?: string
 }
 
+/**
+ * One bundle row as `§5.4` projects it.
+ *
+ * Declared structurally rather than imported from `@tzs/compat`: the API layer depends on
+ * contracts only, and the Desktop Host narrows its installer into this shape.
+ */
+export interface BundleRowView {
+  readonly id: string
+  readonly name: string
+  readonly packageName: string
+  readonly version: string | null
+  readonly selected: boolean
+  readonly active: boolean
+  readonly source: 'builtin' | 'installed'
+  readonly patchPath: string | null
+  readonly rows: number
+  readonly lastError: { readonly code: string; readonly message: string } | null
+  readonly skipped: boolean
+}
+
+/** What {@link BundleManagementPort.listBundles} answers (`§5.4`, `§6.1`). */
+export interface BundleListResultView {
+  /** Revision the `ETag` header carries. */
+  readonly revision: number
+  readonly rows: readonly BundleRowView[]
+}
+
+/** Body of `§6.1 POST /plugins/bundles`. */
+export interface BundleInstallRequestView {
+  readonly name: string
+  readonly version?: string | undefined
+  readonly patch?: string | undefined
+  readonly approval?:
+    | { readonly installId: string; readonly decision: 'approve' | 'reject' }
+    | undefined
+}
+
+/** Per-request facts the bundle port threads into the operation log (`§5.8`). */
+export interface BundleManagementContext {
+  readonly principal: Principal
+  readonly traceId: string
+  readonly idempotencyKey?: string | undefined
+  /** Parsed `If-Match`; `undefined` means the caller asked for no precondition. */
+  readonly ifMatch?: number | undefined
+}
+
+/** One answer from the bundle port, including the revision its `ETag` carries. */
+export interface BundleManagementReply {
+  readonly status: number
+  readonly body: unknown
+  readonly revision?: number | undefined
+}
+
+/** Aggregate `/health` view of bundle management (`§4.4.1`). */
+export interface BundleHealthView {
+  readonly available: boolean
+  readonly revision: number
+  readonly total: number
+  readonly active: number
+  readonly selected: number
+  readonly failed: number
+  readonly recoveryRequired: boolean
+}
+
+/**
+ * Optional `§6.1` bundle transaction port.
+ *
+ * Every method is the S17 operation-log transaction, not a cache: a Host without a wired
+ * profile answers `503 bundle-management-unavailable` rather than inventing rows.
+ */
+export interface BundleManagementPort {
+  listBundles(): Promise<BundleListResultView> | BundleListResultView
+  installBundle(
+    request: BundleInstallRequestView,
+    context: BundleManagementContext,
+  ): Promise<BundleManagementReply> | BundleManagementReply
+  removeBundle(
+    name: string,
+    context: BundleManagementContext,
+  ): Promise<BundleManagementReply> | BundleManagementReply
+  /** `/health` aggregate; omitted means the health check reports the port as absent. */
+  bundleHealth?(): Promise<BundleHealthView> | BundleHealthView
+}
+
+/** Per-mode ContextForge counters reported by `/health` (`§S18.6`). */
+export interface ContextModeHealthView {
+  readonly requests: number
+  readonly calibratorSamples: number
+  readonly compactionSucceeded: number
+  readonly compactionFailed: number
+  readonly ledgerRows: number
+}
+
+/**
+ * Aggregate `/health` view of the shared context runtime (`§S18.6`).
+ *
+ * Counters only: no session identifier, no filesystem path, no credential ever leaves the
+ * Host through this view, so it can be served to any principal that can read `/health`.
+ */
+export interface ContextHealthView {
+  readonly available: boolean
+  readonly compactionReady: boolean
+  readonly ledgerReady: boolean
+  readonly byMode: {
+    readonly direct: ContextModeHealthView
+    readonly worker: ContextModeHealthView
+  }
+}
+
+/** Optional context-runtime health port; absent means the Host runs without ContextForge. */
+export interface ContextHealthPort {
+  contextHealth(): Promise<ContextHealthView> | ContextHealthView
+}
+
 /** Optional workbench management port (plugins, skills, MCP presets). */
 export interface WorkbenchManagementPort {
   listPlugins(): Promise<readonly PluginSummaryView[]> | readonly PluginSummaryView[]
@@ -457,6 +571,10 @@ export interface ApiDeps {
   readonly taskRuntime?: TaskRuntimePort
   /** Optional workbench plugin/skills/MCP management port. */
   readonly workbench?: WorkbenchManagementPort
+  /** Optional `§6.1` bundle transaction port; absent means `503`. */
+  readonly pluginBundles?: BundleManagementPort
+  /** Optional `§S18.6` shared context-runtime health port; absent means no `context` key. */
+  readonly contextHealth?: ContextHealthPort
   /** Optional supplier of `§8.8` intervention decision guards and execution callback. */
   readonly interventionOptions?: () => InterventionDecideOptions
   /** Optional hook notified immediately after `engine.stopTicket()` commits (`§8.5`). */
@@ -469,6 +587,8 @@ export interface ApiDeps {
 interface Reply {
   readonly status: number
   readonly body: unknown
+  /** Extra response headers; `§6.1` bundle routes carry `ETag` here. */
+  readonly headers?: Readonly<Record<string, string>>
 }
 
 /** One parsed request, after the `§8.0` preamble has passed. */
@@ -483,6 +603,9 @@ interface Call {
 
 /** `§8.0`: default server processing ceiling in milliseconds. */
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000
+
+/** `§8.1`/`§6.1`: a bundle write may spend 120 s inside one real `pnpm` child. */
+const BUNDLE_WRITE_TIMEOUT_MS = 120_000 + 60_000
 
 /** `§8.0`: default rate limit per principal when none is explicitly configured. */
 const DEFAULT_RATE_LIMIT: RateLimitOptions = {
@@ -601,9 +724,45 @@ function safeDecodeSegment(segment: string, field: string): string {
   }
 }
 
+/**
+ * Split `§8.10`'s single `spec` string into the `§6.1` body shape.
+ *
+ * The legacy endpoint takes `name` or `name@range`; the transaction takes them separately
+ * because it digests the fields it acts on. An unscoped name may carry one `@`, and a scoped
+ * name (`@scope/name@range`) may carry a second, so the split is on the last `@` that is not
+ * the leading scope marker.
+ * @param spec - the validated legacy specifier.
+ * @returns the `{name, version?}` pair the bundle port expects.
+ */
+function splitInstallSpec(spec: string): BundleInstallRequestView {
+  const at = spec.lastIndexOf('@')
+  if (at <= 0) return { name: spec }
+  return { name: spec.slice(0, at), version: spec.slice(at + 1) }
+}
+
+/**
+ * Render a `§6.1` answer in the `§8.10` shape `{installId, status}`.
+ *
+ * The old endpoint has clients that only read those two fields, so a transaction answer is
+ * translated rather than passed through: a `202 pending-approval` keeps its status, and a
+ * committed install reports `installing` because the legacy contract never had `applied`.
+ * @param body - the bundle port's answer body.
+ * @returns the legacy body, or the original body when it carries no `status`.
+ */
+function legacyInstallBody(body: unknown): unknown {
+  if (typeof body !== 'object' || body === null) return body
+  const record = body as Record<string, unknown>
+  const status = record['status']
+  const installId = record['installId']
+  if (typeof status !== 'string' || typeof installId !== 'string') return body
+  return {
+    installId,
+    status: status === 'pending-approval' ? 'pending-approval' : 'installing',
+  }
+}
+
 /** Flatten a query string into the plain object the request schemas expect. */
-function queryObject(query: URLSearchParams): Record<string, string> {
-  const value: Record<string, string> = {}
+function queryObject(query: URLSearchParams): Record<string, string> {  const value: Record<string, string> = {}
   for (const [key, entry] of query) value[key] = entry
   return value
 }
@@ -739,7 +898,7 @@ export class Api {
       return
     }
 
-    const timeoutMs = this.deps.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS
+    const timeoutMs = this.timeoutFor(request)
     let timedOut = false
     let timer: ReturnType<typeof setTimeout> | undefined
 
@@ -766,7 +925,7 @@ export class Api {
     try {
       const reply = await Promise.race([workPromise, timeoutPromise])
       if (!timedOut && !response.headersSent && !response.writableEnded) {
-        writeJson(response, reply.status, reply.body)
+        writeJson(response, reply.status, reply.body, reply.headers ?? {})
       }
     } catch (error) {
       if (error instanceof RequestTimeoutError || timedOut) {
@@ -784,6 +943,30 @@ export class Api {
     } finally {
       if (timer !== undefined) clearTimeout(timer)
     }
+  }
+
+  /**
+   * Server processing ceiling for one request (§8.0).
+   *
+   * Bundle writes get `BUNDLE_WRITE_TIMEOUT_MS` because `§8.1` gives a real `pnpm` child a 120 s
+   * budget; timing out at 30 s would answer `504` while the transaction kept running, which is
+   * exactly the case the spec's replay rules exist for but should not be manufactured.
+   */
+  private timeoutFor(request: IncomingMessage): number {
+    const configured = this.deps.requestTimeoutMs
+    if (!this.isBundleMutation(request)) return configured ?? DEFAULT_REQUEST_TIMEOUT_MS
+    return Math.max(configured ?? 0, BUNDLE_WRITE_TIMEOUT_MS)
+  }
+
+  private isBundleMutation(request: IncomingMessage): boolean {
+    const method = request.method ?? 'GET'
+    if (method !== 'POST' && method !== 'DELETE') return false
+    const url = new URL(request.url ?? '/', 'http://127.0.0.1')
+    return url.pathname === `${API_PREFIX}/plugins/bundles`
+      || url.pathname.startsWith(`${API_PREFIX}/plugins/bundles/`)
+      // The legacy entry delegates to the same transaction, so it needs the same ceiling; a 30 s
+      // timeout there would answer `504` while the install kept running.
+      || url.pathname === `${API_PREFIX}/plugins/install`
   }
 
   /** Sliding-window rate limit check per authenticated principal (`§8.0`). */
@@ -1050,6 +1233,15 @@ export class Api {
     if (first === 'plugins') {
       if (second === undefined && call.method === 'GET') return this.listPlugins(call)
       if (second === 'install' && call.method === 'POST') return this.installPlugin(call)
+      if (second === 'bundles') {
+        if (third === undefined && call.method === 'GET') return this.listBundles(call)
+        if (third === undefined && call.method === 'POST') return this.installBundle(call)
+        // §6.1: the name is one path segment; decode before validating so `%2F` (a scoped name's
+        // slash) routes as one bundle instead of splitting into two segments.
+        if (third !== undefined && fourth === undefined && call.method === 'DELETE') {
+          return this.removeBundle(call, safeDecodeSegment(third, 'name'))
+        }
+      }
       if (second === 'toggle' && third === undefined && call.method === 'POST') {
         return this.togglePlugin(call)
       }
@@ -1209,7 +1401,7 @@ export class Api {
       }
     }
     if (first === 'health' && second === undefined && call.method === 'GET') {
-      return { status: 200, body: this.deps.queries.health() }
+      return await this.health()
     }
     if (first === 'state' && second === undefined && call.method === 'GET') {
       return { status: 200, body: this.deps.queries.state() }
@@ -1337,11 +1529,18 @@ export class Api {
    * `§8.10 POST /plugins/install`.
    *
    * Parsed before checking whether an installer is wired: a malformed `spec` is
-   * `invalid-params` regardless of host wiring.
+   * `invalid-params` regardless of host wiring. When the Host has a bundle transaction port
+   * this delegates to it — `§6.1` keeps one installer, not two — and renders the legacy
+   * `{installId, status}` shape from the transaction's answer.
    */
   private async installPlugin(call: Call): Promise<Reply> {
     requirePrincipal(call, HUMAN_PRINCIPALS)
     const body = parseRequest<PluginInstallRequestValue>(PluginInstallRequest, await this.body(call))
+    if (this.deps.pluginBundles !== undefined) {
+      const target = splitInstallSpec(body.spec)
+      const reply = await this.deps.pluginBundles.installBundle(target, this.bundleContext(call))
+      return { status: reply.status, body: legacyInstallBody(reply.body) }
+    }
     if (this.deps.pluginInstaller === undefined) {
       throw new ApiError('internal', 'Plugin installation is not configured on this host')
     }
@@ -1352,6 +1551,187 @@ export class Api {
       ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
     })
     return { status: 202, body: result }
+  }
+
+  // ------------------------------------------------------------ bundle APIs
+
+  /**
+   * `§8.11 GET /health`, with the `§4.4.1` bundle aggregate folded in.
+   *
+   * The aggregate is counts and closed enums only: no profile path, session id, credential or
+   * bundle name reaches the wire, so the endpoint stays safe to poll from a watchdog. A port
+   * that cannot read its operation log reports `available: false`, which degrades the whole
+   * response rather than hiding the problem behind an `ok`.
+   */
+  private async health(): Promise<Reply> {
+    const base = this.deps.queries.health()
+    const wired = this.deps.pluginBundles?.bundleHealth !== undefined || this.deps.contextHealth !== undefined
+    if (!wired) return { status: 200, body: base }
+    let degraded = false
+    let bundles: BundleHealthView | undefined
+    if (this.deps.pluginBundles?.bundleHealth !== undefined) {
+      try {
+        bundles = await this.deps.pluginBundles.bundleHealth()
+      } catch {
+        bundles = {
+          available: false,
+          revision: 0,
+          total: 0,
+          active: 0,
+          selected: 0,
+          failed: 0,
+          recoveryRequired: true,
+        }
+      }
+      degraded ||= !bundles.available || bundles.recoveryRequired
+    }
+    const context = await this.readContextHealth()
+    if (context !== undefined) {
+      degraded ||= !context.available || !context.compactionReady || !context.ledgerReady
+    }
+    const body = typeof base === 'object' && base !== null
+      ? { ...base, ...(bundles === undefined ? {} : { bundles }), ...(context === undefined ? {} : { context }) }
+      : { status: 'ok', checks: [], ...(bundles === undefined ? {} : { bundles }), ...(context === undefined ? {} : { context }) }
+    return { status: 200, body: degraded ? { ...body, status: 'degraded' } : body }
+  }
+
+  /**
+   * Read the `§S18.6` context-runtime aggregate, converting a broken port into a degraded view.
+   *
+   * A port that throws must still leave `/health` answerable: the whole point of the section is
+   * that an operator learns the context runtime is unusable, not that the health probe 500s.
+   */
+  private async readContextHealth(): Promise<ContextHealthView | undefined> {
+    if (this.deps.contextHealth === undefined) return undefined
+    try {
+      return await this.deps.contextHealth.contextHealth()
+    } catch {
+      const zero = { requests: 0, calibratorSamples: 0, compactionSucceeded: 0, compactionFailed: 0, ledgerRows: 0 }
+      return { available: false, compactionReady: false, ledgerReady: false, byMode: { direct: zero, worker: zero } }
+    }
+  }
+
+  /**
+   * `§6.1 GET /plugins/bundles`.
+   *
+   * Read-only and rate-cheap: the row projection comes straight from the profile manifest, so
+   * `watchdog` may read it. No pagination query exists — `?page=1` is a caller error, not an
+   * ignored parameter.
+   */
+  private async listBundles(call: Call): Promise<Reply> {
+    requirePrincipal(call, TICKET_READ_PRINCIPALS)
+    for (const key of call.query.keys()) {
+      throw new ApiError('invalid-params', `GET /plugins/bundles accepts no query parameter (${key})`, {
+        field: key,
+      })
+    }
+    if (this.deps.pluginBundles === undefined) {
+      throw new ApiError('bundle-management-unavailable', 'Bundle management is not wired on this host')
+    }
+    const result = await this.deps.pluginBundles.listBundles()
+    return {
+      status: 200,
+      body: { items: result.rows },
+      headers: { etag: `"${String(result.revision)}"` },
+    }
+  }
+
+  /**
+   * `§6.1 POST /plugins/bundles`.
+   *
+   * The `If-Match` and `Idempotency-Key` headers are parsed here so a malformed one is
+   * `400 invalid-params` before the transaction opens. `requestTimeoutMs` is raised per call
+   * because a real `pnpm add` is allowed the full 120 s budget the spec gives it.
+   */
+  private async installBundle(call: Call): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    const body = await this.bundleBody(call)
+    if (this.deps.pluginBundles === undefined) {
+      throw new ApiError('bundle-management-unavailable', 'Bundle management is not wired on this host')
+    }
+    const reply = await this.deps.pluginBundles.installBundle(body, this.bundleContext(call))
+    return this.bundleReply(reply)
+  }
+
+  /** `§6.1 DELETE /plugins/bundles/{name}`. */
+  private async removeBundle(call: Call, name: string): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    if (this.deps.pluginBundles === undefined) {
+      throw new ApiError('bundle-management-unavailable', 'Bundle management is not wired on this host')
+    }
+    const reply = await this.deps.pluginBundles.removeBundle(name, this.bundleContext(call))
+    return this.bundleReply(reply)
+  }
+
+  /** Parse the `§6.1` body shape; unknown keys and wrong types are `invalid-params`. */
+  private async bundleBody(call: Call): Promise<BundleInstallRequestView> {
+    const raw = await this.body(call)
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new ApiError('invalid-params', 'Request body must be a JSON object', { field: 'body' })
+    }
+    const record = raw as Record<string, unknown>
+    const name = record['name']
+    if (typeof name !== 'string' || name.trim() === '') {
+      throw new ApiError('invalid-params', 'name (string) is required', { field: 'name' })
+    }
+    const version = record['version']
+    if (version !== undefined && typeof version !== 'string') {
+      throw new ApiError('invalid-params', 'version must be a string when present', { field: 'version' })
+    }
+    const patch = record['patch']
+    if (patch !== undefined && typeof patch !== 'string') {
+      throw new ApiError('invalid-params', 'patch must be a string when present', { field: 'patch' })
+    }
+    const approval = record['approval']
+    if (approval !== undefined) {
+      if (typeof approval !== 'object' || approval === null || Array.isArray(approval)) {
+        throw new ApiError('invalid-params', 'approval must be an object when present', { field: 'approval' })
+      }
+      const decision = (approval as Record<string, unknown>)['decision']
+      const installId = (approval as Record<string, unknown>)['installId']
+      if (typeof installId !== 'string' || installId === '') {
+        throw new ApiError('invalid-params', 'approval.installId is required', { field: 'approval.installId' })
+      }
+      if (decision !== 'approve' && decision !== 'reject') {
+        throw new ApiError('invalid-params', 'approval.decision must be approve or reject', {
+          field: 'approval.decision',
+        })
+      }
+    }
+    return {
+      name,
+      ...(version === undefined ? {} : { version }),
+      ...(patch === undefined ? {} : { patch }),
+      ...(approval === undefined
+        ? {}
+        : {
+            approval: {
+              installId: (approval as { installId: string }).installId,
+              decision: (approval as { decision: 'approve' | 'reject' }).decision,
+            },
+          }),
+    }
+  }
+
+  /** `§5.8` per-request facts: principal, trace id, key and `If-Match`. */
+  private bundleContext(call: Call): BundleManagementContext {
+    const idempotencyKey = idempotencyKeyOf(call.request, undefined)
+    const ifMatch = expectedRevisionOf(call.request)
+    return {
+      principal: call.principal,
+      traceId: call.traceId,
+      ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
+      ...(ifMatch === undefined ? {} : { ifMatch }),
+    }
+  }
+
+  /** Attach the post-commit revision as `ETag` so the next `If-Match` has something to send. */
+  private bundleReply(reply: BundleManagementReply): Reply {
+    return {
+      status: reply.status,
+      body: reply.body,
+      ...(reply.revision === undefined ? {} : { headers: { etag: `"${String(reply.revision)}"` } }),
+    }
   }
 
   // ------------------------------------------------------------------ reads

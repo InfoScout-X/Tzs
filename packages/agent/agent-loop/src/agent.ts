@@ -19,8 +19,9 @@ import type {
   RequestErrorAction,
 } from '@tzs/agent'
 import { AgentModel, agentEvents, assembleContextFor } from '@tzs/agent'
-import type { GenerateOptions, LlmCallConfig, Message, PreparedLlmCall } from '@tzs/llm'
+import type { GenerateOptions, LlmCallConfig, LlmFailure, Message, PreparedLlmCall } from '@tzs/llm'
 import {
+  CONTEXT_WINDOW_EXCEEDED_CODE,
   LlmError,
   createAssistantMessage,
   createDeveloperMessage,
@@ -427,7 +428,6 @@ export class ReactLoopAgent implements Agent {
       this.throwError(error)
     } finally {
       try {
-        // oxlint-disable-next-line typescript/no-non-null-assertion -- every exit assigns a turn ending
         this.session.append('turn/end', { turn, reason: turnEnds! })
       } catch (error: unknown) {
         this.throwError(error)
@@ -485,7 +485,20 @@ export class ReactLoopAgent implements Agent {
         this.session.append('user/message', context, { surfaceOp: 'append' })
       }
       firstAttempt = false
-      const request = this.buildRequest(config, preparedCall, assembly.tools, { turn, step }, startsRequestSeries, signal)
+      const recoverRequest = (failure: LlmFailure) => this.dispatch.waterfall(
+        'agent/request-error', { turn, step, provider: config.provider, failure, retryPolicy: preparedCall?.retryPolicy, signal },
+        () => Promise.resolve<RequestErrorAction>(undefined),
+      )
+      let request: GenerateOptions
+      try {
+        request = this.buildRequest(config, preparedCall, assembly.tools, { turn, step }, startsRequestSeries, signal)
+      } catch (error: unknown) {
+        if (!(error instanceof LlmError) || error.code !== CONTEXT_WINDOW_EXCEEDED_CODE) throw error
+        const action = await recoverRequest(error.failure)
+        signal.throwIfAborted()
+        if (action?.kind === 'retry') continue
+        throw error
+      }
       const live = new AssistantStreamAttempt(
         this.session.id,
         ++this.assistantAttemptCounter,
@@ -554,17 +567,7 @@ export class ReactLoopAgent implements Agent {
             'assistant/attempt',
             () => this.session.append('assistant/attempt', { turn, step, stream: live.stream }).seq,
           )
-          const action = await this.dispatch.waterfall(
-            'agent/request-error', {
-              turn,
-              step,
-              provider: request.provider,
-              failure: finish.failure,
-              retryPolicy: preparedCall?.retryPolicy,
-              signal,
-            },
-            () => Promise.resolve<RequestErrorAction>(undefined),
-          )
+          const action = await recoverRequest(finish.failure)
           signal.throwIfAborted()
           if (action?.kind !== 'retry') {
             throw LlmError.fromFailure(finish.failure)
@@ -632,7 +635,6 @@ export class ReactLoopAgent implements Agent {
     // own header; later steps re-resolve marked defaults.
     const maxTokens = this.options.maxTokens
     const persisted: Partial<LlmCallConfig> = this.requestHeaderLogged
-      // oxlint-disable-next-line typescript/no-non-null-assertion -- the instance logged the header it now folds
       ? requestProposal(session.requestHeader()!)
       : maxTokens === undefined ? {} : { maxTokens }
     const { provider: _provider, model: _model, reasoningEffort: _effort, ...controls } = persisted
@@ -742,14 +744,15 @@ export class ReactLoopAgent implements Agent {
       this.frozenMessages.add(message)
     }
     Object.freeze(boundaryMessages)
-    const request = markAgentLoopRequest(Object.freeze({
+    const request = this.contextForge.assembleOutboundContext({
       ...header.config,
       messages: boundaryMessages,
       toolHistory: session.toolHistory(),
       ...header.tools !== undefined ? { tools: header.tools } : {},
       sessionId: this.session.id,
       signal,
-    }))
-    return request
+    }, undefined, session)
+    Object.freeze(request.messages)
+    return markAgentLoopRequest(Object.freeze(request))
   }
 }

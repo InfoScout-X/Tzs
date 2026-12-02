@@ -10,7 +10,7 @@ import AgentRegistry from '@tzs/agent'
 import AgentLoop from '@tzs/agent-loop'
 import { brandString } from '@tzs/brand'
 import BrowserUseRegistry, {
-  DEFAULT_WINDOWS_BROWSER_CANDIDATES,
+  defaultWindowsBrowserCandidates,
   discoverBrowserExecutable,
 } from '@tzs/browser-use'
 import type { BrowserUseProviderName } from '@tzs/browser-use/types'
@@ -174,9 +174,18 @@ describe('Slice S7: Browser-Use + LSP Semantic Engine', () => {
     }
   })
 
-  it('discovers local TypeScript/Python LSP servers in D:\\Tools\\lsp and executes definition, references, and hover via ReactLoopAgent (Golden K2)', { timeout: 60_000 }, async () => {
-    const discovered = discoverLocalLspServers()
-    expect(DEFAULT_LSP_TOOLS_DIR).toBe('D:\\Tools\\lsp')
+  it('discovers local TypeScript/Python LSP servers from TZS_LSP_TOOLS_DIR and executes definition, references, and hover via ReactLoopAgent (Golden K2)', { timeout: 60_000 }, async () => {
+    expect(DEFAULT_LSP_TOOLS_DIR).toBeUndefined()
+    const toolsDir = process.env['TZS_LSP_TOOLS_DIR']
+    if (toolsDir === undefined) {
+      // No implicit tools directory: every server reports unavailable instead of probing a fixed path.
+      const bare = discoverLocalLspServers({ env: {} })
+      expect(bare.detected).toEqual([])
+      expect(bare.missing.map(entry => entry.id)).toEqual(['typescript', 'python', 'rust', 'go', 'java'])
+      console.warn('s7 K2 body skipped: set TZS_LSP_TOOLS_DIR to a directory holding typescript-language-server and pyright.')
+      return
+    }
+    const discovered = discoverLocalLspServers({ toolsDir })
     expect(discovered.servers['typescript']).toBeDefined()
     expect(discovered.servers['python']).toBeDefined()
     expect(discovered.detected.some(entry => entry.id === 'typescript' && entry.source === 'tools-dir')).toBe(true)
@@ -382,7 +391,7 @@ describe('Slice S7: Browser-Use + LSP Semantic Engine', () => {
     ).rejects.toSatisfy((error: unknown) => error instanceof LspError && error.code === 'LSP_UNAVAILABLE')
   })
 
-  it('discovers local Chrome/Edge, launches BrowserUsePlaywrightMcp, navigates and clicks DOM via ReactLoopAgent (Golden K1)', { timeout: 60_000 }, async () => {
+  it('discovers local Chrome/Edge, launches BrowserUsePlaywrightMcp, navigates and clicks DOM via ReactLoopAgent (Golden K1)', { timeout: 180_000 }, async () => {
     const missingBrowser = discoverBrowserExecutable({
       env: {},
       extraCandidates: [],
@@ -394,7 +403,10 @@ describe('Slice S7: Browser-Use + LSP Semantic Engine', () => {
       expect(missingBrowser.code).toBe('browser-driver-unavailable')
     }
 
-    expect(DEFAULT_WINDOWS_BROWSER_CANDIDATES.length).toBeGreaterThanOrEqual(4)
+    expect(
+      defaultWindowsBrowserCandidates({ ProgramFiles: '/opt/program-files', 'ProgramFiles(x86)': '/opt/program-files-x86' }).length,
+    ).toBe(4)
+    expect(defaultWindowsBrowserCandidates({})).toEqual([])
     const browser = discoverBrowserExecutable()
     expect(browser.available).toBe(true)
     if (!browser.available) return
@@ -434,7 +446,10 @@ describe('Slice S7: Browser-Use + LSP Semantic Engine', () => {
       mode: 'launch',
       headless: true,
       executablePath: browser.executablePath,
-      toolCallTimeoutMs: 30_000,
+      // Launching Chromium plus the first navigate is the slow part of this case, and a shared
+      // 2-core CI runner needs far longer for it than a developer machine. The case asserts that
+      // the provider drives a real browser, not that a cold launch fits in 30 s.
+      toolCallTimeoutMs: 90_000,
     }))
 
     expect(ctx.browserUse.providerName).toBe('playwright-mcp')

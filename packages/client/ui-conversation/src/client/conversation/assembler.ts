@@ -529,7 +529,6 @@ export class ConversationNodeAssembler implements ConversationViewSnapshotStore 
   }
 
   private matchInput(input: SessionEventLikeEntry): ConversationPublication {
-    // oxlint-disable-next-line typescript/unbound-method -- dispatchInput supplies the assembler receiver
     return this.dispatchInput(input, this.acceptMatch)
   }
 

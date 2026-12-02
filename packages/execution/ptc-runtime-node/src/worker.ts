@@ -304,7 +304,6 @@ export class ProgramWorker {
       ...bootstrapArgs(this.ctx.fs, this.config.launch, this.config.maxMessageBytes)]
     const policy = this.policy
     this.confined = policy.mode === 'danger-full-access' ? undefined : await this.ctx.sandbox.confine(argv, { ...policy, mode: policy.mode }, this.controller.signal)
-    // oxlint-disable-next-line typescript/no-unnecessary-condition -- Confinement may yield while disposal closes the process.
     if (this.closed) return
     const env: NodeJS.ProcessEnv = Object.fromEntries(Object.keys(process.env)
       .filter(key => !STARTUP_ENVIRONMENT_NAMES.has(key.toUpperCase()) && key.toUpperCase() !== 'ELECTRON_RUN_AS_NODE')
@@ -379,7 +378,6 @@ export class ProgramWorker {
         try {
           value = await evaluation.invoke(fn, args)
         } catch (error) {
-          // oxlint-disable-next-line typescript/no-unnecessary-condition -- The evaluation may settle while the binding is pending.
           if (evaluation.settled) throw new Error('PTC evaluation ended before the binding completed')
           throw error
         } finally {
@@ -387,7 +385,6 @@ export class ProgramWorker {
           evaluation.pendingBytes -= bytes
         }
         // A late binding result must not fill the pipe shared with the next evaluation.
-        // oxlint-disable-next-line typescript/no-unnecessary-condition -- The evaluation may settle while the binding is pending.
         if (evaluation.settled) throw new Error('PTC evaluation ended before the binding completed')
         return value
       },

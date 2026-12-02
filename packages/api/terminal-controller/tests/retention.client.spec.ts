@@ -52,7 +52,6 @@ it('cancels an acknowledgement waiter independently of another view of the same 
 it('preserves a non-Error transport failure as the cause of the failed hold', async () => {
   const gateway = { $stream: () => ({
     async *[Symbol.asyncIterator](): AsyncGenerator<never> {
-      // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- Exercise an untyped carrier failure.
       await Promise.reject('non-error transport failure')
     },
     dispose: async () => {},

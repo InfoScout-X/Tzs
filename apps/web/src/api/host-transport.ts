@@ -28,7 +28,6 @@ export interface HostTransportHooks {
 }
 
 declare global {
-  // eslint-disable-next-line no-var
   var __DSH_TRANSPORT__: HostTransportHooks | undefined
 }
 

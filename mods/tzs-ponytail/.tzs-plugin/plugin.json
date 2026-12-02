@@ -1,0 +1,18 @@
+{
+  "name": "tzs-ponytail",
+  "version": "0.1.0",
+  "description": "Lazy senior dev mode as a plugin, under one option, level. Under full (the default) a prompt.context hook adds the ponytail rules to the turn as one block: the smallest change that fully solves the task, the six-step ladder, never cut validation at trust boundaries, security or accessibility, and one or two closing lines naming what was skipped and what risk remains. The rules come from presets/skills/ponytail/skills/ponytail/SKILL.md when a checkout has them, and from the copy the plugin carries when the file is missing, empty or over 4096 bytes, so a session always starts with a working rule set. A session.start hook registers four commands: /ponytail off|full sets this session's level, and /ponytail-review, /ponytail-audit and /ponytail-debt load the matching skill, the last one scanning the repo's shortcut: comments and answering with the debt ledger. The level is kept in the session's own store key, tzs.session.<id>, never in a flag file: a superagent worker starts at full instead of inheriting a parent's off. Under off the rules block is not added and nothing else changes.",
+  "author": {
+    "name": "Tzs"
+  },
+  "userConfig": {
+    "level": {
+      "type": "string",
+      "title": "Ponytail level",
+      "description": "\"full\" (default): the ponytail rules ride in every turn and the four commands are available. \"off\": the rules block is not added; the commands stay registered so the session can turn them back on.",
+      "required": false,
+      "default": "full",
+      "options": ["off", "full"]
+    }
+  }
+}

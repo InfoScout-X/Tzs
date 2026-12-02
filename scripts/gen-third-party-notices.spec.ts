@@ -17,6 +17,12 @@ describe('third-party notices', () => {
     for (const row of rows) expect(row.upstream).toMatch(/^https:\/\//u)
   })
 
+  it('parses the manifest table from a CRLF checkout', () => {
+    const lf = readFileSync(resolve(ROOT, 'vendor', 'README.md'), 'utf8')
+    const crlf = lf.replace(/\n/gu, '\r\n')
+    expect(parseVendoredRows(crlf)).toEqual(parseVendoredRows(lf))
+  })
+
   it('reads a license choice as permissive and a copyleft term as not', () => {
     expect(isPermissive('MIT')).toBe(true)
     expect(isPermissive('MIT / Apache-2.0')).toBe(true)

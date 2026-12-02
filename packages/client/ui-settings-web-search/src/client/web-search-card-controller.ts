@@ -491,7 +491,6 @@ export class WebSearchCardController {
     if (this.disposed) return
     const sequence = ++this.providerReadSequence
     const response = await this.ctx.remote.web.listProviders()
-    // oxlint-disable-next-line typescript/no-unnecessary-condition -- dispose() can run during the await.
     if (this.disposed || sequence !== this.providerReadSequence) return
     if (response.ok) this.providers = response.value
     this.providersFailed = !response.ok
@@ -535,7 +534,6 @@ export class WebSearchCardController {
     const sequence = ++this.credentialReadSequence
     const names = [...new Set([ref, ...written === undefined ? [] : [written]])]
     const response = await this.ctx.remote.credentials.describe(names)
-    // oxlint-disable-next-line typescript/no-unnecessary-condition -- dispose() can run during the await.
     if (this.disposed || !response.ok) return
     const views: CredentialViews = response.value
     if (sequence !== this.credentialReadSequence) return views

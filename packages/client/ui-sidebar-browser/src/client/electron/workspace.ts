@@ -15,7 +15,6 @@ export async function browserWorkspace(source: WorkspaceSource, sessionId: strin
       const abort = (): void => {
         stop()
         const reason: unknown = signal.reason
-        // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- Preserve the caller-owned AbortSignal reason.
         reject(reason)
       }
       const stop = source.subscribe(() => {

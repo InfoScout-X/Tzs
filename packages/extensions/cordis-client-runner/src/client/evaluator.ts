@@ -176,7 +176,6 @@ export async function evaluateClientHalf(
     // The wrapper mirrors the host precheck exactly, so line offsets match.
     // Evaluating a definition's browser half IS this package's product: the
     // source arrived from a host process that accepted and prechecked it.
-    // oxlint-disable-next-line typescript/no-implied-eval -- see above
     const factory = new Function(...parameters, `return (async () => {\n${clientCode}\n})()`)
     closure = factory as (...args: unknown[]) => Promise<unknown>
   } catch (error) {

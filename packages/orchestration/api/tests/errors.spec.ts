@@ -159,10 +159,16 @@ const REACHABLE: readonly ErrorCode[] = [
   'stale-revision',
   'lease-epoch-mismatch',
   'conflict',
+  'compaction-unavailable',
   'intervention-expired',
   'queue-full',
   'rate-limited',
   'watchdog-action-failed',
+  // §6.1 bundle routes: `DELETE` of an unselected name and any failed transaction.
+  'bundle-not-found',
+  'bundle-install-failed',
+  // §6.1: a named patch that is absent or escapes the profile.
+  'bundle-patch-missing',
   'internal',
 ]
 

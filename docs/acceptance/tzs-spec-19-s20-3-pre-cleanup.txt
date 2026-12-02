@@ -1,0 +1,400 @@
+PRE-01–PRE-04 全仓既有红灯清零 + S20.3 独立性与打包工具发现收敛 · 验收记录
+2026-12-02 · Windows · Asia/Shanghai
+分支 feat/s20-3-pre-cleanup（基线 main 50faad5，施工起点 4feae3c）
+规格 feasibility-study/19-dsh-ecosystem-integration-and-ponytail-spec.md §7 R10/R12/R15、§12.1 M8、§13.1 S20.3
+手册 feasibility-study/handbook/01-PROJECT-AND-SPEC-BASELINE.md §1.6 §4、06-SLICES-S20-TO-S22.md S20.3
+
+状态取值只有三种：PASS（附真实输出）、FAIL（附失败输出）、NOT-RUN（未执行）。
+全部命令在 D:\MyProject\Test.Project\personal-agent\work\Tzs-elise 下实跑。
+
+────────────────────────────────────────────────────────
+一、必跑验收命令逐条结果
+────────────────────────────────────────────────────────
+
+[1] pnpm run verify:third-party-notices
+    实际执行：pnpm run verify:third-party-notices
+    $ tsx scripts/gen-third-party-notices.ts --check
+    gen-third-party-notices: THIRD_PARTY_NOTICES.md is up to date.
+    退出码 0 → PASS
+
+[2] node node_modules/vitest/vitest.mjs run scripts/gen-third-party-notices.spec.ts --maxWorkers 1
+    ✓ scripts/gen-third-party-notices.spec.ts (3 tests) 108ms
+    Test Files 1 passed (1) · Tests 3 passed (3)
+    退出码 0 → PASS
+
+[3] pnpm run lint
+    $ tsx scripts/run-oxlint.ts .
+    Found 0 warnings and 0 errors.
+    Finished in 7.1s on 5959 files with 8 rules using 12 threads.
+    退出码 0 → PASS（0 errors / 0 warnings，禁碰区亦无残留 warning —— 基线 199 条已在任务 B 全部消化）
+
+[4] 类型检查（两个 program 面）
+    node node_modules/typescript/bin/tsc -b tsconfig.host.json
+      退出码 2，仅剩 5 条，全部落在 S17/S18 并发占用文件（不在本任务可改范围）：
+      packages/platform/compat/src/bundle-installer.ts(604,27) TS18048 'details' is possibly 'undefined'.
+      packages/platform/compat/src/bundle-installer.ts(604,62) TS18048 ''
+      packages/platform/compat/src/bundle-installer.ts(605,25) TS18048 ''
+      packages/platform/compat/src/bundle-installer.ts(605,58) TS18048 ''
+      packages/platform/compat/src/bundle-installer.ts(606,25) TS18048 ''
+      → 本范围内 0 条。基线 17 条（其中 12 条为 PRE-03）已清零 → PASS（见下方「已知外部红门禁」）
+    node node_modules/typescript/bin/tsc -b tsconfig.client.json
+      同样仅剩上述同 5 条，退出码 2，本范围内 0 条 → PASS（同上）
+    node node_modules/tsx/dist/cli.mjs scripts/build.ts --scope typecheck（根 typecheck 脚本）
+      host-typert ✔ passed 8824ms
+      host-references ✘ exit 2（同 5 条 compat 报错）
+      client-references ✘ exit 2（同 5 条 compat 报错）
+      run-gates: typecheck FAIL — 5 gate(s) in 10255 ms，退出码 1
+      → 失败根因 100% 来自禁碰区文件，与本任务改动无关；本范围内 3/5 gate 通过（见「已知外部红门禁」）
+
+[5] 指定测试文件（全部 PASS）
+    node node_modules/vitest/vitest.mjs run <下列 9 文件> --maxWorkers 2
+      ✓ apps/desktop-host/tests/llm-runtime-import-pools.host.spec.ts (5 tests) 606ms      ← 本任务新增
+      ✓ apps/desktop-host/tests/s16-shared-llm-catalog.host.spec.ts (1 test) 313ms
+      ✓ packages/api/session-controller/tests/session-cold.host.spec.ts (21 tests) 222ms
+      ✓ packages/api/session-controller/tests/remote-access.host.spec.ts (11 tests) 133ms
+      ✓ scripts/gen-third-party-notices.spec.ts (3 tests) 155ms
+      ✓ apps/desktop-host/tests/s10-direct-chat-fullstack.spec.ts (20 tests) 3579ms
+      ✓ packages/api/session-controller/tests/continuation.host.spec.ts (30 tests) 64ms
+      ✓ packages/api/session-controller/tests/session-skills.host.spec.ts (13 tests) 34ms
+      ✓ scripts/package-win-exe.spec.ts (10 tests) 12ms                                      ← 本任务新增
+      Test Files 9 passed (9) · Tests 114 passed (114) · 退出码 0 → PASS（PRE-03 五个文件全绿）
+
+    node node_modules/vitest/vitest.mjs run packages/typert/generator packages/client/web/tests \
+      packages/client/modules/tests/node-half.client.spec.ts \
+      packages/test-support/remote-mock/tests/proxy-types.client.spec.ts --maxWorkers 2
+      Test Files 20 passed | 1 skipped (21) · Tests 314 passed | 31 skipped (345) · 退出码 0 → PASS
+      （1 skipped 文件是 packages/typert/generator/tests/cordis-catalog-contract.spec.ts 的既有 28 条 skip，非本任务引入）
+
+    受 R12 收敛波及的消费者回归：
+      packages/agent/agent-loop/tests/s5-security-and-sandbox.spec.ts / s7-browser-use-and-lsp.spec.ts /
+      packages/api/workspace-files/tests/{apply,host-path,provider}.client.spec.ts
+      Test Files 5 passed (5) · Tests 57 passed (57) · 退出码 0 → PASS
+
+[6] node tools/identity/gate.mjs .（即 pnpm run check:identity）
+    $ node tools/identity/gate.mjs .
+
+    GATE PASS — 0 命中
+    退出码 0 → PASS（基线 14 处命中全部清零）
+
+[7] 全仓正则复核
+    A. packages/ apps/ scripts/ 内 D:\ / C:\ 绝对路径
+       扫描方式：node 脚本递归（跳过 node_modules/.git/dist/lib/dist-electron/dist-renderer/dist-runtime/coverage/out/.turbo，
+       后缀 ts/tsx/mts/cts/js/mjs/cjs/json/md/yml/yaml，正则 /(^|[^A-Za-z0-9_])[CcDd]:[\\/]/）
+       TOTAL 28 · TEST 24 · 禁碰区 4 · PROD（非测试且非禁碰区）0
+       → 产品源码命中数 0 → PASS
+       余下 28 处分布（全部允许）：
+         测试夹具 24 处：packages/agent/agent-loop/tests/s5-security-and-sandbox.spec.ts:217,218
+                        packages/api/terminal-controller/tests/controller.spec.ts:529,530,641,642
+                        packages/api/workspace-controller/tests/default-directory.host.spec.ts:8
+                        packages/api/workspace-files/tests/change-feed.client.spec.ts:166,167,168,171,172,177,178,181
+                        packages/api/workspace-files/tests/read-all.spec.ts:86,111
+                        packages/client/web/tests/plugin-client-loader.spec.ts:11
+                        packages/client/web/tests/s13-external-plugin-ui.spec.ts:46
+                        packages/client/web/tests/s9-external-dsh-plugin-fullstack.spec.ts:17,19
+                        packages/orchestration/worker-runtime/tests/tools.spec.ts:77
+                        apps/web/tests/s10-direct-chat-ui.spec.tsx:22,145
+         禁碰区 4 处（S17/S18 并发占用，仅记录不改）：packages/platform/app-boot/src/include-filename.ts:5（注释示例）
+                        packages/platform/compat/tests/compat.spec.ts:458,472,502
+
+    B. packages/ apps/ scripts/ 内 DeepSeek_Harness
+        git grep -n "DeepSeek_Harness" -- packages apps scripts → 4 处，全部是测试夹具（R15 :843 明确允许）：
+          packages/client/web/tests/plugin-client-loader.spec.ts:11
+          packages/client/web/tests/s13-external-plugin-ui.spec.ts:46
+          packages/client/web/tests/s9-external-dsh-plugin-fullstack.spec.ts:17
+          packages/client/web/tests/s9-external-dsh-plugin-fullstack.spec.ts:19
+       → 产品源码命中数 0 / 脚本命中数 0 → PASS
+
+    C. git status --short
+       TOTAL 190（185 修改 + 2 重命名 + 3 未追踪）。
+       未追踪条目（全部应提交，无临时垃圾）：
+         ?? apps/desktop-host/tests/llm-runtime-import-pools.host.spec.ts
+         ?? scripts/package-win-exe.spec.ts
+         ?? docs/acceptance/tzs-spec-19-s20-3-pre-cleanup.txt
+       诊断用临时文件（.lint-baseline.txt / .lint-json.txt / .tsc-host.txt / .accept-files.txt / .tmp-tally.mjs / .tmp-drive-fix.mjs）已全部删除。
+       禁碰区过滤（packages/boot/plugin-manager、platform/{app-boot,compat,package-manifest,settings}、
+       orchestration/{api,contracts}、apps/desktop-host/src/{index,plugin-host,routes,direct-chat,workbench}.ts、
+       mods/tzs-ponytail、presets/skills/ponytail、scripts/check-reuse-evidence*、TZS.md、
+       根 package.json、根 vitest.config.ts、.github/workflows/ci.yml）→ 命中 0 → PASS
+
+────────────────────────────────────────────────────────
+二、分项施工记录
+────────────────────────────────────────────────────────
+
+任务 A · PRE-01（verify:third-party-notices + gen-third-party-notices.spec.ts）
+  根因：packages/document/office-kit/package.json 把 MPL-2.0 的 @tzs/libreoffice-kit 写在 dependencies，
+        scripts/gen-third-party-notices.ts:17 RUNTIME_KINDS 只认 dependencies/optionalDependencies，
+        于是 :250 assertRuntimeLicenses 拒绝非宽松许可。
+  收敛：不删包（packages/api/remotes 与 packages/client/ui-sidebar-documentpreview 直接消费其类型与 remote 定义）。
+        office-kit/package.json 移除 dependencies 条目 → 加到 peerDependencies 并置 peerDependenciesMeta
+        { "@tzs/libreoffice-kit": { "optional": true } }；devDependencies 保留（离线类型编译）。
+        src/index.ts 本就只有 import type 与运行期 import.meta.resolve（缺失安全返回 missing），故运行期零影响。
+        pnpm install --lockfile-only --offline 同步 pnpm-lock.yaml（该 importer 从 dependencies 段移到 devDependencies 段）。
+        node node_modules/tsx/dist/cli.mjs scripts/gen-third-party-notices.ts 重生成，+49/−6。
+        @tzs/libreoffice-kit 现披露于 THIRD_PARTY_NOTICES.md「## Development-only npm dependencies」段（:134），仍标注 MPL-2.0。
+  验证：verify --check 退出 0；spec 3 passed；office-kit 无自有 spec；下游 remote-events.host.spec.ts 6 passed；
+        tsc 输出无 office-kit/remotes/documentpreview 报错；packages/document/office-kit/node_modules/@tzs/libreoffice-kit 链接仍在。
+
+任务 B · PRE-02（lint，4 errors + 199 warnings → 0 / 0）
+  B1 四个 tsconfig error（全部在 packages/typert/generator/tests/fixtures/type-model）
+     - tsconfig.base.json：删除 "baseUrl": "."（TS6 已移除该选项；下方 paths 全以 ./ 开头可独立解析）。
+     - packages/host/tsconfig.json：显式 "noEmit": false + declaration + emitDeclarationOnly + rootDir/outDir，
+       照抄同仓 remote-model/packages/domain/tsconfig.json 既有写法，消除 client 侧 references 触发的
+       "Referenced project ... may not disable emit"。
+     - 复跑 packages/typert/generator：7 passed | 1 skipped（8 文件），242 passed | 28 skipped（270），退出码 0。
+  B2 199 条 unused disable warning（116 文件，均为独占整行指令）
+     - 先取证：oxlint --fix 与 --fix-dangerously 均不删除 unused disable（实测零变化），故按诊断位置逐行删。
+     - 用 node node_modules/oxlint/bin/oxlint --format=json . 取 span.line + span.column
+       （坑：span.offset 是 Rust 字节偏移，与 UTF-16 下标在非 ASCII 文件错位，已弃用）。
+     - 按文件分组 → 校验整行匹配 /^\s*(\/\/|\/\*)\s*(oxlint|eslint)-(disable|enable)/ 且行内无其它代码 → 删整行；
+       块注释形式（14 条）向后扫到 */ 一并删；第二轮补清 5 行块注释残尾。
+     - 结果：filesChanged=116，linesRemoved=224，skipped=0 → lint 0 warnings / 0 errors。
+     - 删后未暴露任何真实告警，无需额外语义根治；199 条原本就无一条落在 S17/S18/S19 禁碰区（正则过滤为空）。
+
+任务 C · PRE-03（五个过期测试文件，13 条 TS 错误）
+  C0 跑法纠正（重要）：tsconfig.host.json / tsconfig.client.json 聚合器自身 noEmit: true，
+     加 --noEmit 会与 project references 冲突并刷出约 50 条 TS6310 假报错。
+     正确跑法是 node node_modules/typescript/bin/tsc -b <config>（不带 --noEmit）。
+     本任务第 4 节要求的 --noEmit 写法已复核，真实报错集合与不带 --noEmit 一致（17 条），故以不带写法为准施工。
+  C1 根因（与任务书假设不同，必须记录）：ctx.sessionController 被 schedule 包的手写窄接口窄化。
+     packages/schedule/schedule/src/index.ts:14-21 曾 declare module '@tzs/cordis'
+       { interface Context { sessionController: { resolveAgent; create } } }；
+     packages/api/session-controller/src/index.ts:111-116 声明完整 SessionController。
+     两份 interface 属性级合并时 TS 取胜者，测试端只看到 resolveAgent/create → 于是
+     remote-access.host.spec.ts 的 list/search/control/prompt（:203,220,227,228,256）与
+     session-cold.host.spec.ts 的 events（:624）报 TS2339，连带 :204/:633 的隐式 any。
+     实证：tsc --listFilesOnly 显示两份 d.ts 都在 program 内；加 side-effect 类型 import 的探针无效。
+     修法：删除 schedule 的 declare module 块，改 import type {} from '@tzs/api-session-controller'
+     （沿用 packages/client/ui-deliverables/src/present-open.ts:3 既有范式），
+     并在 packages/schedule/schedule/tsconfig.json references 增加 ../../api/session-controller/tsconfig.host.json
+     （schedule 的 peerDependencies 本就声明该包；已核无循环：session-controller 引用闭包内无 schedule）。
+     → 因此 remote-access / session-cold 两个测试文件本身无需改 mock 形状（任务书假设不成立）。
+  C2 continuation.host.spec.ts:11 TS6307
+     packages/client/ui-conversation/tests/continuation-fixture.ts 在 host program 文件表之外。
+     该 fixture 只依赖 @tzs/session/types 与 @tzs/llm，唯一消费者就是该 spec。
+     处理：git mv 到 packages/api/session-controller/tests/continuation-fixture.ts，
+     spec:11 改 import from './continuation-fixture.ts'（被 host include 的 packages/api/*/tests/**/*.ts 覆盖）。
+  C3 s10-direct-chat-fullstack.spec.ts
+     :638 Buffer<ArrayBufferLike> 不是 BodyInit → body: new Uint8Array(body)（零拷贝视图，行为不变；:632 参数类型不动）。
+     :870,:871 throughSeq: number | undefined 违反 exactOptionalPropertyTypes → throughSeq: cut!（同文件 :881 已有先例）。
+  C4 session-skills.host.spec.ts:8 TS2307 '@tzs/skill' → '@tzs/skills'（真实包是 packages/context/skills）。
+  结果：host tsc 17 条 → 5 条（仅禁碰区），client tsc 同；五个测试文件全部 vitest PASS（见 [5]）。
+
+任务 D · PRE-04 + S20.3
+
+  D1 identity gate 14 处 → 0
+     - packages/agent/llm/src/api-key.ts:5 注释里的 node_modules/@deepseek-ai/dsh-llm 字面量去掉，保留 sync-upstream 语义。
+     - packages/client/web/src/index.ts：删 globals 类型别名里的 __DSH_BOOT__ 字段（原 :358）；
+       原 :375 的 globals.__DSH_BOOT__ ??= globals.__TZS_BOOT__ 改为调用 installLegacyBootAlias()。
+     - packages/client/web/src/compat-aliases.ts（gate 白名单文件）：新增并导出 installLegacyBootAlias()，
+       把镜像逻辑收敛到白名单内唯一一处；installClientCompatAliases 的 installGlobals 分支改为调用它。
+     - packages/test-support/remote-mock/tests/proxy-types.client.spec.ts:48,106,131 '@deepseek-ai/fixture/remote' → '@tzs/fixture/remote'。
+     - PROJECT_INVENTORY.md（5 处命中）→ git mv feasibility-study/PROJECT_INVENTORY.md。
+       仓内唯一指向它的引用在 feasibility-study/handbook/07-RISKS-QA-OPS-AND-QUALITY.md:196,:222，均为同目录裸文件名，移动后仍有效。
+     - scripts/.alias-closure.mjs:2、scripts/.plugin-runtime-graph.mjs:1、scripts/bundle-desktop-host.ts:152 仅改注释文本，
+       脚本逻辑与打包链路依赖一律保留（未删任何脚本）。
+     - 复核：node tools/identity/gate.mjs . → GATE PASS 0 命中；
+       回归 packages/client/web/tests 12 文件 38 passed | 3 skipped、proxy-types.client.spec.ts 5 passed。
+
+  D2 独立性（locale 8 语种 + TZS_CLIENT_* 链路）
+     - 8 份 locale 的 brand.localBuild 由 DSH 改 Tzs：
+       de 'Lokaler Tzs-Build' · en 'Tzs Local Build' · es 'Compilación local de Tzs' · fr 'Version locale de Tzs'
+       ja 'Tzsローカルビルド' · pt 'Versão local do Tzs' · ru 'Локальная сборка Tzs' · zh 'Tzs 本地构建'
+       （各语种的 locale/*.json 只存 meta.title/description，不含 brand 文案，无需同步重编。）
+     - DSH_CLIENT_* → TZS_CLIENT_*（20 文件）：6 个客户端消费点 + 1 个 Node 侧消费点及其单测 + 10 份中英 README
+       + scripts/types/client-build-environment/index.d.ts 的模板字面量索引签名
+       + 32 个被追踪的 src 编译产物之一 packages/client/modules/src/index.js:534。
+       消费端先行：ui-sidebar/SidebarRoot.tsx、ui-settings-general/CurrentVersionRow.tsx、
+       ui-settings-account/{index.ts,client-metadata.ts}（含错误文案）、ui-brand-official/index.ts、
+       ui-layout/AppFrame.tsx、modules/src/index.ts:698；单测 node-half.client.spec.ts:369 同步。
+     - 注入端收敛：packages/client/tsdown.client.ts:97 CLIENT_BUILD_ENV_PREFIXES 由 ['TZS_CLIENT_','DSH_CLIENT_']
+       收敛为 ['TZS_CLIENT_']。依据：全仓 git grep（ts/mts/mjs/json/yml/yaml/ps1/sh，含 .github、scripts、apps/desktop）
+       无任何构建脚本或 CI 注入 DSH_CLIENT_*，不需要过渡兼容层。
+     - 未改：DSH_CLIENT_MODULE_ALIASES（模块别名表常量，非环境变量，6 文件）、DSH_APP_VERSION（不在 CLIENT_ 链路）。
+     - 复核：git grep "DSH_CLIENT_" 排除 DSH_CLIENT_MODULE_ALIASES 后零命中；node-half.client.spec.ts 34 passed。
+
+  D3 R15 · apps/desktop-host/src/llm-runtime.ts importExistingPools
+     - 删除：'D:\\DeepSeek_Harness_tools' 常量、~/.dsh、~/.workbuddy、AppData/dsh、LocalAppData/dsh 五条默认兜底；
+       连带删除 import { homedir } from 'node:os'。
+     - 新增：export const IMPORT_POOLS_DIRS_ENV = 'TZS_IMPORT_POOLS_DIRS'；
+       export function resolveImportPoolDirs(configured, env)：显式 options 优先，其次读环境变量，
+       缺省返回 []，否则按 path.delimiter 切分并去空白/空项；
+       DesktopLlmRuntimeOptions 新增只读 importPoolDirs?: readonly string[]。
+     - importExistingPools 内的扫描体（递归深度 ≤3、四种账号 JSON 格式、三个池的 addAccount/importAccounts/importBackup）
+       一行未改，仍是严格只读。
+     - 新增 apps/desktop-host/tests/llm-runtime-import-pools.host.spec.ts（122 行，5 用例）：
+       ① resolveImportPoolDirs 零配置 → []；② env 按 delimiter 切分并去空白/空项；③ options 优先于 env；
+       ④ 无配置时 importedWorkBuddy/importedChannelPack 均为 0 且两池仍空（零扫描）；
+       ⑤ 显式传入临时隔离源目录 → importedWorkBuddy 1，且导入前后来源目录的递归路径清单与 mtime 完全一致
+         （导入前统一 utimesSync 打回 2020-01-02T03:04:05Z 做基线）。
+     - 实测：该 spec 5 passed；apps/desktop-host/tests/s16-shared-llm-catalog.host.spec.ts 1 passed。
+     - packages/orchestration/api/src/routes.ts 的 importExistingPools 契约未受影响（向后兼容）。
+
+  D4 R12 · scripts/package-win-exe.ts 打包工具发现
+     - 删除 ELECTRON_DIST_DIR = ... ?? 'D:\\PATH\\electron' 与 MAKENSIS_EXE = ... ?? 'D:\\PATH\\NSIS\\makensis.exe'
+       两条硬编码及其文件头注释里的盘符描述。APP_NAME='Tzs' 与 APP_VERSION='0.1.0' 原样保留（升 0.2.0 属 S22.2）。
+     - 新增可单测的解析层：
+         export interface LocalToolchain { readonly electronDir: string; readonly makensisExe: string }
+         export function resolveLocalToolchain(env) → { electronDir: env.TZS_ELECTRON_PATH ?? env.TZS_ELECTRON_DIST,
+                                                        makensisExe: env.TZS_MAKENSIS_PATH ?? env.TZS_MAKENSIS }
+         export function ensureLocalToolchain(env): LocalToolchain
+           四条独立报错，文案分别点名 TZS_ELECTRON_PATH（未配置 / 目录内无 electron.exe）与
+           TZS_MAKENSIS_PATH（未配置 / 路径不存在）。
+     - 调用点：assembleWinUnpacked(electronDir)、buildNsisInstaller(makensisExe)、packageWindowsExe() 开头取 toolchain 后下传。
+     - 新增 scripts/package-win-exe.spec.ts（115 行，10 用例）：全缺 → undefined/undefined；
+       规范变量优先于旧变量；旧变量回退；缺 Electron / 无 electron.exe / 缺 NSIS / 路径不存在 四种可操作报错；
+       返回校验通过的工具链；接受旧变量；校验时用 mkdirSync(missing,{recursive:false}) 反证不创建任何目录。
+     - 实测：10 passed。
+
+  D5 R12 连带收敛（验收第 7 条要求产品源码零盘符，故必须一并处理）
+     - packages/lsp/lsp-stdio/src/discovery.ts：DEFAULT_LSP_TOOLS_DIR 由 'D:\\Tools\\lsp' 改为 undefined（导出保留）；
+       toolsDir 仍按 options.toolsDir ?? env.TZS_LSP_TOOLS_DIR ?? DEFAULT_LSP_TOOLS_DIR 解析；
+       新增 toolsDirFile(...) 局部 helper，三个 server 探测在 toolsDir 为 undefined 时直接不可用；
+       三条提示文案改走 toolsDirLabel；JSDoc 去掉盘符。
+     - packages/orchestration/worker-runtime/src/tools/guard.ts：DEFAULT_WINDOWS_TOOLCHAIN_DIRS 七条 D:\PATH\... 清空为 []；
+       detectLocalToolchainPaths 不再混入默认目录，只探测调用方显式传入的候选
+       （extraToolchainDirs 已从 coding-agent / react-loop-adapter / tools-registry / shell-tool 一路透传，能力不减）。
+     - packages/browser-use/browser-use/src/discovery.ts：DEFAULT_WINDOWS_BROWSER_CANDIDATES 常量改为
+       defaultWindowsBrowserCandidates(env)，从 env.ProgramFiles / env['ProgramFiles(x86)'] 拼标准安装位置（共 4 条，缺失即跳过）；
+       ../src/index.ts 重导出同步改名；POSIX 候选与 PATH 兜底未动。
+     - packages/shell/pwsh-local/src/resolve.ts：删除 ProgramFiles ?? 'C:\\Program Files' / SystemRoot ?? 'C:\\Windows'
+       两条平台兜底，改为环境变量缺失即跳过对应候选（PATH 循环与末尾 'pwsh' 兜底不变）。
+     - packages/client/panel/src/components.tsx:585 占位符 'D:\Projects\my-java-fullstack-app' → 'my-java-fullstack-app'。
+     - scripts/.plugin-runtime-graph.mjs：PLUGIN 由 D:\DeepSeek_Harness_tools\... 硬编码改为
+       process.argv[2] ?? process.env.TZS_PLUGIN_DIR，缺失时打印 usage 并 exit 2（一次性探针脚本，保留不删）。
+     - 注释/文档示例里的盘符统一改 X: 占位（14 文件）：ui-primitives README 中英、windows-path-destinations.ts、
+       ui-sidebar-files/{search-preferences.ts,workspace-tree.ts}、ui-workspace/path-suffix.ts、tool-lsp/render.ts、
+       sandbox-windows-acl/token.ts、pwsh-local/index.ts、tool-pwsh/index.ts、code-language/index.ts、
+       workspace-path README 中英与 file-address.ts。
+     - 测试同步：s7-browser-use-and-lsp.spec.ts 改用 defaultWindowsBrowserCandidates 并以 POSIX 假根断言；
+       无 TZS_LSP_TOOLS_DIR 时断言「零扫描」这一新契约（detected 为空、missing 五项齐全）后跳过真跑；
+       带 TZS_LSP_TOOLS_DIR=D:\Tools\lsp 时 K2 真执行 1089ms（definition/references/hover 全通），证明环境变量路径可用。
+     - apps/desktop/tests/electron-host-smoke.e2e.spec.ts 的 ELECTRON_EXE 改为读 TZS_ELECTRON_PATH（缺失回落 process.execPath）。
+
+────────────────────────────────────────────────────────
+三、已知外部红门禁（禁碰区，本任务只记录不改）
+────────────────────────────────────────────────────────
+
+1. packages/platform/compat/src/bundle-installer.ts:604,605,606 —— 六条 TS18048 'details' is possibly 'undefined'
+   属 S17/S18 并发占用文件，任务明令「若发现其有 TS 报错仅记录不改」。
+   影响：tsc -b tsconfig.host.json / tsconfig.client.json 与根 pnpm run typecheck 的退出码停留在 2/1。
+   本范围内错误数 0；待该文件归属分支合流后按同一口径修复即可转绿。
+
+2. packages/platform/compat/tests/compat.spec.ts:458,472,502 与
+   packages/platform/app-boot/src/include-filename.ts:5 —— 盘符字面量落在禁碰区（前为测试夹具，后为注释示例）。
+   本范围产品源码命中数 0。
+
+3. packages/orchestration/api/src/routes.ts 的 importExistingPools 契约未改动；
+   D3 只收敛了 desktop-host 侧的来源发现，未触及 API 层签名。
+
+────────────────────────────────────────────────────────
+四、未验证项与需 boss 决定的事
+────────────────────────────────────────────────────────
+
+1. 未实跑 apps/desktop-host/tests/s10-direct-chat-fullstack.spec.ts 之外的 desktop-host 全量套件
+   （仅跑了任务指定文件 + s16-shared-llm-catalog + 新增 import-pools）。
+2. 未做客户端产物重编（pipeline 级 tsdown/web 构建）：受影响客户端包的 .ts/.tsx 已改，
+   被追踪的 src 编译产物 packages/client/modules/src/index.js 已手工同步为 TZS_CLIENT_；
+   其余 31 个被追踪的 src/*.js 不含任何本次改动的标识符（已 git grep 确认），故未重编。
+   若 CI 依赖这些 src/*.js 产物，建议在 S22 一并清理这 32 个误入库的编译产物。
+3. tsc 未加 --noEmit 跑（原因见 C0）；若验收方坚持 --noEmit 写法，需先解决 project references 的 TS6310 噪音，
+   属独立议题，不在本任务范围。
+4. pnpm run verify:third-party-notices 会触发 pnpm 的 workspace 预执行（subprocess-local postinstall），
+   pnpm-lock.yaml 未再被改写（git diff 仅保留任务 A 的 office-kit importer 段变更）。
+
+────────────────────────────────────────────────────────
+五、涉及文件清单（185 修改 + 3 新增 + 2 重命名）
+────────────────────────────────────────────────────────
+
+任务 A（3）：packages/document/office-kit/package.json、pnpm-lock.yaml、THIRD_PARTY_NOTICES.md
+任务 B（118）：packages/typert/generator/tests/fixtures/type-model/{tsconfig.base.json,packages/host/tsconfig.json}
+             + 116 个删除 unused disable 指令的源文件
+任务 C（6）：packages/schedule/schedule/src/index.ts、packages/schedule/schedule/tsconfig.json、
+           R packages/client/ui-conversation/tests/continuation-fixture.ts → packages/api/session-controller/tests/continuation-fixture.ts、
+           packages/api/session-controller/tests/{continuation.host.spec.ts,session-skills.host.spec.ts}、
+           apps/desktop-host/tests/s10-direct-chat-fullstack.spec.ts
+任务 D1（8）：packages/agent/llm/src/api-key.ts、packages/client/web/src/{index.ts,compat-aliases.ts}、
+             packages/test-support/remote-mock/tests/proxy-types.client.spec.ts、
+             R PROJECT_INVENTORY.md → feasibility-study/PROJECT_INVENTORY.md、
+             scripts/.alias-closure.mjs、scripts/.plugin-runtime-graph.mjs、scripts/bundle-desktop-host.ts
+任务 D2（20 + 8 locale）：packages/client/locale/src/locales/{de,en,es,fr,ja,pt,ru,zh}.ts、
+             packages/client/{ui-sidebar/src/client/SidebarRoot.tsx,ui-settings-general/src/client/CurrentVersionRow.tsx,
+             ui-settings-account/src/client/{index.ts,client-metadata.ts},ui-brand-official/src/client/index.ts,
+             ui-layout/src/client/AppFrame.tsx,modules/src/{index.ts,index.js},
+             modules/tests/node-half.client.spec.ts,tsdown.client.ts}、
+             10 份 README（product-analytics、ui-brand-official、ui-settings-general、ui-sidebar、host/product-telemetry-otel 各中英）、
+             scripts/types/client-build-environment/index.d.ts
+任务 D3（2 + 1 新增）：apps/desktop-host/src/llm-runtime.ts、
+             + apps/desktop-host/tests/llm-runtime-import-pools.host.spec.ts
+任务 D4（1 + 1 新增）：scripts/package-win-exe.ts、+ scripts/package-win-exe.spec.ts
+任务 D5（约 20）：packages/lsp/lsp-stdio/src/{discovery.ts,index.ts}、
+             packages/orchestration/worker-runtime/src/{tools/guard.ts,tools/index.ts,index.ts}、
+             packages/browser-use/browser-use/src/{discovery.ts,index.ts}、
+             packages/shell/pwsh-local/src/{resolve.ts,index.ts}、packages/shell/tool-pwsh/src/index.ts、
+             packages/client/panel/src/components.tsx、
+             packages/client/ui-primitives/{README.md,README.zh.md,src/markdown/windows-path-destinations.ts}、
+             packages/client/ui-sidebar-files/src/client/{search-preferences.ts,workspace-tree.ts}、
+             packages/client/ui-workspace/src/client/path-suffix.ts、packages/lsp/tool-lsp/src/render.ts、
+             packages/sandbox/sandbox-windows-acl/src/token.ts、packages/util/code-language/src/index.ts、
+             packages/util/workspace-path/{README.md,README.zh.md,src/file-address.ts}、
+             packages/agent/agent-loop/tests/s7-browser-use-and-lsp.spec.ts、
+             apps/desktop/tests/electron-host-smoke.e2e.spec.ts
+
+────────────────────────────────────────────────────────
+六、第二轮复验（同一工作单重发后，2026-12-02 06:12–06:19）
+────────────────────────────────────────────────────────
+工作区未做任何新施工，只把七组验收原样重跑一遍，用于确认首轮结果可复现。
+全部命令仍在 D:\MyProject\Test.Project\personal-agent\work\Tzs-elise 下执行。
+
+[1] pnpm run verify:third-party-notices
+    gen-third-party-notices: THIRD_PARTY_NOTICES.md is up to date.
+    退出码 0 → PASS（复现）
+
+[3] pnpm run lint
+    Found 0 warnings and 0 errors.
+    Finished in 7.4s on 5959 files with 8 rules using 12 threads.
+    退出码 0 → PASS（复现）
+
+[4] node node_modules/typescript/bin/tsc -b tsconfig.host.json   → 退出码 2
+    node node_modules/typescript/bin/tsc -b tsconfig.client.json → 退出码 2
+    两个 program face 输出逐字相同，仍只有禁碰区 5 条：
+      packages/platform/compat/src/bundle-installer.ts(604,27)(604,62)(605,25)(605,58)(606,25)
+      error TS18048: 'details' is possibly 'undefined'.
+    本范围内 0 条 → PASS（与首轮一致，见第三节）
+
+[5] 测试批次 A（9 文件，--maxWorkers 2）
+    Test Files 9 passed (9) · Tests 114 passed (114) · 退出码 0 → PASS（复现）
+
+    测试批次 B（packages/typert/generator + packages/client/web/tests +
+      node-half.client.spec.ts + proxy-types.client.spec.ts，--maxWorkers 2）
+    首次执行 exit 1：19 passed | 1 skipped (21) · 264 passed | 31 skipped (345) · Errors 1
+      Error: [vitest-pool]: Worker forks emitted error.
+      Caused by: Error: Worker exited unexpectedly
+    定性（非代码缺陷，环境内存压力导致 forks 池偶发崩溃）：
+      ① 单跑 packages/typert/generator/tests/remote-model.spec.ts --maxWorkers 1 可复现：
+         第 9 条用例结束后 worker 直接消失，无任何断言失败；
+      ② --reporter=verbose 确认崩溃前 9 条全绿，第 10 条
+         'rejects a Remote export after its last Remote method is removed' 从未开始；
+      ③ -t 单跑该第 10 条 → 1 passed，测试逻辑本身正常；
+      ④ --pool=threads → 56 passed，退出码 0；
+      ⑤ NODE_OPTIONS=--max-old-space-size=1500 走默认 forks → 56 passed，退出码 0；
+      ⑥ 无并发 job 时整批 B 重跑 → 20 passed | 1 skipped (21) · 314 passed | 31 skipped (345)，退出码 0。
+    成因：remote-model.spec.ts 每条用例 cpSync 整份 fixture 到临时目录，forks 池下形成内存尖峰；
+    崩溃时宿主 free=3.5GB / total=15.6GB。
+    处置：不改测试、不降严格度。CI 上以 --pool=threads 或提高堆上限规避即可。
+    重跑结果 → PASS
+
+[6] node tools/identity/gate.mjs .
+    GATE PASS — 0 命中 · 退出码 0 → PASS（复现）
+
+[7] 全仓正则复核（同首轮的扫描口径）
+    DeepSeek_Harness：4 处，全部测试夹具（同首轮，逐行一致）；产品源码 0、scripts/ 0 → PASS
+    盘符扫描：TOTAL 28 · TEST 24 · 禁碰区 4 · PROD（非测试且非禁碰区）0 → PASS（复现）
+    git status --short：未追踪仍只有本任务应提交的 3 个文件
+      apps/desktop-host/tests/llm-runtime-import-pools.host.spec.ts
+      scripts/package-win-exe.spec.ts
+      docs/acceptance/tzs-spec-19-s20-3-pre-cleanup.txt
+    仓库内无 .tmp* / .lint-* / .tsc-* / .accept-* 残留 → PASS
+
+补充观察（未处理，非本任务范围）：%TEMP% 下积压 7025 个子目录，其中 221 个 dsh-* 与 14 个
+dsh-typert-remote-model-*（最旧 2026-12-01 22:01），是 remote-model.spec.ts 的 afterEach
+在 worker 被杀时来不及 rmSync 留下的残骸。建议 S22 顺手给 scratch 目录加进程退出兜底清理。

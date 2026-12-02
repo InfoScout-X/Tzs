@@ -1,7 +1,8 @@
 /**
  * Standalone packaged-Host smoke test: copies the self-contained `primary-runtime/index.mjs`
  * into an isolated temp directory with ZERO `node_modules` and spawns it via
- * `ELECTRON_RUN_AS_NODE=1 D:\PATH\electron\electron.exe` to verify §8.13 IPC handshake,
+ * `ELECTRON_RUN_AS_NODE=1` through the Electron binary named by `TZS_ELECTRON_PATH` (falling back
+ * to `process.execPath`) to verify §8.13 IPC handshake,
  * `/api/v1/health`, `/api/v1/llm/models`, `/api/v1/llm/defaults`, and graceful shutdown.
  * The image check supplies only the packaged native dependencies after the zero-module smoke.
  */
@@ -16,7 +17,9 @@ import { afterEach, describe, expect, it } from 'vitest'
 const REPO_ROOT = resolve(import.meta.dirname, '../../..')
 const BUNDLED_HOST = resolve(REPO_ROOT, 'apps/desktop/dist-runtime/primary-runtime/index.mjs')
 const WEB_DIST = resolve(REPO_ROOT, 'apps/web/dist')
-const ELECTRON_EXE = 'D:\\PATH\\electron\\electron.exe'
+const ELECTRON_EXE = process.env['TZS_ELECTRON_PATH'] === undefined
+  ? undefined
+  : join(process.env['TZS_ELECTRON_PATH'], 'electron.exe')
 
 const tempDirs: string[] = []
 
@@ -41,7 +44,7 @@ describe('Packaged Electron Host standalone smoke', () => {
     })
     expect(expectedModules).toHaveLength(77) // §13 S14 and appendix A require 74 packages and three RPC foundations.
     expect(new Set(expectedModules.map(row => row.id)).size).toBe(77)
-    const runner = existsSync(ELECTRON_EXE) ? ELECTRON_EXE : process.execPath
+    const runner = ELECTRON_EXE !== undefined && existsSync(ELECTRON_EXE) ? ELECTRON_EXE : process.execPath
     const isolatedDir = mkdtempSync(join(tmpdir(), 'tzs-isolated-host-'))
     const stateDir = join(isolatedDir, 'state')
     tempDirs.push(isolatedDir)
@@ -72,10 +75,13 @@ describe('Packaged Electron Host standalone smoke', () => {
     })
 
     const announced = await new Promise<{ readonly url: string; readonly token: string }>((res, rej) => {
+      // The bound sits well above the ~2 s a warm machine needs, because the host boots a 6 MiB
+      // bundle from cold on a 2-core runner, and this timer is here to fail loudly on a hang, not
+      // to measure how fast a runner is.
       const timer = setTimeout(() => {
         child.kill()
         rej(new Error(`Handshake timed out. stderr: ${stderrChunks.join('')}`))
-      }, 15_000)
+      }, 60_000)
 
       child.on('message', (raw: unknown) => {
         if (typeof raw !== 'object' || raw === null) return
@@ -197,7 +203,7 @@ describe('Packaged Electron Host standalone smoke', () => {
       const timer = setTimeout(() => {
         child.kill()
         rej(new Error('Timed out waiting for shutdown-complete'))
-      }, 10_000)
+      }, 60_000)
 
       child.on('message', (raw: unknown) => {
         if (typeof raw === 'object' && raw !== null && (raw as { type?: string }).type === 'shutdown-complete') {
@@ -221,5 +227,8 @@ describe('Packaged Electron Host standalone smoke', () => {
     expect(uploadResult).toMatchObject({ ok: true, value: {
       receiptId: expect.stringMatching(/^[0-9a-f-]{36}$/u), image: { name: 'packaged.png', width: 128, height: 128 },
     } })
-  }, 30_000)
+    // Booting a 6 MiB bundle, then fetching 77 client bundles plus every batch, takes ~24 s on a
+    // development machine. A shared 2-core CI runner needs several times that, and the case proves
+    // the packaged host serves its module graph, not that it does so inside 30 s.
+  }, 180_000)
 })

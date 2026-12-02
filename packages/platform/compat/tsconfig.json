@@ -18,6 +18,9 @@
       "path": "../error"
     },
     {
+      "path": "../outbound-guard"
+    },
+    {
       "path": "../package-manifest"
     },
     {

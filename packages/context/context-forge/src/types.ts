@@ -75,6 +75,8 @@ export interface ContextCandidate {
   readonly relevance?: number
   /** Optional priority signal in `[0, 1]`. */
   readonly priority?: number
+  /** Select before optional candidates competing for the same category grant. */
+  readonly required?: boolean
   /** Optional explicit deduplication key; defaults to normalized content hash. */
   readonly dedupeKey?: string
   /** Optional opaque metadata preserved alongside the candidate. */

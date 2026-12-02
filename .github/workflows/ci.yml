@@ -23,6 +23,20 @@ jobs:
         node: ['24']
     steps:
       - uses: actions/checkout@v4
+      - name: Prepare Windows runner storage
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        env:
+          RUNNER_TEMP_PATH: ${{ runner.temp }}
+          WORKSPACE_PATH: ${{ github.workspace }}
+        run: |
+          $testTemp = (Get-Item -LiteralPath $env:RUNNER_TEMP_PATH).FullName
+          "TEMP=$testTemp" >> $env:GITHUB_ENV
+          "TMP=$testTemp" >> $env:GITHUB_ENV
+          Write-Host "Windows runner temp directory: $testTemp"
+          # GitHub-hosted VM. Defender policy may block either setting independently.
+          try { Add-MpPreference -ExclusionPath @($env:WORKSPACE_PATH, $testTemp) -ErrorAction Stop } catch {}
+          try { Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction Stop } catch {}
       - uses: pnpm/action-setup@v4
         with:
           version: 11.28.5
@@ -32,13 +46,21 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build
+      # Source tests import `native/system` directly, and its addon is gitignored, so the
+      # host binding has to exist before vitest runs. No-op on hosts with no native target.
+      - run: pnpm run build:native-system
       - run: pnpm run typecheck
       - run: pnpm run lint
       - run: pnpm vitest run
       - run: pnpm run test:contract
       - run: pnpm run test:conformance
+      # The packaged-Host smoke test spawns `apps/desktop/dist-runtime/primary-runtime/index.mjs`
+      # and serves `apps/web/dist`; both are gitignored build output, so the desktop artifacts have
+      # to exist before the e2e lane runs. This is the entry point the spec's own error names.
+      - run: pnpm run build:desktop-electron
       - run: pnpm run test:e2e
       - run: pnpm run verify:cordis-api
       - run: pnpm run verify:persistence-format
       - run: pnpm run verify:third-party-notices
       - run: pnpm run check:identity
+      - run: pnpm run check:reuse

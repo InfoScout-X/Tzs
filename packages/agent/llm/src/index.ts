@@ -59,6 +59,7 @@ export {
 
 export {
   createProviderLlmAdapter,
+  projectCanonicalMessage,
   resolveDualSourceModelSelection,
   type DualSourceSelectionHost,
   type ResolvedDualSourceSelection,

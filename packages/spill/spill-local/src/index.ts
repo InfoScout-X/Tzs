@@ -10,15 +10,16 @@
  */
 
 import { Context } from '@tzs/cordis'
-import { resolve } from 'node:path'
+import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { lstat, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import z from '@tzs/schemastery'
 import { type SpillLocator, SpillStore } from '@tzs/spill'
 import { brandString } from '@tzs/brand'
-import type { SaveTextSpill, SpillRef } from '@tzs/spill'
+import type { SaveTextSpill, SpillOwner, SpillRef } from '@tzs/spill'
 import { gatherSweepRoots, sweepSpillRoots } from './cleanup.ts'
 import type { SweepRoot, WarnFn } from './cleanup.ts'
-import { privateRoot, saveTextFile } from './store.ts'
+import { privateRoot, saveTextFile, sessionDir } from './store.ts'
 
 export { discoverDefaultRoots, sweepSpillRoots } from './cleanup.ts'
 export type { SweepOptions, SweepRoot, WarnFn } from './cleanup.ts'
@@ -157,7 +158,27 @@ export class LocalSpillStore extends SpillStore {
     return {
       locator: brandString<SpillLocator>(saved.path),
       bytes: saved.bytes,
-      retrievalHint: 'Use read with offset/limit, or grep this path to search within it.',
+      retrievalHint: 'Use read_file with startLine/endLine, or read with offset/limit.',
+    }
+  }
+
+  override async resolveReadPath(owner: SpillOwner, locator: string): Promise<string | undefined> {
+    if (!isAbsolute(locator)) return undefined
+    const candidate = resolve(locator)
+    const withinRoot = relative(this.root, candidate)
+    if (withinRoot === '..' || withinRoot.startsWith(`..${sep}`) || isAbsolute(withinRoot)) return undefined
+    const ownedDirectory = sessionDir(this.root, owner.sessionId)
+    if (relative(ownedDirectory, dirname(candidate)) !== '' || !/^[a-f0-9]{12}-/u.test(basename(candidate))) {
+      throw new Error('Spill is not owned by this session')
+    }
+    try {
+      const canonicalRoot = await realpath(this.root)
+      const expected = resolve(canonicalRoot, basename(ownedDirectory), basename(candidate))
+      const actual = await realpath(candidate)
+      if (relative(expected, actual) !== '' || !(await lstat(candidate)).isFile()) throw new Error('Invalid spill')
+      return actual
+    } catch {
+      throw new Error('Owned spill is unavailable')
     }
   }
 }

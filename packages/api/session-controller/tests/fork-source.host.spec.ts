@@ -37,7 +37,6 @@ it('releases child storage when the creation setup fails', async () => {
   const { ctx, parent, remote } = await fixture()
   const failure = new Error('child setup failed')
   let childId: SessionIdType | undefined
-  // oxlint-disable-next-line typescript/unbound-method -- Called with the consumer-traced registry below.
   const create = AgentRegistry.prototype.create
   const created = vi.spyOn(ctx.agents, 'create').mockImplementation(async function (this: AgentRegistry, options) {
     childId = options.sessionId
@@ -75,7 +74,6 @@ it('waits for parent durability and retains the selected cut while the parent co
   const selected = parent.session.snapshotEvents()
   const entered = Promise.withResolvers<undefined>()
   const release = Promise.withResolvers<undefined>()
-  // oxlint-disable-next-line typescript/unbound-method -- Called with the handle receiver below.
   const flush = SqliteSessionHandle.prototype.flush
   const flushing = vi.spyOn(SqliteSessionHandle.prototype, 'flush').mockImplementation(async function (this: SqliteSessionHandle, options) {
     if (this.id === parent.id) {

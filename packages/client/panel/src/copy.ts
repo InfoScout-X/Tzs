@@ -50,6 +50,10 @@ const ERROR_COPY = {
     'browser-driver-unavailable': '未检测到可用的浏览器驱动，请检查浏览器路径设置',
     'plugin-host-load-failed': '外部插件在 Host 端加载失败',
     'bundle-management-unavailable': '插件组合管理暂不可用，恢复后再试',
+    'compaction-unavailable': '上下文压缩不可用，请检查压缩引擎是否就绪',
+    'bundle-not-found': '该插件组合不在当前 profile 中',
+    'bundle-patch-missing': '插件组合声明的补丁文件不存在',
+    'bundle-install-failed': '插件组合安装失败，已回滚到安装前的状态',
   },
   en: {
     unauthorized: 'The connection credential is no longer valid. Restart the app.',
@@ -78,6 +82,10 @@ const ERROR_COPY = {
     'browser-driver-unavailable': 'No supported browser executable was detected. Check your browser path.',
     'plugin-host-load-failed': 'The external plugin could not be loaded on the host.',
     'bundle-management-unavailable': 'Bundle management is unavailable right now. Try again once it recovers.',
+    'compaction-unavailable': 'Context compaction is unavailable. Check that the compaction engine is ready.',
+    'bundle-not-found': 'That plugin bundle is not selected in this profile.',
+    'bundle-patch-missing': 'A patch file the plugin bundle declares is missing.',
+    'bundle-install-failed': 'The plugin bundle could not be installed and was rolled back.',
   },
 } as const satisfies Readonly<Record<Locale, Readonly<Record<ErrorCode, string>>>>
 
