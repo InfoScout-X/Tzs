@@ -10,6 +10,9 @@
   "references": [
     {
       "path": "../../orchestration/contracts"
+    },
+    {
+      "path": "../llm"
     }
   ]
 }

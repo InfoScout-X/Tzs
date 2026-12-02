@@ -6,3 +6,8 @@ export type {
   ProviderCapabilityRequirements,
   FailoverDecision,
 } from '@tzs/contracts'
+
+export {
+  ByokFailoverRouter, ProviderRoutingError,
+  type ByokFailoverOptions, type FailoverCandidate, type FailoverChain, type FailoverStreamOptions, type ProviderRoute,
+} from './router.ts'
