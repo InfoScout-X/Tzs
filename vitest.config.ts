@@ -35,5 +35,9 @@ export default defineConfig({
     maxWorkers: defaultParallelism(process.env, undefined, LOCAL_TEST_PARALLELISM_CAP),
     testTimeout: 30_000,
     hookTimeout: 30_000,
+    // Vitest polls for one second by default. Several suites poll a turn that includes a real
+    // compaction pass, which takes seconds on a shared 2-core CI runner and milliseconds on a
+    // developer machine; the default turned a slow host into a fake assertion failure.
+    expect: { poll: { timeout: 15_000, interval: 100 } },
   },
 })
