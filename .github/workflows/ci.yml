@@ -34,9 +34,14 @@ jobs:
           "TEMP=$testTemp" >> $env:GITHUB_ENV
           "TMP=$testTemp" >> $env:GITHUB_ENV
           Write-Host "Windows runner temp directory: $testTemp"
-          # GitHub-hosted VM. Defender policy may block either setting independently.
-          try { Add-MpPreference -ExclusionPath @($env:WORKSPACE_PATH, $testTemp) -ErrorAction Stop } catch {}
-          try { Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction Stop } catch {}
+          # GitHub-hosted VM. Defender policy may block either setting independently, so record
+          # what actually took effect: a silent refusal here is indistinguishable from a working
+          # exclusion, and this step is the only Windows-only lever on file-system cost.
+          $paths = @($env:WORKSPACE_PATH, $testTemp, (Join-Path $env:WORKSPACE_PATH 'node_modules'))
+          try { Add-MpPreference -ExclusionPath $paths -ErrorAction Stop } catch { Write-Host "exclusion refused: $($_.Exception.Message)" }
+          try { Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction Stop } catch { Write-Host "realtime toggle refused: $($_.Exception.Message)" }
+          try { Write-Host "exclusion paths in effect: $((Get-MpPreference).ExclusionPath -join '; ')" } catch { Write-Host "exclusion state unreadable: $($_.Exception.Message)" }
+          try { Write-Host "realtime protection: $((Get-MpComputerStatus).RealTimeProtectionEnabled)" } catch { Write-Host "realtime state unreadable: $($_.Exception.Message)" }
       - uses: pnpm/action-setup@v4
         with:
           version: 11.28.5
