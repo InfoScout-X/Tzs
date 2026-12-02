@@ -39,6 +39,7 @@ export {
   type EvalScoreContext,
   type EvalScorer,
   type EvalSuiteResult,
+  type ToolExecutor,
 } from './runner.ts'
 export {
   compareBaseline,
@@ -46,3 +47,4 @@ export {
   toRegressionError,
   type RegressionThresholds,
 } from './regression.ts'
+export { CHARS_PER_TOKEN, estimateSequenceTokens, estimateTokens } from './tokens.ts'

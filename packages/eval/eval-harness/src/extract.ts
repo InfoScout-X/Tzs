@@ -18,6 +18,7 @@
 import type { EvalCaseV1, EvalJsonValue } from '@tzs/contracts'
 import { canonicalArgsHash } from './canonical.ts'
 import { asRecord, readArray, readNumber, readString } from './json.ts'
+import { estimateTokens } from './tokens.ts'
 import {
   generalizeText,
   redactEvalValue,
@@ -52,6 +53,8 @@ interface TurnRecord {
   readonly steps: { text: string; toolCalls: { name: string; argsHash: string }[] }[]
   firstTime?: number
   lastTime?: number
+  /** Real token usage summed from `assistant/message.data.usage`, when recorded. */
+  usageTokens?: number
 }
 
 const DEFAULT_MAX_TEXT = 2000
@@ -119,13 +122,15 @@ function newTurn(turn: number): TurnRecord {
 /**
  * Resolve redaction targets, folding in the session's own `cwd` when it lies
  * outside the home directory — otherwise a checkout path would survive verbatim.
+ *
+ * Extra `paths` from the caller are kept and merged with the recorded ones: an
+ * override adds targets, it never suppresses what the log itself exposes.
  */
 function resolveExtractionTargets(
   events: readonly unknown[],
   override: EvalRedactionTargets | undefined,
 ): ResolvedRedactionTargets {
   const targets = resolveRedactionTargets(override)
-  if (override?.paths !== undefined) return targets
   const declared: string[] = []
   for (const event of events) {
     const record = asRecord(event)
@@ -133,12 +138,15 @@ function resolveExtractionTargets(
     const cwd = readString(record['cwd'])
     if (cwd !== undefined) declared.push(cwd)
   }
-  const home = targets.homeDir.replace(/\\/gu, '/').toLowerCase()
+  const home = targets.homeDir.replace(/\\/gu, '/').replace(/\/+$/u, '').toLowerCase()
   const outside = declared.filter((path) => {
-    const normalized = path.replace(/\\/gu, '/').toLowerCase()
-    return !normalized.startsWith(home)
+    const normalized = path.replace(/\\/gu, '/').replace(/\/+$/u, '').toLowerCase()
+    // An empty home must not match everything: `startsWith('')` is always true.
+    if (home.length === 0) return true
+    // Compare on a path boundary so `/home/alice2` is not treated as inside `/home/alice`.
+    return normalized !== home && !normalized.startsWith(`${home}/`)
   })
-  return resolveRedactionTargets({ ...override, paths: outside })
+  return resolveRedactionTargets({ ...override, paths: [...(override?.paths ?? []), ...outside] })
 }
 
 function parseJsonl(text: string): readonly unknown[] {
@@ -200,6 +208,27 @@ function absorbAssistantMessage(
     toolCalls.push({ name, argsHash: canonicalArgsHash(item['arguments']) })
   }
   bucket.steps.push({ text, toolCalls })
+  const usage = readUsageTokens(data['usage'])
+  if (usage !== undefined) bucket.usageTokens = (bucket.usageTokens ?? 0) + usage
+}
+
+/**
+ * Read real token usage off a Session v4 `assistant/message`.
+ *
+ * `totalTokens` is the authoritative count when the adapter supplied it;
+ * otherwise input and output are summed. Both are disjoint in the frozen
+ * `TokenUsage` shape, so summing them never double counts.
+ */
+function readUsageTokens(value: unknown): number | undefined {
+  const usage = asRecord(value)
+  if (usage === undefined) return undefined
+  const total = readNumber(usage['totalTokens'])
+  if (total !== undefined && Number.isFinite(total) && total >= 0) return total
+  const input = readNumber(usage['inputTokens'])
+  const output = readNumber(usage['outputTokens'])
+  if (input === undefined && output === undefined) return undefined
+  const sum = (input ?? 0) + (output ?? 0)
+  return Number.isFinite(sum) && sum >= 0 ? sum : undefined
 }
 
 function absorbToolCall(bucket: TurnRecord, data: Record<string, unknown>): void {
@@ -244,9 +273,7 @@ function buildCase(
   if (fixtures.length === 0) return undefined
 
   const expectedTools: string[] = []
-  for (const call of bucket.calls) {
-    if (!expectedTools.includes(call.name)) expectedTools.push(call.name)
-  }
+  for (const call of bucket.calls) expectedTools.push(call.name)
 
   const finalText = [...bucket.steps].reverse().find((step) => step.text.length > 0)?.text
   const finalAssertions: { contains: string }[] = []
@@ -297,10 +324,14 @@ function buildCase(
   return built
 }
 
-/** Character-based token estimate for a turn, if the log carries any payload at all. */
+/**
+ * Token cost of a turn: the recorded `usage` when the log carries it, otherwise the
+ * same character estimate the runner charges against the budget.
+ */
 function recordedTokens(bucket: TurnRecord): number | undefined {
-  const text = [bucket.prompt ?? '', ...bucket.steps.map((step) => step.text)].join('')
-  return text.length === 0 ? undefined : Math.ceil(text.length / 4)
+  if (bucket.usageTokens !== undefined && bucket.usageTokens > 0) return bucket.usageTokens
+  const spent = estimateTokens([bucket.prompt ?? '', ...bucket.steps.map((step) => step.text)].join(''))
+  return spent === 0 ? undefined : spent
 }
 
 /** Wall-clock span of the recorded turn, used as a generous latency budget. */

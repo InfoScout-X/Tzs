@@ -20,6 +20,7 @@ import { join } from 'node:path'
 import type { EvalCaseV1, EvalJsonValue, EvalRunReport } from '@tzs/contracts'
 import { asRecord, readArray, readString } from './json.ts'
 import { canonicalArgsHash } from './canonical.ts'
+import { estimateSequenceTokens } from './tokens.ts'
 
 /** What a scorer sees about one finished case. */
 export interface EvalScoreContext {
@@ -71,7 +72,21 @@ export interface EvalHarnessOptions {
   readonly clock?: () => number
   /** Parent directory for the throwaway workspace; defaults to the OS temp directory. */
   readonly workspaceRoot?: string
+  /**
+   * Mock tool executor. Defaults to the case's own `(toolName, argsHash)` fixture
+   * table; override it to simulate a tool that now behaves differently, which is
+   * how a real sequence-drift regression is exercised.
+   *
+   * Return `undefined` to record the call as a missing fixture.
+   */
+  readonly executeTool?: ToolExecutor
 }
+
+/** Hook that stands in for the real tool layer during replay. */
+export type ToolExecutor = (
+  call: { readonly name: string; readonly argsHash: string },
+  context: { readonly case: EvalCaseV1; readonly step: number },
+) => EvalJsonValue | undefined
 
 /** Report plus per-case detail. */
 export interface EvalSuiteResult {
@@ -99,14 +114,14 @@ export class EvalHarnessRunner {
   }
 
   /** Run every case and return only the serialisable report. */
-  async runSuite(): Promise<EvalRunReport> {
-    const result = await this.runSuiteDetailed()
+  async runSuite(casesDir?: string): Promise<EvalRunReport> {
+    const result = await this.runSuiteDetailed(casesDir)
     return result.report
   }
 
   /** Run every case, keeping failures and scorer detail for the caller. */
-  async runSuiteDetailed(): Promise<EvalSuiteResult> {
-    const cases = await this.loadCases()
+  async runSuiteDetailed(casesDir?: string): Promise<EvalSuiteResult> {
+    const cases = casesDir === undefined ? await this.loadCases() : await this.loadCasesFrom(casesDir)
     const root = this.#options.workspaceRoot ?? tmpdir()
     await mkdir(root, { recursive: true })
     const workspace = await mkdtemp(join(root, 'tzs-eval-'))
@@ -126,10 +141,14 @@ export class EvalHarnessRunner {
   }
 
   /** Load `*.eval.json` files from `casesDir`, or return the in-memory cases. */
-  async loadCases(): Promise<readonly EvalCaseV1[]> {
-    if (this.#options.cases !== undefined) return this.#options.cases
-    const dir = this.#options.casesDir
+  async loadCases(casesDir?: string): Promise<readonly EvalCaseV1[]> {
+    if (casesDir === undefined && this.#options.cases !== undefined) return this.#options.cases
+    const dir = casesDir ?? this.#options.casesDir
     if (dir === undefined) return []
+    return this.loadCasesFrom(dir)
+  }
+
+  private async loadCasesFrom(dir: string): Promise<readonly EvalCaseV1[]> {
     const names = (await readdir(dir)).filter((name) => name.endsWith(CASE_FILE_SUFFIX)).sort()
     const loaded: EvalCaseV1[] = []
     for (const name of names) {
@@ -144,8 +163,10 @@ export class EvalHarnessRunner {
     const caseDir = join(workspace, sanitizeSegment(evalCase.id))
     await mkdir(caseDir, { recursive: true })
 
-    const table = buildToolTable(evalCase)
-    const targetSequence = recordedSequence(evalCase)
+    const execute = this.#options.executeTool ?? fixtureExecutor(evalCase)
+    // Similarity is measured against what the recording required, not against the
+    // mock steps themselves — self-comparison is always a perfect 1.0.
+    const targetSequence = [...evalCase.expectedTools]
     const toolSequence: string[] = []
     const failures: string[] = []
     let finalText = ''
@@ -160,11 +181,13 @@ export class EvalHarnessRunner {
       }
       stepsUsed += 1
       const decoded = decodeStep(step)
-      if (decoded.text !== undefined) finalText = decoded.text
+      // A trailing tool-only step carries `text: ''`; letting that overwrite the
+      // answer would erase `finalText` and fail every assertion on the way out.
+      if (decoded.text !== undefined && decoded.text.length > 0) finalText = decoded.text
       if (decoded.toolCalls.length === 0) continue
       for (const call of decoded.toolCalls) {
         toolSequence.push(call.name)
-        const output = table.get(toolKey(call.name, call.argsHash))
+        const output = execute(call, { case: evalCase, step: stepsUsed })
         await writeFile(
           join(caseDir, `step-${stepsUsed}-${sanitizeSegment(call.name)}.json`),
           JSON.stringify({ tool: call.name, argsHash: call.argsHash, output: output ?? null }),
@@ -176,7 +199,11 @@ export class EvalHarnessRunner {
     if (budgetExceeded) failures.push('max-steps-exceeded')
 
     const latencyMs = Math.max(0, clock() - started)
-    const tokens = estimateTokens(finalText)
+    // Same formula the extractor used to write `maxTokens`: prompt plus every step.
+    const tokens = estimateSequenceTokens([
+      evalCase.prompt,
+      ...evalCase.llmResponses.map((step) => decodeStep(step).text ?? ''),
+    ])
 
     for (const tool of evalCase.expectedTools) {
       if (!toolSequence.includes(tool)) failures.push(`missing-tool:${tool}`)
@@ -229,12 +256,22 @@ function toReportRow(outcome: EvalCaseOutcome): EvalRunReport['cases'][number] {
   }
 }
 
+/** Reject segments that would climb out of the workspace. */
 function sanitizeSegment(text: string): string {
-  return text.replace(/[^A-Za-z0-9._-]+/gu, '_').slice(0, 64) || 'case'
+  const cleaned = text.replace(/[^A-Za-z0-9._-]+/gu, '_').slice(0, 64)
+  // `.` and `..` survive the character filter and would escape the temp directory.
+  if (cleaned.length === 0 || /^\.+$/u.test(cleaned)) return 'case'
+  return cleaned
 }
 
 function toolKey(name: string, argsHash: string): string {
   return `${name}\u0000${argsHash}`
+}
+
+/** Default mock tool: look the call up in the case's own recorded fixtures. */
+function fixtureExecutor(evalCase: EvalCaseV1): ToolExecutor {
+  const table = buildToolTable(evalCase)
+  return (call) => table.get(toolKey(call.name, call.argsHash))
 }
 
 function buildToolTable(evalCase: EvalCaseV1): Map<string, EvalJsonValue> {
@@ -244,16 +281,6 @@ function buildToolTable(evalCase: EvalCaseV1): Map<string, EvalJsonValue> {
     if (!table.has(key)) table.set(key, fixture.output)
   }
   return table
-}
-
-/** The sequence the recording produced, used for similarity scoring. */
-function recordedSequence(evalCase: EvalCaseV1): string[] {
-  const sequence: string[] = []
-  for (const step of evalCase.llmResponses) {
-    const decoded = decodeStep(step)
-    for (const call of decoded.toolCalls) sequence.push(call.name)
-  }
-  return sequence.length > 0 ? sequence : [...evalCase.expectedTools]
 }
 
 interface DecodedStep {
@@ -283,6 +310,10 @@ function decodeStep(step: EvalJsonValue): DecodedStep {
   return text === undefined ? { toolCalls } : { text, toolCalls }
 }
 
+/**
+ * Assertion check. An assertion with neither `contains` nor `regex` cannot be
+ * satisfied by any output, so it fails rather than silently passing.
+ */
 function matchesAssertion(
   text: string,
   assertion: { readonly contains?: string; readonly regex?: string },
@@ -295,12 +326,13 @@ function matchesAssertion(
       return false
     }
   }
-  return true
+  return false
 }
 
 /** Normalised longest-common-subsequence ratio over tool names. */
 export function sequenceSimilarity(actual: readonly string[], expected: readonly string[]): number {
   if (actual.length === 0 && expected.length === 0) return 1
+  if (actual.length === 0 || expected.length === 0) return 0
   const table: number[][] = Array.from({ length: actual.length + 1 }, () =>
     Array.from({ length: expected.length + 1 }, () => 0),
   )
@@ -319,11 +351,6 @@ export function sequenceSimilarity(actual: readonly string[], expected: readonly
   return lcs / Math.max(actual.length, expected.length)
 }
 
-/** Cheap deterministic token estimate: four characters per token. */
-function estimateTokens(text: string): number {
-  return text.length === 0 ? 0 : Math.ceil(text.length / 4)
-}
-
 /** Validate the frozen case shape read from disk. */
 export function parseEvalCase(value: unknown, source = 'eval case'): EvalCaseV1 {
   const record = asRecord(value)
@@ -333,6 +360,11 @@ export function parseEvalCase(value: unknown, source = 'eval case'): EvalCaseV1 
   const prompt = readString(record['prompt'])
   const maxSteps = record['maxSteps']
   if (id === undefined || prompt === undefined) throw new Error(`${source}: missing id or prompt`)
-  if (typeof maxSteps !== 'number' || maxSteps < 1) throw new Error(`${source}: invalid maxSteps`)
+  if (typeof maxSteps !== 'number' || !Number.isFinite(maxSteps) || maxSteps < 1) {
+    throw new Error(`${source}: invalid maxSteps`)
+  }
+  for (const field of ['toolFixtures', 'llmResponses', 'expectedTools', 'finalAssertions'] as const) {
+    if (!Array.isArray(record[field])) throw new Error(`${source}: ${field} must be an array`)
+  }
   return value as EvalCaseV1
 }

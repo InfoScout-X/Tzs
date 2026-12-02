@@ -101,4 +101,57 @@ describe('compareBaseline', () => {
   it('returns no error for a passing diff', () => {
     expect(toRegressionError({ status: 'pass' })).toBeUndefined()
   })
+
+  it('treats a case the current run dropped as failed', () => {
+    const current = report(passing(['pwsh', 'read']), passing(['read', 'edit']))
+    const diff = compareBaseline(BASELINE, current)
+    expect(diff.status).toBe('fail')
+    if (diff.status !== 'fail') return
+    expect(diff.regressions).toEqual([{ caseId: 'case-3', reason: 'case-failed' }])
+  })
+
+  it('never passes an empty current report against a non-empty baseline', () => {
+    const diff = compareBaseline(BASELINE, { cases: [] })
+    expect(diff.status).toBe('fail')
+    if (diff.status !== 'fail') return
+    expect(diff.code).toBe(V03_ERROR_CODES.E30)
+    expect(diff.regressions.map((entry) => entry.caseId).sort()).toEqual(['case-1', 'case-2', 'case-3'])
+  })
+
+  it('flags unbounded growth from a zero baseline instead of skipping the check', () => {
+    const zeroed = report(passing(['pwsh', 'read'], 0, 0), passing(['read', 'edit'], 0, 0))
+    const grew = report(passing(['pwsh', 'read'], 40, 90), passing(['read', 'edit'], 0, 0))
+    const diff = compareBaseline(zeroed, grew)
+    expect(diff.status).toBe('fail')
+    if (diff.status !== 'fail') return
+    const reasons = diff.regressions.map((entry) => entry.reason)
+    expect(reasons).toContain('token-budget')
+    expect(reasons).toContain('latency-budget')
+  })
+
+  it('fails closed when a metric is not a finite number', () => {
+    const current = report(passing(['pwsh', 'read'], Number.NaN, 50), passing(['read', 'edit']), passing(['pwsh', 'pwsh', 'read']))
+    const diff = compareBaseline(BASELINE, current)
+    expect(diff.status).toBe('fail')
+    if (diff.status !== 'fail') return
+    expect(diff.regressions).toEqual([{ caseId: 'case-1', reason: 'token-budget' }])
+  })
+
+  it('does not flag a run sitting exactly on the threshold', () => {
+    // 125 * 1.2 is 150 within one ulp; the boundary itself must stay a pass.
+    const baseline = report(passing(['pwsh'], 125, 125))
+    const onThreshold = report(passing(['pwsh'], 150, 150))
+    expect(compareBaseline(baseline, onThreshold)).toEqual({ status: 'pass' })
+  })
+
+  it('flags a run one token past the threshold', () => {
+    const baseline = report(passing(['pwsh'], 125, 125))
+    const over = report(passing(['pwsh'], 151, 151))
+    const diff = compareBaseline(baseline, over)
+    expect(diff.status).toBe('fail')
+    if (diff.status !== 'fail') return
+    expect(new Set(diff.regressions.map((entry) => entry.reason))).toEqual(
+      new Set(['token-budget', 'latency-budget']),
+    )
+  })
 })

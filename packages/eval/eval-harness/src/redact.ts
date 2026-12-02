@@ -16,7 +16,7 @@
 
 import { userInfo } from 'node:os'
 import { homedir } from 'node:os'
-import { redactSecrets } from '@tzs/outbound-guard'
+import { REDACTION_PLACEHOLDER, redactSecrets } from '@tzs/outbound-guard'
 import type { EvalJsonValue } from '@tzs/contracts'
 
 /** Stands in for the recording machine's home directory. */
@@ -46,6 +46,32 @@ export interface ResolvedRedactionTargets {
  * every `user/message` mention in recorded tool output.
  */
 const GENERIC_NAMES = new Set(['user', 'users', 'home', 'root', 'node', 'app', 'admin'])
+
+/**
+ * Key names whose value is a credential no matter what it looks like. The shared
+ * rules only catch secrets with a recognisable shape or prefix; a hand-rolled
+ * opaque key sits in a plain value and would otherwise ship verbatim.
+ *
+ * Matching ignores case and separators, so `api_key`, `apiKey` and `API-KEY` are
+ * one name. Over-redacting a lookalike key is the intended failure direction.
+ */
+const SENSITIVE_KEY_PARTS = [
+  'apikey',
+  'accesskey',
+  'secret',
+  'token',
+  'password',
+  'passwd',
+  'credential',
+  'authorization',
+  'cookie',
+  'privatekey',
+] as const
+
+function isSensitiveKey(key: string): boolean {
+  const normalized = key.toLowerCase().replace(/[^a-z0-9]/gu, '')
+  return SENSITIVE_KEY_PARTS.some((part) => normalized.includes(part))
+}
 
 /** Fill missing targets from the running machine. */
 export function resolveRedactionTargets(targets: EvalRedactionTargets = {}): ResolvedRedactionTargets {
@@ -88,21 +114,22 @@ function pathVariants(path: string): readonly string[] {
 export function generalizeText(text: string, targets: ResolvedRedactionTargets): string {
   let result = text
   // Workspace paths first: they are the most specific, and the home directory is
-  // usually a shorter prefix of one.
+  // usually a shorter prefix of one. Case-insensitive because Windows paths are,
+  // and over-matching a path shape only ever generalises more.
   for (const path of targets.paths) {
     for (const variant of pathVariants(path)) {
-      result = result.replace(new RegExp(escapeRegExp(variant), 'gu'), WORKSPACE_PLACEHOLDER)
+      result = result.replace(new RegExp(escapeRegExp(variant), 'giu'), WORKSPACE_PLACEHOLDER)
     }
   }
   const home = targets.homeDir.trim()
   if (home.length > 0) {
     for (const variant of pathVariants(home)) {
-      result = result.replace(new RegExp(escapeRegExp(variant), 'gu'), USER_HOME_PLACEHOLDER)
+      result = result.replace(new RegExp(escapeRegExp(variant), 'giu'), USER_HOME_PLACEHOLDER)
     }
   }
   const name = targets.userName.trim()
   if (name.length >= 3 && !GENERIC_NAMES.has(name.toLowerCase())) {
-    result = result.replace(new RegExp(`\\b${escapeRegExp(name)}\\b`, 'gu'), USER_NAME_PLACEHOLDER)
+    result = result.replace(new RegExp(`\\b${escapeRegExp(name)}\\b`, 'giu'), USER_NAME_PLACEHOLDER)
   }
   return scrubCredentials(result)
 }
@@ -134,7 +161,33 @@ export function redactEvalValue(value: EvalJsonValue, targets: ResolvedRedaction
   for (const key of Object.keys(record)) {
     const member = record[key]
     if (member === undefined) continue
-    out[generalizeText(key, targets)] = redactEvalValue(member, targets)
+    // A key that names a credential makes its whole value a secret, whatever
+    // shape the value has — an opaque key has no prefix for the rules to catch.
+    out[generalizeText(key, targets)] = isSensitiveKey(key)
+      ? redactUnderSensitiveKey(member, targets)
+      : redactEvalValue(member, targets)
+  }
+  return out
+}
+
+/**
+ * Blank a value sitting under a credential-named key.
+ *
+ * Containers keep their shape so callers can still walk them; only the leaves —
+ * the actual secret material — are replaced.
+ */
+function redactUnderSensitiveKey(value: EvalJsonValue, targets: ResolvedRedactionTargets): EvalJsonValue {
+  if (typeof value === 'string') return value.length === 0 ? value : REDACTION_PLACEHOLDER
+  if (value === null || typeof value === 'number' || typeof value === 'boolean') return REDACTION_PLACEHOLDER
+  if (Array.isArray(value)) {
+    return value.map((item: EvalJsonValue) => redactUnderSensitiveKey(item, targets))
+  }
+  const record = value as { readonly [key: string]: EvalJsonValue }
+  const out: { [key: string]: EvalJsonValue } = {}
+  for (const key of Object.keys(record)) {
+    const member = record[key]
+    if (member === undefined) continue
+    out[generalizeText(key, targets)] = redactUnderSensitiveKey(member, targets)
   }
   return out
 }

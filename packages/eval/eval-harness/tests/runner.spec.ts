@@ -1,12 +1,13 @@
 import { existsSync } from 'node:fs'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { EvalCaseV1 } from '@tzs/contracts'
 import { describe, expect, it } from 'vitest'
 import { extractEvalCaseFromSession } from '../src/extract.ts'
-import { EvalHarnessRunner, sequenceSimilarity } from '../src/runner.ts'
-import type { EvalScorer } from '../src/runner.ts'
+import { EvalHarnessRunner, parseEvalCase, sequenceSimilarity } from '../src/runner.ts'
+import type { EvalScorer, ToolExecutor } from '../src/runner.ts'
+import { estimateSequenceTokens } from '../src/tokens.ts'
 import { buildSessionJsonl } from './fixtures.ts'
 
 const CASES = extractEvalCaseFromSession(buildSessionJsonl())
@@ -148,10 +149,119 @@ describe('EvalHarnessRunner', () => {
       await expect(
         new EvalHarnessRunner({ cases: CASES, workspaceRoot: root, scorers: [exploding] }).runSuiteDetailed(),
       ).rejects.toThrow('scorer blew up')
-      const remaining = await import('node:fs/promises').then((fs) => fs.readdir(root))
+      const remaining = await readdir(root)
       expect(remaining).toEqual([])
     } finally {
       await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('measures similarity against expectedTools, not against its own steps', async () => {
+    const drifted: EvalCaseV1 = {
+      ...CASES[0]!,
+      id: 'drifted',
+      // The recording asked for three tools; the mock model now only reaches two.
+      expectedTools: [...CASES[0]!.expectedTools, 'edit'],
+    }
+    const { outcomes } = await new EvalHarnessRunner({ cases: [drifted] }).runSuiteDetailed()
+    const outcome = outcomes[0]!
+    expect(outcome.toolSequenceSimilarity).toBeLessThan(1)
+    expect(outcome.failures).toContain('missing-tool:edit')
+  })
+
+  it('lets a mock tool executor drift the sequence so a regression is observable', async () => {
+    const silent: ToolExecutor = () => ({ text: 'noop', isError: false })
+    const { outcomes } = await new EvalHarnessRunner({ cases: [CASES[0]!], executeTool: silent }).runSuiteDetailed()
+    // The executor answered every call, so nothing is missing; the sequence is intact.
+    expect(outcomes[0]?.failures).toEqual([])
+    expect(outcomes[0]?.toolSequenceSimilarity).toBe(1)
+
+    const dropping: ToolExecutor = (call) =>
+      call.name === 'edit' ? undefined : { text: 'ok', isError: false }
+    const dropped = await new EvalHarnessRunner({ cases: [CASES[0]!], executeTool: dropping }).runSuiteDetailed()
+    expect(dropped.outcomes[0]?.failures.some((failure) => failure.startsWith('missing-fixture:'))).toBe(
+      CASES[0]!.expectedTools.includes('edit'),
+    )
+  })
+
+  it('keeps the last answer when a trailing tool-only step has empty text', async () => {
+    const trailing: EvalCaseV1 = {
+      ...CASES[0]!,
+      id: 'trailing-tool-step',
+      llmResponses: [
+        { text: 'the answer is 42', toolCalls: [{ name: 'pwsh', argsHash: CASES[0]!.toolFixtures[0]!.argsHash }] },
+        { text: '', toolCalls: [{ name: 'read', argsHash: CASES[0]!.toolFixtures[0]!.argsHash }] },
+      ],
+      expectedTools: ['pwsh'],
+      finalAssertions: [{ contains: 'the answer is 42' }],
+      maxSteps: 4,
+      maxTokens: 1_000,
+    }
+    const { outcomes } = await new EvalHarnessRunner({ cases: [trailing] }).runSuiteDetailed()
+    expect(outcomes[0]?.finalText).toBe('the answer is 42')
+    expect(outcomes[0]?.failures).not.toContain('assertion-failed')
+    expect(outcomes[0]?.tokens).toBeGreaterThan(0)
+  })
+
+  it('keeps a case id like ".." inside the workspace', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'tzs-eval-escape-'))
+    try {
+      const evil: EvalCaseV1 = { ...CASES[0]!, id: '..' }
+      const { report } = await new EvalHarnessRunner({
+        cases: [evil],
+        workspaceRoot: root,
+        clock: frozenClock(),
+      }).runSuiteDetailed()
+      expect(report.cases[0]?.caseId).toBe('..')
+      // The run still happened; the marker file landed under a sanitised segment.
+      const outer = await readdir(root)
+      expect(outer).toEqual([])
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects malformed cases before replaying them', () => {
+    const good = { ...CASES[0]! } as unknown as Record<string, unknown>
+    expect(() => parseEvalCase({ ...good, maxSteps: 0 })).toThrow(/maxSteps/u)
+    expect(() => parseEvalCase({ ...good, maxSteps: Number.NaN })).toThrow(/maxSteps/u)
+    expect(() => parseEvalCase({ ...good, maxSteps: Number.POSITIVE_INFINITY })).toThrow(/maxSteps/u)
+    expect(() => parseEvalCase({ ...good, toolFixtures: undefined })).toThrow(/toolFixtures/u)
+    expect(() => parseEvalCase({ ...good, llmResponses: {} })).toThrow(/llmResponses/u)
+    expect(() => parseEvalCase({ ...good, expectedTools: null })).toThrow(/expectedTools/u)
+    expect(() => parseEvalCase({ ...good, finalAssertions: 'nope' })).toThrow(/finalAssertions/u)
+  })
+
+  it('fails an assertion that carries neither contains nor regex', async () => {
+    const broken: EvalCaseV1 = {
+      ...CASES[0]!,
+      id: 'empty-assertion',
+      finalAssertions: [{} as { contains: string }],
+    }
+    const { outcomes } = await new EvalHarnessRunner({ cases: [broken] }).runSuiteDetailed()
+    expect(outcomes[0]?.status).toBe('fail')
+    expect(outcomes[0]?.failures).toContain('assertion-failed')
+  })
+
+  it('counts tokens over the prompt and every step, matching the extractor', async () => {
+    const { outcomes } = await new EvalHarnessRunner({ cases: [CASES[0]!], clock: frozenClock() }).runSuiteDetailed()
+    const evalCase = CASES[0]!
+    const stepTexts = evalCase.llmResponses.map((step) =>
+      typeof step === 'string' ? step : ((step as { text?: string }).text ?? ''),
+    )
+    expect(outcomes[0]?.tokens).toBe(estimateSequenceTokens([evalCase.prompt, ...stepTexts]))
+    // Bigger than the final answer alone: the whole payload is charged.
+    expect(outcomes[0]?.tokens).toBeGreaterThan(Math.ceil((outcomes[0]?.finalText.length ?? 0) / 4))
+  })
+
+  it('accepts a casesDir argument on runSuite', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'tzs-eval-arg-'))
+    try {
+      await writeFile(join(dir, 'one.eval.json'), JSON.stringify(CASES[0]), 'utf8')
+      const report = await new EvalHarnessRunner({ clock: frozenClock() }).runSuite(dir)
+      expect(report.cases.map((row) => row.caseId)).toEqual([CASES[0]!.id])
+    } finally {
+      await rm(dir, { recursive: true, force: true })
     }
   })
 })

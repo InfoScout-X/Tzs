@@ -9,7 +9,9 @@
  *
  * Four things can regress a run: a case that used to pass now fails, a required
  * tool disappears (or the tool sequence drifts below the similarity floor), the
- * token count grows past the baseline or the case budget, or latency does.
+ * token count grows past the baseline or the case budget, or latency does. A case
+ * the baseline ran and the current run no longer reports also counts as failed —
+ * a shrinking suite must never read as an improvement.
  * @module @tzs/eval-harness/regression
  */
 
@@ -56,13 +58,16 @@ export function compareBaseline(
   currentReport: EvalRunReport,
   thresholds: RegressionThresholds = {},
 ): EvalRegressionDiff {
-  const tokenGrowth = thresholds.tokenGrowthRatio ?? DEFAULT_TOKEN_GROWTH
-  const latencyGrowth = thresholds.latencyGrowthRatio ?? DEFAULT_LATENCY_GROWTH
-  const minSimilarity = thresholds.minToolSequenceSimilarity ?? DEFAULT_MIN_SIMILARITY
+  const tokenGrowth = finiteOr(thresholds.tokenGrowthRatio, DEFAULT_TOKEN_GROWTH)
+  const latencyGrowth = finiteOr(thresholds.latencyGrowthRatio, DEFAULT_LATENCY_GROWTH)
+  const minSimilarity = finiteOr(thresholds.minToolSequenceSimilarity, DEFAULT_MIN_SIMILARITY)
   const baseline = new Map(baselineReport.cases.map((row) => [row.caseId, row]))
   const regressions: { caseId: string; reason: RegressionReason }[] = []
 
+  const seen = new Set<string>()
+
   for (const current of currentReport.cases) {
+    seen.add(current.caseId)
     const previous = baseline.get(current.caseId)
     if (previous === undefined) {
       // Brand-new case: nothing to regress against, only its own verdicts apply.
@@ -82,6 +87,12 @@ export function compareBaseline(
       push(regressions, current.caseId, 'missing-tool')
     }
     checkBudgets(current, previous, tokenGrowth, latencyGrowth, regressions)
+  }
+
+  // A case the baseline ran and this run dropped is a failure, not a skip: a
+  // shrinking suite would otherwise read as an improvement.
+  for (const caseId of baseline.keys()) {
+    if (!seen.has(caseId)) push(regressions, caseId, 'case-failed')
   }
 
   if (regressions.length === 0) return { status: 'pass' }
@@ -111,12 +122,31 @@ function checkBudgets(
   latencyGrowth: number,
   regressions: { caseId: string; reason: RegressionReason }[],
 ): void {
-  if (previous.tokens > 0 && current.tokens > previous.tokens * (1 + tokenGrowth)) {
+  if (exceedsBudget(current.tokens, previous.tokens, tokenGrowth)) {
     push(regressions, current.caseId, 'token-budget')
   }
-  if (previous.latencyMs > 0 && current.latencyMs > previous.latencyMs * (1 + latencyGrowth)) {
+  if (exceedsBudget(current.latencyMs, previous.latencyMs, latencyGrowth)) {
     push(regressions, current.caseId, 'latency-budget')
   }
+}
+
+/**
+ * True when `current` outgrew `previous` by more than `ratio`.
+ *
+ * A zero baseline is not a free pass: any positive growth from nothing is
+ * unbounded, so it counts as exceeded. A non-finite metric fails closed — a
+ * measurement bug must never read as "within budget".
+ */
+function exceedsBudget(current: number, previous: number, ratio: number): boolean {
+  if (!Number.isFinite(current) || !Number.isFinite(previous) || !Number.isFinite(ratio)) return true
+  const allowed = previous * (1 + ratio)
+  // `previous * (1 + ratio)` lands an ulp off the exact threshold, so a run
+  // sitting exactly on the boundary must not be rounded into a violation.
+  return current - allowed > Math.abs(allowed) * 1e-9
+}
+
+function finiteOr(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
 }
 
 /** True when the current run lost a tool the baseline exercised. */
