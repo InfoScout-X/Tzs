@@ -439,7 +439,9 @@ function mountSessionMods(
   wiring: PonytailWiring,
 ): ModHookMount {
   let disposeSection: (() => void) | undefined
-  let disposeCommands: (() => void) | undefined
+  // One mod may register several commands, so each remover has to be kept: a
+  // single slot would leave every one but the last bound to a dead session.
+  const disposeCommands: Array<() => void> = []
   const prompt: ModPromptPort = {
     order: name => ctx.systemPrompt.getSectionOrder(name as PromptSectionOrderName),
     section: (name, order, text) => {
@@ -452,7 +454,7 @@ function mountSessionMods(
     sessionId: async () => live.record.sessionId,
     projectRoot: live.record.workspaceDir,
     registerCommand: async (definition: ModCommandDefinition) => {
-      disposeCommands = runtimeCtx.commands.register({
+      disposeCommands.push(runtimeCtx.commands.register({
         name: definition.name,
         description: definition.description,
         ...(definition.argumentHint === undefined ? {} : { input: { hint: definition.argumentHint } }),
@@ -468,13 +470,13 @@ function mountSessionMods(
           }) as { readonly text?: string } | undefined
           return { kind: 'success', ...(answer?.text === undefined ? {} : { text: answer.text }) }
         },
-      })
+      }))
     },
   })
   // The bridge holds its own fiber effect; this drops the two things it created
   // through the ports above when the session goes away.
   ctx.effect(() => () => {
-    disposeCommands?.()
+    for (const dispose of disposeCommands) dispose()
     disposeSection?.()
   }, 'direct-chat.ponytail')
   return mount

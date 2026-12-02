@@ -14,11 +14,11 @@ TZS-SPEC-19 S19.2 + S19.3 验收记录（整改后）
 ------------
 
 packages/platform/compat/src/mod-hook-bridge.ts
-  0841311b25e90063afd5e8f17a98f65bbe01e93904b1f20f3c293b6258eef8a2  12525 字节  （新建）
+  dd2a595b4c5892ba8060e8fcacbfcfdf909c0474513ba5e5e48101317cf191eb  12730 字节  （新建）
 packages/platform/compat/src/index.ts
   f22b0f43e059c55d11beb0b7e26239492b3f1800e828fa61bf20b625b44ba525  4347 字节  （追加导出一块）
 packages/platform/compat/tests/mod-hook-bridge.spec.ts
-  94cd8987937b077e1fbb092d53794ff0833f47b2259d4643c46a9237008a22f3  12572 字节  （新建）
+  cc3f720b366508c3d7f32b1a8a8aa3dcf5491be5adb634d13fd1d38723c0bc26  12846 字节  （新建）
 packages/agent/system-prompt/src/index.ts
   22d90cef84798c7bc2791ae01388787d6d22c9470b711a9ae662b90ede72295d  30485 字节
 packages/agent/agent-tool-presentation/src/report.ts
@@ -26,7 +26,7 @@ packages/agent/agent-tool-presentation/src/report.ts
 packages/agent/agent-tool-presentation/src/index.ts
   482db7e7eeb768d928114f14f466da6151b082b16fe7928ecfbc11f099d4e000  2215 字节
 packages/agent/agent-tool-presentation/tests/report.spec.ts
-  d8907ab68ea8b747369aaa7f12ae8d49694ba0c19d2260d3b1a3ce63aedada2a  4896 字节  （新建）
+  e090688feb5182e5c3a3024e16767551adef40e896d56b809ae58f5f0d02f144  5000 字节  （新建）
 packages/client/panel/src/copy.ts
   c2b649e467bd747be015a2c25493d283a65e0b1a29a0c069b47fa377535e3e72  16889 字节
 packages/client/panel/src/components.tsx
@@ -48,7 +48,7 @@ mods/tzs-ponytail/tests/mode.spec.ts
 mods/tzs-ponytail/README.md
   15fbfaf0e7f415fb26dc6b3ed0f1d4bd493016ad3569f73517ce0f6762e96a98  2997 字节
 apps/desktop-host/src/direct-chat.ts
-  f053e5f27f4bbedcb00e2323aaacd6e280965fe271ab4cf86c61bfec875b7de6  142370 字节
+  e8e8189531e72cfe13aa7b40a18d33dd10f0be71a9c4c0884674c33e493805a6  142558 字节
 apps/desktop-host/tests/s13-cf-direct-chat.spec.ts
   0677cd010c998cfd51e468987750789247e4835b05f14d8def54d6783ea3bfc7  29401 字节
 
@@ -89,6 +89,13 @@ apps/desktop-host/tests/s13-cf-direct-chat.spec.ts
 才自己注册 tzs-ponytail:rules，否则由 mod 注册。同名注册两次会抛错，这条
 判据是硬约束。
 
+命令注销器（第二轮验收修复）：mountSessionMods 里原先用 let disposeCommands
+标量接收 runtimeCtx.commands.register 的返回值，而 ponytail 一次 session.start
+会注册 4 个命令（ponytail + 三份报告），每次赋值覆盖前值，会话销毁时只释放了
+最后一个，前三个命令与会话的绑定一直挂到进程结束。改为
+const disposeCommands: Array<() => void> = []，注册时 push，ctx.effect 清理时
+逐个调用。
+
 三处由此暴露并修掉的真实缺陷（假 $ 阶段全部看不见）：
 
   一、handleSlashCommand 只认 /help /clear /compact /permission /model，
@@ -123,6 +130,14 @@ mod 一句 $.store.get('llm.apiKey') 就绕过了 $.settings.read 的 redactSett
 单测覆盖：允许读写两个命名空间；$.store.get('llm.apiKey')、
 $.store.set('system.secret', …) 与越界 keys() 全部抛错。
 
+复验追加（第二轮验收）：assertModPrefix 原先写的是
+MOD_STORE_PREFIXES.some(known => prefix.startsWith(known) || known.startsWith(prefix))，
+后半截让 ''、't'、'tzs.' 全部通过，随后 ports.settings.keys(prefix) 把宿主
+包括 llm.apiKey 在内的全部 key 交给 mod —— 等于把命名空间守卫整个绕过。
+删掉 known.startsWith(prefix) 后只允许从命名空间往下收窄。单测补
+$.store.keys('')、$.store.keys('tzs.')、$.store.keys('t') 三条，均要求抛
+sandbox-denied。回退该修复实测：这三个尝试全部成功，失败数从 6 掉到 3。
+
 P2-1（短路语义与 dispose 返回值）：dispatch 改成真正的链式 run(index, payload)，
 只有当前 hook 显式调用 next(updatedPayload) 才继续下一条匹配 listener；不调用
 next() 就直接返回（command.run 处理完 /ponytail 即属此类）。释放后
@@ -135,7 +150,8 @@ dispatch 返回**原始 payload**（不是 undefined），实现、JSDoc、单�
 P1-2：packages/agent/agent-tool-presentation/src/index.ts 已 re-export
 report.ts 的 EMPTY_WORK_REPORT / parseWorkReportBlocks / buildWorkReport /
 isValidationTool / WorkReport / WorkReportInput / WorkReportShortcut，
-report.spec.ts 直接从 ../src/index.ts 导入，原有 deprecated 导出未动。
+report.spec.ts 从 ../src/index.ts 导入（因而直接验证 re-export 本身），
+原有 deprecated 导出未动。lib/types/index.d.ts 生成产物已确认含这 7 项。
 
 P1-3a（多会话串台）：具名段闭包原先捕获第一个会话的 state，同一 ctx 上第二个
 会话永远渲染第一个会话的档位。现在

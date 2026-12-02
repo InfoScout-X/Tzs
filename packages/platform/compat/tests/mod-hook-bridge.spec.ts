@@ -244,6 +244,11 @@ describe('mountModHooks: store namespaces', () => {
             () => $.store.set('llm.apiKey', 'overwritten'),
             () => $.store.delete('llm.apiKey'),
             () => $.store.keys('llm.'),
+            // Empty and partial prefixes must not widen the listing back to the
+            // whole settings store — `''` used to pass and return every key.
+            () => $.store.keys(''),
+            () => $.store.keys('tzs.'),
+            () => $.store.keys('t'),
           ]) {
             try {
               await attempt()
@@ -260,7 +265,7 @@ describe('mountModHooks: store namespaces', () => {
 
     await mount.dispatch('prompt.context', { blocks: [] })
 
-    expect(failures).toHaveLength(3)
+    expect(failures).toHaveLength(6)
     expect(failures.every(message => message.includes('is outside the mod store'))).toBe(true)
     expect(wired.settings.write).not.toHaveBeenCalled()
     expect(wired.settings.remove).not.toHaveBeenCalled()

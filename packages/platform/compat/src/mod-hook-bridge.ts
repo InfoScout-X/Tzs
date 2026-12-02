@@ -290,7 +290,10 @@ function assertModKey(key: string): string {
  * @returns the same prefix, when it stays inside one mod namespace.
  */
 function assertModPrefix(prefix: string): string {
-  if (MOD_STORE_PREFIXES.some(known => prefix.startsWith(known) || known.startsWith(prefix))) return prefix
+  // `known.startsWith(prefix)` would accept '', 't' and 'tzs.' — and the caller
+  // then lists the whole settings store, credentials included. Narrowing from a
+  // namespace downwards is the only direction that stays inside it.
+  if (MOD_STORE_PREFIXES.some(known => prefix.startsWith(known))) return prefix
   throw new Error(`sandbox-denied: "${prefix}" is outside the mod store`)
 }
 

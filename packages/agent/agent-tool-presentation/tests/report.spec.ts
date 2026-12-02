@@ -5,7 +5,9 @@ import {
   buildWorkReport,
   isValidationTool,
   parseWorkReportBlocks,
-} from '../src/report.ts'
+// Through the package entry, so the re-export this slice added is what the
+// tests actually depend on.
+} from '../src/index.ts'
 
 describe('parseWorkReportBlocks', () => {
   it('reads the three Chinese labels with their bullets', () => {
