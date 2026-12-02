@@ -60,8 +60,9 @@ export function projectSessionRow(event: unknown, includeInternal: boolean): Ses
     case 'assistant/message': {
       const source = asRecord(data?.source)?.kind
       if (row.type === 'user/message' && !includeInternal && (source === 'skill-catalog' || source === 'runtime-context')) return undefined
-      const content = row.type === 'user/message' ? data?.content : message?.content
-      body = { kind: row.type, content: Array.isArray(content) ? content : [], turn: data?.turn, step: data?.step }
+      const input = row.type === 'user/message' ? data?.content : message?.content
+      const content = typeof input === 'string' ? [{ type: 'text', text: input }] : Array.isArray(input) ? input : []
+      body = { kind: row.type, content, turn: data?.turn, step: data?.step }
       preview = firstText(content)
       break
     }

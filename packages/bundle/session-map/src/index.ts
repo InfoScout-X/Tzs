@@ -1,11 +1,13 @@
 // 复用形态: F4 | 来源: dsh-synapse-main/docs/architecture.md:77 (MIT)
 // sync-upstream: no
-import { Buffer } from 'node:buffer'
-import { PAGED_SESSION_BUDGET, type PagedSessionIndexEntry } from '@tzs/contracts'
+import type { PagedSessionBudget, PagedSessionIndexEntry } from '@tzs/contracts'
 
 export const VERSION = '0.0.0'
 
 export type { PagedSessionPage } from '@tzs/contracts'
+
+// Check the limit against the contract without loading its Node-only runtime exports.
+const previewChars: PagedSessionBudget['previewChars'] = 280
 
 /** A visible parent-to-child edge in the read-only session map. */
 export interface SessionMapEdge {
@@ -37,13 +39,24 @@ export interface SessionBranchDiff {
   readonly rightOnly: readonly number[]
 }
 
+function copyUtf16(value: string, end = value.length): string {
+  const chunkSize = 4096
+  let result = ''
+  for (let start = 0; start < end; start += chunkSize) {
+    const units = new Uint16Array(Math.min(chunkSize, end - start))
+    for (let i = 0; i < units.length; i += 1) units[i] = value.charCodeAt(start + i)
+    result += String.fromCharCode(...units)
+  }
+  return result
+}
+
 /** Keep the 280-code-unit limit without splitting a surrogate pair or retaining a slice. */
 function ownedPreview(value: string): string {
-  let end = Math.min(value.length, PAGED_SESSION_BUDGET.previewChars)
+  let end = Math.min(value.length, previewChars)
   const left = value.charCodeAt(end - 1)
   const right = value.charCodeAt(end)
   if (left >= 0xd800 && left <= 0xdbff && right >= 0xdc00 && right <= 0xdfff) end -= 1
-  return Buffer.from(value.slice(0, end), 'utf16le').toString('utf16le')
+  return copyUtf16(value, end)
 }
 
 /**
@@ -67,7 +80,7 @@ export function buildSessionMapGraph(entries: readonly PagedSessionIndexEntry[])
       throw new RangeError('Session map parents must precede their child.')
     }
     const node = Object.freeze({
-      seq, kind: Buffer.from(kind, 'utf16le').toString('utf16le'), preview: ownedPreview(preview),
+      seq, kind: copyUtf16(kind), preview: ownedPreview(preview),
       ...(parentSeq === undefined ? {} : { parentSeq }),
     })
     if (parentSeq === undefined || !nodesBySeq.has(parentSeq)) {

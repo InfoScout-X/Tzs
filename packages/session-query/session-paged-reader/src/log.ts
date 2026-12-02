@@ -4,6 +4,7 @@ import { Buffer } from 'node:buffer'
 import { open, type FileHandle } from 'node:fs/promises'
 import { constants, createZstdDecompress } from 'node:zlib'
 import { TzsError } from '@tzs/error'
+import { asRecord } from './values.ts'
 
 const MiB = 1024 * 1024
 const chunkBytes = 64 * 1024
@@ -20,8 +21,8 @@ export class SessionLogLimitError extends TzsError {
   }
 }
 
-function corruptLog(): TzsError {
-  return new TzsError('Session log contains an invalid record or Zstandard frame.', 'CORRUPT_SESSION_LOG')
+function corruptLog(options?: ErrorOptions): TzsError {
+  return new TzsError('Session log contains an invalid record or Zstandard frame.', 'CORRUPT_SESSION_LOG', options)
 }
 
 /** Read only bytes present in the opened file when the snapshot was taken. */
@@ -115,6 +116,9 @@ async function scanDecodedFrames(data: Buffer, consume: (chunk: Buffer) => void)
         stream.end((cause?: Error | null) => cause ? reject(cause) : resolve())
       })
     }
+  } catch (cause: unknown) {
+    if (asRecord(cause)?.code === 'ZSTD_error_checksum_wrong') throw corruptLog({ cause })
+    throw cause
   } finally {
     stream.destroy()
   }

@@ -14,6 +14,8 @@ export interface PagedSessionMetadata {
   readonly entries: readonly PagedSessionIndexEntry[]
 }
 
+type MetadataEntryInput = Omit<PagedSessionIndexEntry, 'parentSeq'> & { readonly parentSeq?: number | undefined }
+
 interface LockOwner {
   readonly pid: number
   readonly host: string
@@ -63,7 +65,7 @@ function validMetadata(value: unknown): value is PagedSessionMetadata {
     if (entry === undefined || !isSequence(entry.seq) || entry.seq <= previous
       || typeof entry.kind !== 'string' || entry.kind.length === 0 || entry.kind.length > 128
       || typeof entry.preview !== 'string' || copyPreview(entry.preview) !== entry.preview
-      || Object.keys(entry).length !== 3 + Number(entry.parentSeq !== undefined)
+      || Object.keys(entry).length !== 3 + Number(Object.hasOwn(entry, 'parentSeq'))
       || (entry.parentSeq !== undefined && (!isSequence(entry.parentSeq) || entry.parentSeq >= entry.seq))) return false
     previous = entry.seq
   }
@@ -120,8 +122,13 @@ async function reapExpiredOwner(path: string, staleMs: number, reaper: LockOwner
     // Each token has a single reaper. Recheck under that guard before unlinking.
     const current = await readOwner(path)
     if (current?.token !== owner.token) return
-    const { mtimeMs } = await stat(path)
-    if (Date.now() - mtimeMs >= staleMs && pidIsGone(owner.pid)) await unlink(path)
+    const snapshot = await stat(path).catch((error: unknown) => {
+      if (errorCode(error) === 'ENOENT') return undefined
+      throw error
+    })
+    if (snapshot !== undefined && Date.now() - snapshot.mtimeMs >= staleMs && pidIsGone(owner.pid)) {
+      await removeIfPresent(path)
+    }
   } finally {
     await removeIfPresent(guardPath)
   }
@@ -148,7 +155,7 @@ export async function acquireSessionIndexLock(
 }
 
 /** Validate the previous sidecar before atomically publishing a new index. */
-export async function writeSessionMetadata(path: string, entries: readonly PagedSessionIndexEntry[]): Promise<void> {
+export async function writeSessionMetadata(path: string, entries: readonly MetadataEntryInput[]): Promise<void> {
   const data = { version: 1, entries }
   if (!validMetadata(data)) throw corruptMetadata()
   const content = Buffer.from(JSON.stringify(data), 'utf8')

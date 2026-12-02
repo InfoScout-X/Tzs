@@ -55,4 +55,10 @@ describe('read-only session map', () => {
     expect(() => buildSessionMapGraph([{ ...row, parentSeq: 2 }])).toThrow(RangeError)
     expect(buildSessionMapGraph([]).mainline).toEqual([])
   })
+
+  it('preserves exact UTF-16 code units in browser-safe copies', () => {
+    const kind = '\ufeff' + 'x'.repeat(8_200) + '\ud800'
+    const preview = '\ufeff😀\ud800'
+    expect(buildSessionMapGraph([{ seq: 1, kind, preview }]).nodes).toEqual([{ seq: 1, kind, preview }])
+  })
 })

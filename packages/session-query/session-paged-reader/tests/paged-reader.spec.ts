@@ -1,15 +1,20 @@
 // 复用形态: F4 | 来源: dsh-synapse-main/test/body-budget.test.js:25 (MIT)
 // sync-upstream: no
 import { execFile } from 'node:child_process'
-import { appendFile, mkdtemp, readFile, rm, truncate, unlink, utimes, writeFile } from 'node:fs/promises'
+import { appendFile, mkdtemp, readFile, rm, stat, truncate, unlink, utimes, writeFile } from 'node:fs/promises'
 import { hostname, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { constants, createZstdCompress, zstdCompressSync } from 'node:zlib'
-import { expect, it, onTestFinished } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { PAGED_SESSION_BUDGET, V03_ERROR_CODES, type PagedSessionMessage } from '@tzs/contracts'
 import { TzsError } from '@tzs/error'
 import { acquireSessionIndexLock, detachSlicedString, readSessionIndex, readSessionMetadata, readSessionPage, writeSessionMetadata } from '../src/index.ts'
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs/promises')>()
+  return { ...fs, stat: vi.fn(fs.stat), unlink: vi.fn(fs.unlink) }
+})
 
 const MiB = 1024 * 1024
 const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value))
@@ -63,7 +68,27 @@ it('reads concatenated frames around skippable data, split UTF-8, and an incompl
   const invalidChecksum = zstdCompressSync(first, { params: { [constants.ZSTD_c_checksumFlag]: 1 } })
   invalidChecksum[invalidChecksum.length - 1] = invalidChecksum.at(-1)! ^ 1
   await writeFile(archive, invalidChecksum)
-  await expect(readSessionIndex(archive)).rejects.toBeInstanceOf(Error)
+  for (const read of [readSessionIndex, readSessionPage]) {
+    await expect(read(archive)).rejects.toMatchObject({
+      code: 'CORRUPT_SESSION_LOG',
+      cause: { code: 'ZSTD_error_checksum_wrong' },
+    })
+  }
+})
+
+it('projects string content into both previews and paged text parts', async () => {
+  const { live } = await fixture()
+  const long = '😀'.repeat(18_000)
+  await writeFile(live,
+    line({ seq: 1, type: 'user/message', data: { content: '用户输入' } }) +
+    line({ seq: 2, type: 'assistant/message', data: { message: { content: long } } }) +
+    line({ seq: 3, type: 'user/message', data: { content: '' } }))
+  expect((await readSessionIndex(live)).map(item => item.preview)).toEqual(['用户输入', '😀'.repeat(140), ''])
+  const { items } = await readSessionPage(live)
+  expect(items[0]?.parts).toEqual([{ kind: 'text', text: '用户输入' }])
+  expect(items[1]?.parts.map(part => part.kind === 'text' && part.text === '😀'.repeat(16_383))).toEqual([true])
+  expect(items[2]?.parts).toEqual([{ kind: 'text', text: '' }])
+  expect(items.map(item => item.truncated)).toEqual([false, true, false])
 })
 
 it('preserves escaped index prefixes and rejects invalid escapes beyond the preview', async () => {
@@ -224,6 +249,7 @@ it('fails closed on malformed metadata during reads and an attempted replacement
   const cases = [
     Buffer.from('{"version":1,'),
     Buffer.from('{"version":1,"entries":[{"seq":"x","kind":"bad","preview":""}]}'),
+    Buffer.from('{"version":1,"entries":[{"seq":1,"kind":"user/message","preview":"","parentSeq":null}]}'),
     Buffer.concat([Buffer.from('{"version":1,"entries":[{"seq":1,"kind":"user/message","preview":"'),
       Buffer.of(0xff), Buffer.from('"}]}')]),
   ]
@@ -235,6 +261,36 @@ it('fails closed on malformed metadata during reads and an attempted replacement
     }
     expect(await readFile(meta)).toEqual(corrupted)
   }
+})
+
+it('writes an explicitly undefined metadata parent as an omitted key', async () => {
+  const { meta } = await fixture()
+  const entry = { seq: 1, kind: 'user/message', preview: '' }
+  await writeSessionMetadata(meta, [{ ...entry, parentSeq: undefined }])
+  expect(await readSessionMetadata(meta)).toEqual({ version: 1, entries: [entry] })
+  expect(JSON.parse(await readFile(meta, 'utf8'))).toStrictEqual({ version: 1, entries: [entry] })
+})
+
+it.each(['stat', 'unlink'] as const)('retries acquisition when the stale lock disappears before %s', async (operation) => {
+  const { meta } = await fixture()
+  const lockPath = meta + '.lock'
+  const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+  await writeFile(lockPath, JSON.stringify({ pid: 2_147_483_647, host: hostname(), token: 'expired-token' }))
+  await utimes(lockPath, new Date(0), new Date(0))
+  if (operation === 'stat') {
+    vi.mocked(stat).mockImplementationOnce(async (...args) => {
+      await fs.unlink(lockPath)
+      return fs.stat(...args)
+    })
+  } else {
+    vi.mocked(unlink).mockImplementationOnce(async (...args) => {
+      await fs.unlink(lockPath)
+      return fs.unlink(...args)
+    })
+  }
+  const lock = await acquireSessionIndexLock(meta, { staleMs: 1 })
+  await lock.release()
+  await expect(readFile(lockPath)).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
 it('serializes writers, preserves live expired locks, and reclaims an expired dead owner', async () => {
