@@ -14,20 +14,39 @@ import type { ArchivedCredentials } from './archive.ts'
 import type { OsSealBackend, SealedCredentialEnvelope } from '@tzs/contracts'
 import { StateBackupError, StateSealUnavailableError } from './errors.ts'
 
+/** Wrapper key some credential-store writers use: `{ "credentials": { name: envelope } }`. */
+const CREDENTIAL_CONTAINER_KEY = 'credentials'
+
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
   return value as Record<string, unknown>
 }
 
+/** Whether an object carries the fields of a sealed envelope rather than a map of them. */
+function looksSealed(value: Record<string, unknown>): boolean {
+  return value.format === 'tzs-os-sealed/v1' || typeof value.payloadBase64 === 'string'
+}
+
 /**
- * Accept both store shapes in circulation: a flat `name -> envelope` map, and the
- * `{ credentials: { ... } }` wrapper some writers emit.
+ * A credential store is one of two shapes in circulation: a flat `name -> envelope` map, and
+ * a `{ credentials: { ... } }` wrapper. A plain map whose credential happens to be *named*
+ * `credentials` is not a wrapper — telling them apart by whether the root itself looks like
+ * an envelope is what keeps that entry from being swallowed.
  */
-function envelopeMap(parsed: unknown): Record<string, unknown> | undefined {
+interface EnvelopeStore {
+  readonly wrapped: boolean
+  readonly entries: Record<string, unknown>
+}
+
+function readEnvelopeStore(parsed: unknown): EnvelopeStore | undefined {
   const root = asRecord(parsed)
   if (root === undefined) return undefined
-  const nested = asRecord(root.credentials)
-  return nested ?? root
+  if (looksSealed(root)) return undefined
+  const nested = asRecord(root[CREDENTIAL_CONTAINER_KEY])
+  if (nested !== undefined && Object.keys(root).length === 1 && !looksSealed(nested)) {
+    return { wrapped: true, entries: nested }
+  }
+  return { wrapped: false, entries: root }
 }
 
 function isEnvelope(value: unknown): value is SealedCredentialEnvelope {
@@ -60,27 +79,29 @@ export async function unsealCredentials(
   let parsed: unknown
   try {
     parsed = JSON.parse(text)
-  } catch (error) {
-    // The message names the file, never its contents.
-    throw new StateBackupError('credential store is not valid JSON', { cause: error })
+  } catch {
+    // No `cause`: a JSON syntax error quotes a slice of its input, and that input is the
+    // credential store. The message names the file and nothing else.
+    throw new StateBackupError('credential store is not valid JSON')
   }
-  const map = envelopeMap(parsed)
-  if (map === undefined) throw new StateBackupError('credential store is not an object')
+  const store = readEnvelopeStore(parsed)
+  if (store === undefined) throw new StateBackupError('credential store is not an object')
   const entries: { name: string; plaintextUtf8: string }[] = []
-  for (const [name, value] of Object.entries(map)) {
+  for (const [name, value] of Object.entries(store.entries)) {
     if (!isEnvelope(value)) continue
     try {
       entries.push({ name, plaintextUtf8: await backend.unseal(JSON.stringify(value)) })
-    } catch (error) {
-      throw new StateBackupError(`credential ${JSON.stringify(name)} could not be unsealed`, { cause: error })
+    } catch {
+      // A backend failure can echo the envelope it was handed; keep it out of the chain.
+      throw new StateBackupError(`credential ${JSON.stringify(name)} could not be unsealed`)
     }
   }
-  return entries.length === 0 ? null : { fileName, entries }
+  return entries.length === 0 ? null : { fileName, entries, wrapped: store.wrapped }
 }
 
 /**
  * Seal archived plaintexts with this machine's backend, producing a store file body.
- * @param credentials - plaintexts carried inside the container.
+ * @param credentials - plaintexts carried inside the container, with the source store's shape.
  * @param backend - sealing backend of the machine restoring.
  * @returns credentials store file contents, ready to be swapped into place.
  * @throws StateSealUnavailableError when the backend cannot seal here.
@@ -89,22 +110,26 @@ export async function resealCredentials(credentials: ArchivedCredentials, backen
   if (!(await backend.isAvailable())) {
     throw new StateSealUnavailableError('cannot reseal credentials on this machine: no sealing backend is available')
   }
-  const store: Record<string, SealedCredentialEnvelope> = {}
+  const entries: Record<string, SealedCredentialEnvelope> = {}
   for (const entry of credentials.entries) {
     let envelopeJson: string
     try {
       envelopeJson = await backend.seal(entry.plaintextUtf8)
-    } catch (error) {
-      throw new StateBackupError(`credential ${JSON.stringify(entry.name)} could not be sealed`, { cause: error })
+    } catch {
+      // Same reason as above: the thrown backend error may quote the plaintext it was given.
+      throw new StateBackupError(`credential ${JSON.stringify(entry.name)} could not be sealed`)
     }
     let parsed: unknown
     try {
       parsed = JSON.parse(envelopeJson)
-    } catch (error) {
-      throw new StateBackupError('sealing backend returned a malformed envelope', { cause: error })
+    } catch {
+      throw new StateBackupError('sealing backend returned a malformed envelope')
     }
     if (!isEnvelope(parsed)) throw new StateBackupError('sealing backend returned a malformed envelope')
-    store[entry.name] = parsed
+    entries[entry.name] = parsed
   }
+  // The receiving Host reads the shape it wrote; a wrapper that came in wrapped goes back out
+  // wrapped, so a round trip does not silently change the store schema.
+  const store = credentials.wrapped ? { [CREDENTIAL_CONTAINER_KEY]: entries } : entries
   return JSON.stringify(store, null, 2)
 }

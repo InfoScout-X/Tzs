@@ -1,44 +1,53 @@
 /**
  * 复用形态: F4 | 来源: agent-autoloop-main/cli/backup.ts:26-60 (MIT)
  * sync-upstream: no —— 只读参考快照，本仓不跟随其后续改动
- * One-shot export of the state domains into a single encrypted archive.
+ * Export one encrypted archive of the local state directory.
  *
- * Databases are copied through the SQLite online-backup API so a running Host is never
- * asked to stop; every copy is integrity-checked and schema-versioned before it is hashed.
- * The staging directory is removed on both the success and the failure path, so no
- * plaintext copy of user state survives an interrupted backup.
+ * The export runs while the Host may still be writing: every database is copied through the
+ * SQLite page-copy API, integrity-checked, and recorded with its digest and schema version.
+ * Credentials sealed by this machine's OS backend are unwrapped in memory and only ever
+ * exist inside the container, never on the staging disk and never in an error message. The
+ * staging directory is removed on every exit path, successful or not.
  * @module @tzs/state-backup/snapshot
  */
 
-import { chmod, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
 import type { StateBackupManifest } from '@tzs/contracts'
 import { utcNow } from '@tzs/contracts'
-import { packArchive } from './archive.ts'
-import type { ArchivedCredentials } from './archive.ts'
+import { writeFileAtomic } from '@tzs/atomic-write'
+import { chmod, lstat, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { packArchive, type ArchivedCredentials } from './archive.ts'
 import { BACKUP_FORMAT, encryptContainer } from './crypto.ts'
 import { StateBackupError } from './errors.ts'
 import { sha256File } from './hash.ts'
-import { collectStateInventory, resolveInside } from './paths.ts'
+import { assertArchivePaths, collectStateInventory, lstatInside, resolveInside } from './paths.ts'
 import { unsealCredentials } from './seal.ts'
 import { copyDatabaseOnline, readDatabaseHealth, STATE_FILE_MODE } from './sqlite.ts'
 import type { StateBackupExportOptions, StateBackupExportResult } from './types.ts'
 
-/** Default sealed-credential store inside the state directory. */
+/** Default file inside the state directory that holds OS-sealed credentials. */
 const DEFAULT_CREDENTIALS_FILE = 'credentials.json'
 
-async function isFile(path: string): Promise<boolean> {
-  try {
-    return (await stat(path)).isFile()
-  } catch {
-    return false
+/**
+ * Read a literal state file without following a link at any component.
+ *
+ * `lstatInside` walks the components itself, so a symlink or junction planted at
+ * `config.json` — or at a directory above it — cannot put a file from outside the state
+ * directory into the archive.
+ * @throws StateBackupError when an entry or one of its parents is a link, or is not a file.
+ */
+async function readStateFile(stateDir: string, relativePath: string): Promise<Buffer> {
+  if ((await lstatInside(stateDir, relativePath))?.isFile() !== true) {
+    throw new StateBackupError(`state entry ${relativePath} is no longer a regular file`)
   }
+  return readFile(resolveInside(stateDir, relativePath))
 }
 
 /**
- * Collect the plaintexts of every sealed credential, in memory only.
- * @returns the credentials bundle, or null when nothing needs re-sealing.
+ * Unwrap this machine's sealed credentials for the archive.
+ * @returns the plaintext entries, or null when the export was not given a seal backend or the
+ * store does not exist yet.
  */
 async function collectCredentials(
   stateDir: string,
@@ -47,50 +56,68 @@ async function collectCredentials(
   const backend = options.sourceSealBackend
   if (backend === undefined) return null
   const fileName = options.credentialsFileName ?? DEFAULT_CREDENTIALS_FILE
-  const storePath = resolveInside(stateDir, fileName)
-  if (!(await isFile(storePath))) return null
-  return unsealCredentials(fileName, await readFile(storePath, 'utf8'), backend)
+  if ((await lstatInside(stateDir, fileName))?.isFile() !== true) return null
+  return unsealCredentials(fileName, (await readStateFile(stateDir, fileName)).toString('utf8'), backend)
 }
 
 /**
- * Take a consistent encrypted snapshot of a state directory.
- * @param options - state directory, archive destination, passphrase, optional seal backend.
- * @returns the archive path, the manifest it carries, and how many credentials were unwrapped.
- * @throws StateBackupError when a database cannot be copied or fails its integrity check.
+ * Write the archive through an atomic replace: a random-suffix sibling opened exclusively,
+ * then renamed over the destination, so a reader never sees half a container and a failed
+ * export leaves no `.partial` behind.
+ * @throws StateBackupError when the destination cannot be written.
+ */
+async function writeArchive(outputPath: string, container: Buffer): Promise<void> {
+  try {
+    await writeFileAtomic(outputPath, container, { mode: STATE_FILE_MODE, dirMode: 0o700 })
+  } catch (error) {
+    throw new StateBackupError(`could not write ${outputPath}`, { cause: error })
+  }
+}
+
+/**
+ * Back up every state domain this machine actually has into one encrypted archive.
+ * @param options - state directory, destination, passphrase, and optional source seal backend.
+ * @returns the archive path, the manifest that was sealed into it, and how many credentials travelled.
+ * @throws StateBackupError (E29) when the directory holds nothing, a database fails integrity,
+ * an entry is a link, or the container cannot be written.
  */
 export async function createStateBackup(options: StateBackupExportOptions): Promise<StateBackupExportResult> {
   const stateDir = resolve(options.stateDir)
   const outputPath = resolve(options.outputPath)
   const inventory = await collectStateInventory(stateDir)
-  if (inventory.length === 0) {
-    throw new StateBackupError(`state directory ${stateDir} holds nothing to back up`)
-  }
+  if (inventory.length === 0) throw new StateBackupError(`state directory ${stateDir} holds nothing to back up`)
 
   const staging = await mkdtemp(join(tmpdir(), 'tzs-state-backup-'))
   try {
     await chmod(staging, 0o700)
-    const files: { path: string; sha256: string; sizeBytes: number }[] = []
     const schemaVersions: Record<string, number> = {}
-
+    const files: { path: string; sha256: string; sizeBytes: number }[] = []
     for (const entry of inventory) {
+      const sourcePath = resolveInside(stateDir, entry.relativePath)
       const stagedPath = resolveInside(staging, entry.relativePath)
-      await mkdir(dirname(stagedPath), { recursive: true, mode: 0o700 })
       if (entry.sqlite) {
-        await copyDatabaseOnline(resolveInside(stateDir, entry.relativePath), stagedPath)
+        // The page copy writes the destination itself; only its directory has to exist.
+        await mkdir(dirname(stagedPath), { recursive: true, mode: 0o700 })
+        await copyDatabaseOnline(sourcePath, stagedPath)
         schemaVersions[entry.relativePath] = readDatabaseHealth(stagedPath).schemaVersion
       } else {
-        await writeFile(stagedPath, await readFile(resolveInside(stateDir, entry.relativePath)), {
+        await writeFileAtomic(stagedPath, await readStateFile(stateDir, entry.relativePath), {
           mode: STATE_FILE_MODE,
+          dirMode: 0o700,
         })
       }
       files.push({
         path: entry.relativePath,
         sha256: await sha256File(stagedPath),
-        sizeBytes: (await stat(stagedPath)).size,
+        sizeBytes: (await lstat(stagedPath)).size,
       })
     }
 
     const credentials = await collectCredentials(stateDir, options)
+    assertArchivePaths(
+      files.map((file) => file.path),
+      credentials === null ? [] : [credentials.fileName],
+    )
     const manifest: StateBackupManifest = {
       format: BACKUP_FORMAT,
       createdAt: utcNow(),
@@ -99,17 +126,12 @@ export async function createStateBackup(options: StateBackupExportOptions): Prom
       schemaVersions,
     }
     const bodies: Buffer[] = []
-    for (const file of files) bodies.push(await readFile(resolveInside(staging, file.path)))
-    const container = encryptContainer(packArchive({ manifest, credentials, bodies }), options.passphrase)
-    // Written beside the destination and renamed, so an interrupted export never leaves a
-    // half-written archive where the user expects a complete one.
-    const partial = join(dirname(outputPath), `.${basename(outputPath)}.partial`)
-    await mkdir(dirname(outputPath), { recursive: true, mode: 0o700 })
-    await writeFile(partial, container, { mode: STATE_FILE_MODE })
-    await rename(partial, outputPath)
+    for (const file of manifest.files) bodies.push(await readFile(resolveInside(staging, file.path)))
+
+    await writeArchive(outputPath, encryptContainer(packArchive({ manifest, credentials, bodies }), options.passphrase))
     return { outputPath, manifest, sealedCredentialCount: credentials?.entries.length ?? 0 }
   } finally {
-    // Plaintext copies are the one thing this package must never leave behind.
+    // Whether the export succeeded or threw, no plaintext state or credential stays on disk.
     await rm(staging, { recursive: true, force: true })
   }
 }

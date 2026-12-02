@@ -3,45 +3,79 @@
  * sync-upstream: no —— 只读参考快照，本仓不跟随其后续改动
  * Atomic restore of an archive into a state directory, with a full rollback on failure.
  *
- * Nothing in the target is touched until the archive has been decrypted, every entry has
- * been re-hashed and integrity-checked in a staging directory, and every database the
- * restore would overwrite has been probed for a live writer. The swap then moves originals
- * into `restore-before-<stamp>` and staged copies into place; any failure puts the originals
- * — including `-wal`/`-shm` sidecars — back exactly where they were.
+ * Nothing in the target is touched until the archive has been decrypted, every entry has been
+ * re-hashed and integrity-checked in a staging directory, the schema versions agree, and every
+ * database the restore would overwrite has been probed for a live writer. Only then does the
+ * swap move originals into `restore-before-<stamp>` and staged copies into place; any failure
+ * puts the originals — including `-wal`/`-shm` sidecars — back exactly where they were.
  * @module @tzs/state-backup/restore
  */
 
 import type { StateBackupManifest, StateRestoreResult } from '@tzs/contracts'
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { withFileLock, writeFileAtomic } from '@tzs/atomic-write'
+import { randomBytes } from 'node:crypto'
+import { lstat, mkdir, readFile, rm } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
 import { unpackArchive } from './archive.ts'
 import { decryptContainer } from './crypto.ts'
 import { StateBackupError, StateSealUnavailableError } from './errors.ts'
 import { sha256Hex } from './hash.ts'
-import { collectStateInventory, remapPaths, resolveInside, sqliteSidecars } from './paths.ts'
+import {
+  assertArchivePaths,
+  assertNoLinksBelow,
+  detectMissingWorkspaces,
+  isSqlitePath,
+  remapPaths,
+  resolveInside,
+  sqliteSidecars,
+} from './paths.ts'
 import { resealCredentials } from './seal.ts'
-import { isDatabaseInUse, readDatabaseHealth, STATE_FILE_MODE } from './sqlite.ts'
+import { isDatabaseInUse, readDatabaseHealth, readSchemaVersion, STATE_FILE_MODE } from './sqlite.ts'
 import type { StateRestoreCallOptions } from './types.ts'
 
-/** A stamp safe for a directory name on every platform. */
-function stamp(): string {
-  return new Date().toISOString().replace(/[:.]/g, '-')
+/** How long a second restore waits for the one already swapping files to finish. */
+const SWAP_LOCK_WAIT_MS = 10_000
+
+/**
+ * A directory stamp safe on every platform, with random entropy.
+ *
+ * Two restores started in the same millisecond — or a retry after a crashed attempt — must not
+ * share a staging or safety directory, or the rollback of one would move the other's files.
+ */
+function archiveStamp(): string {
+  return `${new Date().toISOString().replace(/[:.]/g, '-')}-${randomBytes(4).toString('hex')}`
 }
 
 async function pathExists(path: string): Promise<boolean> {
   try {
-    await stat(path)
+    await lstat(path)
     return true
   } catch {
     return false
   }
 }
 
-/** Move a file, creating its parent. A missing source is a no-op. */
-async function moveIfPresent(from: string, to: string): Promise<boolean> {
+async function removeIfPresent(path: string): Promise<void> {
+  await rm(path, { force: true, recursive: false })
+}
+
+/**
+ * Copy one file into place through an atomic replace.
+ *
+ * `writeFileAtomic` writes an exclusive random-suffix sibling and renames it over the target,
+ * retrying the transient `EACCES`/`EBUSY`/`EPERM` that Windows reports while another handle is
+ * closing — a bare `rename` would give up on the first one and turn a normal restore into a
+ * rollback.
+ */
+async function copyInto(from: string, to: string): Promise<void> {
+  await writeFileAtomic(to, await readFile(from), { mode: STATE_FILE_MODE, dirMode: 0o700 })
+}
+
+/** Move a file aside, leaving the original absent only once its copy is durable in `safetyDir`. */
+async function moveAside(from: string, to: string): Promise<boolean> {
   if (!(await pathExists(from))) return false
-  await mkdir(dirname(to), { recursive: true })
-  await rename(from, to)
+  await copyInto(from, to)
+  await removeIfPresent(from)
   return true
 }
 
@@ -49,15 +83,21 @@ async function moveIfPresent(from: string, to: string): Promise<boolean> {
 interface StagedEntry {
   readonly relativePath: string
   readonly stagedPath: string
+  /** Schema version read back from the staged database; absent for non-SQLite entries. */
+  readonly schemaVersion?: number
 }
 
 /**
  * Verify and write every archive entry into the staging directory.
+ *
+ * The digest and size come from the manifest, so checking them proves the payload is the one
+ * that was sealed; the integrity check proves the database inside is readable; the schema
+ * version comparison proves the archive and the manifest describe the same database.
  * @param root - staging directory.
- * @param manifest - inventory whose digests and sizes must match.
+ * @param manifest - inventory whose digests, sizes and schema versions must match.
  * @param bodies - payload bodies in manifest order.
  * @returns staged entries in archive order.
- * @throws StateBackupError when a digest, size or SQLite integrity check disagrees.
+ * @throws StateBackupError when a digest, size, integrity check or schema version disagrees.
  */
 async function stageArchive(
   root: string,
@@ -79,27 +119,135 @@ async function stageArchive(
       throw new StateBackupError(`backup entry ${file.path} does not match its recorded size`)
     }
     const stagedPath = resolveInside(root, file.path)
-    await mkdir(dirname(stagedPath), { recursive: true })
-    await writeFile(stagedPath, body, { mode: STATE_FILE_MODE })
-    if (file.path.endsWith('.sqlite')) readDatabaseHealth(stagedPath)
+    await mkdir(resolve(root, ...file.path.split('/').slice(0, -1)), { recursive: true, mode: 0o700 })
+    await writeFileAtomic(stagedPath, body, { mode: STATE_FILE_MODE, dirMode: 0o700 })
+    if (isSqlitePath(file.path)) {
+      const health = readDatabaseHealth(stagedPath)
+      const recorded = manifest.schemaVersions[file.path]
+      if (recorded === undefined) {
+        throw new StateBackupError(`backup entry ${file.path} carries no recorded schema version`)
+      }
+      if (recorded !== health.schemaVersion) {
+        throw new StateBackupError(
+          `backup entry ${file.path} holds schema ${health.schemaVersion} but the manifest records ${recorded}`,
+        )
+      }
+      staged.push({ relativePath: file.path, stagedPath, schemaVersion: health.schemaVersion })
+      continue
+    }
     staged.push({ relativePath: file.path, stagedPath })
   }
   return staged
 }
 
 /**
- * Refuse the restore while a process still has a state database open.
+ * Refuse the restore while a process still has any database the archive would replace open.
+ *
+ * This runs after everything else has been validated, because the probe is not free of
+ * side effects: it opens the file read-write, and only `ROLLBACK` keeps it from checkpointing.
  * @param targetStateDir - directory about to be replaced.
- * @throws StateBackupError (E29) when any database there is locked; nothing has been modified.
+ * @param manifest - archive inventory; every `.sqlite` it lists is probed, whether or not the
+ * target inventory would have found it.
+ * @throws StateBackupError (E29) when any of them is locked; nothing has been modified.
  */
-async function assertTargetIdle(targetStateDir: string): Promise<void> {
-  for (const entry of await collectStateInventory(targetStateDir)) {
-    if (!entry.sqlite) continue
-    const path = resolveInside(targetStateDir, entry.relativePath)
+async function assertTargetIdle(targetStateDir: string, manifest: StateBackupManifest): Promise<void> {
+  for (const file of manifest.files) {
+    if (!isSqlitePath(file.path)) continue
+    const path = resolveInside(targetStateDir, file.path)
+    if (!(await pathExists(path))) continue
     if (isDatabaseInUse(path)) {
-      throw new StateBackupError(`cannot restore: ${entry.relativePath} is in use by another process; close it and retry`)
+      throw new StateBackupError(`cannot restore: ${file.path} is in use by another process; close it and retry`)
     }
   }
+}
+
+/**
+ * Refuse to overwrite a database whose schema is not the one the archive was written with.
+ *
+ * A host running a newer schema holds migrations the archive knows nothing about; writing the
+ * archive over it would silently drop whatever those migrations added. A host running an older
+ * schema is just as bad in the other direction: the code on this machine would then read
+ * columns that are not there.
+ * @param targetStateDir - directory about to be replaced.
+ * @param staged - entries whose staged schema version was verified.
+ * @throws StateBackupError when an existing host database disagrees with the archive.
+ */
+async function assertHostSchema(targetStateDir: string, staged: readonly StagedEntry[]): Promise<void> {
+  for (const entry of staged) {
+    if (entry.schemaVersion === undefined) continue
+    const target = resolveInside(targetStateDir, entry.relativePath)
+    if (!(await pathExists(target))) continue
+    const host = readSchemaVersion(target)
+    if (host === undefined) continue
+    if (host > entry.schemaVersion) {
+      throw new StateBackupError(
+        `refusing to restore ${entry.relativePath}: the archive holds schema ${entry.schemaVersion} but this machine already runs ${host}`,
+      )
+    }
+    if (host < entry.schemaVersion) {
+      throw new StateBackupError(
+        `refusing to restore ${entry.relativePath}: the archive holds schema ${entry.schemaVersion} but this machine runs ${host}`,
+      )
+    }
+  }
+}
+
+/**
+ * Prove the filesystem agrees with the path strings, for every path the swap will write.
+ * @param targetStateDir - directory about to be written.
+ * @param relativePaths - entry paths, sidecars included where applicable.
+ * @throws StateBackupError when a component below the target is a symbolic link or junction.
+ */
+async function assertTargetsUnlinked(targetStateDir: string, relativePaths: readonly string[]): Promise<void> {
+  for (const relativePath of relativePaths) {
+    for (const candidate of [relativePath, ...sqliteSidecars(relativePath)]) {
+      await assertNoLinksBelow(targetStateDir, candidate)
+    }
+  }
+}
+
+/** What a failed swap left behind. */
+interface RollbackReport {
+  readonly failures: readonly string[]
+}
+
+/**
+ * Put every original back, one file at a time.
+ *
+ * A single failing step must not abandon the rest — one locked file would otherwise leave
+ * every remaining original stranded in the safety directory — so each step is isolated and
+ * only a clean sweep deletes it.
+ * @param targetStateDir - directory being restored.
+ * @param safetyDir - directory holding the originals.
+ * @param placed - paths already written from the archive.
+ * @param moved - paths already moved aside.
+ * @returns the paths that could not be restored.
+ */
+async function rollbackSwap(
+  targetStateDir: string,
+  safetyDir: string,
+  placed: readonly string[],
+  moved: readonly string[],
+): Promise<RollbackReport> {
+  const failures: string[] = []
+  for (const relativePath of placed) {
+    try {
+      await removeIfPresent(resolveInside(targetStateDir, relativePath))
+    } catch {
+      failures.push(relativePath)
+    }
+  }
+  for (const relativePath of moved) {
+    try {
+      const safe = resolveInside(safetyDir, relativePath)
+      await copyInto(safe, resolveInside(targetStateDir, relativePath))
+      await removeIfPresent(safe)
+    } catch {
+      failures.push(relativePath)
+    }
+  }
+  if (failures.length === 0) await rm(safetyDir, { recursive: true, force: true })
+  return { failures }
 }
 
 /**
@@ -107,7 +255,8 @@ async function assertTargetIdle(targetStateDir: string): Promise<void> {
  * @param archivePath - the `.tzs-backup` container.
  * @param options - target directory, passphrase, workspace map, optional target seal backend.
  * @returns restored paths, the safety directory holding the originals, and mapped workspaces missing here.
- * @throws StateBackupError (E29) on a corrupt archive, an unsafe entry, a busy target, or a failed swap.
+ * @throws StateBackupError (E29) on a corrupt archive, an unsafe entry, a busy target, a schema
+ * mismatch, or a failed swap.
  * @throws StateSealUnavailableError (E18) when credentials must be re-sealed and no backend is usable.
  */
 export async function restoreStateBackup(
@@ -115,22 +264,27 @@ export async function restoreStateBackup(
   options: StateRestoreCallOptions,
 ): Promise<StateRestoreResult> {
   const targetStateDir = resolve(options.targetStateDir)
-  const payload = unpackArchive(decryptContainer(await readFile(archivePath), options.passphrase))
+  let archiveBytes: Buffer
+  try {
+    archiveBytes = await readFile(archivePath)
+  } catch (error) {
+    throw new StateBackupError(`could not read backup ${archivePath}`, { cause: error })
+  }
+  const payload = unpackArchive(decryptContainer(archiveBytes, options.passphrase))
   const { manifest, bodies, credentials } = payload
 
-  // Validate every archive path before touching the disk: a manifest is attacker-reachable
-  // data once the file leaves the machine.
+  // Validate the whole path list as a set, then each path against the target root: a manifest
+  // is attacker-reachable data once the file leaves the machine.
+  assertArchivePaths(
+    manifest.files.map((file) => file.path),
+    credentials === null ? [] : [credentials.fileName],
+  )
   for (const file of manifest.files) resolveInside(targetStateDir, file.path)
-  if (credentials !== null) {
-    if (typeof credentials.fileName !== 'string') throw new StateBackupError('backup credentials carry no file name')
-    resolveInside(targetStateDir, credentials.fileName)
-  }
+  if (credentials !== null) resolveInside(targetStateDir, credentials.fileName)
 
-  await assertTargetIdle(targetStateDir)
-
-  const dirStamp = stamp()
-  const stagedDir = join(targetStateDir, `restore-new-${dirStamp}`)
-  const safetyDir = join(targetStateDir, `restore-before-${dirStamp}`)
+  const stamp = archiveStamp()
+  const stagedDir = join(targetStateDir, `restore-new-${stamp}`)
+  const safetyDir = join(targetStateDir, `restore-before-${stamp}`)
   const missingWorkspaces: string[] = []
 
   try {
@@ -150,7 +304,13 @@ export async function restoreStateBackup(
       for (const missing of remapped.missingWorkspaces) {
         if (!missingWorkspaces.includes(missing)) missingWorkspaces.push(missing)
       }
-      if (remapped.text !== text) await writeFile(entry.stagedPath, remapped.text, { mode: STATE_FILE_MODE })
+      if (remapped.text !== text) {
+        await writeFileAtomic(entry.stagedPath, remapped.text, { mode: STATE_FILE_MODE })
+      }
+    }
+    // An archive of databases alone still has to warn about a workspace this machine lacks.
+    for (const missing of await detectMissingWorkspaces(options.workspacePathMap)) {
+      if (!missingWorkspaces.includes(missing)) missingWorkspaces.push(missing)
     }
 
     if (credentials !== null) {
@@ -162,39 +322,59 @@ export async function restoreStateBackup(
         )
       }
       const storePath = resolveInside(stagedDir, credentials.fileName)
-      await mkdir(dirname(storePath), { recursive: true })
-      await writeFile(storePath, await resealCredentials(credentials, backend), { mode: STATE_FILE_MODE })
+      await writeFileAtomic(storePath, await resealCredentials(credentials, backend), {
+        mode: STATE_FILE_MODE,
+        dirMode: 0o700,
+      })
       staged.push({ relativePath: credentials.fileName, stagedPath: storePath })
     }
+
+    // Only now — every archive check passed — probe the target for a live writer and for a
+    // schema this archive would clobber.
+    await assertTargetIdle(targetStateDir, manifest)
+    await assertHostSchema(targetStateDir, staged)
+    await assertTargetsUnlinked(
+      targetStateDir,
+      staged.map((entry) => entry.relativePath),
+    )
 
     const replaced = new Set(staged.map((entry) => entry.relativePath))
     const moved: string[] = []
     const placed: string[] = []
     try {
-      await mkdir(safetyDir, { recursive: true, mode: 0o700 })
-      // Originals first, sidecars included: a stale -wal beside a fresh database is corruption.
-      for (const relativePath of replaced) {
-        for (const candidate of [relativePath, ...sqliteSidecars(relativePath)]) {
-          if (await moveIfPresent(resolveInside(targetStateDir, candidate), resolveInside(safetyDir, candidate))) {
-            moved.push(candidate)
+      await mkdir(targetStateDir, { recursive: true, mode: 0o700 })
+      // One restore at a time per state directory: a second one interleaving its safety
+      // directory with this one would make the rollback move the wrong bytes.
+      await withFileLock(
+        join(targetStateDir, 'state-backup-restore'),
+        async () => {
+          await mkdir(safetyDir, { recursive: true, mode: 0o700 })
+          // Originals first, sidecars included: a stale -wal beside a fresh database is corruption.
+          for (const relativePath of replaced) {
+            for (const candidate of [relativePath, ...sqliteSidecars(relativePath)]) {
+              if (await moveAside(resolveInside(targetStateDir, candidate), resolveInside(safetyDir, candidate))) {
+                moved.push(candidate)
+              }
+            }
           }
-        }
-      }
-      for (const entry of staged) {
-        await options.faults?.beforePlace?.(entry.relativePath)
-        const to = resolveInside(targetStateDir, entry.relativePath)
-        await mkdir(dirname(to), { recursive: true })
-        await rename(entry.stagedPath, to)
-        placed.push(entry.relativePath)
-      }
+          for (const entry of staged) {
+            await options.faults?.beforePlace?.(entry.relativePath)
+            await copyInto(entry.stagedPath, resolveInside(targetStateDir, entry.relativePath))
+            placed.push(entry.relativePath)
+            await removeIfPresent(entry.stagedPath)
+          }
+        },
+        { waitMs: SWAP_LOCK_WAIT_MS },
+      )
     } catch (error) {
       // Put the originals back before reporting: a half-swapped state directory is worse
       // than a restore that failed cleanly.
-      for (const relativePath of placed) await rm(resolveInside(targetStateDir, relativePath), { force: true })
-      for (const relativePath of moved) {
-        await moveIfPresent(resolveInside(safetyDir, relativePath), resolveInside(targetStateDir, relativePath))
+      const report = await rollbackSwap(targetStateDir, safetyDir, placed, moved)
+      if (report.failures.length > 0) {
+        throw new StateBackupError(
+          `restore failed and ${String(report.failures.length)} file(s) could not be rolled back; the originals are kept in ${safetyDir}`,
+        )
       }
-      await rm(safetyDir, { recursive: true, force: true })
       throw error instanceof StateBackupError
         ? error
         : new StateBackupError('restore failed and the previous state was rolled back', { cause: error })

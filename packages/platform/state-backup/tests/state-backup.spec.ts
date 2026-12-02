@@ -160,19 +160,27 @@ describe('state backup', () => {
     expect(await stat(restored.safetyDir)).toBeTruthy()
   })
 
-  it('refuses to restore while another process holds the target database', async () => {
+  it('refuses to restore while another process holds a target database', async () => {
     const source = join(await scratchDir('source'), 'state')
     const writer = await seedState(source, 5)
+    const autoloopSource = new DatabaseSync(join(source, 'autoloop.sqlite'))
+    autoloopSource.exec('CREATE TABLE ticks (id INTEGER PRIMARY KEY)')
+    autoloopSource.exec('INSERT INTO ticks DEFAULT VALUES')
+    autoloopSource.close()
     const archivePath = join(await scratchDir('archive'), 'state.tzs-backup')
     await createStateBackup({ stateDir: source, outputPath: archivePath, passphrase: PASSPHRASE })
     writer.close()
 
     const target = join(await scratchDir('locked'), 'state')
     await mkdir(target, { recursive: true })
-    const holder = new DatabaseSync(join(target, 'orchestrator.sqlite'))
+    const idle = new DatabaseSync(join(target, 'orchestrator.sqlite'))
+    idle.exec('CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)')
+    idle.close()
+    // The second database of the archive is the busy one: every `.sqlite` it lists is probed.
+    const holder = new DatabaseSync(join(target, 'autoloop.sqlite'))
     holder.exec('PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0')
-    holder.exec('CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)')
-    holder.exec("INSERT INTO notes (body) VALUES ('live')")
+    holder.exec('CREATE TABLE ticks (id INTEGER PRIMARY KEY)')
+    holder.exec('INSERT INTO ticks DEFAULT VALUES')
     holder.exec('BEGIN EXCLUSIVE')
 
     const before = await statTree(target)
@@ -242,6 +250,8 @@ describe('state backup', () => {
     const original = new DatabaseSync(join(target, 'orchestrator.sqlite'))
     original.exec('CREATE TABLE notes (id INTEGER PRIMARY KEY)')
     original.exec('INSERT INTO notes DEFAULT VALUES')
+    // Same schema as the archive, so the swap is reached instead of a schema refusal.
+    original.exec('PRAGMA user_version=7')
     original.close()
     await writeFile(join(target, 'config.json'), '{"stateDir":"old-machine"}')
     // Sidecars left behind by a database that is no longer here: they must come back too.

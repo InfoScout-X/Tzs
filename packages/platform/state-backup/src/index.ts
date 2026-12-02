@@ -23,7 +23,7 @@ export { createStateBackup } from './snapshot.ts'
 export { restoreStateBackup } from './restore.ts'
 export { StateBackupError, StateSealUnavailableError } from './errors.ts'
 export { BACKUP_FORMAT } from './crypto.ts'
-export { assertSafeRelativePath, remapPaths, resolveInside } from './paths.ts'
+export { assertArchivePaths, assertSafeRelativePath, detectMissingWorkspaces, remapPaths, resolveInside } from './paths.ts'
 export type { RemapPathsOptions, RemapPathsResult } from './paths.ts'
 export type {
   StateBackupExportOptions,

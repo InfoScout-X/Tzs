@@ -17,6 +17,16 @@ import { StateBackupError } from './errors.ts'
 /** Private file mode for anything that holds user state. */
 export const STATE_FILE_MODE = 0o600
 
+/** What an integrity snapshot reports about one database. */
+export interface DatabaseHealth {
+  /** `'ok'` when `PRAGMA quick_check` found nothing to report. */
+  readonly quickCheck: string
+  /** `PRAGMA user_version`, the schema generation the manifest records. */
+  readonly schemaVersion: number
+  /** Number of objects in `sqlite_master`; 0 means the file holds no schema at all. */
+  readonly tableCount: number
+}
+
 function firstValue(row: Record<string, unknown> | undefined): unknown {
   return row === undefined ? undefined : Object.values(row)[0]
 }
@@ -42,19 +52,20 @@ export async function copyDatabaseOnline(sourcePath: string, targetPath: string)
 }
 
 /**
- * Read a database's integrity verdict and schema version.
+ * Read a database's integrity verdict, schema version and object count.
  * @param path - database file to inspect.
- * @returns `'ok'` plus the recorded `PRAGMA user_version`.
  * @throws StateBackupError when the file is not a readable database or fails `quick_check`.
  */
-export function readDatabaseHealth(path: string): { readonly quickCheck: string; readonly schemaVersion: number } {
+export function readDatabaseHealth(path: string): DatabaseHealth {
   let database: DatabaseSync | undefined
   let quickCheck: unknown
   let schemaVersion: unknown
+  let tableCount: unknown
   try {
     database = new DatabaseSync(path)
     quickCheck = firstValue(database.prepare('PRAGMA quick_check').get())
     schemaVersion = firstValue(database.prepare('PRAGMA user_version').get())
+    tableCount = firstValue(database.prepare("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'").get())
   } catch (error) {
     throw new StateBackupError(`could not read ${path}`, { cause: error })
   } finally {
@@ -63,18 +74,46 @@ export function readDatabaseHealth(path: string): { readonly quickCheck: string;
   if (quickCheck !== 'ok') {
     throw new StateBackupError(`integrity check failed for ${path}: ${String(quickCheck)}`)
   }
-  // A file with no tables still passes quick_check, so an empty snapshot must be caught by
-  // the caller comparing table counts; here the version is what the manifest records.
-  const version = typeof schemaVersion === 'number' ? schemaVersion : 0
-  return { quickCheck, schemaVersion: version }
+  // A file with no tables still passes quick_check, so an empty snapshot would otherwise be
+  // accepted and overwrite a real database with nothing.
+  if (tableCount === undefined || Number(tableCount) === 0) {
+    throw new StateBackupError(`integrity check failed for ${path}: the database holds no tables`)
+  }
+  return {
+    quickCheck,
+    schemaVersion: typeof schemaVersion === 'number' ? schemaVersion : 0,
+    tableCount: Number(tableCount),
+  }
+}
+
+/**
+ * Read just `PRAGMA user_version`, without the table-count check {@link readDatabaseHealth}
+ * runs: the restore compares the archive's version against a host database that may be
+ * older, empty, or damaged, and every one of those outcomes is a comparison, not a failure.
+ * @param path - database file that may or may not exist.
+ * @returns the stored version, or undefined when the file cannot be read at all.
+ */
+export function readSchemaVersion(path: string): number | undefined {
+  let database: DatabaseSync | undefined
+  try {
+    database = new DatabaseSync(path)
+    const version = firstValue(database.prepare('PRAGMA user_version').get())
+    return typeof version === 'number' ? version : 0
+  } catch {
+    return undefined
+  } finally {
+    database?.close()
+  }
 }
 
 /**
  * Probe whether anything else holds the database: an open Host, or a second connection.
  *
  * `BEGIN EXCLUSIVE` is the only portable answer, because a WAL reader still permits writes
- * and a shared lock proves nothing. The probe takes the lock only for the instant it needs
- * and rolls back, so it leaves no trace in the file.
+ * and a shared lock proves nothing. The probe ends with `ROLLBACK` rather than `COMMIT`:
+ * committing an empty transaction is what makes SQLite checkpoint and delete `-wal`, which
+ * would drop committed rows a caller had not written yet on a database this probe is only
+ * supposed to look at.
  * @param path - database path that may or may not exist.
  * @returns true when another connection holds a write lock.
  */
@@ -82,13 +121,14 @@ export function isDatabaseInUse(path: string): boolean {
   let database: DatabaseSync | undefined
   try {
     database = new DatabaseSync(path)
-    database.exec('PRAGMA busy_timeout=0; PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT;')
+    database.exec('PRAGMA busy_timeout=0; PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; ROLLBACK;')
     return false
   } catch (error) {
     // A database SQLite cannot read at all is not "in use"; the restore may be exactly the
     // repair it needs, so only a lock verdict refuses.
     return /locked|busy/i.test(String(error))
   } finally {
+    // A failed ROLLBACK leaves the transaction open; closing releases the lock either way.
     database?.close()
   }
 }
