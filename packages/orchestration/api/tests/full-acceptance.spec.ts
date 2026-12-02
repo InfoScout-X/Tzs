@@ -1080,9 +1080,10 @@ describe('§12.1 Golden Samples A–H through full startHost composition', () =>
     const page2 = await readJson(page2Resp)
     expect((page2['items'] as unknown[]).length).toBe(1)
     expect(page2['nextCursor']).toBeNull()
-    // 201 real HTTP round trips plus a 1 MiB body: fast locally, over 30 s on a shared 2-core CI
-    // runner. Same allowance the `dual startHost` case below already takes.
-  }, 45_000)
+    // 201 intakes, each a durable write, then 201 real HTTP round trips plus a 1 MiB body. Fast
+    // locally, past 45 s on a shared 2-core Windows runner. Same allowance the `dual startHost`
+    // case below already takes.
+  }, 120_000)
 
   it('Sample H: missing gh CLI degrades source-github on /health while local tickets continue; lost PR-create response reconciles unique PR on restart without duplicate', async () => {
     const h = await createFullHarness()
