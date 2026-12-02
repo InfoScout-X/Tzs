@@ -2698,6 +2698,9 @@ export class DirectChatService {
       const writtenPaths: string[] = []
 
       try {
+        const ponytail = this.options.ponytail
+        const workspacePrompt = `Workspace root: ${rec.workspaceDir}`
+        const permissionsPrompt = `Permission preset: ${rec.permissionPreset}`
         disposers.push(
           agent.ctx.systemPrompt.section({
             name: 'direct-chat:system',
@@ -2705,31 +2708,33 @@ export class DirectChatService {
             interpolate: false,
             text: [
               'You are Tzs Direct Chat Assistant running on the unified ReactLoopAgent kernel.',
+              ...(ponytail === undefined ? [workspacePrompt, permissionsPrompt] : []),
               'Use tools responsibly, ask the user via ask_user when ambiguous decisions arise, and respond clearly in the user language.',
             ].join('\n'),
           }),
         )
 
-        // The workspace root and the preset belong to the session, not to the
-        // agent's identity: they ride the dynamic context slots so the static
-        // system prompt stays byte-identical when either one changes.
-        const systemPromptForContext = agent.ctx.systemPrompt
-        disposers.push(
-          systemPromptForContext.context({
-            name: 'direct-chat:workspace',
-            order: systemPromptForContext.getContextOrder('WORKING_DIRECTORY'),
-            interpolate: false,
-            text: `Workspace root: ${rec.workspaceDir}`,
-          }),
-          systemPromptForContext.context({
-            name: 'direct-chat:permissions',
-            order: systemPromptForContext.getContextOrder('APPROVAL_POLICY'),
-            interpolate: false,
-            text: `Permission preset: ${rec.permissionPreset}`,
-          }),
-        )
+        // Configured hosts need a stable Ponytail prefix. Unconfigured hosts
+        // preserve their existing Session journal and system prompt.
+        if (ponytail !== undefined) {
+          const systemPrompt = agent.ctx.systemPrompt
+          disposers.push(
+            systemPrompt.context({
+              name: 'direct-chat:workspace',
+              order: systemPrompt.getContextOrder('WORKING_DIRECTORY'),
+              interpolate: false,
+              text: workspacePrompt,
+            }),
+            systemPrompt.context({
+              name: 'direct-chat:permissions',
+              order: systemPrompt.getContextOrder('APPROVAL_POLICY'),
+              interpolate: false,
+              text: permissionsPrompt,
+            }),
+          )
+        }
 
-        if (this.options.ponytail !== undefined && this.options.ponytail.wiring === undefined) {
+        if (ponytail !== undefined && ponytail.wiring === undefined) {
           // Fallback owner only: with a mounted mod that mod already registered
           // `tzs-ponytail:rules` on this agent's context, and registering it a
           // second time throws. Without one, read once per turn and hand the
@@ -2738,7 +2743,7 @@ export class DirectChatService {
           // stable across a level change.
           let rules = ''
           try {
-            rules = await this.options.ponytail.rulesFor(rec.sessionId)
+            rules = await ponytail.rulesFor(rec.sessionId)
           } catch {
             // A rules lookup that fails must not cost the user their turn.
             rules = ''

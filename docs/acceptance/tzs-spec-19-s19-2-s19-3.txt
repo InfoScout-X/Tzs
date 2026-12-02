@@ -337,3 +337,18 @@ pnpm run verify:cordis-api
 4. direct-chat.ts 里 createPonytailWiring 的 settings.keys 只记得本进程写过的
    键，重启后枚举为空；目前没有调用方依赖跨重启枚举（台账与档位都按具体 key
    读写）。若将来需要枚举，应改为在 AgentRunStore 上补一个 list 端口。
+
+十二、PR #4 首轮 CI 回归与复验
+------------------------------
+
+首次 run 46846652384 的 Ubuntu / Windows 都复现两条 S10 历史断言失败。无
+PonytailPort 的 DirectChatService 也注册了工作区和权限动态槽，SystemPrompt 因而
+把额外的 runtime-context 写成 user/message，改变了上传及持久 inbox 的原生事件序列。
+
+将这两个动态槽限定在已配置 PonytailPort 的 Direct Chat。其他宿主继续使用原有
+系统段与事件序列。H-1 追加实际模型出站断言，确认不同工作区和权限仍从动态上下文
+进入模型，静态前缀保持字节一致。
+
+本机原有两条 S10 用例修复前失败，修复后按原断言通过。S10、S13、mod-hook-bridge、
+Ponytail 档位、工作报告与面板合跑 6 文件 / 157 例通过，退出 0。
+串行 typecheck 及 lint、check:identity、check:reuse、verify:cordis-api 均退出 0。

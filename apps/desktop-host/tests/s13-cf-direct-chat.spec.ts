@@ -490,6 +490,11 @@ it('H-1 keeps the real SystemPrompt prefix byte-identical across workspaces and 
     await expect.poll(async () => (await service.port.getSession(sessionId)).turnState).toBe('idle')
   }
   const lastSystem = () => systemText(requests.filter(request => request.purpose !== 'compaction').at(-1))
+  const lastContext = () => requests.at(-1)?.messages
+    .filter(message => message.role === 'user')
+    .flatMap(message => typeof message.content === 'string' ? [message.content]
+      : message.content.flatMap(part => part.type === 'text' ? [part.text] : []))
+    .join('\n')
 
   const one = await service.port.createSession({
     title: 'H1 one', workspaceDir: first, provider: model.provider, modelId: model.id,
@@ -497,6 +502,8 @@ it('H-1 keeps the real SystemPrompt prefix byte-identical across workspaces and 
   await turn(one.sessionId, 'First workspace.')
   const full = lastSystem()
   expect(full.split('## The smallest complete change')).toHaveLength(2)
+  expect(lastContext()).toContain(`Workspace root: ${one.workspaceDir}`)
+  expect(lastContext()).toContain('Permission preset: workspace-write')
 
   // A named slot is only trustworthy if its order is the registry's, not a
   // literal a test invented: read the real table off the live service.
@@ -515,6 +522,7 @@ it('H-1 keeps the real SystemPrompt prefix byte-identical across workspaces and 
 
   const two = await service.port.createSession({
     title: 'H1 two', workspaceDir: second, provider: model.provider, modelId: model.id,
+    permissionPreset: 'read-only',
   })
   await turn(two.sessionId, 'Second workspace.')
   const other = lastSystem()
@@ -524,6 +532,9 @@ it('H-1 keeps the real SystemPrompt prefix byte-identical across workspaces and 
   expect(full).not.toContain(first)
   expect(full).not.toContain(second)
   expect(full).not.toContain('Workspace root:')
+  expect(full).not.toContain('Permission preset:')
+  expect(lastContext()).toContain(`Workspace root: ${two.workspaceDir}`)
+  expect(lastContext()).toContain('Permission preset: read-only')
 
   // full → off → full on one session: one run, none, one — never re-registered.
   await turn(one.sessionId, '/ponytail off')
