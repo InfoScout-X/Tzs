@@ -107,8 +107,8 @@ build PASS 235877 ms。两条关键事实：
        对 CI 的首次运行完全无效：CI 里工作树是新的，缓存目录从来没有内容。
        §12.5 的测量口径正是"从第一道门禁到最后一道结束"。
 
-   (b) tsc 的增量状态（**/lib/types 与 **/*.tsbuildinfo）交给 actions/cache：采用，
-       并配一道孤儿产物清理门，见下面「方案 A」第 3 条。
+   (b) tsc 的增量状态（每个工作区包的 lib/types 与 lib/*.tsbuildinfo）交给
+       actions/cache：采用，并配一道孤儿产物清理门，见下面「方案 A」第 3 条。
 
 === 方案 A ===
 
@@ -182,10 +182,24 @@ build PASS 235877 ms。两条关键事实：
    与 lib/typert.remote-client.* 不在 lib/types 下，不属于 tsc 产物，不碰。
 
    接入点是 scripts/build.ts 的 main()，在 buildGates 之前、scope !== 'check' 时执行；
-   ci.yml 的顺序是 install → Restore incremental build state（actions/cache@v4，
-   path 为 **/lib/types 与 **/*.tsbuildinfo，key 含 runner.os、node 版本、
-   pnpm-lock.yaml 与 tsconfig*.json 的哈希、github.sha，另有 restore-keys 回退到
-   同 lock/tsconfig 的上一份）→ build。缓存恢复后先跑清理门，再编译。
+   ci.yml 的顺序是 install → Restore incremental build state（actions/cache@v4）→ build。
+   缓存恢复后先跑清理门，再编译。key 含 runner.os、node 版本、pnpm-lock.yaml 与
+   tsconfig*.json 的哈希、github.sha，另有 restore-keys 回退到同 lock/tsconfig 的上一份。
+
+   path 是硬编码的工作区通配符，不是 **/…：第一版写的是 **/lib/types 与
+   **/*.tsbuildinfo，recursive glob 会走进 node_modules 里几十万个 pnpm 目录与
+   符号链接，Ubuntu 的 post 步骤（保存时扫描匹配）跑了 23 min 13 s 后
+   FATAL ERROR: Ineffective mark-compacts near heap limit 崩掉，把一份 21 道门禁
+   全绿的 job 判成 failure。现在固定为：
+     packages/*/*/lib/types      packages/*/*/lib/*.tsbuildinfo
+     apps/*/lib/types            apps/*/lib/*.tsbuildinfo
+     vendor/*/lib/types          vendor/*/lib/*.tsbuildinfo
+     *.tsbuildinfo（根这两份 tsconfig.host/client.tsbuildinfo）
+   逐条对着磁盘核过：300 个 lib/types 目录、328 个 tsbuildinfo 全部落在这些路径下，
+   packages/*/*/*.tsbuildinfo 这种浅一层的写法覆盖 0 个（真实深度是包内 lib/）。
+   native/system 故意不入缓存：它唯一的产物 native/system/packages/entry/lib/
+   不在 lib/types 树里，清理门管不到，恢复一份陈旧副本就是无门禁的假绿；
+   而 pnpm run build:native-system 在 CI 里只花 1–2 s，不值得为它开这个口子。
 
    反假绿证据在 scripts/prune-orphan-build-outputs.spec.ts（4 个用例，全绿）：
    第二个用例就是这条红线的证明——先 import lib/types/deleted.js 成功（拿到
@@ -195,8 +209,12 @@ build PASS 235877 ms。两条关键事实：
 
 === 前后计时对照 ===
 
-同一源码、同一批锁定 runner、同一条 ci.yml 门禁序列，只数第一道门禁到最后一道结束。
-本切片一共测了七个 Windows / 七个 Ubuntu 运行（含同源码基线），全部列出，不挑好看的：
+口径：只数第一道门禁到最后一道结束（job started_at → completed_at），含 setup/checkout/
+install 等步骤，与 §12.5 一致。全部取 GitHub Actions 的 job API 原始值，不取本地估算。
+
+--- 第一轮：删掉固定工作量（heavy-io 九文件分组 → browser-io 单文件） ---
+
+这一轮一共测了七个 Windows / 七个 Ubuntu 运行（含同源码基线），全部列出，不挑好看的：
 
   运行                                                    Windows   Ubuntu
   main 16fc096（run 46853848402，attempt 1）                766 s    487 s
@@ -247,6 +265,8 @@ lint 是 oxlint 扫 5974 个文件，与本次改动零关系，它一样慢了 
 TS 6.0.3 无并行开关）与 vitest 的 import 阶段（122–153 s）都不在允许改动的
 文件范围内，而它们正是慢机器上被放大最多的部分。要让任意实例都 ≤720 s，
 需要动的是 client-references 或 vitest 的 import 机制本身，而不是排程。
+第二轮就是对这条的直接答复：不动 tsc 的并行能力（TS 6.0.3 没有），
+而是让它不必每次都算。
 
 vitest 内部（Windows）：基线 Duration 315.03s（transform 38.93 / import 138.80 /
 tests 323.80 / environment 9.82）；首次 249.81s（26.84 / 123.11 / 277.66 / 8.32）；
@@ -256,6 +276,79 @@ tests 323.80 / environment 9.82）；首次 249.81s（26.84 / 123.11 / 277.66 / 
 build 内部（Windows，复跑）：host-typert 10642 ms、host-references 63290 ms、
 client-references 199095 ms、bundle 10650 ms、client-check 10474 ms、
 host-check 17830 ms，build PASS 238223 ms。
+
+--- 第二轮：tsc 增量状态进缓存（方案 A 第 3 条）---
+
+同一 commit 4515a82，run 46924187574 三次 attempt，冷热各测一遍。
+attempt 3 之前手动删掉了两个 tsc 缓存（gh api -X DELETE actions/caches/11460976446、
+11460639940），确保是真空缓存而不是被上一 attempt 预热过的：
+
+  attempt  缓存状态   Windows    Ubuntu    runner
+  1        冷         927 s      522 s     1000000089 / 1000000090
+  2        热         470 s      311 s     1000000099 / 1000000100
+  3        冷         911 s      519 s     1000000107 / 1000000108
+
+（attempt 1 的冷：Cache not found for input keys: Windows-node-24-tsc-89eec23f-5cd52fa7…
+attempt 2 的暖：Cache restored from key: Windows-node-24-tsc-89eec23f-5cd52fa7…
+attempt 3 的冷：再次 Cache not found，post 步骤重新 Cache saved with key 同一 key。）
+
+即：Windows 冷 911–927 s → 热 470 s，净省 441–457 s；Ubuntu 冷 519–522 s → 热 311 s，
+净省 208–211 s。暖跑 Windows 470 s 相对 720 s 线余量 250 s，已经不在临界附近。
+
+同一 attempt 内逐 step（秒）：
+
+  step                冷 a3 WIN  热 a2 WIN   冷 a3 UBU  热 a2 UBU
+  setup-node              21         21          5           5
+  checkout                11          8          2           2
+  install                 29         20         10          10
+  Restore（缓存恢复）       1          5          1           1
+  build                  318         48        202          33
+  build:native-system      2          1          2           1
+  typecheck               19         19         10          14
+  lint                    45         34         30          25
+  vitest                 352        239        206         182
+  test:contract            4          3          2           2
+  test:conformance         3          3          2           1
+  desktop-electron        23         17         14          11
+  test:e2e                27         19         11           9
+  五道 verify/check       16          9          6           4
+  Post Restore             7          1          1           1
+  墙钟                    911        470        519         311
+
+build 内部的六道子门禁（Windows，attempt 3 冷 vs attempt 2 热，ms）：
+
+  gate                 冷 a3       热 a2
+  host-typert           12226        8818
+  host-references       91510       16591
+  client-references    257669       19754
+  bundle                19515       10417
+  client-check          14792        5806
+  host-check            25536        6675
+  build PASS           314954       45669
+
+（冷跑里 host-references 与 client-references 并行，二者互相争 2 个核，都变慢；
+热跑里两者都退化成签名校验，19.8 s 与 16.6 s 主要是 tsdown 之外的固定开销。
+唯一稳定的结论是 client-references 从 245–258 s 掉到 19.8 s——这正是"重算"变成
+"签名校验"的差价。typecheck 那道门禁在两次跑里同样只花 16–19 s，可作交叉印证：
+它本来就是靠 build 刚写好的 tsbuildinfo 复用，缓存只是把同一机制提前了一个步骤。）
+
+vitest 侧冷热差（Windows）：冷 Duration 348.59s（transform 40.22 / import 159.28 /
+tests 410.54 / env 11.55），热 236.75s（27.29 / 113.47 / 267.63 / 8.58）。
+这一档的差异不来自缓存（缓存只存 tsc 产物），是两个 runner 实例本身快慢不同，
+所以不作为收益计入；本切片在 vitest 上的净收益只有前面那 62.5 s → 6.4 s 的串行尾巴。
+
+关于 720 s 的诚实话：冷缓存下 Windows 落在 911–927 s，仍高于 720 s 线，这不是本次
+改动失败，而是冷跑里 client-references 必须真算一次（245–258 s 单核 tsc），
+和 vitest 的 import 阶段一样不在允许改动的文件范围内。方案 A 的定位是把"每次 CI 都
+重算一遍 tsc"变成"每次只算改动过的项目"，热跑路径已经 470 s。冷跑要进 720 s，
+需要动 tsc 的并行能力或 vitest 的 import 机制，那是另一条切片。
+
+附带记录一次真实事故，供以后复用：第一版 path 写成 **/lib/types 与 **/*.tsbuildinfo，
+Ubuntu 的 Post Restore incremental build state 在 15:41:55Z → 16:05:08Z 跑了
+23 min 13 s 后 OOM（FATAL ERROR: Ineffective mark-compacts near heap limit，
+2047.9 MB），把一份 21 道门禁全绿的 job 判成 failure。同一 run 的 Windows 门禁序列
+15:35:41 → 15:43:30 只用了 469 s。所以"post 步骤也会计入 job 时长"这条必须显式验证过
+再交，否则门禁全绿、PR 仍红。
 
 === 全量性与断言 ===
 
@@ -271,6 +364,37 @@ host-check 17830 ms，build PASS 238223 ms。
   Tests  4287 passed | 43 skipped (4330)
 
 4326 条既有断言逐条保留，4330 = 4326 + 4 条新增清理门断言。
+
+真实 CI 上的同一份代码（run 46924187574，冷 attempt 3 与热 attempt 2 逐字相同）：
+
+  Test Files  256 passed | 2 skipped (258)
+  Tests  4291 passed | 39 skipped (4330)
+
+与本地 257 passed | 1 skipped (258) / 4287 passed | 43 skipped (4330) 相比，
+文件总数 258 与用例总数 4330 两边一致，差别只在 passed / skipped 的切分上，
+而切分完全由环境里有没有那几件外部工具决定，逐条对得上：
+
+  文件级 skip（本地 1 个 / CI 2 个）
+    ↓ packages/typert/generator/tests/cordis-catalog-contract.spec.ts  (28 | 28)   两边相同
+    ↓ packages/client/web/tests/s13-external-plugin-ui.spec.ts         (2 | 2)     仅 CI
+  用例级 skip（本地 43 条 / CI 39 条）
+    本地比 CI 多跳 6 条：packages/api/workspace-files/tests 的 read(2)、list(1)、
+      read-all(1)、stat(1) 共 5 条，加上 media-references.host 多跳 1 条；
+      这 6 条在 CI 上都真跑了。
+    CI 比本地多跳 2 条：s13-external-plugin-ui 整个文件（本地它跑通了那 2 条）。
+  对账：39 + 6 − 2 = 43（本地 skip 数）；4287 + 6 − 2 = 4291（CI passed 数）。
+  一条都没少，也没有任何用例从集合里消失。
+
+与 main 的对账：
+
+  main  16fc096：Test Files 255 passed | 2 skipped (257)  Tests 4287 passed | 39 skipped (4326)
+  S22.1 4515a82：Test Files 256 passed | 2 skipped (258)  Tests 4291 passed | 39 skipped (4330)
+
+文件 +1、用例 +4，正是 scripts/prune-orphan-build-outputs.spec.ts 的 4 条用例，
+文件级 skip 集合与 main 逐字相同（同两个文件、同 30 条），没有别的文件从统计里消失，
+也没有新增任何 skip。s7-browser-use 仍然照旧跑（browser-io 单文件分组，
+fileParallelism: false），日志里 s7 的 skip 只有 set TZS_LSP_TOOLS_DIR 那一条
+K2 body 分支，与 main 相同。
 
 分组改为 unit 256 个文件 + browser-io 1 个文件；改动前后按 include/exclude
 逐条求并集比对，missing 0、extra 0、overlap 0，browser-io 精确解析为
