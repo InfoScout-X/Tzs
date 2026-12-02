@@ -23,6 +23,7 @@ export function toolName(choice: LlmRequest['toolChoice']): string | undefined {
 
 export function chatMessages(request: LlmRequest, local = false): unknown[] {
   const messages: unknown[] = []
+  const toolNames = new Map<string, string>()
   for (const message of request.messages) {
     const content: unknown[] = []
     const images: string[] = []
@@ -46,6 +47,7 @@ export function chatMessages(request: LlmRequest, local = false): unknown[] {
           if (part.originProvider === undefined) thinking += part.text
           break
         case 'tool-call':
+          if (local) toolNames.set(part.id, part.name)
           calls.push({
             ...(local ? {} : { id: part.id, type: 'function' }),
             function: { name: part.name, arguments: local ? parseArguments(part.arguments) : part.arguments },
@@ -54,7 +56,7 @@ export function chatMessages(request: LlmRequest, local = false): unknown[] {
         case 'tool-result':
           messages.push({
             role: 'tool',
-            ...(local ? { tool_name: part.name } : { tool_call_id: part.toolCallId }),
+            ...(local ? { tool_name: part.name ?? toolNames.get(part.toolCallId) } : { tool_call_id: part.toolCallId }),
             content: resultText(part.content),
           })
           emittedResult = true
@@ -68,7 +70,7 @@ export function chatMessages(request: LlmRequest, local = false): unknown[] {
       ...(images.length ? { images } : {}),
       ...(calls.length ? { tool_calls: calls } : {}),
       ...(thinking && local ? { thinking } : {}),
-      ...(message.role !== 'tool' ? {} : local ? { tool_name: message.name } : { tool_call_id: message.toolCallId }),
+      ...(message.role !== 'tool' ? {} : local ? { tool_name: message.name ?? toolNames.get(message.toolCallId ?? '') } : { tool_call_id: message.toolCallId }),
     })
   }
   return messages

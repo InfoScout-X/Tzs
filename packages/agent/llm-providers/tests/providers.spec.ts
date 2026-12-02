@@ -179,7 +179,21 @@ describe('HTTP provider adapters', () => {
     await provider.complete({ ...defaultThinking, model: 'local-coder-7b', metadata: { numCtx: 2048 } })
     expect(captured).toMatchObject({ options: { num_ctx: 2048 } })
     expect(captured).not.toHaveProperty('think')
-    expect(calls).toEqual(['GET /api/tags', 'POST /api/show', 'POST /api/chat', 'POST /api/chat'])
+    await provider.complete({
+      ...defaultThinking, model: 'local-coder-7b', messages: [
+        ...request.messages,
+        { role: 'assistant', content: result.toolCalls },
+        { role: 'tool', content: [{ type: 'tool-result', toolCallId: 'call_0', content: 'found' }] },
+      ],
+    })
+    expect(captured).toMatchObject({
+      messages: [
+        { role: 'user' },
+        { role: 'assistant', tool_calls: [{ function: { name: 'lookup', arguments: { x: 1 } } }] },
+        { role: 'tool', tool_name: 'lookup', content: 'found' },
+      ],
+    })
+    expect(calls).toEqual(['GET /api/tags', 'POST /api/show', 'POST /api/chat', 'POST /api/chat', 'POST /api/chat'])
     expect(result).toMatchObject({
       text: 'answer', reasoningText: 'plan', usage: { inputTokens: 9, outputTokens: 3 },
       toolCalls: [{ name: 'lookup', arguments: '{"x":1}' }],
