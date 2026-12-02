@@ -50,6 +50,20 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # `tsc -b` skips a project when its signature is unchanged, so a restored emit tree turns
+      # the 190–260 s Client reference build into a signature check. The cache is only re-usable
+      # because `pnpm run build` prunes outputs whose source is gone before compiling — see
+      # scripts/prune-orphan-build-outputs.ts. Nothing here relaxes a gate: the compile and both
+      # aggregate checks still run on every job, they just have less to re-derive.
+      - name: Restore incremental build state
+        uses: actions/cache@v4
+        with:
+          path: |
+            **/lib/types
+            **/*.tsbuildinfo
+          key: ${{ runner.os }}-node-${{ matrix.node }}-tsc-${{ hashFiles('pnpm-lock.yaml', 'tsconfig*.json') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-node-${{ matrix.node }}-tsc-${{ hashFiles('pnpm-lock.yaml', 'tsconfig*.json') }}-
       - run: pnpm run build
       # Source tests import `native/system` directly, and its addon is gitignored, so the
       # host binding has to exist before vitest runs. No-op on hosts with no native target.
