@@ -89,9 +89,10 @@ export async function runDebtCheck(context: DoctorProbeContext): Promise<readonl
     ),
   ]
 
-  for (const note of (ledger.notes ?? []).slice(0, 5)) {
-    results.push(checkResult('debt', 'debt.shortcut-entry', 'pass', note))
-  }
+  const notes = (ledger.notes ?? []).slice(0, 5)
+  notes.forEach((note, index) => {
+    results.push(checkResult('debt', `debt.shortcut-entry.${String(index + 1)}`, 'pass', note))
+  })
 
   return results
 }

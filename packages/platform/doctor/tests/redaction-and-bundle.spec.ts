@@ -1,10 +1,11 @@
 import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   DoctorRedactionBreachError,
   USER_HOME_PLACEHOLDER,
+  USER_NAME_PLACEHOLDER,
   assertZeroSecretLeak,
   buildDoctorBundle,
   containsUnredactedSecret,
@@ -127,8 +128,7 @@ describe('stage 1: sanitize', () => {
 })
 
 describe('stage 2: gate', () => {
-  it('detects the vendor families by name', () => {
-    const families = new Set(findSecretLeaks(secretLog()).map((finding) => finding.family))
+  it('detects the vendor families by name', () => {    const families = new Set(findSecretLeaks(secretLog()).map((finding) => finding.family))
 
     for (const expected of [
       'openai-key',
@@ -174,6 +174,40 @@ describe('stage 2: gate', () => {
   it('accepts a payload that stage 1 already cleaned', () => {
     const cleaned = sanitizeDiagnosticPayload(secretLog(), { homeDir: FAKE_HOME, userName: 'Alice' })
     expect(() => assertZeroSecretLeak(new Map([['redacted-logs/runtime.log', cleaned]]))).not.toThrow()
+  })
+
+  it('catches an all-lowercase sk- key that the mixed-case rule cannot see', () => {
+    // No uppercase letter anywhere in the body, so the mixed-case family never
+    // fires; the lowercase family is what stands between this and the archive.
+    const lowercase = 'sk-a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4'
+
+    expect(findSecretLeaks(lowercase).map((finding) => finding.family)).toContain('openai-lowercase-key')
+    expect(sanitizeDiagnosticPayload(lowercase)).not.toContain(lowercase)
+
+    let captured: unknown
+    try {
+      assertZeroSecretLeak([['redacted-logs/runtime.log', `token ${lowercase}`]])
+    } catch (error) {
+      captured = error
+    }
+    expect(captured).toBeInstanceOf(DoctorRedactionBreachError)
+    expect((captured as DoctorRedactionBreachError).message).not.toContain(lowercase)
+  })
+
+  it('keeps model ids and class names below the entropy floor', () => {
+    // These measure 4.0-4.2 bits/char; random key material measures 4.6-5.1.
+    const benign = [
+      'Qwen2-5-Coder-32B-Instruct',
+      'InvalidConfigurationException',
+      'AbstractSingletonProxyFactoryBean',
+      'ProviderCooldownExhaustedException',
+    ]
+    for (const value of benign) {
+      expect(findSecretLeaks(`loaded model ${value}`), `${value} tripped the gate`).toEqual([])
+    }
+
+    const rawKey = 'Zx9Kp2Lm4Qr7Tv1Wn8Bd3Fh6Jc5Gt0Yw2'
+    expect(findSecretLeaks(`opaque ${rawKey}`).map((finding) => finding.family)).toContain('high-entropy')
   })
 })
 
@@ -233,8 +267,7 @@ describe('golden sample R: bundle', () => {
     expect(log).not.toContain(SECRETS.openai)
   })
 
-  it('drops log entries rather than exceed the archive ceiling', async () => {
-    const outputPath = join(root, 'cap.zip')
+  it('drops log entries rather than exceed the archive ceiling', async () => {    const outputPath = join(root, 'cap.zip')
     const summary = await buildDoctorBundle({
       stateDir: join(root, 'state'),
       outputPath,
@@ -250,6 +283,90 @@ describe('golden sample R: bundle', () => {
     const manifest = JSON.parse(entries.find((entry) => entry.path === 'manifest.json')?.data.toString('utf8') ?? '{}')
     expect(manifest.truncated).toBe(true)
     expect(summary.bundlePath).toBe(outputPath)
+  })
+})
+
+describe('golden sample R: duplicate log names', () => {
+  it('disambiguates two logs with the same basename and still gates both', async () => {
+    const outputPath = join(root, 'dupe.zip')
+    // Only the `a/` log picks up the injected key; the marker keeps the clean
+    // sibling clean, which is what a path-keyed scan would have used to hide it.
+    const afterSanitize = (text: string): string =>
+      text.includes('INJECT-HERE') ? `${text}\ntoken=${SECRETS.gitlab}` : text
+
+    let captured: unknown
+    try {
+      await buildDoctorBundle({
+        stateDir: join(root, 'state'),
+        homeDir: FAKE_HOME,
+        userName: 'Alice',
+        outputPath,
+        logs: [
+          { name: 'a/app.log', text: 'first INJECT-HERE' },
+          { name: 'b/app.log', text: 'second, harmless' },
+        ],
+        afterSanitize,
+      })
+    } catch (error) {
+      captured = error
+    }
+
+    expect(captured).toBeInstanceOf(DoctorRedactionBreachError)
+    const error = captured as DoctorRedactionBreachError
+    expect(error.code).toBe(V03_ERROR_CODES.E28)
+    expect(error.message).not.toContain(SECRETS.gitlab)
+    // The dirty file keeps its archive path in the message; disambiguation must
+    // not renumber it into the clean sibling's slot.
+    expect(error.message).toContain('redacted-logs/app.log')
+
+    const leftovers = (await readdir(root)).filter((name) => name.startsWith('dupe.zip'))
+    expect(leftovers).toEqual([])
+  })
+
+  it('writes two distinct paths when both logs are clean', async () => {
+    const outputPath = join(root, 'dupe-ok.zip')
+
+    await buildDoctorBundle({
+      stateDir: join(root, 'state'),
+      homeDir: FAKE_HOME,
+      userName: 'Alice',
+      outputPath,
+      logs: [
+        { name: 'a/app.log', text: 'first' },
+        { name: 'b/app.log', text: 'second' },
+      ],
+    })
+
+    const paths = readZip(await readFile(outputPath)).map((entry) => entry.path)
+    expect(paths).toContain('redacted-logs/app.log')
+    expect(paths).toContain('redacted-logs/app-2.log')
+    // A ZIP with a repeated path reads differently in each extractor.
+    expect(new Set(paths).size).toBe(paths.length)
+  })
+})
+
+describe('golden sample R: default identity', () => {
+  it('generalizes the real home and user name without being told them', async () => {
+    const outputPath = join(root, 'identity.zip')
+    const realHome = homedir()
+    const realUser = userInfo().username
+    const log = `boot home=${realHome} user=${realUser} file=${join(realHome, '.tzs', 'logs', 'runtime.log')}`
+
+    // No homeDir / userName: the bundler must fall back to the OS values, or the
+    // caller's own paths ship verbatim.
+    await buildDoctorBundle({ stateDir: join(root, 'state'), outputPath, logs: [{ name: 'runtime.log', text: log }] })
+
+    const decoded = readZip(await readFile(outputPath))
+      .map((entry) => entry.data.toString('utf8'))
+      .join('\n')
+    expect(decoded).not.toContain(realHome)
+    expect(decoded).toContain(USER_HOME_PLACEHOLDER)
+    // A two-character user name would generalize unrelated words, so stage 1
+    // leaves those alone by design.
+    if (realUser.length >= 3) {
+      expect(decoded).not.toContain(realUser)
+      expect(decoded).toContain(USER_NAME_PLACEHOLDER)
+    }
   })
 })
 
@@ -303,6 +420,7 @@ describe('golden sample R: forced stage-1 bypass', () => {
     ).rejects.toBeInstanceOf(DoctorRedactionBreachError)
 
     expect(await readFile(outputPath, 'utf8')).toBe('previous bundle')
-    expect(await exists(`${outputPath}.tmp`)).toBe(false)
+    const leftovers = (await readdir(root)).filter((name) => name.startsWith('previous.zip.'))
+    expect(leftovers).toEqual([])
   })
 })

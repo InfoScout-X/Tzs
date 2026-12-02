@@ -21,9 +21,11 @@ export const USER_NAME_PLACEHOLDER = '<USER>'
 /**
  * Shannon bits per character above which a token is treated as key material.
  *
- * Hex digests and base64 padding never reach this; random key material does.
+ * Random key material measures ~4.8-5.0. Model ids and PascalCase class names
+ * measure ~3.8-4.1, which is why 4.0 produced false breaches on ordinary
+ * diagnostics such as a `...-Coder-...-Instruct` model id.
  */
-const ENTROPY_THRESHOLD = 4.0
+const ENTROPY_THRESHOLD = 4.5
 
 /**
  * Candidate token shape for the entropy pass.
@@ -55,6 +57,10 @@ interface SecretFamily {
  */
 const SECRET_FAMILIES: readonly SecretFamily[] = [
   { id: 'openai-key', pattern: /sk-(?=[A-Za-z0-9_-]*[A-Z])[A-Za-z0-9_-]{16,}/gu, hints: ['sk-'] },
+  // Lowercase-only key bodies carry no uppercase letter, so the mixed-case rule
+  // above never fires. The digit requirement keeps hyphenated prose out: `sk-`
+  // inside `disk-usage-report` is followed by a letter-only run and stops at 5.
+  { id: 'openai-lowercase-key', pattern: /sk-(?=[a-z0-9]*[0-9])[a-z0-9]{20,}/gu, hints: ['sk-'] },
   { id: 'project-key', pattern: /\bsk-proj-[A-Za-z0-9_-]{16,}/gu, hints: ['sk-proj-'] },
   { id: 'scoped-key', pattern: /\bsk-ant-[A-Za-z0-9_-]{16,}/gu, hints: ['sk-ant-'] },
   { id: 'github-token', pattern: /\bgh[pousr]_[A-Za-z0-9]{20,}/gu, hints: ['gh'] },
@@ -251,7 +257,7 @@ export function findSecretLeaks(text: string, options: { readonly includeEntropy
  * The message names the family and the payload label only; the matched span is
  * never included, so the error itself is safe to log.
  */
-export function assertZeroSecretLeak(payloads: ReadonlyMap<string, string>): void {
+export function assertZeroSecretLeak(payloads: Iterable<readonly [string, string]>): void {
   for (const [label, text] of payloads) {
     const findings = findSecretLeaks(text)
     if (findings.length === 0) continue

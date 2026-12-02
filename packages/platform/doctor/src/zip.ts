@@ -53,11 +53,13 @@ export function crc32(data: Uint8Array): number {
 }
 
 function toDosTime(epochMs: number): { readonly time: number; readonly date: number } {
-  const date = new Date(epochMs)
-  const year = Math.max(date.getFullYear(), 1980)
+  const instant = new Date(epochMs)
+  // MS-DOS timestamps carry no zone; UTC keeps the archive byte-identical no
+  // matter which timezone the reporting host sits in.
+  const year = Math.max(instant.getUTCFullYear(), 1980)
   return {
-    time: (date.getHours() << 11) | (date.getMinutes() << 5) | Math.floor(date.getSeconds() / 2),
-    date: ((year - 1980) << 9) | ((date.getMonth() + 1) << 5) | date.getDate(),
+    time: (instant.getUTCHours() << 11) | (instant.getUTCMinutes() << 5) | Math.floor(instant.getUTCSeconds() / 2),
+    date: ((year - 1980) << 9) | ((instant.getUTCMonth() + 1) << 5) | instant.getUTCDate(),
   }
 }
 

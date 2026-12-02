@@ -12,12 +12,12 @@
  * Q4 演化要跟随吗 —— 不指向仓外上游，没有同步义务
  */
 
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { rename, rm, writeFile } from 'node:fs/promises'
 import { basename } from 'node:path'
 import type { DoctorBundleSummary, DoctorCheckResult } from '@tzs/contracts'
 import type { DoctorCheckOptions } from './types.ts'
-import { runDoctorChecks } from './runner.ts'
+import { resolveIdentityDefault, runDoctorChecks } from './runner.ts'
 import {
   USER_HOME_PLACEHOLDER,
   assertZeroSecretLeak,
@@ -91,6 +91,26 @@ function tail(text: string): string {
   return `[truncated to last ${String(LOG_TAIL_BYTES)} bytes]\n${buffer.subarray(buffer.length - LOG_TAIL_BYTES).toString('utf8')}`
 }
 
+/**
+ * Unique archive path for one log.
+ *
+ * Two sources can share a basename (`a/app.log`, `b/app.log`); a ZIP with a
+ * duplicate path is read inconsistently across extractors, and a path-keyed
+ * gate would silently scan only the last one. Collisions get `-2`, `-3`, …
+ */
+function uniqueLogPath(taken: Set<string>, name: string): string {
+  const base = basename(name) || 'log'
+  const dot = base.lastIndexOf('.')
+  const stem = dot > 0 ? base.slice(0, dot) : base
+  const extension = dot > 0 ? base.slice(dot) : ''
+  let candidate = `redacted-logs/${base}`
+  for (let suffix = 2; taken.has(candidate); suffix += 1) {
+    candidate = `redacted-logs/${stem}-${String(suffix)}${extension}`
+  }
+  taken.add(candidate)
+  return candidate
+}
+
 function buildEntries(
   checks: readonly DoctorCheckResult[],
   logs: readonly DiagnosticLog[],
@@ -98,7 +118,7 @@ function buildEntries(
   generatedAt: string,
   maxBytes: number,
 ): ZipEntry[] {
-  const baseOptions: SanitizeOptions = { homeDir: options.homeDir, userName: options.userName }
+  const baseOptions: SanitizeOptions = resolveIdentityDefault(options)
   // The seam exists so tests can force a leak into one log file; applying it to
   // the report as well would make the gate's diagnostic payload name ambiguous.
   const logOptions: SanitizeOptions = { ...baseOptions, afterSanitize: options.afterSanitize }
@@ -112,12 +132,13 @@ function buildEntries(
   // sanitized like any other payload rather than trusted for being generated here.
   const summary = Buffer.from(sanitizeDiagnosticPayload(renderSummary(checks, generatedAt), baseOptions), 'utf8')
 
+  const taken = new Set<string>(['doctor-report.json', 'summary.md', 'manifest.json'])
   const logEntries: ZipEntry[] = []
   let truncated = false
   for (const log of logs) {
     const redacted = sanitizeDiagnosticPayload(tail(log.text), logOptions)
     if (redacted.startsWith('[truncated to last')) truncated = true
-    logEntries.push({ path: `redacted-logs/${basename(log.name)}`, data: Buffer.from(redacted, 'utf8') })
+    logEntries.push({ path: uniqueLogPath(taken, log.name), data: Buffer.from(redacted, 'utf8') })
   }
 
   const body: ZipEntry[] = [
@@ -162,13 +183,14 @@ export async function buildDoctorBundle(options: DoctorBundleOptions): Promise<D
   const checks = await runDoctorChecks(options)
   const entries = buildEntries(checks, options.logs ?? [], options, generatedAt, options.maxBytes ?? DEFAULT_MAX_BUNDLE_BYTES)
 
-  // Fail-closed: scan every payload before a single byte is written.
-  const payloads = new Map<string, string>()
-  for (const entry of entries) payloads.set(entry.path, entry.data.toString('utf8'))
+  // Fail-closed: scan every payload before a single byte is written. A list,
+  // not a path-keyed map, so a duplicate path could never shadow a payload.
+  const payloads = entries.map((entry) => [entry.path, entry.data.toString('utf8')] as const)
   assertZeroSecretLeak(payloads)
 
   const archive = buildZip(entries, now)
-  const temporaryPath = `${options.outputPath}.tmp`
+  // Two concurrent runs would otherwise share one temp name and interleave.
+  const temporaryPath = `${options.outputPath}.${String(process.pid)}-${randomBytes(6).toString('hex')}.tmp`
   try {
     await writeFile(temporaryPath, archive)
     await rename(temporaryPath, options.outputPath)

@@ -190,7 +190,7 @@ describe('probe cluster', () => {
       ports: {
         providers: () => [
           { providerId: 'p1', modelId: 'm1', status: 'healthy', consecutiveFailures: 0 },
-          { providerId: 'p2', modelId: 'm2', status: 'cooldown', cooldownUntil: 0, consecutiveFailures: 3 },
+          { providerId: 'p2', modelId: 'm2', status: 'cooldown', cooldownUntil: '2026-01-01T00:00:00.000Z', consecutiveFailures: 3 },
         ],
       },
     })
@@ -215,6 +215,9 @@ describe('probe cluster', () => {
     })
     expect(find(checks, 'channels.lark-cli').status).toBe('warn')
     expect(find(checks, 'debt.shortcuts').summary).toContain('1 shortcut')
+    // Ledger entries need distinct ids; two `debt.shortcut-entry` rows would
+    // collapse in any consumer that keys results by id.
+    expect(find(checks, 'debt.shortcut-entry.1').status).toBe('pass')
 
     const unwired = await run()
     expect(find(unwired, 'channels.detected').status).toBe('pass')

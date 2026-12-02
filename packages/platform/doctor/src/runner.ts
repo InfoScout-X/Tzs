@@ -56,9 +56,22 @@ function currentUserName(): string {
   }
 }
 
+/**
+ * Identity defaults shared with the bundler: an OS user's home and name are
+ * generalized in every payload, whether the caller passed them or not.
+ */
+export function resolveIdentityDefault(
+  options: DoctorCheckOptions,
+): { readonly homeDir: string; readonly userName: string } {
+  return {
+    homeDir: options.homeDir ?? homedir(),
+    userName: options.userName ?? currentUserName(),
+  }
+}
+
 function resolveContext(options: DoctorCheckOptions): DoctorProbeContext {
   const env = options.env ?? process.env
-  const homeDir = options.homeDir ?? homedir()
+  const { homeDir, userName } = resolveIdentityDefault(options)
   const stateDir = options.stateDir ?? env['TZS_HOME'] ?? join(homeDir, '.tzs')
   return {
     stateDir,
@@ -66,7 +79,7 @@ function resolveContext(options: DoctorCheckOptions): DoctorProbeContext {
     crashDir: options.crashDir ?? join(stateDir, 'crashpad'),
     workspaceRoot: options.workspaceRoot,
     homeDir,
-    userName: options.userName ?? currentUserName(),
+    userName,
     env,
     now: options.now ?? Date.now,
     ports: options.ports ?? {},
