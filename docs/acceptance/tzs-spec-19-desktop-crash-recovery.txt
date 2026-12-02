@@ -1,0 +1,71 @@
+TZS-SPEC-19 · 桌面崩溃恢复与本地诊断验收
+2026-12-02 · Windows x64 · Asia/Shanghai
+分支 feat/desktop-crash-recovery
+基线 Git SHA 16fc096af4395a5337d4548dd8bc5a1c26204ce0
+规格依据 §8.13 Host 生命周期、§11.6 关闭与驻留、S22.3 干净机第 8 步。
+规格 feasibility-study/19-dsh-ecosystem-integration-and-ponytail-spec.md
+规格 SHA-256 F626F4C777F85FCD7BB178F00C776928F6B7F13A0E7ECBEFE30A116D5EEDD6D4
+
+=== 实施与故障链 ===
+Shell 由 HostSupervisor 管理 Host。IPC 适配器在收到 starting 后发送 secret，等待
+进程退出后才复用状态目录。真实 E2E 的首次复跑发现，过早发送 secret 会走 Host 的
+同步缓冲路径，导致 SIGTERM 映射的 shutdown 命令收不到 shutdown-complete。
+改为等待 starting 后复跑通过。IPC 连通时正常退出发送 shutdown，超时由强杀兜底。
+已就绪 Host 被强杀留下新鲜目录锁时，重启等待现有租约到期（约 30 秒），由存储层
+重新获取锁。Shell 不改写锁文件。成功后轮换回环坐标并刷新旧窗口，挂起窗口重新
+建立。恢复只加载页面，未确认的业务写请求无自动重放。
+
+Renderer 只在 Host 健康时自动重建，五分钟滑窗内退避 0/1000/2000 ms，第四次
+进入恢复页。健康期超过一分钟可重置计数。销毁坏窗口时跳过空窗口退出判定。
+GPU 在同一滑窗内连续两次异常退出会写入 gpu-fallback.json，下次启动读标志并
+在首个 BrowserWindow 前禁用硬件加速。TZS_DISABLE_GPU=1 也可启用软件渲染。
+
+Crashpad 在首个 BrowserWindow 前启动并关闭上传。转储在 userData/crash-dumps，
+保留最近十份。userData/crash-recovery 下的结构化事件文件以 2 MiB 轮转保留一份 .1。
+日志只记录固定事件字段和允许的路由类别，丢弃路径参数、查询、片段和异常原文。
+恢复页仅接收脱敏摘要，操作经指定恢复窗口的主帧 IPC 执行。
+
+=== 三类故障域实测 ===
+Host  使用已打包的真实 Host、生产 HostSupervisor 和同一 IPC 适配器。强杀后只
+      重启一次，回环端口与 token 均轮换，health 返回 200，原状态目录的测试会话
+      可读。stop 收到 shutdown-complete、进程退出码 0、目录锁释放。另以不匹配
+      的握手 secret 连续启动，初始一次加三次重试，精准进入 gave-up。
+      独立 Electron 中再强杀生产 Shell 的 Host 与一个 renderer，存活窗口沿原
+      路由加载到新 origin，崩溃窗口经 wait-for-host 后重建到同一 origin。
+      两个窗口保留各自查询和片段并从诊断中脱敏，正常退出释放目录锁。
+Renderer / Crashpad  独立 Electron 44.7.0、临时 profile、实际打包 main/preload。
+      连续强制崩溃四次，前三次建新窗口，第四次进入恢复页。通过真实 preload
+      按钮重新打开窗口，共观测到五个不同的 renderer PID。生成四份具有 MDMP
+      文件头的本地转储，Crashpad 上传开关为 false。诊断记录不含合成查询和正文。
+GPU   单测覆盖一次、两次和跨窗场景。隔离 Electron 中注入两次 GPU 崩溃回调，
+      实际落盘软件渲染标志。物理 GPU 进程故障和已安装版本下次启动行为待复核。
+
+=== 本地门禁 ===
+  pnpm install --frozen-lockfile --offline  退出 0
+  pnpm run build:desktop-electron  退出 0，main.cjs、preload.cjs 与 Host 构建完成
+  node node_modules/vitest/vitest.mjs run apps/desktop/tests/crash-recovery.spec.ts --maxWorkers 1
+    退出 0，11/11 通过
+  node node_modules/vitest/vitest.mjs run --config vitest.e2e.config.ts apps/desktop/tests/electron-host-smoke.e2e.spec.ts apps/desktop/tests/host-supervisor-recovery.e2e.spec.ts --maxWorkers 1
+    退出 0，2 文件、3/3 通过（57.74 秒）
+  pnpm run typecheck  退出 0，5 道门禁通过
+  pnpm run lint（Oxlint）  退出 0
+  node tools/identity/gate.mjs .  退出 0，0 命中
+  pnpm run check:reuse  退出 0，检查 1 个新源文件
+
+=== SHA-256 ===
+4FA18B0CBBB16C4A11B28857064A73FC106654EEBF18A64684AA3C5E02E00DF6  apps/desktop/electron/main.ts
+1C5A6DAF63C63CA8D74EB56479C66C265094D3CA04B7E479C4AE95B49DAB3B43  apps/desktop/electron/preload.ts
+8F393730EEE047D8858F78152F5E4902366518F4AF596C56B194AC8E0196D395  apps/desktop/src/crash-recovery.ts
+98EDC2202579E5EB4C0100BB00C63A61F19AA99E28DE0C7569E4B6233FA08D35  apps/desktop/tests/crash-recovery.spec.ts
+C022D312730D4D06A9637F495AD8E104B10F2E9AFCD073BC5161050783B988D6  apps/desktop/tests/host-supervisor-recovery.e2e.spec.ts
+E9D2024DA4C0716A187C1285F877A38F4D489FC2BE689D12FFB3A029F7980D4A  apps/desktop/dist-electron/main.cjs
+9D484A51AC4A1FAEFC123F9BE20EDF5084FC0D8E7C691B75C0A2EEC13D288AFA  apps/desktop/dist-electron/preload.cjs
+23091EBE386AD4E30FB80B5D43F9EB9F6E7C1C72BAF448224726BCF5CF2206D8  apps/desktop/dist-runtime/primary-runtime/index.mjs
+构建产物、临时 profile、事件与转储不提交。
+
+=== S22.3 已安装干净机复核项 ===
+  Host 强杀  待确认安装版旧窗口复连、会话与编排恢复、Residual 记录、正常退出释放锁。
+  Renderer   待确认安装版重建同路由、第四次熔断、手动恢复及真实负载下的行为。
+  GPU        待在隔离环境核验 GPU 故障、软件渲染标志在第二次启动生效。
+  诊断       待核验本地转储保留和轮转，校验安装器重命名后的 WER helper。
+            Windows fast-fail 转储依赖与可执行程序同名的 *_wer.dll，安装载荷复核待做。

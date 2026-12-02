@@ -13,13 +13,16 @@
  * @module @tzs/desktop/electron/main
  */
 
-import { spawn, type ChildProcess } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync,
+} from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import {
   app,
   BrowserWindow,
+  crashReporter,
   Menu,
   Tray,
   dialog,
@@ -31,13 +34,27 @@ import { parseShortcutDefinitions, parseShortcutEdit } from '@tzs/client-shortcu
 import { ShortcutPersistence } from '@tzs/client-shortcuts/src/persistence.ts'
 import type { ShortcutConfigSnapshot, ShortcutRevision } from '@tzs/client-shortcuts/src/persistence.ts'
 import type { ShortcutPlatform } from '@tzs/client-shortcuts/src/binding.ts'
+import { MAX_RESTARTS, SHUTDOWN_TIMEOUT_MS } from '../../../packages/platform/desktop-ipc/src/protocol.ts'
+import { HostSupervisor, type HostReady } from '../../../packages/platform/desktop-ipc/src/supervisor.ts'
+import { DEFAULT_STALE_MS, LOCK_FILE } from '../../../packages/orchestration/store/src/lock.ts'
 import {
   WindowRegistry,
   decideCloseAction,
-  isLoopbackHostOrigin,
   type HostConnection,
-  type HostToShellMessage,
 } from '../src/windows.ts'
+import {
+  abandonedLockDelay,
+  buildCrashEventRecord,
+  CrashBudgetTracker,
+  createHostChannel,
+  createHostTimers,
+  decideGpuFallback,
+  decideRendererRecovery,
+  isUnexpectedExit,
+  renderSafeModeHtml,
+  type CrashEventInput,
+  type RecoveryPageKind,
+} from '../src/crash-recovery.ts'
 import {
   attachQaCapture,
   qaCaptureDir,
@@ -46,9 +63,10 @@ import {
   type QaExternalSetup,
 } from './qa-capture.ts'
 
-const HANDSHAKE_TIMEOUT_MS = 30_000
-const SHUTDOWN_TIMEOUT_MS = 10_000
 const WINDOWS_TITLEBAR_HEIGHT = 40
+const MAX_CRASH_LOG_BYTES = 2 * 1024 * 1024
+const MAX_MINIDUMPS = 10
+const HOST_PROBE_TIMEOUT_MS = 1_500
 
 // Never route loopback Desktop Host traffic through a system HTTP/SOCKS proxy.
 app.commandLine.appendSwitch('proxy-bypass-list', '127.0.0.1;localhost;::1')
@@ -84,17 +102,125 @@ const qaKeyEvents: Array<{ type: string; code: string; control: boolean }> = []
 /** QA-only: the external artifact a capture run installed before the page loaded. */
 let qaExternalSetup: QaExternalSetup | undefined
 
-interface ManagedHost {
-  readonly child: ChildProcess
-  readonly connection: HostConnection
-  shutdown(): Promise<void>
-}
-
-let managedHost: ManagedHost | undefined
+let managedHost: HostConnection | undefined
 let registry: WindowRegistry | undefined
 let tray: Tray | undefined
 let quitting = false
+let shutdown: Promise<void> | undefined
+let shutdownComplete = false
 const windowsById = new Map<string, BrowserWindow>()
+const recoveringWindows = new Set<string>()
+const rendererBudget = new CrashBudgetTracker()
+const hostTimers = createHostTimers()
+let supervisor: HostSupervisor | undefined
+let hostPid: number | undefined
+let lastHostExit: number | null = null
+
+type RendererFailure = Pick<CrashEventInput, 'reason' | 'exitCode' | 'pid'> & {
+  readonly route: string
+  readonly healthySince: number | undefined
+  readonly retryReserved?: boolean
+}
+const pendingWindows = new Map<string, RendererFailure>()
+let pendingProbe: ReturnType<typeof setTimeout> | undefined
+let recoveryPage: { window: BrowserWindow; kind: RecoveryPageKind; route: string } | undefined
+let manualReopenRoute: string | undefined
+let initialWindowPending = true
+
+function diagnosticsDir(): string {
+  return join(app.getPath('userData'), 'crash-recovery')
+}
+
+function dumpDir(): string {
+  return join(app.getPath('userData'), 'crash-dumps')
+}
+
+function gpuFlagPath(): string {
+  return join(diagnosticsDir(), 'gpu-fallback.json')
+}
+
+function hasGpuFallback(): boolean {
+  try {
+    const flag = JSON.parse(readFileSync(gpuFlagPath(), 'utf8')) as { readonly disabled?: unknown } | null
+    return flag?.disabled === true
+  } catch {
+    return false
+  }
+}
+
+function persistGpuFallback(): boolean {
+  try {
+    mkdirSync(diagnosticsDir(), { recursive: true })
+    const target = gpuFlagPath()
+    writeFileSync(`${target}.tmp`, '{"disabled":true}\n', 'utf8')
+    renameSync(`${target}.tmp`, target)
+    return true
+  } catch {
+    recordCrash({ kind: 'main', processType: 'Main', reason: 'diagnostics-unavailable' })
+    return false
+  }
+}
+
+function recordCrash(input: CrashEventInput): ReturnType<typeof buildCrashEventRecord> {
+  const record = buildCrashEventRecord(input)
+  try {
+    const dir = diagnosticsDir()
+    mkdirSync(dir, { recursive: true })
+    const file = join(dir, 'crash-events.jsonl')
+    const line = `${JSON.stringify(record)}\n`
+    const bytes = statSync(file, { throwIfNoEntry: false })?.size ?? 0
+    if (bytes + Buffer.byteLength(line) > MAX_CRASH_LOG_BYTES) {
+      rmSync(`${file}.1`, { force: true })
+      renameSync(file, `${file}.1`)
+    }
+    appendFileSync(file, line, 'utf8')
+  } catch {
+    console.warn('Tzs could not write a local crash event.')
+  }
+  return record
+}
+
+function pruneCrashDumps(): void {
+  try {
+    const dumps = readdirSync(dumpDir(), { withFileTypes: true, recursive: true })
+      .filter(file => file.isFile() && file.name.endsWith('.dmp'))
+      .map(file => {
+        const path = join(file.parentPath, file.name)
+        return { path, mtime: statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? 0 }
+      })
+      .sort((a, b) => b.mtime - a.mtime)
+    for (const { path } of dumps.slice(MAX_MINIDUMPS)) rmSync(path, { force: true })
+  } catch {
+    recordCrash({ kind: 'main', processType: 'Main', reason: 'diagnostics-unavailable' })
+  }
+}
+
+function startLocalCrashDiagnostics(): void {
+  process.on('uncaughtException', () => {
+    recordCrash({ kind: 'main', processType: 'Main', pid: process.pid, reason: 'uncaught-exception' })
+    app.quit()
+  })
+  process.on('unhandledRejection', () => {
+    recordCrash({ kind: 'main', processType: 'Main', pid: process.pid, reason: 'unhandled-rejection' })
+  })
+  if (process.env['TZS_DISABLE_GPU'] === '1' || hasGpuFallback()) app.disableHardwareAcceleration()
+  try {
+    mkdirSync(dumpDir(), { recursive: true })
+    app.setPath('crashDumps', dumpDir())
+    crashReporter.start({ productName: 'Tzs', submitURL: '', uploadToServer: false, compress: true })
+    pruneCrashDumps()
+  } catch {
+    recordCrash({ kind: 'main', processType: 'Main', reason: 'diagnostics-unavailable' })
+  }
+}
+
+let dumpPruning: ReturnType<typeof setTimeout> | undefined
+function scheduleDumpPruning(): void {
+  dumpPruning ??= setTimeout(() => {
+    dumpPruning = undefined
+    pruneCrashDumps()
+  }, 2_000)
+}
 
 function resolveHostEntryPath(): string {
   if (app.isPackaged) {
@@ -194,164 +320,221 @@ function resolveAppIcon(): Electron.NativeImage {
   return nativeImage.createFromDataURL(FALLBACK_TRAY_ICON_DATA_URL)
 }
 
-async function spawnManagedHost(): Promise<ManagedHost> {
-  const entry = resolveHostEntryPath()
-  if (!existsSync(entry)) {
-    throw new Error(`Tzs Host runtime entry not found at ${entry}`)
-  }
+function createSupervisor(): HostSupervisor {
   const stateDir = resolveStateDir()
   const secret = randomBytes(32).toString('hex')
-
-  const webDistDir = resolveWebDistDir()
-  const hostArgs = [
-    entry,
-    '--state-dir',
-    stateDir,
-    '--port',
-    '0',
-    '--version',
-    app.getVersion() || '0.1.0',
-    '--build',
-    'desktop-win',
-    `--tzs-secret=${secret}`,
-    ...(webDistDir === undefined ? [] : ['--web-dist', webDistDir]),
-  ]
-
-  const child = spawn(
-    process.execPath,
-    hostArgs,
-    {
-      env: {
-        ...process.env,
-        ELECTRON_RUN_AS_NODE: '1',
-      },
-      stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
-      windowsHide: true,
-    },
-  )
-
-  const stderrLines: string[] = []
-  child.stderr?.on('data', (chunk: Buffer) => {
-    const line = chunk.toString('utf8').trim()
-    if (line.length > 0) {
-      stderrLines.push(line)
-      if (stderrLines.length > 40) stderrLines.shift()
-    }
-  })
-
-  const connection = await new Promise<HostConnection>((resolveConn, rejectConn) => {
-    let settled = false
-    let secretSent = false
-    const timer = setTimeout(() => {
-      if (settled) return
-      settled = true
-      child.kill()
-      rejectConn(
-        new Error(
-          `Timed out waiting for Tzs Host handshake (${String(HANDSHAKE_TIMEOUT_MS)}ms). ${stderrLines.slice(-5).join(' | ')}`,
-        ),
-      )
-    }, HANDSHAKE_TIMEOUT_MS)
-
-    const sendSecretOnce = (): void => {
-      if (secretSent || !child.connected) return
-      secretSent = true
-      child.send({ type: 'secret', secret })
-    }
-
-    child.on('message', (raw: unknown) => {
-      if (settled || typeof raw !== 'object' || raw === null) return
-      const msg = raw as HostToShellMessage
-      if (msg.type === 'starting') {
-        sendSecretOnce()
-        return
-      }
-      if (msg.type === 'url') {
-        if (!isLoopbackHostOrigin(msg.url) || msg.token.trim() === '') {
-          settled = true
-          clearTimeout(timer)
-          child.kill()
-          rejectConn(new Error(`Host announced invalid loopback coordinates: ${msg.url}`))
-          return
-        }
-        settled = true
-        clearTimeout(timer)
-        resolveConn({ origin: msg.url, token: msg.token })
-      }
-    })
-
-    child.once('exit', (code, signal) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      rejectConn(
-        new Error(
-          `Tzs Host exited prematurely (code=${String(code)}, signal=${String(signal)}): ${stderrLines.slice(-5).join(' | ')}`,
-        ),
-      )
-    })
-
-    child.once('error', (error) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      rejectConn(error)
-    })
-  })
-
-  let shuttingDown: Promise<void> | undefined
-  const shutdown = (): Promise<void> => {
-    shuttingDown ??= new Promise<void>((resolveStop) => {
-      if (child.exitCode !== null || child.killed) {
-        resolveStop()
-        return
-      }
-      let done = false
-      const finish = (): void => {
-        if (done) return
-        done = true
-        clearTimeout(timer)
-        resolveStop()
-      }
-      const timer = setTimeout(() => {
-        try {
-          child.kill()
-        } catch {
-          // ignore
-        }
-        finish()
-      }, SHUTDOWN_TIMEOUT_MS)
-
-      child.on('message', (raw: unknown) => {
-        if (typeof raw === 'object' && raw !== null && (raw as { type?: unknown }).type === 'shutdown-complete') {
-          finish()
-        }
+  return new HostSupervisor({
+    secret,
+    timers: hostTimers,
+    spawn: () => {
+      const webDistDir = resolveWebDistDir()
+      const child = spawn(process.execPath, [
+        resolveHostEntryPath(),
+        '--state-dir', stateDir,
+        '--port', '0',
+        '--version', app.getVersion() || '0.1.0',
+        '--build', 'desktop-win',
+        `--tzs-secret=${secret}`,
+        ...(webDistDir === undefined ? [] : ['--web-dist', webDistDir]),
+      ], {
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+        stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+        windowsHide: true,
       })
-      child.once('exit', finish)
-
-      if (child.connected) {
-        child.send({ type: 'shutdown' })
-      } else {
-        try {
-          child.kill('SIGTERM')
-        } catch {
-          finish()
+      hostPid = child.pid
+      return createHostChannel(child, SHUTDOWN_TIMEOUT_MS)
+    },
+    hooks: {
+      onReady: (ready) => {
+        if (!quitting) void activateHost(ready).catch(showHostFailure)
+      },
+      onExit: (code) => {
+        const hadHost = managedHost !== undefined
+        lastHostExit = code
+        managedHost = undefined
+        if (quitting || supervisor?.state === 'stopping') return
+        const attempt = supervisor?.restarts ?? 0
+        if (hadHost && attempt < MAX_RESTARTS && code !== 0) {
+          // A killed Host cannot remove its own lock. Let the store reclaim it at expiry.
+          const lock = statSync(join(stateDir, `${LOCK_FILE}.lock`), { throwIfNoEntry: false })
+          if (lock !== undefined) hostTimers.delayNextRestart(abandonedLockDelay(Date.now(), lock.mtimeMs, DEFAULT_STALE_MS))
         }
+        recordCrash({
+          kind: 'host', processType: 'Host', reason: 'exit', exitCode: code, pid: hostPid,
+          hostHealthy: false, attempt, action: attempt < MAX_RESTARTS ? 'restart-host' : 'show-safe-mode',
+        })
+      },
+      onProtocolError: () => {
+        recordCrash({ kind: 'host', processType: 'Host', pid: hostPid, reason: 'protocol-error' })
+      },
+      onGaveUp: () => { if (!quitting) showHostFailure() },
+    },
+  })
+}
+
+async function activateHost(ready: HostReady): Promise<void> {
+  const previousOrigin = registry?.host.origin
+  const connection = { origin: new URL(ready.url).origin, token: ready.token }
+  if (registry === undefined) registry = new WindowRegistry(connection)
+  else registry.setHost(connection)
+  managedHost = connection
+  setupTray()
+
+  if (previousOrigin !== undefined) {
+    for (const [id, win] of windowsById) {
+      if (win.isDestroyed() || win.webContents.isDestroyed() || win.webContents.isCrashed()) continue
+      const currentUrl = win.webContents.getURL()
+      win.webContents.send('tzs:host-changed', connection)
+      const route = currentUrl === '' ? registry.get(id)?.route : windowRoute(currentUrl, previousOrigin)
+      if (route !== undefined) {
+        // A new navigation bootstraps against the new Host. No pending application writes are replayed.
+        void win.loadURL(`${connection.origin}${route}`).catch(() => {
+          recordCrash({ kind: 'renderer', processType: 'Renderer', reason: 'load-failed', route })
+        })
       }
+    }
+    recordCrash({
+      kind: 'host', processType: 'Host', reason: 'ready', pid: hostPid,
+      hostHealthy: true, attempt: supervisor?.restarts ?? 0,
     })
-    return shuttingDown
   }
 
-  return { child, connection, shutdown }
+  if (initialWindowPending) {
+    // Capture fixtures must be registered before the first page reads the plugin list.
+    qaExternalSetup = await registerQaExternalPlugin(connection)
+    if (quitting || managedHost !== connection) return
+    initialWindowPending = false
+    createDesktopWindow(manualReopenRoute ?? '/tickets')
+    manualReopenRoute = undefined
+  } else if (manualReopenRoute !== undefined) {
+    createDesktopWindow(manualReopenRoute)
+    manualReopenRoute = undefined
+  }
+  resumePendingWindows()
+  if (recoveryPage?.kind === 'host') recoveryPage.window.close()
+}
+
+function showHostFailure(): void {
+  const record = recordCrash({
+    kind: 'host', processType: 'Host', reason: 'gave-up', exitCode: lastHostExit,
+    pid: hostPid, hostHealthy: false, attempt: supervisor?.restarts ?? 0, action: 'show-safe-mode',
+  })
+  showRecoveryPage(record, 'host')
+}
+
+function windowRoute(rawUrl: string, origin: string): string | undefined {
+  try {
+    const url = new URL(rawUrl)
+    return url.origin === origin ? `${url.pathname}${url.search}${url.hash}` : undefined
+  } catch {
+    return undefined
+  }
+}
+
+async function probeHost(connection: HostConnection | undefined): Promise<boolean> {
+  if (connection === undefined) return false
+  try {
+    const response = await fetch(`${connection.origin}/api/v1/health`, {
+      headers: { 'x-tzs-request': '1', authorization: `Bearer ${connection.token}` },
+      redirect: 'error',
+      signal: AbortSignal.timeout(HOST_PROBE_TIMEOUT_MS),
+    })
+    void response.body?.cancel().catch(() => {})
+    return response.ok && connection === managedHost
+  } catch {
+    return false
+  }
+}
+
+function schedulePendingProbe(): void {
+  if (quitting || pendingWindows.size === 0 || pendingProbe !== undefined || managedHost === undefined) return
+  pendingProbe = setTimeout(() => {
+    void probeHost(managedHost).then(healthy => {
+      pendingProbe = undefined
+      if (healthy && !quitting) resumePendingWindows()
+      else schedulePendingProbe()
+    })
+  }, HOST_PROBE_TIMEOUT_MS)
+}
+
+function resumePendingWindows(): void {
+  clearTimeout(pendingProbe)
+  pendingProbe = undefined
+  for (const [id, failure] of pendingWindows) {
+    pendingWindows.delete(id)
+    recoveringWindows.add(id)
+    void recoverRenderer(id, failure, true)
+  }
+}
+
+async function recoverRenderer(id: string, failure: RendererFailure, hostHealthy: boolean): Promise<void> {
+  try {
+    if (quitting) return
+    const now = Date.now()
+    const decision = failure.retryReserved === true && hostHealthy
+      ? { action: 'recreate-window' as const, delayMs: 0 }
+      : decideRendererRecovery({ ...failure, budget: rendererBudget, now, hostHealthy })
+    const record = recordCrash({
+      ...failure, now, kind: 'renderer', processType: 'Renderer', hostHealthy,
+      attempt: rendererBudget.used(now), action: decision.action,
+    })
+    if (decision.action === 'show-safe-mode') {
+      showRecoveryPage(record, 'renderer', failure.route)
+    } else if (decision.action === 'wait-for-host') {
+      pendingWindows.set(id, failure)
+      schedulePendingProbe()
+    } else if (decision.action === 'recreate-window') {
+      await new Promise<void>(resolveDelay => { setTimeout(resolveDelay, decision.delayMs) })
+      if (quitting) return
+      if (managedHost === undefined) {
+        pendingWindows.set(id, { ...failure, retryReserved: true })
+        return
+      }
+      createDesktopWindow(failure.route, true)
+    }
+  } finally {
+    recoveringWindows.delete(id)
+  }
+}
+
+function showRecoveryPage(
+  record: ReturnType<typeof buildCrashEventRecord>,
+  kind: RecoveryPageKind,
+  route = recoveryPage?.route ?? '/tickets',
+): void {
+  if (quitting || (recoveryPage?.kind === 'host' && kind === 'renderer')) return
+  const window = recoveryPage?.window ?? new BrowserWindow({
+    width: 660, height: 420, title: 'Tzs Recovery', icon: resolveAppIcon(), autoHideMenuBar: true,
+    webPreferences: {
+      preload: join(__dirname, 'preload.cjs'),
+      contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true,
+    },
+  })
+  if (recoveryPage === undefined) {
+    window.setMenuBarVisibility(false)
+    window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    window.webContents.on('will-navigate', event => { event.preventDefault() })
+    window.on('closed', () => {
+      if (recoveryPage?.window === window) recoveryPage = undefined
+    })
+  }
+  recoveryPage = { window, kind, route }
+  window.show()
+  window.focus()
+  void window.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(renderSafeModeHtml(record, kind))}`)
+    .catch(() => {
+      if (!window.isDestroyed()) dialog.showErrorBox('Tzs Recovery', 'Could not display the local recovery page.')
+    })
 }
 
 async function queryActiveAssignmentsCount(): Promise<number> {
-  if (managedHost === undefined) return 0
+  const connection = managedHost
+  if (connection === undefined) return 0
   try {
-    const res = await fetch(`${managedHost.connection.origin}/api/v1/state`, {
+    const res = await fetch(`${connection.origin}/api/v1/state`, {
       headers: {
         'x-tzs-request': '1',
-        authorization: `Bearer ${managedHost.connection.token}`,
+        authorization: `Bearer ${connection.token}`,
       },
       signal: AbortSignal.timeout(2_000),
     })
@@ -366,7 +549,7 @@ async function queryActiveAssignmentsCount(): Promise<number> {
   }
 }
 
-function createDesktopWindow(route = '/tickets'): string {
+function createDesktopWindow(route = '/tickets', recovering = false): string {
   if (registry === undefined) {
     throw new Error('WindowRegistry is not initialized')
   }
@@ -402,6 +585,50 @@ function createDesktopWindow(route = '/tickets'): string {
 
   win.setMenuBarVisibility(false)
   windowsById.set(descriptor.id, win)
+  let currentRoute = descriptor.route
+  let rendererPid: number | undefined
+  let healthySince: number | undefined
+  const contents = win.webContents
+  const trackNavigation = (url: string): void => {
+    const origin = registry?.host.origin
+    const nextRoute = origin === undefined ? undefined : windowRoute(url, origin)
+    if (nextRoute !== undefined) {
+      currentRoute = nextRoute
+      registry?.navigate(descriptor.id, nextRoute)
+    }
+  }
+  contents.on('did-navigate', (_event, url) => { trackNavigation(url) })
+  contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+    if (isMainFrame) trackNavigation(url)
+  })
+  contents.on('dom-ready', () => {
+    const pid = contents.getOSProcessId()
+    if (pid !== rendererPid) healthySince = undefined
+    if (pid > 0) rendererPid = pid
+  })
+  contents.on('did-finish-load', () => { healthySince ??= Date.now() })
+  if (recovering) {
+    contents.once('did-finish-load', () => {
+      recordCrash({
+        kind: 'renderer', processType: 'Renderer', reason: 'recovered', pid: rendererPid, route: currentRoute,
+      })
+    })
+  }
+  contents.on('render-process-gone', (_event, details) => {
+    if (quitting || !isUnexpectedExit(details.reason) || recoveringWindows.has(descriptor.id)) return
+    const failure = {
+      reason: details.reason, exitCode: details.exitCode, pid: rendererPid, route: currentRoute, healthySince,
+    }
+    recoveringWindows.add(descriptor.id)
+    win.destroy()
+    scheduleDumpPruning()
+    void probeHost(managedHost).then(healthy => recoverRenderer(descriptor.id, failure, healthy))
+  })
+  for (const reason of ['unresponsive', 'responsive'] as const) {
+    win.on(reason, () => {
+      recordCrash({ kind: 'renderer', processType: 'Renderer', reason, pid: rendererPid, route: currentRoute })
+    })
+  }
 
   // Native keyboard forwarding (`19 §13` M1): the Client keeps configurable
   // bindings on this path on Windows and macOS, so every accepted combination
@@ -452,24 +679,28 @@ function createDesktopWindow(route = '/tickets'): string {
     return { action: 'deny' }
   })
 
-  // Prevent navigation away from the loopback Host origin (or packaged local file).
-  win.webContents.on('will-navigate', (event, targetUrl) => {
-    if (managedHost !== undefined && targetUrl.startsWith(managedHost.connection.origin)) {
-      return
-    }
-    if (targetUrl.startsWith('file://')) return
+  // Only the current Host may navigate a window carrying the Shell preload.
+  const guardNavigation = (event: Electron.Event, targetUrl: string): void => {
+    const origin = managedHost?.origin
+    if (origin !== undefined && windowRoute(targetUrl, origin) !== undefined) return
     event.preventDefault()
+    const previousOrigin = registry?.host.origin
+    if (previousOrigin !== undefined && windowRoute(targetUrl, previousOrigin) !== undefined) return
     if (isSafeExternalUrl(targetUrl)) {
       void shell.openExternal(targetUrl)
     }
-  })
+  }
+  contents.on('will-navigate', guardNavigation)
+  contents.on('will-redirect', guardNavigation)
 
   win.on('closed', () => {
     windowsById.delete(descriptor.id)
     registry?.closeWindow(descriptor.id)
-    if (quitting) return
+    if (quitting || recoveringWindows.has(descriptor.id)) return
     void (async () => {
       const active = await queryActiveAssignmentsCount()
+      if (quitting || recoveringWindows.size > 0 || pendingWindows.size > 0
+        || recoveryPage !== undefined || managedHost === undefined) return
       const decision = decideCloseAction({
         openWindowCount: windowsById.size,
         activeAssignments: active,
@@ -486,7 +717,7 @@ function createDesktopWindow(route = '/tickets'): string {
     attachQaCapture({
       window: win,
       captureDir,
-      connection: managedHost.connection,
+      connection: managedHost,
       keyEvents: qaKeyEvents,
       keybindingsPath: resolveKeybindingsPath(),
       external: qaExternalSetup,
@@ -497,15 +728,24 @@ function createDesktopWindow(route = '/tickets'): string {
   }
 
   const webDistDir = resolveWebDistDir()
-  if (webDistDir !== undefined && managedHost !== undefined) {
-    const cleanRoute = route.startsWith('/') ? route : `/${route}`
+  const connection = managedHost
+  let loaded: Promise<void>
+  if (webDistDir !== undefined && connection !== undefined) {
+    const cleanRoute = descriptor.route
     // The M10 probe reads the live Client Context through `__DSH_QA_CTX__`, which the
     // page publishes only when this flag is present. A normal window never carries it.
     const qaQuery = captureDir === undefined ? '' : `${cleanRoute.includes('?') ? '&' : '?'}dsh-qa=1`
-    void win.loadURL(`${managedHost.connection.origin}${cleanRoute}${qaQuery}`)
+    loaded = win.loadURL(`${connection.origin}${cleanRoute}${qaQuery}`)
   } else {
-    void win.loadFile(resolveRendererIndexHtml())
+    loaded = win.loadFile(resolveRendererIndexHtml())
   }
+  void loaded.catch(() => {
+    if (win.isDestroyed() || quitting || managedHost !== connection) return
+    const record = recordCrash({
+      kind: 'renderer', processType: 'Renderer', reason: 'load-failed', pid: rendererPid, route: currentRoute,
+    })
+    if (recovering) showRecoveryPage(record, 'renderer', currentRoute)
+  })
   return descriptor.id
 }
 
@@ -518,6 +758,19 @@ function isSafeExternalUrl(raw: string): boolean {
   }
 }
 
+function openPrimaryWindow(): void {
+  const existing = recoveryPage?.window ?? [...windowsById.values()][0]
+  if (existing !== undefined) {
+    if (existing.isMinimized()) existing.restore()
+    existing.show()
+    existing.focus()
+  } else if (supervisor?.state === 'gave-up') {
+    showHostFailure()
+  } else if (managedHost !== undefined && pendingWindows.size === 0 && recoveringWindows.size === 0) {
+    createDesktopWindow()
+  }
+}
+
 function setupTray(): void {
   if (tray !== undefined) return
   tray = new Tray(resolveAppIcon())
@@ -525,15 +778,7 @@ function setupTray(): void {
   const menu = Menu.buildFromTemplate([
     {
       label: 'Open Tzs',
-      click: () => {
-        const existing = [...windowsById.values()][0]
-        if (existing !== undefined) {
-          existing.show()
-          existing.focus()
-        } else {
-          createDesktopWindow('/tickets')
-        }
-      },
+      click: openPrimaryWindow,
     },
     { type: 'separator' },
     {
@@ -545,15 +790,7 @@ function setupTray(): void {
     },
   ])
   tray.setContextMenu(menu)
-  tray.on('double-click', () => {
-    const existing = [...windowsById.values()][0]
-    if (existing !== undefined) {
-      existing.show()
-      existing.focus()
-    } else {
-      createDesktopWindow('/tickets')
-    }
-  })
+  tray.on('double-click', openPrimaryWindow)
 }
 
 function registerIpcHandlers(): void {
@@ -561,11 +798,53 @@ function registerIpcHandlers(): void {
     if (managedHost === undefined) {
       throw new Error('Tzs Host is not running')
     }
-    return managedHost.connection
+    return managedHost
   })
 
   ipcMain.handle('tzs:open-window', (_event, route: string) => {
+    if (managedHost === undefined) throw new Error('Tzs Host is not running')
     return createDesktopWindow(typeof route === 'string' ? route : '/tickets')
+  })
+
+  ipcMain.handle('tzs:recovery-action', async (event, action: unknown) => {
+    const page = recoveryPage
+    const frame = event.senderFrame
+    if (quitting || page === undefined || event.sender !== page.window.webContents
+      || frame === null || frame !== event.sender.mainFrame || !frame.url.startsWith('data:text/html;')) {
+      throw new Error('Recovery action unavailable')
+    }
+    if (action === 'diagnostics') {
+      try {
+        mkdirSync(diagnosticsDir(), { recursive: true })
+        if ((await shell.openPath(diagnosticsDir())) === '') return
+      } catch {
+        // A filesystem or shell exception may contain local paths.
+      }
+      throw new Error('Could not open local diagnostics')
+    }
+    if (page.kind === 'host') {
+      if (action === 'quit') {
+        app.quit()
+      } else if (action === 'retry-host') {
+        const host = supervisor
+        if (host === undefined || host.state === 'starting' || host.state === 'stopping') return
+        if (host.state === 'ready') await host.stop()
+        if (quitting) return
+        if (windowsById.size === 0 && pendingWindows.size === 0) manualReopenRoute = page.route
+        host.start()
+      }
+      return
+    }
+    if (action === 'reopen') {
+      rendererBudget.reset()
+      if (managedHost === undefined) manualReopenRoute = page.route
+      else createDesktopWindow(page.route)
+      page.window.close()
+    } else if (action === 'disable-gpu') {
+      if (!persistGpuFallback()) throw new Error('Could not save software rendering preference')
+      app.relaunch()
+      app.quit()
+    }
   })
 
   ipcMain.handle('tzs:request-close', async (_event, windowId: string) => {
@@ -652,51 +931,57 @@ const gotSingleInstanceLock = app.requestSingleInstanceLock()
 if (!gotSingleInstanceLock) {
   app.quit()
 } else {
-  app.on('second-instance', () => {
-    const existing = [...windowsById.values()][0]
-    if (existing !== undefined) {
-      if (existing.isMinimized()) existing.restore()
-      existing.show()
-      existing.focus()
-    } else if (registry !== undefined) {
-      createDesktopWindow('/tickets')
+  startLocalCrashDiagnostics()
+  const gpuCrashes: number[] = []
+  app.on('child-process-gone', (_event, details) => {
+    if (quitting) return
+    let fallback = false
+    if (details.type === 'GPU') {
+      if (isUnexpectedExit(details.reason)) {
+        const now = Date.now()
+        gpuCrashes.push(now)
+        if (gpuCrashes.length > 2) gpuCrashes.shift()
+        fallback = decideGpuFallback(gpuCrashes, now) && !hasGpuFallback() && persistGpuFallback()
+      } else {
+        gpuCrashes.length = 0
+      }
     }
+    recordCrash({
+      kind: 'child', processType: details.type, reason: details.reason, exitCode: details.exitCode,
+      pid: 'pid' in details && typeof details.pid === 'number' ? details.pid : undefined,
+      action: fallback ? 'gpu-fallback' : 'record',
+    })
+    scheduleDumpPruning()
   })
+
+  app.on('second-instance', openPrimaryWindow)
 
   app.on('window-all-closed', () => {
     // Residency policy is handled in the `closed` listener via `decideCloseAction` (§11.6).
   })
 
   app.on('before-quit', (event) => {
-    if (managedHost === undefined) return
-    const hostToStop = managedHost
-    managedHost = undefined
     quitting = true
+    if (supervisor === undefined || shutdownComplete) return
     event.preventDefault()
-    void hostToStop.shutdown().finally(() => {
+    if (shutdown !== undefined) return
+    clearTimeout(pendingProbe)
+    clearTimeout(dumpPruning)
+    hostTimers.cancel()
+    shutdown = supervisor.stop().finally(() => {
+      shutdownComplete = true
       tray?.destroy()
       tray = undefined
       app.quit()
     })
   })
 
-  void app.whenReady().then(async () => {
-    try {
-      Menu.setApplicationMenu(null)
-      registerIpcHandlers()
-      managedHost = await spawnManagedHost()
-      registry = new WindowRegistry(managedHost.connection)
-      // Sample B: the Client syncs the Host's plugin list once, at boot, so a capture
-      // run has to register before the window loads or the plugin never leaves
-      // `client_mounting`.
-      await registerQaExternalPlugin(managedHost.connection).then((setup) => { qaExternalSetup = setup })
-      setupTray()
-      createDesktopWindow('/tickets')
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error)
-      dialog.showErrorBox('Tzs Startup Failed', detail)
-      quitting = true
-      app.quit()
-    }
-  })
+  void app.whenReady().then(() => {
+    if (quitting) return
+    Menu.setApplicationMenu(null)
+    registerIpcHandlers()
+    setupTray()
+    supervisor = createSupervisor()
+    supervisor.start()
+  }).catch(showHostFailure)
 }
