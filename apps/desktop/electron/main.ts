@@ -356,8 +356,12 @@ function createSupervisor(): HostSupervisor {
         const attempt = supervisor?.restarts ?? 0
         if (hadHost && attempt < MAX_RESTARTS && code !== 0) {
           // A killed Host cannot remove its own lock. Let the store reclaim it at expiry.
-          const lock = statSync(join(stateDir, `${LOCK_FILE}.lock`), { throwIfNoEntry: false })
-          if (lock !== undefined) hostTimers.delayNextRestart(abandonedLockDelay(Date.now(), lock.mtimeMs, DEFAULT_STALE_MS))
+          try {
+            const lock = statSync(join(stateDir, `${LOCK_FILE}.lock`), { throwIfNoEntry: false })
+            if (lock !== undefined) hostTimers.delayNextRestart(abandonedLockDelay(Date.now(), lock.mtimeMs, DEFAULT_STALE_MS))
+          } catch {
+            hostTimers.delayNextRestart(DEFAULT_STALE_MS + 1_000)
+          }
         }
         recordCrash({
           kind: 'host', processType: 'Host', reason: 'exit', exitCode: code, pid: hostPid,
@@ -425,7 +429,7 @@ function showHostFailure(): void {
 function windowRoute(rawUrl: string, origin: string): string | undefined {
   try {
     const url = new URL(rawUrl)
-    return url.origin === origin ? `${url.pathname}${url.search}${url.hash}` : undefined
+    return url.protocol === 'http:' && url.origin === origin ? `${url.pathname}${url.search}${url.hash}` : undefined
   } catch {
     return undefined
   }
@@ -680,7 +684,7 @@ function createDesktopWindow(route = '/tickets', recovering = false): string {
   })
 
   // Only the current Host may navigate a window carrying the Shell preload.
-  const guardNavigation = (event: Electron.Event, targetUrl: string): void => {
+  contents.on('will-navigate', (event, targetUrl) => {
     const origin = managedHost?.origin
     if (origin !== undefined && windowRoute(targetUrl, origin) !== undefined) return
     event.preventDefault()
@@ -689,9 +693,12 @@ function createDesktopWindow(route = '/tickets', recovering = false): string {
     if (isSafeExternalUrl(targetUrl)) {
       void shell.openExternal(targetUrl)
     }
-  }
-  contents.on('will-navigate', guardNavigation)
-  contents.on('will-redirect', guardNavigation)
+  })
+  contents.on('will-redirect', (event, targetUrl, _isInPlace, isMainFrame) => {
+    if (!isMainFrame) return
+    const origin = managedHost?.origin
+    if (origin === undefined || windowRoute(targetUrl, origin) === undefined) event.preventDefault()
+  })
 
   win.on('closed', () => {
     windowsById.delete(descriptor.id)
