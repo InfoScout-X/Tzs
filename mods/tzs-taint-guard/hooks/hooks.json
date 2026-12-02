@@ -1,0 +1,4 @@
+{
+  "description": "Hook entry reserved for the taint policy.",
+  "modules": ["./register.ts"]
+}

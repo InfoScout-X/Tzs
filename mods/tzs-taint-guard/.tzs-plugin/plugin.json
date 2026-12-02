@@ -1,0 +1,8 @@
+{
+  "name": "tzs-taint-guard",
+  "version": "0.1.0",
+  "description": "Taint guard hook entry for external content and sensitive actions.",
+  "author": {
+    "name": "Tzs"
+  }
+}

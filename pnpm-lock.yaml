@@ -1087,6 +1087,18 @@ importers:
         specifier: ^4.6.6
         version: 4.6.6
 
+  packages/agent/llm-failover:
+    dependencies:
+      '@tzs/contracts':
+        specifier: workspace:*
+        version: link:../../orchestration/contracts
+      '@tzs/error':
+        specifier: workspace:*
+        version: link:../../platform/error
+      '@tzs/llm-providers':
+        specifier: workspace:*
+        version: link:../llm-providers
+
   packages/agent/llm-our-free-model:
     dependencies:
       '@tzs/atomic-write':
@@ -1110,6 +1122,18 @@ importers:
       zod:
         specifier: ^4.6.6
         version: 4.6.6
+
+  packages/agent/llm-providers:
+    dependencies:
+      '@tzs/contracts':
+        specifier: workspace:*
+        version: link:../../orchestration/contracts
+      '@tzs/error':
+        specifier: workspace:*
+        version: link:../../platform/error
+      '@tzs/llm':
+        specifier: workspace:*
+        version: link:../llm
 
   packages/agent/llm-retry:
     dependencies:
@@ -2197,6 +2221,12 @@ importers:
       '@tzs/cordis':
         specifier: workspace:*
         version: link:../../../vendor/cordis
+
+  packages/bundle/session-map:
+    dependencies:
+      '@tzs/contracts':
+        specifier: workspace:*
+        version: link:../../orchestration/contracts
 
   packages/client/config:
     dependencies:
@@ -6706,6 +6736,15 @@ importers:
         specifier: workspace:*
         version: link:../../platform/launch-environment
 
+  packages/credentials/credentials-os-seal:
+    dependencies:
+      '@tzs/contracts':
+        specifier: workspace:*
+        version: link:../../orchestration/contracts
+      '@tzs/error':
+        specifier: workspace:*
+        version: link:../../platform/error
+
   packages/deliverables/deliverable-file-references:
     devDependencies:
       '@tzs/cordis':
@@ -6760,6 +6799,18 @@ importers:
       '@tzs/working-directory':
         specifier: workspace:*
         version: link:../../session/working-directory
+
+  packages/deliverables/turn-checkpoint:
+    dependencies:
+      '@tzs/atomic-write':
+        specifier: workspace:*
+        version: link:../../platform/atomic-write
+      '@tzs/contracts':
+        specifier: workspace:*
+        version: link:../../orchestration/contracts
+      '@tzs/error':
+        specifier: workspace:*
+        version: link:../../platform/error
 
   packages/deliverables/workspace-changes:
     dependencies:
@@ -6868,6 +6919,18 @@ importers:
         specifier: npm:@deepseek-ai/libreoffice-kit@0.2.4
         version: '@deepseek-ai/libreoffice-kit@0.2.4'
 
+  packages/eval/eval-harness:
+    dependencies:
+      '@tzs/contracts':
+        specifier: workspace:*
+        version: link:../../orchestration/contracts
+      '@tzs/error':
+        specifier: workspace:*
+        version: link:../../platform/error
+      '@tzs/outbound-guard':
+        specifier: workspace:*
+        version: link:../../platform/outbound-guard
+
   packages/execution/attachment:
     devDependencies:
       '@tzs/brand':
@@ -6904,6 +6967,18 @@ importers:
       '@tzs/home-paths':
         specifier: workspace:*
         version: link:../../platform/home-paths
+
+  packages/execution/desktop-cua:
+    dependencies:
+      '@tzs/contracts':
+        specifier: workspace:*
+        version: link:../../orchestration/contracts
+      '@tzs/error':
+        specifier: workspace:*
+        version: link:../../platform/error
+      '@tzs/node-addon-system':
+        specifier: workspace:*
+        version: link:../../../native/system/packages/entry
 
   packages/execution/mcp-presets:
     dependencies:
@@ -8668,6 +8743,15 @@ importers:
         specifier: workspace:*
         version: link:../store
 
+  packages/orchestration/autoloop-kernel:
+    dependencies:
+      '@tzs/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@tzs/error':
+        specifier: workspace:*
+        version: link:../../platform/error
+
   packages/orchestration/contracts:
     dependencies:
       '@tzs/error':
@@ -8990,6 +9074,18 @@ importers:
 
   packages/platform/desktop-ipc: {}
 
+  packages/platform/doctor:
+    dependencies:
+      '@tzs/contracts':
+        specifier: workspace:*
+        version: link:../../orchestration/contracts
+      '@tzs/error':
+        specifier: workspace:*
+        version: link:../error
+      '@tzs/outbound-guard':
+        specifier: workspace:*
+        version: link:../outbound-guard
+
   packages/platform/echo:
     dependencies:
       '@tzs/schemastery':
@@ -9128,6 +9224,18 @@ importers:
         specifier: workspace:*
         version: link:../../session/session
 
+  packages/platform/state-backup:
+    dependencies:
+      '@tzs/atomic-write':
+        specifier: workspace:*
+        version: link:../atomic-write
+      '@tzs/contracts':
+        specifier: workspace:*
+        version: link:../../orchestration/contracts
+      '@tzs/error':
+        specifier: workspace:*
+        version: link:../error
+
   packages/platform/telemetry:
     dependencies:
       '@tzs/contracts':
@@ -9158,6 +9266,18 @@ importers:
       '@tzs/cordis':
         specifier: workspace:*
         version: link:../../../vendor/cordis
+      '@tzs/error':
+        specifier: workspace:*
+        version: link:../error
+
+  packages/platform/updater:
+    dependencies:
+      '@tzs/atomic-write':
+        specifier: workspace:*
+        version: link:../atomic-write
+      '@tzs/contracts':
+        specifier: workspace:*
+        version: link:../../orchestration/contracts
       '@tzs/error':
         specifier: workspace:*
         version: link:../error
@@ -9570,6 +9690,18 @@ importers:
         specifier: workspace:*
         version: link:../../agent/tools
 
+  packages/security/taint-guard:
+    dependencies:
+      '@tzs/contracts':
+        specifier: workspace:*
+        version: link:../../orchestration/contracts
+      '@tzs/error':
+        specifier: workspace:*
+        version: link:../../platform/error
+      '@tzs/outbound-guard':
+        specifier: workspace:*
+        version: link:../../platform/outbound-guard
+
   packages/session-query/session-log-export:
     dependencies:
       '@tzs/agent':
@@ -9648,6 +9780,18 @@ importers:
       '@tzs/cordis':
         specifier: workspace:~
         version: link:../../../vendor/cordis
+
+  packages/session-query/session-paged-reader:
+    dependencies:
+      '@tzs/contracts':
+        specifier: workspace:*
+        version: link:../../orchestration/contracts
+      '@tzs/error':
+        specifier: workspace:*
+        version: link:../../platform/error
+      '@tzs/session-format':
+        specifier: workspace:*
+        version: link:../../session/session-format
 
   packages/session-query/session-query:
     dependencies:

@@ -61,6 +61,11 @@ const NPM_ALIAS_TARGET = /"npm:@[a-z0-9-]+\/[^"]+"/gi
 // label, and one token pattern, so any other occurrence of the word still fails.
 const THIRD_PARTY_VOCAB = [
   {
+    prefix: 'packages/agent/llm-providers/',
+    rules: ['来源厂商名 anthropic'],
+    tokens: /(?<![\w-])(?:Anthropic|anthropic-messages|anthropic-version|x-api-key)(?![\w-])/gu,
+  },
+  {
     prefix: 'packages/client/ui-settings-models/',
     rules: ['来源厂商名 anthropic'],
     tokens: /Anthropic|anthropic-messages|api\.deepseek\.com\/anthropic|customAnthropicBaseUrlPlaceholder|protocolAnthropicMessages|`anthropic`/gu,
