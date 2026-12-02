@@ -371,3 +371,94 @@ feat/integration 已推送至 origin/InfoScout-X/Tzs（本地分支跟踪 origin
 CI 结果见下方「CI 最终状态」段。
 
 下一可执行切片：S18.7 起的后续编排由并行赛道负责，本记录不覆盖。
+
+十五、CI 收口轮：从「从未安装成功」到双平台首次跑到 vitest
+
+PR #3 首轮（run 46794500332，head 541e9d7）双平台均红：
+gates (ubuntu-latest, 24) Test Files 18 failed | 232 passed | 2 skipped (252)，Failed Tests 70；
+gates (windows-latest, 24) Test Files 8 failed | 242 passed | 2 skipped (252)，Failed Tests 76。
+
+归因取证：gh run list --limit 20 显示本仓历史每一次 run 的 conclusion 都是 failure，
+涵盖 main 分支 push run 46643559819、PR #1（feat/s18-context）run 46649491924 与 46762987663、
+PR #2（feat/pre-cleanup）run 46677115000 与 46681724143。main 与 PR #1 的 ubuntu job
+停在 pnpm install --frozen-lockfile：
+[ERR_PNPM_LOCKFILE_MISSING_DEPENDENCY] Broken lockfile: no entry for 'zod@4.6.6' in pnpm-lock.yaml
+即基线连依赖安装都未通过，「13 道门禁全绿」在本仓从未达成。PR #3 是本仓第一次真正执行 vitest。
+
+三条根因与修法（提交 d54e615）：
+
+1. native/system 的 addon 从未在 CI 构建。native/system/.gitignore 含 packages/*/bin/，
+   原生产物只在 npm tarball 的 files 里，不进 git；native/system/packages/entry/src/flock.ts:30
+   require(join(dirname(manifest), 'bin', filename)) 于是在 ubuntu 抛
+   Cannot find module '.../packages/linux-x64/bin/glibc/system.node'
+   （loadBinding flock.ts:30:13 / errno flock.ts:48:5）。所有走 JSONL/SQLite 持久化的用例
+   连锁报 SQLite flush failed、turn-error、expected 'error' to be 'idle'，占 ubuntu 70 个失败的全部。
+   native/system/AGENTS.md:19 与 README.md:35 / README.zh.md:35 都写「根目录 pnpm run
+   build:native-system」，但 git log -S"build:native-system" -- package.json 无任何结果，
+   基线 50faad5 的 scripts 里也没有它 —— 文档与实现脱节。实现早已存在
+   （native/system/scripts/build.ts:12 的 --host-addon-only，非 linux/darwin 时
+   process.exit(0) 空转）。修法：根 package.json 补
+   "build:native-system": "tsx native/system/scripts/build.ts --host-addon-only"，
+   .github/workflows/ci.yml 在 pnpm run build 之后、typecheck 之前加一步。
+   本机实测 pnpm run build:native-system → EXIT=0（Windows 空转）。
+
+2. Windows 行的 278 个文件按 CRLF 检出。git config --show-origin --get core.autocrlf
+   → true（file:C:/Users/Administrator/.gitconfig），core.eol 未设；git ls-files --eol
+   显示 index 侧 lf=9543 / -text=24 / none=64 / mixed=1，worktree 侧 crlf=278 / mixed=11。
+   生成器一律写 LF，于是 packages/typert/generator/tests 的夹具被 cpSync 成 CRLF 后
+   editFile 的 '  @Remote\n' 匹配失败，报 fixture edit made no change to
+   packages/remote/src/index.ts（remote-metadata 约 30 例、remote-model 3 例）；
+   s13-client-aliases 的逐字节比对、type-model 的快照判定同源。
+   修法：.gitattributes 首行加 * text=auto eol=lf（-text 与二进制按内容自动探测，24 个真实
+   二进制与 mods/** 的既有属性不受影响），并把 worktree 侧 289 个 CRLF/mixed 文件逐字节
+   重写为 LF。归零验证：git ls-files --eol worktree 侧 crlf=0 / mixed=0，
+   lf=9544 / -text=24 / none=64。
+   连带修 scripts/gen-third-party-notices.ts:181 的 parseVendoredRows：行分割由 split('\n')
+   改为 split(/\r?\n/u)，否则一次 CRLF 检出就会让整张 manifest 表失配，把每个 vendored 包
+   变成 hard error（vendor/README.md has no manifest-table row for @tzs/cordis, ...）；
+   scripts/gen-third-party-notices.spec.ts 新增 CRLF 回归例（3 → 4 例）。
+
+3. 三处宿主机语义分歧，测试侧归一（生产实现正确）：
+   - packages/platform/compat/tests/bundle-installer.spec.ts 与
+     packages/orchestration/api/tests/bundles-api.spec.ts 的 POSIX pnpm shim 缺可执行位。
+     bundle-installer.ts:2191 在非 win32 直接 spawn(command)，由 PATH 解析，
+     execvp 对无 +x 的文件直接失败，于是 launch 计数器恒为 0，报
+     expected +0 to be 1（ubuntu 10 例）与 expected 422 to be 200（ubuntu 7 例）。
+     修法：两处 installShim/installProbe 在非 win32 时 chmodSync(0o755)；
+     PnpmProbe 增 launch() 抽象，D-3 的「零调用才算证据」用例按平台各走各的解析路径。
+   - packages/spill/spill-local/tests/spill-local.spec.ts：spill-local/src/index.ts:179
+     return actual 返回 realpath 后的长名，生产两个调用方（direct-chat.ts:2447、
+     react-loop-adapter.ts:385）都拿它去 open 文件，从来不做字符串相等比较。
+     Windows 的 realpath 把 C:\Users\RUNNER~1\... 展开成 runneradmin，
+     测试却断言等于保存时的短名 locator。修法：期望值用 realpathSync 归一。
+   - apps/desktop-host/tests/s10-direct-chat-fullstack.spec.ts：同理，服务端落盘的
+     cwd 是 realpath 后的长名，harness.workspaceDir 在 mkdir 之后过一次 realpathSync，
+     一条改动覆盖 40+ 调用点。
+
+本机复跑（NODE_OPTIONS=--max-old-space-size=6144，--maxWorkers 1，全部 EXIT=0）：
+packages/platform/compat/tests/bundle-installer.spec.ts 34 passed；
+packages/orchestration/api/tests/bundles-api.spec.ts 27 passed；
+packages/spill/spill-local/tests/spill-local.spec.ts + scripts/gen-third-party-notices.spec.ts
++ packages/client/web/tests/s13-client-aliases.spec.ts +
+apps/desktop-host/tests/s10-direct-chat-fullstack.spec.ts 合跑 4 files / 29 passed；
+packages/agent/agent-loop/tests/{s3,s4,s5,s6} +
+packages/orchestration/worker-runtime/tests/s8 合跑 5 files / 27 passed；
+packages/api/session-controller/tests/{fork-source,projection-discovery,session-list-blank}.host
++ packages/session/session-persistence-jsonl/tests/jsonl-win32-lease +
+session-persistence-sqlite/tests/sqlite-persistence +
+packages/session-query/session-query-sqlite/tests/session-query-isolation +
+packages/orchestration/api/tests/full-acceptance 合跑 7 files / 51 passed；
+apps/desktop-host/tests/{s13-cf-direct-chat,s18-integrated-runtime,s11-dual-mode-and-settings,
+s13-settings-service} 4 files / 22 passed，s13-compaction-wired 单跑 8 passed。
+
+构建与门禁：node_modules\.bin\tsc.cmd -b tsconfig.host.json → 0；
+tsconfig.client.json → 0；npx tsx scripts/run-oxlint.ts . → 0 warnings / 0 errors（5971 files）；
+node node_modules/tsdown/dist/run.mjs → 0；npx tsx scripts/bundle-desktop-electron.ts → 0
+（apps/desktop-host/lib/index.js 含 LocalAttachmentStore 与 attachmentReadPath 两处 P1 修复）。
+
+本机已知噪声（不是缺陷）：Windows 上 packages/typert/generator/tests/{type-model,remote-model}.spec.ts
+在 vitest fork worker 内会以 0xC0000409 / Worker exited unexpectedly 结束，与堆上限无关
+（--max-old-space-size 4096 与 8192 表现相同），单跑与合跑均可复现，杀干净残留 node 进程后
+时好时坏。同一 spec 在 CI ubuntu 的 run 里 62 tests 全过，故不作代码改动。
+
+提交 d54e615（11 files，+142/-17），已推送 origin/feat/integration。

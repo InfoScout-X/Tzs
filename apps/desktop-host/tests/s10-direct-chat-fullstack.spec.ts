@@ -120,13 +120,14 @@ function makeHarness(
     const stateDir = join(tmpDir, 'state')
     const spillDir = join(tmpDir, 'spill')
     // The service canonicalises session paths through `realpath`, which expands an 8.3 short temp
-    // root (`C:\Users\RUNNER~1\...`) into its long name. Expect the canonical spelling here so the
-    // assertions compare paths rather than the identity of the temp-dir spelling.
+    // root (`C:\Users\RUNNER~1\...`) into its long name. Only `realpathSync.native` asks Windows for
+    // the final name; the JS variant keeps the short spelling, which is exactly the mismatch this
+    // harness used to hand the assertions.
     let workspaceDir = join(tmpDir, 'workspace')
     mkdirSync(stateDir, { recursive: true })
     mkdirSync(spillDir, { recursive: true })
     mkdirSync(workspaceDir, { recursive: true })
-    workspaceDir = realpathSync(workspaceDir)
+    workspaceDir = realpathSync.native(workspaceDir)
 
     const runStore = new AgentRunStore(join(stateDir, 'agent-runs.sqlite'))
     const requests: LlmRequest[] = []
