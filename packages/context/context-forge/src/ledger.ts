@@ -370,10 +370,25 @@ export class SelectionLedger {
   }
 
   /**
+   * Count builds whose session id starts with one prefix.
+   *
+   * Mode ownership is encoded in the session id itself (`dc-` for Direct Chat, `worker-` for a
+   * SuperAgent ticket), so a prefix count is enough to split the ledger without storing a
+   * second dimension — and it keeps working for rows written before a restart.
+   * @param prefix - Literal session id prefix to match.
+   * @returns Non-negative integer count of matching ledger rows.
+   */
+  countBySessionPrefix(prefix: string): number {
+    const row = this.db
+      .prepare('SELECT COUNT(*) AS cnt FROM context_selection_ledger WHERE substr(session_id, 1, ?) = ?')
+      .get(prefix.length, prefix)
+    return Number(row?.cnt ?? 0)
+  }
+
+  /**
    * Close the underlying SQLite handle if opened by this ledger instance.
    * Shared handles supplied via `options.db` remain open for their owner.
-   */
-  close(): void {
+   */  close(): void {
     if (this.ownsDb) {
       this.db.close()
     }

@@ -49,6 +49,7 @@ import {
   type BackgroundResourcePort,
 } from '@tzs/worker-runtime'
 import { startDesktopLlmRuntime, type DesktopLlmRuntime } from './llm-runtime.ts'
+import { ContextRuntime } from './context-runtime.ts'
 import { DirectChatService } from './direct-chat.ts'
 import { DesktopPluginHost } from './plugin-host.ts'
 import { LocalManifestResolver } from './plugin-resolver.ts'
@@ -287,6 +288,7 @@ export async function main(argv: readonly string[]): Promise<number> {
   let detachTerminalWs: (() => void) | undefined
   let detachRemoteStreams: (() => Promise<void>) | undefined
   let llmRuntime: DesktopLlmRuntime | undefined
+  let contextRuntime: ContextRuntime | undefined
   let pluginHost: DesktopPluginHost | undefined
   let llmStartupError: string | undefined
   const closeMemory = (): void => {
@@ -312,6 +314,7 @@ export async function main(argv: readonly string[]): Promise<number> {
         try {
           await workerAdapter?.dispose()
         } finally {
+          contextRuntime?.close()
           try {
             await pluginHost?.dispose()
           } finally {
@@ -352,6 +355,8 @@ export async function main(argv: readonly string[]): Promise<number> {
     const activeMemory = memory
     const activeRunStore = runStore
     const activeLlm = llmRuntime
+    contextRuntime = new ContextRuntime({ stateDir: args.stateDir, spillDir: args.spillDir })
+    const activeContextRuntime = contextRuntime
     const noOpBackgroundPort: BackgroundResourcePort = {
       killJobs: async () => [],
       drainDescendants: async () => [],
@@ -614,8 +619,10 @@ export async function main(argv: readonly string[]): Promise<number> {
       stateDir: args.stateDir,
       spillDir: args.spillDir,
       runStore: activeRunStore,
-      ...(activeLlm === undefined ? {} : { llm: activeLlm.llm }),
+      ...(activeLlm === undefined ? {} : { llm: activeLlm.llm, llmService: activeLlm.llm }),
       memory: activeMemory,
+      contextForge: activeContextRuntime.forge,
+      configureContext: activeContextRuntime.configure('direct'),
     })
     activeDirectChat = directChat
 
@@ -642,6 +649,7 @@ export async function main(argv: readonly string[]): Promise<number> {
           }),
         bundleHealth: async () => await bundles.summary(),
       },
+      contextHealth: activeContextRuntime,
       ...(activeLlm === undefined ? {} : { llm: activeLlm.port }),
       taskRuntime,
       workbench,
@@ -668,9 +676,12 @@ export async function main(argv: readonly string[]): Promise<number> {
         const stallDetector = new ProcessStallDetector({ watchdog })
         workerAdapter = new ReactLoopWorkerAdapter({
           llm: activeLlm.llm,
+          llmService: activeLlm.llm,
           runStore: activeRunStore,
           memory: activeMemory,
           stateDir: args.stateDir,
+          contextForge: activeContextRuntime.forge,
+          configureContext: activeContextRuntime.configure('worker'),
           defaultMaxSteps: DEFAULT_WORKER_MAX_STEPS,
           resolveOriginPrompt: (triggerId) => {
             const row = store.one<{ value: string }>('SELECT value FROM trigger WHERE id = ?', triggerId)

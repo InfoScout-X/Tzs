@@ -1,0 +1,5 @@
+# The slot contract files are compared byte-for-byte against `tools/slots/scan-slot-map.mjs`
+# output, which writes LF. Without this, a Windows checkout with core.autocrlf=true makes the
+# scanner-reproduction test fail on line endings alone.
+packages/client/ui-slots/src/contract/slot-map.generated.ts text eol=lf
+packages/client/ui-slots/src/contract/slot-inventory.json text eol=lf

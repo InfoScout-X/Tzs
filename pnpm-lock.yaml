@@ -360,9 +360,18 @@ importers:
       '@tzs/client-ui-session-status':
         specifier: workspace:*
         version: link:../../packages/client/ui-session-status
+      '@tzs/command-compact':
+        specifier: workspace:*
+        version: link:../../packages/context/command-compact
       '@tzs/commands':
         specifier: workspace:*
         version: link:../../packages/interaction/commands
+      '@tzs/compaction-basic':
+        specifier: workspace:*
+        version: link:../../packages/context/compaction-basic
+      '@tzs/compaction-tool-result-pruner':
+        specifier: workspace:*
+        version: link:../../packages/context/compaction-tool-result-pruner
       '@tzs/compat':
         specifier: workspace:*
         version: link:../../packages/platform/compat
@@ -444,6 +453,12 @@ importers:
       '@tzs/skills':
         specifier: workspace:*
         version: link:../../packages/context/skills
+      '@tzs/spill-local':
+        specifier: workspace:*
+        version: link:../../packages/spill/spill-local
+      '@tzs/spill-policy':
+        specifier: workspace:*
+        version: link:../../packages/spill/spill-policy
       '@tzs/system-prompt':
         specifier: workspace:*
         version: link:../../packages/agent/system-prompt

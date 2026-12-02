@@ -20,6 +20,7 @@
     "verify:persistence-format": "tsx scripts/gen-persistence-format.ts --check",
     "verify:third-party-notices": "tsx scripts/gen-third-party-notices.ts --check",
     "check:identity": "node tools/identity/gate.mjs .",
+    "check:reuse": "tsx scripts/check-reuse-evidence.ts",
     "build:desktop-electron": "tsx scripts/bundle-desktop-electron.ts",
     "package:win": "tsx scripts/package-win-exe.ts"
   },

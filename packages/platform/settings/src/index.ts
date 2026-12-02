@@ -348,15 +348,6 @@ export class SettingsForms extends Service {
     return descriptors
   }
 
-  /** Read one namespace's form and live value.
-   * @param ns Entry id of the namespace.
-   * @param options Redaction required for remote callers.
-   * @returns The namespace descriptor, or undefined when no active entry publishes it.
-   */
-  get(ns: SettingsNamespace, options?: SettingsDescribeOptions): SettingsDescriptor | undefined {
-    return this.describe(options).find(item => item.ns === ns)
-  }
-
   /** Merge editable fields into an entry's config.
    * @param ns Profile entry id.
    * @param patch Fields to merge.

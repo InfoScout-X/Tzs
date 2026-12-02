@@ -335,6 +335,26 @@ describe('runCheck verdicts', () => {
     expect(messagesOf(root, ['packages/x/y/src/a.ts'])).toHaveLength(1)
   })
 
+  it('only lets F4/F5 treat an out-of-repo source as upstream', () => {
+    const root = fixture({
+      'packages/x/y/src/a.ts': checked('// 复用形态: F2 | 来源: SA 原型 src/core/stage.ts:9'),
+      'packages/x/y/src/b.ts': checked('// 复用形态: F5 | 来源: SA 原型 src/core/stage.ts:9'),
+      'packages/x/y/src/c.ts': checked('// 复用形态: F4 | 来源: 上游 0.2.2 @01b3962 SA 原型:src/core/stage.ts:9\n// sync-upstream: no'),
+    })
+    const [message] = messagesOf(root, ['packages/x/y/src/a.ts'])
+    expect(message).toContain('来源文件不存在')
+    expect(messagesOf(root, ['packages/x/y/src/b.ts'])).toEqual([])
+    expect(messagesOf(root, ['packages/x/y/src/c.ts'])).toEqual([])
+  })
+
+  it('treats feasibility-study as a repo path rather than an upstream one', () => {
+    const root = fixture({
+      'feasibility-study/spec.md': body(10),
+      'packages/x/y/src/a.ts': checked('// 复用形态: F5 | 来源: feasibility-study:spec.md:3-5'),
+    })
+    expect(messagesOf(root, ['packages/x/y/src/a.ts'])).toEqual([])
+  })
+
   it('rejects F3 outside the compat allowlist and accepts it inside', () => {
     const root = fixture({
       'packages/x/z/src/missing.ts': body(10),

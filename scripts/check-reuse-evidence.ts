@@ -181,7 +181,7 @@ function parseSourceRef(raw: string): SourceRef | undefined {
 }
 
 /** 本仓的顶层目录，用来区分仓内路径与上游引用。 */
-const REPO_TOP = /^(?:apps|docs|mods|native|packages|presets|scripts|tools|vendor|types)\//u
+const REPO_TOP = /^(?:apps|docs|feasibility-study|mods|native|packages|presets|scripts|tools|vendor|types)\//u
 
 function isRepoPath(path: string): boolean {
   return REPO_TOP.test(toPosix(path))
@@ -352,10 +352,10 @@ function checkSource(root: string, file: string, form: Form, source: SourceRef):
   if (source.endLine < source.startLine) {
     return `来源行号倒序：${source.path}:${String(source.startLine)}-${String(source.endLine)} —— 起行必须不大于止行`
   }
-  if (source.upstream) {
-    // 仓外上游无从核对，只查 F2 的逆流（F2 的来源本就该是仓内工作区包）。
-    return form === 'F2' ? reverseFlow(file, source.path) : undefined
-  }
+  // 只有 F4/F5 能拿「仓外上游」当理由跳过存在校验：这两个形态本来就指向本仓之外的
+  // 上游快照。F1/F2/F3 声明的是仓内工作区包，来源写错就该报红，否则一条假来源就能把
+  // 假复用静默放过去。
+  if (source.upstream && (form === 'F4' || form === 'F5')) return undefined
   const abs = join(root, source.path)
   const text = readText(abs)
   if (text === undefined) {

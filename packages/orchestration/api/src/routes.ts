@@ -320,6 +320,36 @@ export interface BundleManagementPort {
   bundleHealth?(): Promise<BundleHealthView> | BundleHealthView
 }
 
+/** Per-mode ContextForge counters reported by `/health` (`§S18.6`). */
+export interface ContextModeHealthView {
+  readonly requests: number
+  readonly calibratorSamples: number
+  readonly compactionSucceeded: number
+  readonly compactionFailed: number
+  readonly ledgerRows: number
+}
+
+/**
+ * Aggregate `/health` view of the shared context runtime (`§S18.6`).
+ *
+ * Counters only: no session identifier, no filesystem path, no credential ever leaves the
+ * Host through this view, so it can be served to any principal that can read `/health`.
+ */
+export interface ContextHealthView {
+  readonly available: boolean
+  readonly compactionReady: boolean
+  readonly ledgerReady: boolean
+  readonly byMode: {
+    readonly direct: ContextModeHealthView
+    readonly worker: ContextModeHealthView
+  }
+}
+
+/** Optional context-runtime health port; absent means the Host runs without ContextForge. */
+export interface ContextHealthPort {
+  contextHealth(): Promise<ContextHealthView> | ContextHealthView
+}
+
 /** Optional workbench management port (plugins, skills, MCP presets). */
 export interface WorkbenchManagementPort {
   listPlugins(): Promise<readonly PluginSummaryView[]> | readonly PluginSummaryView[]
@@ -543,6 +573,8 @@ export interface ApiDeps {
   readonly workbench?: WorkbenchManagementPort
   /** Optional `§6.1` bundle transaction port; absent means `503`. */
   readonly pluginBundles?: BundleManagementPort
+  /** Optional `§S18.6` shared context-runtime health port; absent means no `context` key. */
+  readonly contextHealth?: ContextHealthPort
   /** Optional supplier of `§8.8` intervention decision guards and execution callback. */
   readonly interventionOptions?: () => InterventionDecideOptions
   /** Optional hook notified immediately after `engine.stopTicket()` commits (`§8.5`). */
@@ -1533,24 +1565,50 @@ export class Api {
    */
   private async health(): Promise<Reply> {
     const base = this.deps.queries.health()
-    if (this.deps.pluginBundles?.bundleHealth === undefined) return { status: 200, body: base }
-    let bundles: BundleHealthView
-    try {
-      bundles = await this.deps.pluginBundles.bundleHealth()
-    } catch {
-      bundles = {
-        available: false,
-        revision: 0,
-        total: 0,
-        active: 0,
-        selected: 0,
-        failed: 0,
-        recoveryRequired: true,
+    const wired = this.deps.pluginBundles?.bundleHealth !== undefined || this.deps.contextHealth !== undefined
+    if (!wired) return { status: 200, body: base }
+    let degraded = false
+    let bundles: BundleHealthView | undefined
+    if (this.deps.pluginBundles?.bundleHealth !== undefined) {
+      try {
+        bundles = await this.deps.pluginBundles.bundleHealth()
+      } catch {
+        bundles = {
+          available: false,
+          revision: 0,
+          total: 0,
+          active: 0,
+          selected: 0,
+          failed: 0,
+          recoveryRequired: true,
+        }
       }
+      degraded ||= !bundles.available || bundles.recoveryRequired
     }
-    const degraded = !bundles.available || bundles.recoveryRequired
-    const body = typeof base === 'object' && base !== null ? { ...base, bundles } : { status: 'ok', checks: [], bundles }
+    const context = await this.readContextHealth()
+    if (context !== undefined) {
+      degraded ||= !context.available || !context.compactionReady || !context.ledgerReady
+    }
+    const body = typeof base === 'object' && base !== null
+      ? { ...base, ...(bundles === undefined ? {} : { bundles }), ...(context === undefined ? {} : { context }) }
+      : { status: 'ok', checks: [], ...(bundles === undefined ? {} : { bundles }), ...(context === undefined ? {} : { context }) }
     return { status: 200, body: degraded ? { ...body, status: 'degraded' } : body }
+  }
+
+  /**
+   * Read the `§S18.6` context-runtime aggregate, converting a broken port into a degraded view.
+   *
+   * A port that throws must still leave `/health` answerable: the whole point of the section is
+   * that an operator learns the context runtime is unusable, not that the health probe 500s.
+   */
+  private async readContextHealth(): Promise<ContextHealthView | undefined> {
+    if (this.deps.contextHealth === undefined) return undefined
+    try {
+      return await this.deps.contextHealth.contextHealth()
+    } catch {
+      const zero = { requests: 0, calibratorSamples: 0, compactionSucceeded: 0, compactionFailed: 0, ledgerRows: 0 }
+      return { available: false, compactionReady: false, ledgerReady: false, byMode: { direct: zero, worker: zero } }
+    }
   }
 
   /**

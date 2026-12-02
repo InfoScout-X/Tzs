@@ -22,6 +22,8 @@ export default defineConfig({
       'apps/*/tests/**/*.spec.ts',
       'apps/*/tests/**/*.spec.tsx',
       'scripts/**/*.spec.ts',
+      // `mods/` sits outside the pnpm workspace, so no workspace glob reaches it.
+      'mods/tzs-ponytail/tests/mode.spec.ts',
     ],
     // The contract, conformance and e2e lanes own these; running them here too
     // would report one broken contract twice, would let a real-composition boot
