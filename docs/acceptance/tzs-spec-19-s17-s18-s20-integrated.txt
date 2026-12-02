@@ -462,3 +462,69 @@ node node_modules/tsdown/dist/run.mjs → 0；npx tsx scripts/bundle-desktop-ele
 时好时坏。同一 spec 在 CI ubuntu 的 run 里 62 tests 全过，故不作代码改动。
 
 提交 d54e615（11 files，+142/-17），已推送 origin/feat/integration。
+
+PR #3 后续 CI 提交（2026-12-02，Asia/Shanghai）
+
+- 15fb7af，。spill 和桌面测试以 realpathSync.native 展开
+  Windows 8.3 短路径。ACL diagnosis skill 断言按平台区分，Sample G 预算调到 45 s。
+  Ubuntu / Windows 均在 Vitest 阶段失败。
+- ae45280，。补 ACL SID 的平台断言，处理冷启动浏览器的时间预算，
+  Sample G 在同步写入后让出一个 macrotask，避免复用已被关闭的 keep-alive 连接。
+  双平台 Vitest 通过，均在缺少构建产物的 E2E 阶段失败。
+- 4e53c02，。在 E2E 前构建桌面 Host/Web 产物。Ubuntu 门禁全部通过，
+  Windows 的 s13-compaction-wired 在 Vitest 阶段出现慢宿主轮询失败。
+- 295c1af，。全局 expect.poll 预算由 1 s 调至 15 s，覆盖真实压缩轮。
+  Ubuntu 门禁全部通过，Windows 的 Sample G 超过当时的 45 s 上限。
+- 27466af，。暂将 Sample G 预算调至 120 s。样本仍经 201 次
+  localSource.intake 真实持久化，再使用 HTTP 验证两页游标和大请求落盘。
+  Ubuntu / Windows 该轮门禁全部通过。它是结构化改动前的对照。
+- d18e715c5f110600a81963e0352593d4。Windows hosted VM 的 TEMP/TMP 统一
+  设为 runner.temp，对工作区与临时路径尝试应用 Defender 排除，再尝试关闭实时扫描。
+  Vitest 的 unit 项目保持并发，heavy-io 的 9 个重型测试文件在 unit 结束后逐个运行。
+  S18 集成用例的 POSIX pnpm shim 增加执行位。SQLite 的生产 WAL/FULL 默认值保持原样。
+
+Windows 本地复跑
+Vitest 4.1.11 枚举前后各 252 个文件，路径逐一一致。各 4196 个枚举用例，
+文件和名称逐一一致。
+旧配置的 fork 枚举遇到本机原生 worker 意外退出，旧配置用 --pool threads 复测完成。
+新配置分配 unit 243 文件 / 4080 例，heavy-io 9 文件 / 116 例，无重文件。
+pnpm vitest run --maxWorkers 1 --reporter=verbose --project heavy-io，9 文件 / 116 例通过，退出 0。
+pnpm vitest run --maxWorkers 2 收集 252 文件 / 4236 例，4196 通过 / 40 个本机原有条件跳过。
+退出 0，耗时 102.22 s。原 GitHub CI 的文件和用例总量为 252 / 4236。
+pnpm run lint、check:identity、check:reuse、verify:cordis-api、verify:persistence-format、
+verify:third-party-notices 均退出 0。
+
+结构变更前的 GitHub Actions 对照（秒）
+HEAD/run       平台     build  Vitest  Sample G  dual startHost  coding-agent  s13-compaction-wired
+27466af/46817719501 Ubuntu   259   235.84   2.499    35.128          0.238        2.707
+27466af/46817719501 Windows  308   341.87  14.154    35.708          1.042        4.449
+295c1af/46816220369 Windows  208   275.66  50.214*   35.437          0.966        5.144
+4e53c02/46813709170 Windows  237   305.16  14.371    35.451         35.166       26.347*
+* 对应用例或文件失败，耗时为失败退出前的日志值。build 取 workflow step 时钟差。
+Vitest 取该命令输出的 Duration。单用例和测试文件取同一日志的毫秒记录。
+dual startHost 验证目录锁拒绝第二个 Host，DEFAULT_WAIT_MS 为 35_000。该固定等待
+应与随机 I/O 长尾分开解读。
+
+CI 最终状态
+PR #3 https://github.com/InfoScout-X/Tzs/pull/3
+优化后双平台 run 46821591120，attempt 1，HEAD d18e715c5f110600a81963e0352593d4a10d3e35
+https://github.com/InfoScout-X/Tzs/actions/runs/46821591120/attempts/1
+gates (ubuntu-latest, 24) SUCCESS，job 143256379090。
+gates (windows-latest, 24) SUCCESS，job 143256379412。
+Vitest 两平台各 252 文件 / 4236 例，与 27466af 相同。Windows 4197 通过 / 39 原有跳过，
+Ubuntu 4201 通过 / 35 原有跳过。Windows 日志确认 TEMP/TMP 目标目录为 D:\a\_temp。
+工作流中 build 至 check:reuse 的既定顺序已核对。
+
+优化后 GitHub Actions（秒，列定义同上）
+d18e715/46821591120 Ubuntu   234   274.15   1.567    35.073          0.169        2.453
+d18e715/46821591120 Windows  281   378.60   1.631    35.222          0.301        2.507
+Windows 的 Sample G、coding-agent 和压缩套件耗时下降，整轮 Vitest 时长增加。
+这一变化与重型项目独占 worker、两组串行执行并存。
+
+Windows 单项复跑同一 commit，run 46821591120，attempt 2，job 143263168270 SUCCESS。
+https://github.com/InfoScout-X/Tzs/actions/runs/46821591120/attempts/2
+d18e715/46821591120 Windows  340   353.31   1.905    35.192          0.353        2.606
+该轮 Windows Vitest 仍为 252 文件 / 4236 例。两次 Windows 的 Sample G 分别 1.631 s
+和 1.905 s，均低于 15 s。随归档提交将该用例从 120 s 调回 60 s，保留原验证路径。
+本机定向测试 Sample G 耗时 1.36 s，退出 0。
+归档提交的双平台复核以 PR #3 最新 HEAD 对应的 Checks 为准。
