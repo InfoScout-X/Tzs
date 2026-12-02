@@ -20,13 +20,13 @@
 
 import { randomBytes } from 'node:crypto'
 import { mkdir, rm, rmdir } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, sep } from 'node:path'
 import { TzsError } from '@tzs/error'
 import { V03_ERROR_CODES } from '@tzs/contracts'
 import type { RollbackOutcome } from '@tzs/contracts'
 import type { BlobStore } from './blob-store.ts'
 import {
-  defaultWriteTarget, readUndo, readTurns, writeUndo,
+  CHECKPOINT_PATH_ESCAPE, defaultWriteTarget, readUndo, readTurns, resolveWorkspacePath, writeUndo,
   type PersistedTurn, type SessionLayout, type TurnCheckpointIo, type UndoEntry, type UndoSnapshot,
 } from './layout.ts'
 
@@ -66,8 +66,9 @@ function normalizeRelative(path: string): string {
 
 /** Remove `dir` and its parents while they stay empty and inside the workspace. */
 async function pruneEmptyDirectories(workspaceRoot: string, dir: string): Promise<void> {
+  const rootPrefix = workspaceRoot.endsWith(sep) ? workspaceRoot : `${workspaceRoot}${sep}`
   let cursor = dir
-  while (cursor !== workspaceRoot && cursor.startsWith(workspaceRoot)) {
+  while (cursor.startsWith(rootPrefix)) {
     try {
       await rmdir(cursor)
     } catch {
@@ -86,6 +87,37 @@ async function bodyOf(blobs: BlobStore, hash: string): Promise<Uint8Array> {
       `turn-checkpoint: 快照引用 ${hash} 在对象库中不存在，无法还原`, CHECKPOINT_BLOB_MISSING, { cause: error },
     )
   }
+}
+
+/**
+ * Re-admit a recorded path against the current workspace.
+ * A manifest was written when the path was admitted, but a link or junction
+ * created since then could point the same relative path outside the root, so
+ * every restore re-runs the admission check instead of trusting the record.
+ * @throws {TzsError} `CHECKPOINT_PATH_ESCAPE` when the path now leaves the workspace.
+ */
+async function locateInWorkspace(targets: CheckpointTargets, path: string): Promise<string> {
+  const resolved = await resolveWorkspacePath(targets.workspaceRoot, path)
+  if (resolved === undefined) {
+    throw new TzsError(`turn-checkpoint: ${path} 位于被忽略的目录内，拒绝还原`, CHECKPOINT_PATH_ESCAPE)
+  }
+  return resolved.absolute
+}
+
+/**
+ * Prove every body this restore will write is in the store.
+ * Runs before the safety snapshot and before the first workspace write, so a
+ * body that was never copied or was already collected fails with the disk
+ * still untouched.
+ * @throws {TzsError} `CHECKPOINT_BLOB_MISSING` naming the bodies the store lacks.
+ */
+async function requireBodies(blobs: BlobStore, operations: readonly Operation[]): Promise<void> {
+  const wanted = operations.flatMap((operation) => (operation.targetHash === null ? [] : [operation.targetHash]))
+  const missing = await blobs.missingOf(wanted)
+  if (missing.length === 0) return
+  throw new TzsError(
+    `turn-checkpoint: 快照引用 ${missing.join(', ')} 在对象库中不存在，未改动工作区`, CHECKPOINT_BLOB_MISSING,
+  )
 }
 
 /**
@@ -203,13 +235,14 @@ export async function rollbackTurns(
   const conflicts: { path: string; reason: 'modified-externally' }[] = []
   const due: PlanEntry[] = []
   for (const entry of mergeTargets(turns, targetTurnSeq, only)) {
-    const absolute = join(targets.workspaceRoot, entry.path)
+    const absolute = await locateInWorkspace(targets, entry.path)
     const currentHash = (await targets.blobs.inspectFile(absolute))?.hash ?? null
     if (currentHash !== entry.expectedHash) conflicts.push({ path: entry.path, reason: 'modified-externally' })
     if (currentHash !== entry.targetHash) due.push({ ...entry, absolute })
   }
   if (conflicts.length > 0 && opts.force !== true) throw dirtyConflict(conflicts.map((conflict) => conflict.path))
 
+  await requireBodies(targets.blobs, due)
   const snapshot = await captureSafetySnapshot(targets, turns.at(-1)?.turnSeq ?? targetTurnSeq, due)
   await writeUndo(targets.layout, snapshot)
   const restore = reverseOf(snapshot, due)
@@ -246,10 +279,11 @@ export async function redoSnapshot(targets: CheckpointTargets, undoCheckpointId:
   }
   const operations: Operation[] = []
   for (const entry of snapshot.entries) {
-    const absolute = join(targets.workspaceRoot, entry.path)
+    const absolute = await locateInWorkspace(targets, entry.path)
     const currentHash = (await targets.blobs.inspectFile(absolute))?.hash ?? null
     if (currentHash !== entry.hash) operations.push({ path: entry.path, absolute, targetHash: entry.hash })
   }
+  await requireBodies(targets.blobs, operations)
   const reverse = await captureSafetySnapshot(targets, snapshot.fromTurnSeq, operations)
   await writeUndo(targets.layout, reverse)
   const restore = reverseOf(reverse, operations)

@@ -13,6 +13,7 @@ import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { V03_ERROR_CODES } from '@tzs/contracts'
 import { CHECKPOINT_PATH_ESCAPE } from '../src/layout.ts'
+import { CHECKPOINT_BLOB_MISSING } from '../src/rollback.ts'
 import { TurnCheckpointRecorder } from '../src/recorder.ts'
 import type { PersistedTurn } from '../src/layout.ts'
 
@@ -292,6 +293,87 @@ describe('TurnCheckpointRecorder security and boundaries', () => {
 
     await expect(recorder.rollback('s-10', 99)).rejects.toMatchObject({ code: V03_ERROR_CODES.E17 })
     await expect(recorder.redo('s-10', 'undo-missing')).rejects.toMatchObject({ code: V03_ERROR_CODES.E17 })
+  })
+
+  it('rejects a snapshot id that would leave the undo directory', async () => {
+    const { workspace, stateDir } = await makeWorkspace()
+    const recorder = new TurnCheckpointRecorder({ stateDir })
+    await put(join(workspace, 'a.ts'), 'a0\n')
+    const turn = await recorder.beginTurn('s-11', 1, workspace)
+    await recorder.captureBeforeEdit(turn, ['a.ts'])
+    await recorder.commitTurn(turn)
+
+    for (const id of ['../turns/1', '../../escape', 'undo/../../x']) {
+      await expect(recorder.redo('s-11', id)).rejects.toMatchObject({ code: V03_ERROR_CODES.E17 })
+    }
+  })
+
+  it('re-checks a recorded path against a link added after the turn was captured', async () => {
+    const { root, workspace, stateDir } = await makeWorkspace()
+    const recorder = new TurnCheckpointRecorder({ stateDir })
+    await put(join(workspace, 'dir', 'a.ts'), 'a0\n')
+    const turn = await recorder.beginTurn('s-12', 1, workspace)
+    await recorder.captureBeforeEdit(turn, ['dir/a.ts'])
+    await put(join(workspace, 'dir', 'a.ts'), 'a1\n')
+    await recorder.commitTurn(turn)
+
+    const outside = join(root, 'outside')
+    await mkdir(outside, { recursive: true })
+    await put(join(outside, 'a.ts'), 'outside\n')
+    await rm(join(workspace, 'dir'), { recursive: true, force: true })
+    try {
+      await symlink(outside, join(workspace, 'dir'), 'dir')
+    } catch {
+      // A host without symlink privilege cannot build this attack; the relative
+      // path case above already covers admission itself.
+      return
+    }
+
+    await expect(recorder.rollback('s-12', 1)).rejects.toMatchObject({ code: CHECKPOINT_PATH_ESCAPE })
+    expect(await hashOf(join(outside, 'a.ts'))).toBe(createHash('sha256').update('outside\n').digest('hex'))
+  })
+
+  it('re-checks a recorded path when a redo replays a safety snapshot', async () => {
+    const { root, workspace, stateDir } = await makeWorkspace()
+    const recorder = new TurnCheckpointRecorder({ stateDir })
+    await put(join(workspace, 'dir', 'a.ts'), 'a0\n')
+    const turn = await recorder.beginTurn('s-13', 1, workspace)
+    await recorder.captureBeforeEdit(turn, ['dir/a.ts'])
+    await put(join(workspace, 'dir', 'a.ts'), 'a1\n')
+    await recorder.commitTurn(turn)
+
+    const outcome = await recorder.rollback('s-13', 1)
+    const outside = join(root, 'outside-redo')
+    await mkdir(outside, { recursive: true })
+    await put(join(outside, 'a.ts'), 'outside\n')
+    await rm(join(workspace, 'dir'), { recursive: true, force: true })
+    try {
+      await symlink(outside, join(workspace, 'dir'), 'dir')
+    } catch {
+      return
+    }
+
+    const redo = recorder.redo('s-13', outcome.undoCheckpointId)
+    await expect(redo).rejects.toMatchObject({ code: CHECKPOINT_PATH_ESCAPE })
+    expect(await hashOf(join(outside, 'a.ts'))).toBe(createHash('sha256').update('outside\n').digest('hex'))
+  })
+
+  it('fails a rollback whose body was never copied, with the disk untouched', async () => {
+    const { workspace, stateDir } = await makeWorkspace()
+    const recorder = new TurnCheckpointRecorder({ stateDir, maxFileBytes: 16 })
+    const first = Buffer.alloc(4096, 0x41)
+    const second = Buffer.alloc(4096, 0x42)
+    await put(join(workspace, 'big.bin'), first)
+    const turn = await recorder.beginTurn('s-14', 1, workspace)
+    await recorder.captureBeforeEdit(turn, ['big.bin'])
+    await put(join(workspace, 'big.bin'), second)
+    await recorder.commitTurn(turn)
+
+    await expect(recorder.rollback('s-14', 1)).rejects.toMatchObject({ code: CHECKPOINT_BLOB_MISSING })
+
+    expect(await hashOf(join(workspace, 'big.bin'))).toBe(createHash('sha256').update(second).digest('hex'))
+    const checkpoints = join(stateDir, 'sessions', 's-14', 'checkpoints')
+    expect(await readdir(join(checkpoints, 'undo')).catch(() => [])).toHaveLength(0)
   })
 })
 

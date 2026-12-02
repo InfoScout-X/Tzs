@@ -21,6 +21,7 @@ import { mkdir, readFile, readdir, realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { TzsError } from '@tzs/error'
 import { writeFileAtomic, withFileLock } from '@tzs/atomic-write'
+import { V03_ERROR_CODES } from '@tzs/contracts'
 import type { TurnCheckpointManifest } from '@tzs/contracts'
 
 /** Failure code for a path that resolves outside the workspace or through a refused link. */
@@ -36,6 +37,9 @@ const WORKSPACE_FILE_MODE = 0o644
 
 /** How long a rollback or commit waits for the session writer lock. */
 const LOCK_WAIT_MS = 10_000
+
+/** A snapshot id is one file name, so it never carries a separator or a `..` segment. */
+const UNDO_ID_PATTERN = /^[A-Za-z0-9_-]+$/u
 
 /** One Session's checkpoint directories. */
 export interface SessionLayout {
@@ -152,15 +156,28 @@ export function writeTurn(layout: SessionLayout, turn: PersistedTurn): Promise<v
 }
 
 /** Persist one safety snapshot. */
-export function writeUndo(layout: SessionLayout, snapshot: UndoSnapshot): Promise<void> {
-  return writeFileAtomic(join(layout.undoDir, `${snapshot.undoCheckpointId}.json`), `${JSON.stringify(snapshot, undefined, 2)}\n`, {
+export async function writeUndo(layout: SessionLayout, snapshot: UndoSnapshot): Promise<void> {
+  if (!UNDO_ID_PATTERN.test(snapshot.undoCheckpointId)) {
+    throw new TzsError(
+      `turn-checkpoint: 非法安全快照 id ${snapshot.undoCheckpointId}`, V03_ERROR_CODES.E17,
+    )
+  }
+  await writeFileAtomic(join(layout.undoDir, `${snapshot.undoCheckpointId}.json`), `${JSON.stringify(snapshot, undefined, 2)}\n`, {
     mode: PRIVATE_FILE_MODE,
     dirMode: PRIVATE_DIR_MODE,
   })
 }
 
-/** Read one safety snapshot by id. */
-export function readUndo(layout: SessionLayout, undoCheckpointId: string): Promise<UndoSnapshot | undefined> {
+/**
+ * Read one safety snapshot by id.
+ * The id must be a single safe segment, so a `../` id cannot reach outside `undo/`.
+ */
+export async function readUndo(layout: SessionLayout, undoCheckpointId: string): Promise<UndoSnapshot | undefined> {
+  if (!UNDO_ID_PATTERN.test(undoCheckpointId)) {
+    throw new TzsError(
+      `turn-checkpoint: 非法安全快照 id ${undoCheckpointId}`, V03_ERROR_CODES.E17,
+    )
+  }
   return readJson<UndoSnapshot>(join(layout.undoDir, `${undoCheckpointId}.json`))
 }
 

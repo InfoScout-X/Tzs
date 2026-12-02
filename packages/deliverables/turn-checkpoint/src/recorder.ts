@@ -231,7 +231,9 @@ export class TurnCheckpointRecorder implements TurnCheckpointPort {
    */
   private async collect(layout: SessionLayout, blobs: BlobStore): Promise<void> {
     const turns = await readTurns(layout)
-    const retained = turns.slice(-this.retainTurns)
+    // `slice(-0)` is `slice(0)` and would keep every turn, so a zero window is spelled out.
+    const keep = Math.max(0, this.retainTurns)
+    const retained = keep === 0 ? [] : turns.slice(-keep)
     const active = new Set<string>()
     for (const turn of retained) {
       for (const entry of turn.entries) {

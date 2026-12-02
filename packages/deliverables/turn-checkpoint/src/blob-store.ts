@@ -17,7 +17,7 @@
 
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { readdir, readFile, rm } from 'node:fs/promises'
+import { access, readdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { writeFileAtomic } from '@tzs/atomic-write'
 
@@ -113,10 +113,10 @@ export class BlobStore {
     return { hash, size: bytes.length, binary }
   }
 
-  /** Whether the store holds this body. */
+  /** Whether the store holds this body; costs one `stat`, never a read of the object. */
   async exists(hash: string): Promise<boolean> {
     try {
-      await readFile(this.objectPath(hash))
+      await access(this.objectPath(hash))
       return true
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
@@ -127,6 +127,22 @@ export class BlobStore {
   /** Read one body back. */
   read(hash: string): Promise<Buffer> {
     return readFile(this.objectPath(hash))
+  }
+
+  /**
+   * Which of `hashes` the store cannot produce.
+   * A restore checks this before it touches the workspace, so a body that was
+   * never copied (over the size threshold) or already collected fails the batch
+   * while the disk is still untouched.
+   * @param hashes - bodies a restore intends to write.
+   * @returns the missing hashes, in the given order.
+   */
+  async missingOf(hashes: Iterable<string>): Promise<string[]> {
+    const missing: string[] = []
+    for (const hash of hashes) {
+      if (!(await this.exists(hash))) missing.push(hash)
+    }
+    return missing
   }
 
   /**
