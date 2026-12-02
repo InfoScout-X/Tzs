@@ -75,10 +75,13 @@ describe('Packaged Electron Host standalone smoke', () => {
     })
 
     const announced = await new Promise<{ readonly url: string; readonly token: string }>((res, rej) => {
+      // The bound sits well above the ~2 s a warm machine needs, because the host boots a 6 MiB
+      // bundle from cold on a 2-core runner, and this timer is here to fail loudly on a hang, not
+      // to measure how fast a runner is.
       const timer = setTimeout(() => {
         child.kill()
         rej(new Error(`Handshake timed out. stderr: ${stderrChunks.join('')}`))
-      }, 15_000)
+      }, 60_000)
 
       child.on('message', (raw: unknown) => {
         if (typeof raw !== 'object' || raw === null) return
@@ -200,7 +203,7 @@ describe('Packaged Electron Host standalone smoke', () => {
       const timer = setTimeout(() => {
         child.kill()
         rej(new Error('Timed out waiting for shutdown-complete'))
-      }, 10_000)
+      }, 60_000)
 
       child.on('message', (raw: unknown) => {
         if (typeof raw === 'object' && raw !== null && (raw as { type?: string }).type === 'shutdown-complete') {
@@ -224,5 +227,8 @@ describe('Packaged Electron Host standalone smoke', () => {
     expect(uploadResult).toMatchObject({ ok: true, value: {
       receiptId: expect.stringMatching(/^[0-9a-f-]{36}$/u), image: { name: 'packaged.png', width: 128, height: 128 },
     } })
-  }, 30_000)
+    // Booting a 6 MiB bundle, then fetching 77 client bundles plus every batch, takes ~24 s on a
+    // development machine. A shared 2-core CI runner needs several times that, and the case proves
+    // the packaged host serves its module graph, not that it does so inside 30 s.
+  }, 180_000)
 })

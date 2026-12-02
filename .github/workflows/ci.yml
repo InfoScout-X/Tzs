@@ -40,6 +40,10 @@ jobs:
       - run: pnpm vitest run
       - run: pnpm run test:contract
       - run: pnpm run test:conformance
+      # The packaged-Host smoke test spawns `apps/desktop/dist-runtime/primary-runtime/index.mjs`
+      # and serves `apps/web/dist`; both are gitignored build output, so the desktop artifacts have
+      # to exist before the e2e lane runs. This is the entry point the spec's own error names.
+      - run: pnpm run build:desktop-electron
       - run: pnpm run test:e2e
       - run: pnpm run verify:cordis-api
       - run: pnpm run verify:persistence-format
