@@ -60,6 +60,10 @@ it('reads concatenated frames around skippable data, split UTF-8, and an incompl
   ]))
   expect(await readSessionIndex(archive)).toEqual([{ seq: 1, kind: 'user/message', preview: '跨帧😀' }])
   expect((await readSessionPage(archive)).items[0]?.parts).toEqual([{ kind: 'text', text: '跨帧😀' }])
+  const invalidChecksum = zstdCompressSync(first, { params: { [constants.ZSTD_c_checksumFlag]: 1 } })
+  invalidChecksum[invalidChecksum.length - 1] = invalidChecksum.at(-1)! ^ 1
+  await writeFile(archive, invalidChecksum)
+  await expect(readSessionIndex(archive)).rejects.toBeInstanceOf(Error)
 })
 
 it('preserves escaped index prefixes and rejects invalid escapes beyond the preview', async () => {
@@ -150,22 +154,27 @@ it('loads bounded large-line previews with limited RSS and rejects a 50 MiB deco
   })
   expect(rowBytes * archiveFrames.length).toBe(50 * MiB)
   await writeFile(archive, Buffer.concat(archiveFrames.slice(0, 16)))
-  // A fresh process excludes fixture construction and earlier test allocations from RSS.
+  // Measure the reader in a fresh process with source loaded synchronously before sampling.
   const { stdout } = await promisify(execFile)(process.execPath, [
-    '--expose-gc', '--import', 'tsx', '--input-type=module', '-e', `
-      import { readSessionIndex } from './packages/session-query/session-paged-reader/src/index.ts'
+    '--expose-gc', '--require', 'tsx/cjs', '--input-type=commonjs', '-e', `
+      const { readSessionIndex } = require('./packages/session-query/session-paged-reader/src/index.ts')
       globalThis.gc()
       const initial = process.memoryUsage()
       let peak = initial.rss
       const timer = setInterval(() => { peak = Math.max(peak, process.memoryUsage.rss()) }, 4)
       const start = performance.now()
-      const index = await readSessionIndex(process.argv[1])
-      const elapsed = performance.now() - start
-      clearInterval(timer)
-      peak = Math.max(peak, process.memoryUsage.rss())
-      globalThis.gc()
-      console.log(JSON.stringify({ index, elapsed, rssDelta: peak - initial.rss,
-        heapDelta: process.memoryUsage().heapUsed - initial.heapUsed }))
+      readSessionIndex(process.argv[1]).then(index => {
+        const elapsed = performance.now() - start
+        clearInterval(timer)
+        peak = Math.max(peak, process.memoryUsage.rss())
+        globalThis.gc()
+        console.log(JSON.stringify({ index, elapsed, rssDelta: peak - initial.rss,
+          heapDelta: process.memoryUsage().heapUsed - initial.heapUsed }))
+      }, error => {
+        clearInterval(timer)
+        console.error(error)
+        process.exitCode = 1
+      })
     `, archive,
   ], { env: { ...process.env, TSX_TSCONFIG_PATH: resolve('tsconfig.base.json') } })
   const { index, elapsed, rssDelta, heapDelta } = JSON.parse(stdout) as {

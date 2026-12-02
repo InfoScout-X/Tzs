@@ -82,21 +82,41 @@ function* zstdFrames(data: Buffer): Generator<Buffer> {
   }
 }
 
-async function* decodedFrames(data: Buffer): AsyncGenerator<Buffer> {
-  for (const frame of zstdFrames(data)) {
-    let bytes = 0
-    const stream = createZstdDecompress({ chunkSize: chunkBytes, params: { [constants.ZSTD_d_windowLogMax]: 23 } })
+async function scanDecodedFrames(data: Buffer, consume: (chunk: Buffer) => void): Promise<void> {
+  const stream = createZstdDecompress({ chunkSize: chunkBytes, params: { [constants.ZSTD_d_windowLogMax]: 23 } })
+  let rejectWrite: ((cause: Error) => void) | undefined
+  let frameBytes = 0
+  // The same decoder serves each frame. Consume output directly to avoid an iterator's
+  // additional buffering and let only a single write contribute to the frame counter.
+  stream.on('error', (cause: Error) => rejectWrite?.(cause))
+  stream.on('data', (chunk: Buffer) => {
     try {
-      stream.end(frame)
-      for await (const value of stream) {
-        const chunk = value as Buffer
-        bytes += chunk.length
-        if (bytes > SESSION_LOG_LIMITS.frame) throw new SessionLogLimitError('frame')
-        yield chunk
-      }
-    } finally {
-      stream.destroy()
+      frameBytes += chunk.length
+      if (frameBytes > SESSION_LOG_LIMITS.frame) throw new SessionLogLimitError('frame')
+      consume(chunk)
+    } catch (cause: unknown) {
+      stream.destroy(cause instanceof Error ? cause : new Error('Session log scan failed.', { cause }))
     }
+  })
+  try {
+    for (const frame of zstdFrames(data)) {
+      frameBytes = 0
+      await new Promise<void>((resolve, reject) => {
+        rejectWrite = reject
+        stream.write(frame, (cause) => {
+          if (cause) reject(cause)
+          else if (!stream.destroyed) resolve()
+        })
+      })
+    }
+    if (rejectWrite !== undefined) {
+      await new Promise<void>((resolve, reject) => {
+        rejectWrite = reject
+        stream.end((cause?: Error | null) => cause ? reject(cause) : resolve())
+      })
+    }
+  } finally {
+    stream.destroy()
   }
 }
 
@@ -148,8 +168,6 @@ export async function scanSessionLog(path: string, visit: (event: unknown) => vo
     const limit = compressed ? 'compressed' : 'decoded'
     if (snapshot.size > SESSION_LOG_LIMITS[limit]) throw new SessionLogLimitError(limit)
     if (snapshot.size === 0) return
-    const chunks = compressed ? decodedFrames(await readPinned(file, snapshot.size))
-      : file.createReadStream({ end: snapshot.size - 1, highWaterMark: chunkBytes, autoClose: false })
     let decoded = 0
     let carry: Buffer | undefined
     let pending = 0
@@ -164,8 +182,7 @@ export async function scanSessionLog(path: string, visit: (event: unknown) => vo
       }
       visit(value)
     }
-    for await (const value of chunks) {
-      const chunk = value as Buffer
+    function consumeChunk(chunk: Buffer): void {
       decoded += chunk.length
       if (decoded > SESSION_LOG_LIMITS.decoded) throw new SessionLogLimitError('decoded')
       let start = 0
@@ -187,6 +204,12 @@ export async function scanSessionLog(path: string, visit: (event: unknown) => vo
         }
         start = end + 1
       }
+    }
+    if (compressed) {
+      await scanDecodedFrames(await readPinned(file, snapshot.size), consumeChunk)
+    } else {
+      const chunks = file.createReadStream({ end: snapshot.size - 1, highWaterMark: chunkBytes, autoClose: false })
+      for await (const chunk of chunks) consumeChunk(chunk as Buffer)
     }
     if (carry !== undefined && pending > 0) consume(carry.subarray(0, pending), true)
   } finally {
