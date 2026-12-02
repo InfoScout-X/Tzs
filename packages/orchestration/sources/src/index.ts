@@ -43,6 +43,7 @@ export {
 export {
   FEISHU_DEGRADED_DETAIL,
   FEISHU_HEALTH_CHECK,
+  FeishuAuthorizationError,
   FeishuSource,
   NodeLarkCliPort,
   detectThreadLanguage,
@@ -61,6 +62,15 @@ export {
   type LocalizedReplyText,
   type NodeLarkCliPortOptions,
 } from './feishu.ts'
+export {
+  deliverFeishuCard,
+  feishuCallbackCardId,
+  parseFeishuCardCallback,
+  renderFeishuCardV2,
+  type FeishuCard,
+  type FeishuCardAction,
+  type FeishuCardCliPort,
+} from './feishu-card.ts'
 export {
   ChannelOutboxTransport,
   SUPPRESSED_NOTICE_RECEIPT,
