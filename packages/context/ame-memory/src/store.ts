@@ -2,7 +2,7 @@
  * Single-file SQLite store for `@tzs/ame-memory`.
  *
  * Uses Node.js built-in `node:sqlite` (`DatabaseSync`) with WAL mode, `synchronous = FULL`,
- * `foreign_keys = ON`, and `PRAGMA user_version` migration = 1. Every memory mutation flows
+ * `foreign_keys = ON`, and `PRAGMA user_version` migration = 2. Every memory mutation flows
  * through controlled versioned operations and updates `memory_fts` inside the same
  * transaction. Physical deletion is intentionally absent.
  * @module @tzs/ame-memory/store
@@ -11,12 +11,34 @@
 import { chmodSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { ApiError, newId, normalizeText, toUtcInstant, utcNow } from '@tzs/contracts'
+import {
+  ApiError,
+  newId,
+  normalizeText,
+  toUtcInstant,
+  utcNow,
+  type MemoryConsolidationResult,
+} from '@tzs/contracts'
 import { TzsError } from '@tzs/error'
+import {
+  consolidateDecayedMemories,
+  unconsolidateMemoryEntry,
+  type ConsolidateDecayedOptions,
+  type UnconsolidateResult,
+} from './consolidation-engine.ts'
+import {
+  DEFAULT_DECAY_THRESHOLD,
+  pinMemoryEntry,
+  recomputeDecayScores as recomputeDecayScoresFor,
+  recordMemoryAccessBatch,
+  type RecomputeDecayOptions,
+  type RecomputeDecayResult,
+} from './decay.ts'
 import { selectForContext, type ContextMemorySnippet, type SelectForContextOptions } from './inject.ts'
 import {
   EPISODE_OUTCOMES,
   EpisodeInputSchema,
+  MEMORY_ENTRY_SELECT,
   MEMORY_OP_TYPES,
   MEMORY_STATUSES,
   MEMORY_TYPES,
@@ -34,6 +56,7 @@ import {
   type MemoryOperation,
   type MemoryOperationInput,
   type MemoryOperationRow,
+  type MemorySnapshot,
   type MemoryStats,
   type MemoryStatus,
   type OperationResult,
@@ -48,7 +71,7 @@ import {
 } from './search.ts'
 
 /** Current `PRAGMA user_version` schema version of the AME memory database. */
-export const AME_SCHEMA_VERSION = 1
+export const AME_SCHEMA_VERSION = 2
 
 /** Error thrown when opening a memory database whose `PRAGMA user_version` exceeds this build. */
 export class MemoryDatabaseVersionError extends TzsError {
@@ -73,7 +96,40 @@ export interface ListEpisodesOptions {
 export interface ListMemoriesOptions {
   readonly scope?: string
   readonly status?: MemoryStatus
+  readonly pinned?: boolean
+  readonly minDecayScore?: number
+  readonly maxDecayScore?: number
+  /** `null` selects entries that were never consolidated; a string selects one merged parent. */
+  readonly consolidatedInto?: string | null
   readonly limit?: number
+}
+
+/** One field that changed between two adjacent snapshots of the same memory entry. */
+export interface MemoryTimelineChange {
+  readonly field: string
+  readonly before: unknown
+  readonly after: unknown
+}
+
+/** One version-history point of a memory entry: the operation, its snapshot, and the delta. */
+export interface MemoryTimelinePoint {
+  readonly operation: MemoryOperation
+  readonly snapshot: MemorySnapshot
+  readonly changes: readonly MemoryTimelineChange[]
+}
+
+/** Aggregate memory counters used by the memory inspector (S29). */
+export interface MemoryStoreStats {
+  readonly scope: string | null
+  readonly total: number
+  readonly active: number
+  readonly conflicted: number
+  readonly archived: number
+  readonly pinned: number
+  /** Active, unpinned entries whose stored `decay_score` is below the default threshold. */
+  readonly decayed: number
+  readonly consolidated: number
+  readonly consolidatedParents: number
 }
 
 interface EpisodeRow {
@@ -148,6 +204,26 @@ const MIGRATION_V1_DDL: readonly string[] = [
   'CREATE INDEX IF NOT EXISTS memory_consolidation_episode ON memory_consolidation (episode_id) WHERE episode_id IS NOT NULL',
 ]
 
+/**
+ * Additive v2 migration: access heat, pin flag, decay score, and the consolidation back-pointer.
+ *
+ * Applied only when the on-disk `PRAGMA user_version` is below 2, inside the same transaction
+ * that stamps the new version. Every column has a default, so existing v1 rows stay valid and
+ * no row is rewritten or removed.
+ */
+const MIGRATION_V2_COLUMNS: ReadonlyArray<readonly [string, string]> = [
+  ['access_count', 'ALTER TABLE memory_entry ADD COLUMN access_count INTEGER NOT NULL DEFAULT 0 CHECK (access_count >= 0)'],
+  ['last_accessed_at', 'ALTER TABLE memory_entry ADD COLUMN last_accessed_at TEXT'],
+  ['pinned', 'ALTER TABLE memory_entry ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1))'],
+  ['decay_score', 'ALTER TABLE memory_entry ADD COLUMN decay_score REAL NOT NULL DEFAULT 1.0 CHECK (decay_score >= 0.0)'],
+  ['consolidated_into', 'ALTER TABLE memory_entry ADD COLUMN consolidated_into TEXT REFERENCES memory_entry (id)'],
+]
+
+const MIGRATION_V2_INDEXES: readonly string[] = [
+  'CREATE INDEX IF NOT EXISTS memory_entry_decay ON memory_entry (scope, status, pinned, decay_score ASC)',
+  'CREATE INDEX IF NOT EXISTS memory_entry_consolidated_into ON memory_entry (consolidated_into) WHERE consolidated_into IS NOT NULL',
+]
+
 function rowToEpisode(row: EpisodeRow): Episode {
   return {
     id: row.id,
@@ -158,6 +234,23 @@ function rowToEpisode(row: EpisodeRow): Episode {
     sourceOutcome: row.source_outcome as EpisodeOutcome,
     createdAt: row.created_at,
   }
+}
+
+/**
+ * Diff two adjacent snapshots of the same memory entry.
+ * @param before - earlier snapshot.
+ * @param after - later snapshot.
+ * @returns every field whose value differs, including version-only changes left out.
+ */
+function diffMemorySnapshots(before: MemorySnapshot, after: MemorySnapshot): MemoryTimelineChange[] {
+  const changes: MemoryTimelineChange[] = []
+  for (const key of Object.keys(after) as Array<keyof MemorySnapshot>) {
+    const previous = before[key]
+    const next = after[key]
+    if (JSON.stringify(previous) === JSON.stringify(next)) continue
+    changes.push({ field: key, before: previous, after: next })
+  }
+  return changes
 }
 
 /**
@@ -210,6 +303,16 @@ export class AmeMemoryStore implements MemoryDb {
       if (userVersion < AME_SCHEMA_VERSION) {
         this.atomic(() => {
           for (const statement of MIGRATION_V1_DDL) {
+            this.db.exec(statement)
+          }
+          const existing = new Set(
+            this.all<{ name: string }>('PRAGMA table_info(memory_entry)').map(column => column.name),
+          )
+          for (const [column, statement] of MIGRATION_V2_COLUMNS) {
+            if (existing.has(column)) continue
+            this.db.exec(statement)
+          }
+          for (const statement of MIGRATION_V2_INDEXES) {
             this.db.exec(statement)
           }
           this.db.exec(`PRAGMA user_version = ${String(AME_SCHEMA_VERSION)}`)
@@ -440,7 +543,7 @@ export class AmeMemoryStore implements MemoryDb {
   /** Read a single memory entry by ID, or `undefined` if absent. */
   getMemory(memoryId: string): MemoryEntry | undefined {
     const row = this.one<MemoryEntryRow>(
-      `SELECT id, type, scope, entity, attribute, value_text, excerpt, status, version, evidence_refs, created_at, updated_at
+      `SELECT ${MEMORY_ENTRY_SELECT}
        FROM memory_entry WHERE id = ?`,
       memoryId,
     )
@@ -459,12 +562,32 @@ export class AmeMemoryStore implements MemoryDb {
       where.push('status = ?')
       params.push(options.status)
     }
+    if (options.pinned !== undefined) {
+      where.push('pinned = ?')
+      params.push(options.pinned ? 1 : 0)
+    }
+    if (options.minDecayScore !== undefined) {
+      where.push('decay_score >= ?')
+      params.push(options.minDecayScore)
+    }
+    if (options.maxDecayScore !== undefined) {
+      where.push('decay_score <= ?')
+      params.push(options.maxDecayScore)
+    }
+    if (options.consolidatedInto !== undefined) {
+      if (options.consolidatedInto === null) {
+        where.push('consolidated_into IS NULL')
+      } else {
+        where.push('consolidated_into = ?')
+        params.push(options.consolidatedInto)
+      }
+    }
     const whereSql = where.length === 0 ? '' : `WHERE ${where.join(' AND ')}`
     const limitSql = options.limit === undefined ? '' : 'LIMIT ?'
     if (options.limit !== undefined) params.push(options.limit)
 
     const rows = this.all<MemoryEntryRow>(
-      `SELECT id, type, scope, entity, attribute, value_text, excerpt, status, version, evidence_refs, created_at, updated_at
+      `SELECT ${MEMORY_ENTRY_SELECT}
        FROM memory_entry
        ${whereSql}
        ORDER BY created_at DESC, id ASC
@@ -472,6 +595,77 @@ export class AmeMemoryStore implements MemoryDb {
       ...params,
     )
     return rows.map(rowToMemoryEntry)
+  }
+
+  /**
+   * Full version history of one memory entry with adjacent snapshot diffs (S29 inspector support).
+   * @param memoryId - memory identifier.
+   * @returns timeline points in ascending version order, each carrying the fields that changed.
+   */
+  getMemoryTimeline(memoryId: string): MemoryTimelinePoint[] {
+    const operations = this.listOperations(memoryId)
+    const points: MemoryTimelinePoint[] = []
+    let previous: MemorySnapshot | undefined
+    for (const operation of operations) {
+      const snapshot = operation.snapshot
+      points.push({
+        operation,
+        snapshot,
+        changes: previous === undefined ? [] : diffMemorySnapshots(previous, snapshot),
+      })
+      previous = snapshot
+    }
+    return points
+  }
+
+  /**
+   * Aggregate memory counters for the inspector (S29), optionally narrowed to one scope.
+   *
+   * Kept separate from {@link stats} so the `/state` wire shape stays unchanged.
+   * @param scope - optional SQL hard scope filter.
+   * @returns lifecycle, pin, decay, and consolidation counters.
+   */
+  getMemoryStats(scope?: string): MemoryStoreStats {
+    const where = scope === undefined ? '' : 'WHERE scope = ?'
+    const params: SqlParam[] = scope === undefined ? [] : [normalizeText(scope).trim()]
+    const row = this.one<{
+      total: number | null
+      active: number | null
+      conflicted: number | null
+      archived: number | null
+      pinned: number | null
+      decayed: number | null
+      consolidated: number | null
+    }>(
+      `SELECT
+         count(*) AS total,
+         sum(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active,
+         sum(CASE WHEN status = 'conflicted' THEN 1 ELSE 0 END) AS conflicted,
+         sum(CASE WHEN status = 'archived' THEN 1 ELSE 0 END) AS archived,
+         sum(CASE WHEN pinned = 1 THEN 1 ELSE 0 END) AS pinned,
+         sum(CASE WHEN status = 'active' AND pinned = 0 AND decay_score < ${String(DEFAULT_DECAY_THRESHOLD)}
+                  THEN 1 ELSE 0 END) AS decayed,
+         sum(CASE WHEN consolidated_into IS NOT NULL THEN 1 ELSE 0 END) AS consolidated
+       FROM memory_entry ${where}`,
+      ...params,
+    )
+    const parents = this.one<{ n: number }>(
+      `SELECT count(DISTINCT consolidated_into) AS n FROM memory_entry WHERE consolidated_into IS NOT NULL${
+        scope === undefined ? '' : ' AND scope = ?'
+      }`,
+      ...params,
+    )
+    return {
+      scope: scope === undefined ? null : normalizeText(scope).trim(),
+      total: Number(row?.total ?? 0),
+      active: Number(row?.active ?? 0),
+      conflicted: Number(row?.conflicted ?? 0),
+      archived: Number(row?.archived ?? 0),
+      pinned: Number(row?.pinned ?? 0),
+      decayed: Number(row?.decayed ?? 0),
+      consolidated: Number(row?.consolidated ?? 0),
+      consolidatedParents: Number(parents?.n ?? 0),
+    }
   }
 
   /** List every recorded operation for `memoryId` in ascending version order. */
@@ -484,6 +678,59 @@ export class AmeMemoryStore implements MemoryDb {
       memoryId,
     )
     return rows.map(rowToMemoryOperation)
+  }
+
+  // ------------------------------------------------------------------ S29 Decay & Consolidation
+
+  /**
+   * Pin or unpin a memory entry; pinned entries are exempt from decay and consolidation (S29.1).
+   * @param memoryId - memory identifier.
+   * @param pinned - desired pin state.
+   * @param actor - actor authorizing the change.
+   * @param reason - English audit reason.
+   * @returns updated entry and its audit operation.
+   */
+  pinMemory(memoryId: string, pinned: boolean, actor: string, reason: string): OperationResult {
+    return pinMemoryEntry(this, memoryId, pinned, actor, reason)
+  }
+
+  /**
+   * Increment access heat for retrieved memories (S29.1).
+   * @param memoryIds - entries that were surfaced to the model.
+   * @param at - optional UTC instant of the access.
+   * @returns number of rows incremented.
+   */
+  recordMemoryAccess(memoryIds: readonly string[], at?: string): number {
+    return recordMemoryAccessBatch(this, memoryIds, at)
+  }
+
+  /**
+   * Recompute and persist decay scores for non-archived entries (S29.1).
+   * @param options - policy, optional scope, and scoring overrides.
+   * @returns scanned and updated counts.
+   */
+  recomputeDecayScores(options: RecomputeDecayOptions): RecomputeDecayResult {
+    return recomputeDecayScoresFor(this, options)
+  }
+
+  /**
+   * Merge decayed, unpinned memories into refined entries inside one transaction (S29.2).
+   * @param options - policy, actor, optional scope, group size, summarizer, idempotency key.
+   * @returns one result per consolidated group.
+   */
+  consolidateDecayedMemories(options: ConsolidateDecayedOptions): MemoryConsolidationResult[] {
+    return consolidateDecayedMemories(this, options)
+  }
+
+  /**
+   * Reverse one consolidation, restoring every original entry to `active` (S29.2).
+   * @param consolidatedEntryId - merged entry to reverse.
+   * @param actor - actor authorizing the reversal.
+   * @param reason - English audit reason.
+   * @returns archived merged entry and restored original ids.
+   */
+  unconsolidate(consolidatedEntryId: string, actor: string, reason: string): UnconsolidateResult {
+    return unconsolidateMemoryEntry(this, consolidatedEntryId, actor, reason)
   }
 
   // ------------------------------------------------------------------ S5 Search
@@ -510,11 +757,18 @@ export class AmeMemoryStore implements MemoryDb {
 
   /**
    * Select deduplicated active and conflicted memory snippets fitting within `maxTokens` (S6).
+   *
+   * Every snippet that actually reaches runtime context is a retrieval hit, so access heat is
+   * recorded for the returned ids (S29.1). Pass `trackAccess: false` to keep the call read-only.
    * @param options - query, scope, token budget, opt-out toggle, and optional token estimator.
    * @returns budget-bounded runtime context snippets; returns `[]` when `enabled === false`.
    */
   selectForContext(options: SelectForContextOptions): ContextMemorySnippet[] {
-    return selectForContext(this, options)
+    const selected = selectForContext(this, options)
+    if (selected.length > 0 && options.trackAccess !== false) {
+      this.recordMemoryAccess(selected.map(item => item.memoryId))
+    }
+    return selected
   }
 
   // ------------------------------------------------------------------ S9 Stats
