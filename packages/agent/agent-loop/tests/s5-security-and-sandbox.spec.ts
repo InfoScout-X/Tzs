@@ -227,13 +227,17 @@ describe('Slice S5: Windows ACL Sandbox, L1–L7 Deny-First Policy, and Credenti
     expect(isWindowsAppsPath(noStoreCandidate)).toBe(false)
 
     // 3. Fail-closed ACL initialization never spawns unrestricted when a SID is invalid.
-    const invalidAcl = new AclSandbox({
-      writableDirs: [workDir],
-      tempDir: null,
-      writeSid: 'S-1-4-bad-sid',
-      mode: 'workspace-write',
-    })
-    await expect(invalidAcl.init()).rejects.toThrow(/ConvertStringSidToSidW/u)
+    // `AclSandbox` is the Win32 sandbox: elsewhere it fails earlier, loading the shared library,
+    // which proves nothing about SID validation.
+    if (process.platform === 'win32') {
+      const invalidAcl = new AclSandbox({
+        writableDirs: [workDir],
+        tempDir: null,
+        writeSid: 'S-1-4-bad-sid',
+        mode: 'workspace-write',
+      })
+      await expect(invalidAcl.init()).rejects.toThrow(/ConvertStringSidToSidW/u)
+    }
 
     // 4. SandboxProvider confines shell commands for workspace-write on the current platform.
     const confined = await ctx.sandbox.confine(['pwsh', '-NoProfile', '-Command', 'Write-Output ok'], policy)

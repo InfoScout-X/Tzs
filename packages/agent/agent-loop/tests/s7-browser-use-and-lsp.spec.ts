@@ -391,7 +391,7 @@ describe('Slice S7: Browser-Use + LSP Semantic Engine', () => {
     ).rejects.toSatisfy((error: unknown) => error instanceof LspError && error.code === 'LSP_UNAVAILABLE')
   })
 
-  it('discovers local Chrome/Edge, launches BrowserUsePlaywrightMcp, navigates and clicks DOM via ReactLoopAgent (Golden K1)', { timeout: 60_000 }, async () => {
+  it('discovers local Chrome/Edge, launches BrowserUsePlaywrightMcp, navigates and clicks DOM via ReactLoopAgent (Golden K1)', { timeout: 180_000 }, async () => {
     const missingBrowser = discoverBrowserExecutable({
       env: {},
       extraCandidates: [],
@@ -446,7 +446,10 @@ describe('Slice S7: Browser-Use + LSP Semantic Engine', () => {
       mode: 'launch',
       headless: true,
       executablePath: browser.executablePath,
-      toolCallTimeoutMs: 30_000,
+      // Launching Chromium plus the first navigate is the slow part of this case, and a shared
+      // 2-core CI runner needs far longer for it than a developer machine. The case asserts that
+      // the provider drives a real browser, not that a cold launch fits in 30 s.
+      toolCallTimeoutMs: 90_000,
     }))
 
     expect(ctx.browserUse.providerName).toBe('playwright-mcp')
