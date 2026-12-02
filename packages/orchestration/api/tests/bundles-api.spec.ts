@@ -8,7 +8,7 @@
  * so "how many package-manager launches happened" is an observed fact rather than a mock
  * expectation — `§13.1` S17.4 forbids replacing the real executor with an in-memory stub.
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -79,7 +79,10 @@ function installPnpmProbe(): PnpmProbe {
     `& node '${shim}' '${counter}' (Get-Location).Path @args\n`,
     'utf8',
   )
-  writeFileSync(join(dir, 'pnpm'), `#!/bin/sh\nexec node "${shim}" "${counter}" "$PWD" "$@"\n`, 'utf8')
+  const posix = join(dir, 'pnpm')
+  writeFileSync(posix, `#!/bin/sh\nexec node "${shim}" "${counter}" "$PWD" "$@"\n`, 'utf8')
+  // `spawn('pnpm')` resolves the POSIX shim through `PATH`, which needs the executable bit.
+  if (process.platform !== 'win32') chmodSync(posix, 0o755)
   const previous = process.env['PATH'] ?? ''
   process.env['PATH'] = `${dir}${delimiter}${previous}`
   // Restore in `afterEach` rather than on exit: a lingering PATH entry would let a later spec
@@ -500,7 +503,9 @@ describe('§6.1 DELETE /plugins/bundles/{name}', () => {
     scratch.push(probeDir)
     writeFileSync(join(probeDir, 'pnpm.cmd'), '@exit /b 1\r\n', 'utf8')
     writeFileSync(join(probeDir, 'pnpm.ps1'), 'exit 1\n', 'utf8')
-    writeFileSync(join(probeDir, 'pnpm'), '#!/bin/sh\nexit 1\n', 'utf8')
+    const failing = join(probeDir, 'pnpm')
+    writeFileSync(failing, '#!/bin/sh\nexit 1\n', 'utf8')
+    if (process.platform !== 'win32') chmodSync(failing, 0o755)
     const previous = process.env['PATH'] ?? ''
     process.env['PATH'] = `${probeDir}${delimiter}${previous}`
     try {

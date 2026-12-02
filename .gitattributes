@@ -1,3 +1,9 @@
+# Line endings are LF in the index and in every checkout, on every host. Several tests compare
+# generated files byte-for-byte against a fresh generator run, and those generators write LF;
+# with a Windows `core.autocrlf=true` checkout they saw CRLF and failed on newline bytes alone.
+# `* text=auto` still detects binaries by content, so images and fonts stay untouched.
+* text=auto eol=lf
+
 # The slot contract files are compared byte-for-byte against `tools/slots/scan-slot-map.mjs`
 # output, which writes LF. Without this, a Windows checkout with core.autocrlf=true makes the
 # scanner-reproduction test fail on line endings alone.

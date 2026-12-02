@@ -32,6 +32,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build
+      # Source tests import `native/system` directly, and its addon is gitignored, so the
+      # host binding has to exist before vitest runs. No-op on hosts with no native target.
+      - run: pnpm run build:native-system
       - run: pnpm run typecheck
       - run: pnpm run lint
       - run: pnpm vitest run

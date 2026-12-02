@@ -1,7 +1,7 @@
 // 复用形态: F2 | 来源: packages/platform/compat/tests/bundle-installer.spec.ts:1
 import { createHash } from 'node:crypto'
 import { spawn, spawnSync } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -31,6 +31,8 @@ const NOW_ISO = NOW.toISOString()
 interface PnpmProbe {
   /** How many times a `pnpm` executable was started through `PATH`. */
   calls: () => number
+  /** Start the shim once, the way the platform resolves a bare `pnpm` name. */
+  launch: () => void
 }
 
 const cleanups: Array<() => void> = []
@@ -55,7 +57,11 @@ function installPnpmProbe(): PnpmProbe {
   const body = `@echo pnpm>>"${counter}"\r\n`
   writeFileSync(join(dir, 'pnpm.cmd'), body, 'utf8')
   writeFileSync(join(dir, 'pnpm.ps1'), `Add-Content -Path '${counter}' -Value 'pnpm'\n`, 'utf8')
-  writeFileSync(join(dir, 'pnpm'), `#!/bin/sh\necho pnpm >> "${counter}"\n`, 'utf8')
+  const posix = join(dir, 'pnpm')
+  writeFileSync(posix, `#!/bin/sh\necho pnpm >> "${counter}"\n`, 'utf8')
+  // Without the executable bit `execvp` cannot launch the POSIX shim at all, so the probe would
+  // read zero for a reason unrelated to the behaviour under test.
+  if (process.platform !== 'win32') chmodSync(posix, 0o755)
   const previous = process.env['PATH'] ?? ''
   process.env['PATH'] = `${dir}${delimiter}${previous}`
   cleanups.push(() => {
@@ -64,6 +70,10 @@ function installPnpmProbe(): PnpmProbe {
   })
   return {
     calls: () => (existsSync(counter) ? readFileSync(counter, 'utf8').split(/\r?\n/u).filter(Boolean).length : 0),
+    launch: () => {
+      if (process.platform === 'win32') spawnSync('cmd.exe', ['/d', '/c', 'pnpm', '--version'], { stdio: 'ignore' })
+      else spawnSync(posix, ['--version'], { stdio: 'ignore' })
+    },
   }
 }
 
@@ -204,9 +214,8 @@ describe('@tzs/compat profile operation log refuses a format it cannot read (D-3
     const pnpm = installPnpmProbe()
     // Nothing has launched yet; this is the reading the D-3 cases rely on.
     expect(pnpm.calls()).toBe(0)
-    // Prove the shim is wired: a launch through `PATH` must be counted. `cmd.exe` resolves the
-    // `.cmd` shim the way the S17.3 executor (`execa`) does, where a bare `spawn('pnpm')` cannot.
-    spawnSync('cmd.exe', ['/d', '/c', 'pnpm', '--version'], { stdio: 'ignore' })
+    // Prove the shim is wired: a launch through `PATH` must be counted.
+    pnpm.launch()
     expect(pnpm.calls()).toBe(1)
   })
 
@@ -583,7 +592,10 @@ function installShim(options: ShimOptions = {}): ShimProbe {
   writeFileSync(shim, SHIM_SOURCE, 'utf8')
   writeFileSync(join(dir, 'pnpm.cmd'), `@node "${shim}" "${counter}" "%CD%" %*\r\n`, 'utf8')
   writeFileSync(join(dir, 'pnpm.ps1'), `& node '${shim}' '${counter}' (Get-Location).Path @args\n`, 'utf8')
-  writeFileSync(join(dir, 'pnpm'), `#!/bin/sh\nexec node "${shim}" "${counter}" "$PWD" "$@"\n`, 'utf8')
+  const posix = join(dir, 'pnpm')
+  writeFileSync(posix, `#!/bin/sh\nexec node "${shim}" "${counter}" "$PWD" "$@"\n`, 'utf8')
+  // `spawn('pnpm')` resolves the POSIX shim through `PATH`, which needs the executable bit.
+  if (process.platform !== 'win32') chmodSync(posix, 0o755)
   const previous = process.env['PATH'] ?? ''
   process.env['PATH'] = `${dir}${delimiter}${previous}`
   if (options.hang === true) process.env['TZS_SHIM_HANG'] = '1'

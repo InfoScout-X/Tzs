@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtempSync, mkdirSync, readFileSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -119,10 +119,14 @@ function makeHarness(
     const tmpDir = mkdtempSync(join(tmpdir(), 'tzs-s10-dc-'))
     const stateDir = join(tmpDir, 'state')
     const spillDir = join(tmpDir, 'spill')
-    const workspaceDir = join(tmpDir, 'workspace')
+    // The service canonicalises session paths through `realpath`, which expands an 8.3 short temp
+    // root (`C:\Users\RUNNER~1\...`) into its long name. Expect the canonical spelling here so the
+    // assertions compare paths rather than the identity of the temp-dir spelling.
+    let workspaceDir = join(tmpDir, 'workspace')
     mkdirSync(stateDir, { recursive: true })
     mkdirSync(spillDir, { recursive: true })
     mkdirSync(workspaceDir, { recursive: true })
+    workspaceDir = realpathSync(workspaceDir)
 
     const runStore = new AgentRunStore(join(stateDir, 'agent-runs.sqlite'))
     const requests: LlmRequest[] = []

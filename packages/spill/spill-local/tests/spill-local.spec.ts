@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, utimesSync } from 'node:fs'
+import { mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -41,12 +41,16 @@ describe('Slice S2: Spill Local Storage & Cleanup', () => {
     expect(String(ref.locator).startsWith(root)).toBe(true)
     const diskText = readFileSync(String(ref.locator), 'utf8')
     expect(diskText).toBe(largeText)
+    // `resolveReadPath` canonicalises through `realpath`, so on hosts where the temp root is an
+    // 8.3 short name (`C:\Users\RUNNER~1\...`) the answer is the long form. Compare canonically.
+    const canonicalRoot = realpathSync(root)
+    const canonicalLocator = join(canonicalRoot, String(ref.locator).slice(root.length))
     await expect(ctx.spillStore.resolveReadPath!({ sessionId: SessionId('sess-spill-1') }, ref.locator))
-      .resolves.toBe(String(ref.locator))
+      .resolves.toBe(canonicalLocator)
     if (process.platform === 'win32') {
       const mixedCase = root.toUpperCase() + String(ref.locator).slice(root.length)
       await expect(ctx.spillStore.resolveReadPath!({ sessionId: SessionId('sess-spill-1') }, mixedCase))
-        .resolves.toBe(String(ref.locator))
+        .resolves.toBe(canonicalLocator)
     }
     await expect(ctx.spillStore.resolveReadPath!({ sessionId: SessionId('another-session') }, ref.locator))
       .rejects.toThrow('Spill is not owned by this session')

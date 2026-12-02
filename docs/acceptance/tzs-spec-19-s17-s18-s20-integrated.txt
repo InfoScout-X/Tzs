@@ -288,4 +288,86 @@ worker 树没有 commandCompact，因此 worker 会话没有 /compact 命令入�
 ledgerRows 是每次 /health 现算一次 COUNT(*)，在大账本（十万行以上）上会带来可测量的查询开销；
 如成为热点，应改为定期缓存。
 
+十三、P1/P2 修复轮
+
+P1 共享 llmService 的图片附件读取失败。
+根因：packages/agent/llm/src/registry.ts:567-571 的 registerProvider 在桥接图片时
+读的是 LlmService 自身那棵树的 this.ctx.get('attachments')，缺失即抛
+LlmError('Image attachment storage is unavailable', 'INVALID_REQUEST')；
+文件附件句柄读同树的 attachmentReadPath（:1363-1365）。
+合流前 DirectChatService 自己挂 LlmService，与 LocalAttachmentStore 同树，问题不存在；
+S18.2 把服务改成两棵树共享 activeLlm.llm 后，服务树（llm-runtime.ts）没有 store，
+于是每个带图请求都在桥上失败。s10-direct-chat-fullstack.spec.ts 当初没传 llmService，
+所以既有测试没有暴露。
+
+修法（3 处）：
+apps/desktop-host/src/llm-runtime.ts 的 DesktopLlmRuntimeOptions 增加 spillDir，
+并在 ctx.plugin(LlmService) 之后挂 LocalAttachmentStore({ dshHome: resolve(spillDir) })
+与 ctx.provide('attachmentReadPath', ref => ATTACHMENT_PATH_PREFIX + ref.attachmentId)；
+apps/desktop-host/src/index.ts:344 把 args.spillDir 传进 startDesktopLlmRuntime。
+两棵树用同一个 spillDir 是硬要求：写入与读取必须指向同一个 attachments/v1 根。
+
+与建议的一处偏离：attachmentReadPath 保持 'attachment:' + attachmentId，没有改成
+'/api/v1/attachments/' + attachmentId。direct-chat.ts:2713 的 read_file 工具靠
+path.startsWith(ATTACHMENT_PATH_PREFIX) 拦截附件路径并转交 readSessionFile；
+换成 HTTP 路径会让模型把附件当文件系统路径去读，直接读不到。
+attachment: 前缀是 Direct Chat 树原本就在用的契约，本次只把它补到服务树，不另立一套。
+
+P2 compaction-basic 日志恢复成未脱敏文本。
+合入 PR #1 解冲突时把 L256 恢复成了 `context-overflow compaction failed: ${message}; ...`，
+message 取自 recoveryError.message，违反 §4.4.1。已去掉 const message 并改回常量：
+`Context-overflow compaction failed; ${signal.aborted ? 'cancellation prevents retry'
+: 'preserving the original request error'}`。同文件 :186 与 :249-251 原本就是常量，未动。
+
+新增回归（apps/desktop-host/tests/s18-integrated-runtime.spec.ts，4 例）：
+1) S18.2 keeps attachment access on the shared LlmService
+   正向：saveImage 存 tzs-logo.png，构造带 image block 的 createUserMessage，
+   for await 消费 llm.stream，断言无 error chunk；断言适配器收到的 request.messages
+   里 image part 的 base64 解码后 sha256 等于 ref.attachmentId
+   （saveImage 会做 normalization，故只有读回字节才能对上）。
+   反向：boot({attachments:false}) 不挂 store，同一请求必须得到
+   finish.reason.kind === 'error' 且 failure.message 为
+   'Image attachment storage is unavailable'，且适配器一次都没被调用。
+   registry.ts:1431-1433 的 catch 把 readImage 抛错转成 finish chunk 而非抛出，
+   所以反向断言查 chunk，不能用 rejects。
+2) S18.2 mounts the attachment store in the tree that owns the production LlmService
+   直接跑真 startDesktopLlmRuntime({stateDir, spillDir})，断言 runtime.ctx.get('attachments')
+   存在且 attachmentReadPath 返回 attachment:<id>。夹具的模拟证明机制，这条证明生产装配。
+   模型描述符的 vision 必须为 true（改为 true 并注释说明）：registry.ts:1409-1417 会把
+   图片对非 vision 模型投影成文本，永远走不到 readImage，P1 也就测不出来。
+
+修复轮验证（全部退出码 0）：
+apps/desktop-host/tests/s18-integrated-runtime.spec.ts 4 通过；
+s10-direct-chat-fullstack.spec.ts 20 通过；
+两者合跑 24 通过（13.10s）。
+vitest.e2e.config.ts 的 desktop-host.e2e.spec.ts(8) + electron-host-smoke.e2e.spec.ts(1)
+共 9 通过（32.18s）。
+tsc -b tsconfig.host.json 0、tsc -b tsconfig.client.json 0。
+npx tsx scripts/run-oxlint.ts . → 0 warnings 0 errors（5969 files）。
+node node_modules/tsdown/dist/run.mjs → 0；
+npx tsx scripts/bundle-desktop-electron.ts → 0
+（末行 bundle-desktop-electron: all Electron main, preload, renderer, web-dist,
+and host artifacts built）。
+产物核对：apps/desktop-host/lib/index.js 已含
+`await ctx.plugin(LocalAttachmentStore, { dshHome: resolve(options.spillDir) })` 与
+ctx.provide("attachmentReadPath", ...)；
+packages/context/compaction-basic/lib/index.js 只剩常量 warn 文案。
+
+本轮改动文件终态：
+apps/desktop-host/src/index.ts 801 行 30628 字节
+SHA-256 575409E884EF06637FBDF6ADE67731ED632B0F2E81A27EF355195B8AF18AD9B3；
+apps/desktop-host/src/llm-runtime.ts 422 行 17302 字节
+SHA-256 6A328E017E889EF7FC1664690B2F43C1CABBC513030AAF75A3C751C4FABBD1DC；
+apps/desktop-host/tests/s18-integrated-runtime.spec.ts 426 行 19440 字节
+SHA-256 F11FB3417421C524A962CE97DDAC1044B63E04EC02C06C90B1BCAACB23F8A012；
+packages/context/compaction-basic/src/index.ts 517 行 22204 字节
+SHA-256 842C37553F6F5A99420E72C9CE91B744F8D69C4CF40465E8F4AB7C33DF0B2EB2。
+提交 541e9d7。
+
+十四、推送与 CI
+
+feat/integration 已推送至 origin/InfoScout-X/Tzs（本地分支跟踪 origin/feat/integration）。
+集成 PR 为 https://github.com/InfoScout-X/Tzs/pull/3，基线 main。
+CI 结果见下方「CI 最终状态」段。
+
 下一可执行切片：S18.7 起的后续编排由并行赛道负责，本记录不覆盖。
