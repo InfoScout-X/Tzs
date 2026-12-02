@@ -1,5 +1,13 @@
 /**
+ * 复用形态: F2 | 来源: packages/client/tsdown.client.ts:469
+ *
  * PRE-05: fold a shared rolldown runtime chunk back into its consumers.
+ *
+ * Shaped after `asyncChunkRequirePlugin` in the shared client build: the same hook
+ * (`generateBundle`), the same escape-the-specifier regex, the same refusal to guess when the
+ * emitted text does not match what rolldown claimed. What differs is the target — that plugin
+ * rewrites dynamic `import()` into `require.async`, this one removes a synchronous `require` the
+ * module table can never answer.
  *
  * Once two or more split chunks need the CJS interop helpers (`__toESM`, …), rolldown
  * hoists them into `client.rolldown-runtime.js` and every chunk opens with a synchronous

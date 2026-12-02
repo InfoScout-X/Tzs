@@ -1103,6 +1103,44 @@ describe('§6.1 a child that outlives its budget is killed before anything is re
   })
 })
 
+describe('§5.4 the list projection never reads a patch outside the package', () => {
+  it('projects no patch for a manifest that points above, or at an absolute path', async () => {
+    const profile = makeProfile({
+      name: 'tzs-profile-fixture',
+      version: '0.0.0',
+      private: true,
+      tzs: { profile: { bundles: ['tzs-escape'] } },
+    })
+    const packageDir = join(profile, 'node_modules', 'tzs-escape')
+    mkdirSync(packageDir, { recursive: true })
+    // The secret lives one level above the package root: reachable only through `..`, and the
+    // row must not name it even then.
+    writeFileSync(join(profile, 'node_modules', 'secret.yml'), '- id: leaked\n', 'utf8')
+    const installer = new BundleInstaller({ profileDir: profile, now: () => NOW })
+
+    for (const patch of ['../secret.yml', 'a/../../secret.yml', 'C:\\secret.yml', '/secret.yml', '.']) {
+      writeFileSync(
+        join(packageDir, 'package.json'),
+        `${JSON.stringify({ name: 'tzs-escape', version: '1.0.0', tzs: { bundle: { patch } } }, null, 2)}\n`,
+        'utf8',
+      )
+      const [row] = (await installer.list()).rows
+      expect(row).toMatchObject({ name: 'tzs-escape', selected: true, active: true, patchPath: null, rows: 1 })
+    }
+
+    // A relative path that stays inside still projects, so the fence rejects the escape and not
+    // the ordinary case.
+    writeFileSync(join(packageDir, 'cordis.patch.yml'), '- id: kept\n  name: kept\n', 'utf8')
+    writeFileSync(
+      join(packageDir, 'package.json'),
+      `${JSON.stringify({ name: 'tzs-escape', version: '1.0.0', tzs: { bundle: { patch: './cordis.patch.yml' } } }, null, 2)}\n`,
+      'utf8',
+    )
+    const [kept] = (await installer.list()).rows
+    expect(kept).toMatchObject({ patchPath: join(packageDir, 'cordis.patch.yml'), rows: 1 })
+  })
+})
+
 describe('§5.8 pnpm transcripts age out on their own window', () => {
   it('sweeps an expired run log and keeps one that a live record still names', async () => {
     installPnpmProbe()
