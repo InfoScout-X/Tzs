@@ -1,0 +1,282 @@
+TZS-SPEC-19 S19.2 + S19.3 验收记录
+==================================
+
+规格:  feasibility-study/19-dsh-ecosystem-integration-and-ponytail-spec.md
+       sha256 f626f4c777f85fcd7bb178f00c776928f6b7f13a0e7ecbefe30a116d5eedd6d4
+手册:  feasibility-study/handbook/05-SLICES-S18-TO-S19.md (S19.2 = :362-409, S19.3 = :413-459)
+       sha256 b0acc12eb48db2398582a989ff9c050bdef1ceb1ea32a1466a115bededaa2ade
+基线:  27466af (feat/integration)，工作分支 feat/s19-2-3，独立 worktree work/tzs-s19
+日期:  2026-12-02
+
+一、交付文件
+------------
+
+packages/platform/compat/src/mod-hook-bridge.ts
+  90432e775d1f1d10923838d9133bbab91910a8235dc7eb04cb8563625e9df457  9993 字节  （新建）
+packages/platform/compat/src/index.ts
+  f22b0f43e059c55d11beb0b7e26239492b3f1800e828fa61bf20b625b44ba525  4347 字节  （追加导出一块）
+packages/agent/system-prompt/src/index.ts
+  22d90cef84798c7bc2791ae01388787d6d22c9470b711a9ae662b90ede72295d  30485 字节
+packages/agent/agent-tool-presentation/src/report.ts
+  88bbd6334855dce389cc7a654f2489f6516ae375f589b21bec83df77036723ad  7410 字节  （新建）
+packages/agent/agent-tool-presentation/tests/report.spec.ts
+  d8907ab68ea8b747369aaa7f12ae8d49694ba0c19d2260d3b1a3ce63aedada2a  4896 字节  （新建）
+packages/client/panel/src/copy.ts
+  c2b649e467bd747be015a2c25493d283a65e0b1a29a0c069b47fa377535e3e72  16889 字节
+packages/client/panel/src/components.tsx
+  86ac50ce6ad2988532f2a0f11d11f99188e19d7d83f814c9e7fd121db2af7c58  39779 字节
+packages/client/panel/src/index.ts
+  e33440a971a194ddd1103468bc5d1f7e182a94b13d0de0cf74eff205e6e9d1f8  1989 字节
+packages/client/panel/tests/components.spec.tsx
+  d977c58223b9e2e66a26ecfca46145d9d21f0d76d931d501d7b264a7f8e971cc  20203 字节
+mods/tzs-ponytail/hooks/debt.ts
+  8887dbd8c42caef4555a02549cdad83b98975c301718aa2707fba2ccf0677302  12990 字节
+mods/tzs-ponytail/hooks/register.ts
+  2257e3d9eaeb48e284e2af028a569bc48e0bdb812d788a7a589aca9d42601a3a  9382 字节
+mods/tzs-ponytail/hooks/hooks.json
+  f559209bece2071ca4fedb7dc6978c5fe6e8f697b93c95aa8e53ae521b99613a  1144 字节
+mods/tzs-ponytail/tests/mode.spec.ts
+  9932d596069d538041e8b7f1bb1f04adf85c59baf4fad53c0bad38796de51889  26133 字节
+mods/tzs-ponytail/README.md
+  15fbfaf0e7f415fb26dc6b3ed0f1d4bd493016ad3569f73517ce0f6762e96a98  2997 字节
+apps/desktop-host/src/direct-chat.ts
+  a80501e43274acad4d94526f3f2e80f5dcfc9c4e276ec115b3cada9b6b32859d  133336 字节
+apps/desktop-host/tests/s13-cf-direct-chat.spec.ts
+  0cf6e1478abda09282d2c9152d955fd18b8bad03e025dff04d270444943841a9  20625 字节
+
+二、S19.2 Mod Hook Bridge
+-------------------------
+
+mountModHooks(ctx, entries, ports) 把 mod 的 hooks/register.ts 接到生产会话上：
+逐个调用 entry.register(on) 收集绑定，按事件分桶；dispatch(event, payload) 逐条
+以 (event, matcher) 精确匹配走链条，每条 hook 都拿到同一个 next 续延，返回结果
+回传给调用方。ctx.effect(() => () => dispose(), 'compat.mountModHooks()') 挂了
+释放器，卸载或 Fiber 结束时绑定立刻解绑，dispose 之后的 dispatch 直接返回原始
+payload，不再调用任何 hook。
+
+在绑定时，$ 只暴露受控能力：store（按 key 存取的 JSON 小存储）、settings.read
+（经 redactSetting 递归脱敏，命中 token/secret/password/api-key/credential/
+bearer/cookie 一律返回 '[redacted]'）、session.id()、fs.read(relPath)（先过
+workspaceGuard 校验，越界报 sandbox-denied: "<p>" is outside the workspace，
+没有根时报 invalid-params: no workspace root for "<p>"）、process.run、command.register、
+prompt（order/section）、ui.log、plugin.root。宿主的原始对象从不越过这层。
+
+四类 hook 的生产接线：
+
+  session.start    apps/desktop-host/src/direct-chat.ts openAgentHandle()，在
+                   live.handle = handle 之后调 options.ponytail.startSession
+                   (sessionId, workspaceDir)，try/catch 包裹，端口缺席时整段跳过。
+                   会话档位读的是 tzs.session.<id>（PONYTAIL_LEVEL_KEY），缺省
+                   继承全局 'full'。
+
+  prompt.context   packages/agent/system-prompt/src/index.ts 的 SECTION_ORDERS
+                   新增 PONYTAIL_RULES: 100（位于 DEPLOYMENT_PERSONA_PREFIX: 0
+                   之后、PLAN_POLICY: 500 之前），并导出常量
+                   PONYTAIL_RULES_SECTION = 'tzs-ponytail:rules'。mod 在 session.start
+                   里通过 prompt.section(name, order('PONYTAIL_RULES'), () => ...)
+                   注册这个具名槽位，闭包在每次装配时重新求值：full 返回一份
+                   PONYTAIL_FULL_RULES，off 返回空串。renderPrompt 过滤长度 0 的段，
+                   所以 off 是 0 段、槽位本身仍然在册——顺序从不变化，缓存前缀不动。
+                   direct-chat 每轮也用同一常量注册自己的那份（text 是本轮读到的
+                   字符串），disposers 里随之释放。cwd、进程端点这类动态项全部留在
+                   CONTEXT_ORDERS 的 context() 里，从不进 section()。
+
+  agent.spawn      mods/tzs-ponytail/hooks/register.ts 里 bridgeOn('agent.spawn', ...)
+                   对 ownerKind === 'superagent-worker'、readOnly === true、
+                   subagentType === 'egm-review' 三种情况剥掉 ponytailLevel；
+                   其余只在调用方显式传入时透传。引擎侧本来就不继承（子代理只能
+                   经 applyChildComposition 显式组合），这一层是第二道闸。
+
+  tools.post-execute
+                   direct-chat 的 session/event 监听器解析 tool/call 的
+                   arguments.path（workspaceRelPath 拒绝绝对路径、盘符和 ..），
+                   在配对的 tool/result 里 isError !== true 才计入本轮写入；turn/end
+                   时去重后一次性交给 ponytail.afterToolBatch。监听器挂在 disposers
+                   上，会话释放后不再有迟到回调。mod 侧再经 $.fs.read 让桥重做一次
+                   越界校验，然后按 relPath 粒度替换台账。
+
+三、S19.3 增量台账与三项呈现
+----------------------------
+
+hooks/debt.ts 新增（S19.1 的 grep 扫描器原样保留，两套共用 renderDebtLedger）：
+
+  ENTRY_MARKER       /(?:\/\/|\/\*)\s*shortcut:\s*(.+?)(?:\s*\*\/)?\s*$/u
+                     只认 // shortcut: 与 /* shortcut:，不含 # 和旧 ponytail:
+  ShortcutEntry      { relPath, line, text }，正斜杠相对路径
+  ShortcutLedger     { entries, truncated }
+  normaliseRelPath   反斜杠转正斜杠、去掉 ./；空串报 invalid-params: relPath must
+                     not be empty，绝对路径或盘符报 invalid-params: relPath must be
+                     relative, got "<p>"，出现 .. 报 sandbox-denied: "<p>" escapes
+                     the workspace
+  compareEntries     按 relPath → line → text 的码位升序（不用 localeCompare，
+                     跨机器结果一致）
+  mergeLedger        先滤掉目标 relPath 的旧行，再并入本次重扫的行，排序、去掉
+                     相邻重复、截到 500；truncated 是粘性的（一旦截断过就一直为真）
+  scanEntries        按行扫描一个文件
+  queryShortcuts(ledger, { limit = 50, cursor })
+                     limit 越界报 invalid-params: limit must be 1..200；cursor 必须
+                     匹配 /^\d+$/u 否则 invalid-params: cursor must be a page offset；
+                     越过末尾报 invalid-params: cursor is past the end；还有下一页才
+                     返回 nextCursor
+  parseLedger        读回时丢掉坏行、重新排序，从不抛错
+  projectLedgerKey   tzs.project.<canonicalRoot>
+
+register.ts 的 tools.post-execute 把每个 relPath 读出来、mergeLedger、stor.set；
+读失败只写一行 ui.log，绝不打断这一轮。agent.spawn 见上。/ponytail-debt 先读台账，
+非空就直接渲染（不再跑 git grep），空时才退回 S19.1 的扫描。
+
+呈现层：
+
+  packages/agent/agent-tool-presentation/src/report.ts（新建，无新依赖）
+    parseWorkReportBlocks  从回复里认出「跳过项/未验证项/确认风险」和
+                           skipped/unverified/risks，支持 ; ； 分隔、- * • 数字
+                           列表、以及标签行下的续行
+    buildWorkReport        永远返回三个数组（空态也是数组，不隐藏结构）；
+                           edits.length > 0 && !ranValidation 时置
+                           editedWithoutValidation，并给出编辑文件数
+    isValidationTool       lsp / run_tests 直接为真；run_command/bash/pwsh 解析
+                           命令文本，vitest|jest|tsc|oxlint|pnpm test|pnpm run
+                           (test|lint|typecheck|build)|npm test|npm run|yarn test|
+                           node --test 为真，失败的 shell 一律为假。只认证据，不猜。
+
+  packages/client/panel
+    copy.ts      两个 locale 各加 9 条：reportSkipped/reportUnverified/reportRisks/
+                 reportEmpty/reportUnverifiedReminder/reportShortcuts/
+                 reportShortcutsEmpty/reportTruncated/reportMore
+    components.tsx  WorkReportPanel：三个固定块各自 section.tzs-report-block
+                 [data-block=...]，空块出 p.tzs-empty（不是整块消失）；未验证块在
+                 editedWithoutValidation 时追加 p.tzs-report-warning[role=note]；
+                 台账块按 ledgerRows 分页，隐藏条数和截断各有一行说明
+    index.ts     导出 WorkReportPanel 与两个视图类型
+
+四、门禁结果
+------------
+
+pnpm run typecheck（tsx scripts/build.ts --scope typecheck）
+  退出码 0，typecheck PASS — 5 gate(s) in 9550 ms
+  host-typert 7936 ms / host-references 743 ms / host-program 866 ms /
+  client-references 753 ms / client-program 800 ms
+
+单独复核（本 worktree 未生成 Typert 声明时会缺 6 个 @tzs/*/typert 模块）：
+  先生成产物的路径就是上面这条 pnpm run typecheck；生成之后
+  tsc -b tsconfig.host.json 退出码 0、0 错误，
+  tsc -b tsconfig.client.json 退出码 0、0 错误。
+
+pnpm run lint
+  退出码 0，Found 0 warnings and 0 errors. Finished in 7.7s on 5972 files with 8 rules.
+node tools/identity/gate.mjs .
+  退出码 0，GATE PASS — 0 命中
+pnpm run check:reuse
+  退出码 0，check:reuse PASS — 检查 2 个新文件，跳过 0 个，豁免 0 个。
+  自造: packages/agent/agent-tool-presentation/src/report.ts
+pnpm run verify:cordis-api
+  退出码 0，gen-cordis-api: contract catalog matches
+
+五、定向单测
+------------
+
+pnpm exec vitest run mods/tzs-ponytail/tests/mode.spec.ts \
+  apps/desktop-host/tests/s13-cf-direct-chat.spec.ts \
+  apps/desktop-host/tests/s18-integrated-runtime.spec.ts \
+  packages/client/panel packages/agent/agent-tool-presentation --maxWorkers 1
+  退出码 0，10 个文件，213 个测试全部通过，15.51s
+
+  s18-integrated-runtime.spec.ts    4
+  s13-cf-direct-chat.spec.ts       10
+  panel/components.spec.tsx        40
+  panel/client.spec.ts             33
+  mode.spec.ts                     52
+  panel/controller.spec.ts         16
+  panel/copy.spec.ts               18
+  atp/report.spec.ts               16
+  panel/store.spec.ts              14
+  panel/order.spec.ts              10
+
+packages/agent/system-prompt/ 目前没有 tests/ 目录，本切片没有为它新建；
+它被覆盖在 mode.spec.ts 的 H-1 与 s13-cf-direct-chat.spec.ts 的 S19.2 用例里，
+两者都断言真实装配出来的系统提示文本。
+
+六、覆盖
+--------
+
+H-1（mode.spec.ts，prompt 端口的假实现）
+  full → off → full 段数正好 1 → 0 → 1，且槽位名字与 order 175 之外一项不变
+  full 文本 utf8Bytes ≤ 4096
+  规则只出现一次（按 '## 复用判定' 切开正好两段），prompt.context 不再追加第二个块
+  cwd 换成另一台机器的路径，静态前缀字节完全相同且都不含这两个路径
+  动态项在 full 下也不进槽位
+
+H-2（mode.spec.ts）
+  共享 store 重启：A 仍是 off，隔壁 B 仍是 full
+  ownerKind 'superagent-worker'、subagentType 'egm-review'、readOnly true 三种 spawn
+  都拿不到 ponytailLevel；可写 general 子代理能拿到；裸 spawn 没有这个键
+  dispose 之后再 postExecute，store 原值不变、logged 为空
+
+T8（mode.spec.ts）
+  同一文件编辑两次是替换不是追加；标记行下移时行号跟着更新；注释删掉后该文件的行清空
+  ok=false 或 relPaths 为空时不写任何东西（store.has(key) 为假）
+  守卫拒绝的路径只记一行日志并跳过
+  505 条截到 500，truncated 为真，首尾是 row 1 与 row 500
+  排序是按 relPath → line → text 的元组（断言整个对象）
+  /ponytail-debt 读台账且完全不调 process.run（ranArgv 长度为 0）
+
+M6（mode.spec.ts）
+  两个 projectRoot 互不可见
+  normaliseRelPath 拒绝 ../etc/passwd、src/../../x、/etc/passwd、C:\Windows\x，
+    把 ./src\a.ts 归一成 src/a.ts
+  默认分页 50、nextCursor '50'、尾页 20 行
+  limit 201、limit 0、cursor abc、cursor -1、cursor 越过末尾全部报 invalid-params
+  scanEntries 只收 // 与 /* 两种写法（不收 #、不收旧 ponytail:）
+  scanEntries 传绝对路径报 invalid-params
+  mergeLedger 的 truncated 一旦为真不会回落
+
+S19.3 呈现（atp/report.spec.ts + panel/components.spec.tsx）
+  三块用真实值时各自成段
+  只有未验证为空时恰好一个空态
+  三块全空时四个空态 + 台账空态 + 中文标签
+  editedWithoutValidation 时出现 tzs-report-warning 且带文件数
+  ledgerRows=1 时显示第一行、隐藏第二行并给出「还有 1 条」
+  截断行出现
+
+S19.2 生产接线（s13-cf-direct-chat.spec.ts）
+  具名槽位进静态提示且规则只出现一次；write_file 成功后 notes.txt 内容正确；
+  startSession 每个 handle 只触发一次；afterToolBatch 只报 'notes.txt'；
+  把 tzs.session.<id> 设为 off 之后，下一轮的系统提示去掉规则段后与上一轮逐字节相同
+
+七、偏离与取舍
+--------------
+
+1. 规格写的是 tools.post-execute，插件 API 里没有这个事件名。内核真正发出的是
+   session/event 里的 tool/call 与 tool/result，插件侧的对应事件是 tool.run。
+   桥因此自己定义 tools.post-execute 这一 dispatch 名，宿主在 turn/end 时把本轮的
+   成功写入一次性交过来；mod 侧代码与规格逐字一致。
+
+2. queryShortcuts(projectRoot, ...) 的 projectRoot 参数在 mod 内部化成
+   projectLedgerKey(normaliseRoot(root))，因为 mods 没有 package.json，拿不到
+   realpath 之类的宿主模块。真实根的统一化由宿主在传 projectRoot 时完成
+   （direct-chat 用 live.record.workspaceDir，本身就是 realpath 过的）。
+
+3. bridge 的 ModWorkspaceGuardPort 是鸭子类型而不是直接 import
+   @tzs/worker-runtime 的 WorkspaceGuard：compat 的依赖表里没有它，加进去就要动
+   pnpm-lock.yaml 与根 package.json，那在红线里。宿主侧直接注入真实 guard。
+
+4. redactSetting 与 @tzs/settings 的脱敏实现重复了一份，同样因为 compat 不能依赖
+   @tzs/settings。规则与上游一致，未来若要合并，删掉桥里那份即可。
+
+5. atp 的 WorkReport 类型在 panel 里又声明了一遍（WorkReportView）。panel 的
+   依赖表只有 @tzs/contracts，加一条构建边等于改 lockfile；两侧结构由测试钉住。
+
+6. system-prompt 的 SECTION_ORDERS 是模块私有的，桥只能通过注入的 prompt.order()
+   取序。所以槽位的 order 是宿主在注册时传入的数字，而不是 mod 自己写死 100。
+
+八、已知遗留
+------------
+
+- 本 worktree 里 client 侧的 Typert/remote 声明是生成产物，第一次跑
+  tsc -b tsconfig.client.json 会失败；按仓库既定路径 pnpm run typecheck 先
+  generate-typert 再编译即通过。这条与本次改动无关，基线同样如此。
+- 在 32 核机器上并行跑 client-references 偶发原生崩溃（exit 3221225477，
+  无输出），加大堆（NODE_OPTIONS=--max-old-space-size=12288）后稳定通过。
+  这是编译器进程的资源问题，不是类型错误。
+- mode.spec.ts 用假 $ 覆盖 mod 逻辑，真实 Cordis 装配由 s13 用例覆盖；
+  两者都没有跑过 mods/ 的 tsc（mods 不在 build 图里，tsconfig 是 noEmit 独立程序）。

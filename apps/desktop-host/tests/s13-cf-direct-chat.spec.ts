@@ -18,7 +18,9 @@ import { Session, SessionId } from '@tzs/session'
 import { estimateContent } from '@tzs/token-meter/estimate'
 import TokenMeter from '@tzs/token-meter'
 import { AgentRunStore, CodingToolExecutor, ReactLoopWorkerAdapter } from '@tzs/worker-runtime'
-import { DirectChatService } from '../src/direct-chat.ts'
+import {
+  DirectChatService, PONYTAIL_LEVEL_KEY, createPonytailPort, type PonytailPort,
+} from '../src/direct-chat.ts'
 
 const model: ModelDescriptor = {
   id: 'budget-test',
@@ -341,4 +343,87 @@ it('F-4 prunes over-limit history during Direct Chat compaction and keeps the or
   const replacement = session.snapshotEvents().find(event => event.type === 'tool/result' && event.sourceEventSeqs?.includes(original.seq))
   expect(replacement).toBeDefined()
   expect(session.snapshotEvents()).toContainEqual(original)
+})
+
+const RULES = 'STANDING-RULES-MARKER: the smallest complete change wins.'
+
+function systemText(request: LlmRequest | undefined): string {
+  const head = request?.messages.find(message => message.role === 'system')
+  if (head === undefined) return ''
+  return typeof head.content === 'string'
+    ? head.content
+    : head.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n')
+}
+
+it('S19.2 mounts the standing-rules slot, forwards written paths, and announces session start', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'tzs-s19-ponytail-'))
+  const workspace = join(root, 'workspace')
+  mkdirSync(workspace)
+  const runStore = new AgentRunStore(join(root, 'runs.sqlite'))
+  const context = new Context()
+  await context.plugin(LlmService)
+  const llm = context.llm
+  const requests: LlmRequest[] = []
+  let step = 0
+  llm.registerProvider({
+    id: model.provider, displayName: model.displayName, routes: [model.provider],
+    listModels: () => [model], resolveModel: id => id === model.id ? model : undefined,
+    complete: async () => { throw new Error('Expected streaming') },
+    async * stream(request) {
+      requests.push(request)
+      if (request.purpose === 'compaction') { yield { type: 'finish', finishReason: 'stop' }; return }
+      if (++step === 1) {
+        yield {
+          type: 'tool-call', id: 'write-1', name: 'write_file',
+          arguments: JSON.stringify({ path: 'notes.txt', content: 'hello\n' }),
+        }
+        yield { type: 'finish', finishReason: 'tool-calls' }
+        return
+      }
+      yield { type: 'text-delta', text: 'Done.' }
+      yield { type: 'finish', finishReason: 'stop' }
+    },
+  })
+  const batches: { sessionId: string; relPaths: readonly string[] }[] = []
+  const started: string[] = []
+  const port: PonytailPort = {
+    ...createPonytailPort(runStore, () => RULES),
+    startSession: (sessionId) => { started.push(sessionId) },
+    afterToolBatch: (sessionId, batch) => { batches.push({ sessionId, relPaths: batch.relPaths }) },
+  }
+  const service = new DirectChatService({
+    stateDir: root, spillDir: join(root, 'spill'), runStore, llm, llmService: llm, ponytail: port,
+  })
+  onTestFinished(async () => {
+    await service.dispose()
+    await context.fiber.dispose()
+    runStore.close()
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  const { sessionId } = await service.port.createSession({
+    title: 'Ponytail fixture', workspaceDir: workspace, provider: model.provider, modelId: model.id,
+  })
+  await service.port.sendMessage(sessionId, { text: 'Write notes.txt.' })
+  await expect.poll(async () => (await service.port.getSession(sessionId)).turnState).toBe('idle')
+
+  // The slot is named, sits in the static prefix, and carries the rules once.
+  const first = requests.find(request => request.purpose !== 'compaction')
+  expect(systemText(first)).toContain(RULES)
+  expect(systemText(first).split(RULES)).toHaveLength(2)
+  expect(readFileSync(join(workspace, 'notes.txt'), 'utf8')).toBe('hello\n')
+
+  // session.start fired once for the handle, and the batch named only the write.
+  expect(started).toEqual([sessionId])
+  expect(batches).toEqual([{ sessionId, relPaths: ['notes.txt'] }])
+
+  // Turning the level off empties the slot without disturbing the rest of the prompt.
+  runStore.setSetting(PONYTAIL_LEVEL_KEY(sessionId), 'off')
+  const before = systemText(first)
+  await service.port.sendMessage(sessionId, { text: 'Say done again.' })
+  await expect.poll(async () => (await service.port.getSession(sessionId)).turnState).toBe('idle')
+  const after = systemText(requests.filter(request => request.purpose !== 'compaction').at(-1))
+  expect(after).not.toContain(RULES)
+  // Everything else survives byte for byte; only the rules run and its separator go.
+  expect(after).toBe(before.replace(`\n\n${RULES}`, ''))
 })

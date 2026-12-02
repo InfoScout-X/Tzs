@@ -76,8 +76,11 @@ export {
   TaskComposer,
   TicketDetailPanel,
   TicketList,
+  WorkReportPanel,
   formatLocalInstant,
   type Localised,
+  type WorkReportShortcutView,
+  type WorkReportView,
 } from './components.tsx'
 
 export { usePanel, type Panel } from './usePanel.ts'

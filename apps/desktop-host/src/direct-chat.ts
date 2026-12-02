@@ -108,7 +108,7 @@ import SqliteSessionQueryEngine from '@tzs/session-query-sqlite'
 import SessionTitleService, { foldSessionTitle, normalizeSessionTitle } from '@tzs/session-title'
 import * as filesystemSkills from '@tzs/skill-filesystem'
 import { SkillService } from '@tzs/skills'
-import SystemPrompt from '@tzs/system-prompt'
+import SystemPrompt, { PONYTAIL_RULES_SECTION } from '@tzs/system-prompt'
 import TokenMeter from '@tzs/token-meter'
 import * as nativeToolExecutor from '@tzs/tool-executor-native'
 import { ToolsService, type JsonSchemaNode, type ToolDefinition } from '@tzs/tools'
@@ -381,6 +381,58 @@ export interface DirectChatServiceOptions {
   /** Mount optional host-owned runtime plugins on this session context. */
   readonly configureContext?: (context: Context) => Promise<void>
   readonly approvalTimeoutMs?: number
+  /**
+   * Standing working-style rules, supplied by whichever host wired the mod
+   * hook bridge. Absent means no rules slot is mounted and no batch is sent.
+   */
+  readonly ponytail?: PonytailPort
+}
+
+/**
+ * What Direct Chat needs from the standing-rules hook, and nothing more. The
+ * host reads the level out of mod storage and forwards it here; the service
+ * never imports the mods themselves.
+ */
+export interface PonytailPort {
+  /** Fired when a session's agent handle opens, before its first turn. */
+  readonly startSession?: (sessionId: string, workspaceDir: string) => void | Promise<void>
+  /** The rules text for a session, or the empty string when the level is off. */
+  readonly rulesFor: (sessionId: string) => string | Promise<string>
+  /** Called once per finished turn with the workspace files it actually wrote. */
+  readonly afterToolBatch?: (
+    sessionId: string,
+    batch: { readonly ok: boolean; readonly relPaths: readonly string[] },
+  ) => void | Promise<void>
+}
+
+/** Set by `/ponytail off`, read back on every turn; absent means the default. */
+export const PONYTAIL_LEVEL_KEY = (sessionId: string): string => `tzs.session.${sessionId}`
+
+/**
+ * The production port: the level lives in the run store's settings table, and
+ * the rules text comes from whichever caller mounted the mod.
+ * @param runStore the host's settings KV.
+ * @param readRules reads the rules text once; a throw is treated as no rules.
+ * @returns a port {@link DirectChatService} can take.
+ */
+export function createPonytailPort(
+  runStore: AgentRunStore,
+  readRules: () => string | Promise<string>,
+): PonytailPort {
+  let cached: string | undefined
+  return {
+    rulesFor: async (sessionId) => {
+      if (runStore.getSetting<unknown>(PONYTAIL_LEVEL_KEY(sessionId)) === 'off') return ''
+      if (cached === undefined) {
+        try {
+          cached = await readRules()
+        } catch {
+          cached = ''
+        }
+      }
+      return cached
+    },
+  }
 }
 
 function deriveAutoTitle(prompt: string): string {
@@ -394,6 +446,28 @@ function deriveAutoTitle(prompt: string): string {
 
 function isWriteTool(toolName: string): boolean {
   return toolName === 'write_file' || toolName === 'edit_file'
+}
+
+/**
+ * The workspace-relative path a write tool acts on, or `undefined` when the
+ * arguments carry no usable one. Absolute paths and `..` are refused here so a
+ * forwarded batch never names a file outside the workspace.
+ */
+function workspaceRelPath(argumentsJson: string): string | undefined {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(argumentsJson)
+  } catch {
+    return undefined
+  }
+  if (parsed === null || typeof parsed !== 'object') return undefined
+  const raw = (parsed as Record<string, unknown>).path
+  if (typeof raw !== 'string') return undefined
+  const relPath = raw.replaceAll('\\', '/').replace(/^\.\//u, '')
+  if (relPath.length === 0) return undefined
+  if (relPath.startsWith('/') || /^[A-Za-z]:/u.test(relPath)) return undefined
+  if (relPath.split('/').includes('..')) return undefined
+  return relPath
 }
 
 function isShellTool(toolName: string): boolean {
@@ -2448,6 +2522,10 @@ export class DirectChatService {
       })
       let turnError: string | undefined
       let turnEndEvent: Extract<SessionEvent, { type: 'turn/end' }> | undefined
+      // Write calls are paired with their results and forwarded once, at the
+      // end of the turn: a call whose own result reports an error wrote nothing.
+      const pendingWrites = new Map<string, string>()
+      const writtenPaths: string[] = []
 
       try {
         disposers.push(
@@ -2463,6 +2541,28 @@ export class DirectChatService {
             ].join('\n'),
           }),
         )
+
+        if (this.options.ponytail !== undefined) {
+          // Read once per turn and hand the section a plain string: an empty
+          // string leaves the slot registered but contributes zero bytes, which
+          // is what keeps the cacheable prefix stable across a level change.
+          let rules = ''
+          try {
+            rules = await this.options.ponytail.rulesFor(rec.sessionId)
+          } catch {
+            // A rules lookup that fails must not cost the user their turn.
+            rules = ''
+          }
+          const systemPrompt = agent.ctx.systemPrompt
+          disposers.push(
+            systemPrompt.section({
+              name: PONYTAIL_RULES_SECTION,
+              order: systemPrompt.getSectionOrder('PONYTAIL_RULES'),
+              interpolate: false,
+              text: rules,
+            }),
+          )
+        }
 
         for (const toolDef of CODING_TOOL_DEFINITIONS) {
           disposers.push(
@@ -2508,11 +2608,32 @@ export class DirectChatService {
           agent.ctx.on('session/event', (session, event) => {
             if (session !== agent.session) return
             if (event.type === 'tool/result') live.fileSearch?.invalidate()
+            if (event.type === 'tool/call') {
+              if (isWriteTool(event.data.name)) {
+                const relPath = workspaceRelPath(event.data.arguments)
+                if (relPath !== undefined) pendingWrites.set(event.data.callId, relPath)
+              }
+            } else if (event.type === 'tool/result') {
+              const relPath = pendingWrites.get(event.data.message.toolCallId)
+              pendingWrites.delete(event.data.message.toolCallId)
+              if (relPath !== undefined && event.data.message.isError !== true) writtenPaths.push(relPath)
+            }
             if (event.type === 'turn/start') {
               turnEndEvent = undefined
               turnError = undefined
+              pendingWrites.clear()
+              writtenPaths.length = 0
             } else if (event.type === 'turn/end') {
               turnEndEvent = event
+              // Forwarded at the boundary, so a hook sees one batch per turn and
+              // nothing arrives after the session's disposers have run.
+              const forward = this.options.ponytail?.afterToolBatch
+              if (forward !== undefined) {
+                pendingWrites.clear()
+                // Every path here already had a result without `isError`, so the
+                // batch is a success list; a turn that errored wrote nothing extra.
+                Promise.resolve(forward(rec.sessionId, { ok: true, relPaths: [...new Set(writtenPaths)] })).catch(() => {})
+              }
             } else if (event.type === 'user/message' && event.data.source.kind === 'user' && 'rpcId' in event.data.source) {
               const text = event.data.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n')
               if (rec.messageCount === 0 && (rec.title === 'New Chat' || rec.title === '新对话') && text.length > 0) {
@@ -3026,6 +3147,13 @@ export class DirectChatService {
       throw error
     }
     live.handle = handle
+    // Fired once per opened handle: the mod reads this session's stored level and
+    // mounts its named section before the first turn assembles a prompt.
+    try {
+      await this.options.ponytail?.startSession?.(live.record.sessionId, live.record.workspaceDir)
+    } catch {
+      // A mod that cannot start must not cost the user the session.
+    }
     return handle
   }
 
