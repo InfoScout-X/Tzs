@@ -23,6 +23,20 @@ jobs:
         node: ['24']
     steps:
       - uses: actions/checkout@v4
+      - name: Prepare Windows runner storage
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        env:
+          RUNNER_TEMP_PATH: ${{ runner.temp }}
+          WORKSPACE_PATH: ${{ github.workspace }}
+        run: |
+          $testTemp = (Get-Item -LiteralPath $env:RUNNER_TEMP_PATH).FullName
+          "TEMP=$testTemp" >> $env:GITHUB_ENV
+          "TMP=$testTemp" >> $env:GITHUB_ENV
+          Write-Host "Windows runner temp directory: $testTemp"
+          # GitHub-hosted VM. Defender policy may block either setting independently.
+          try { Add-MpPreference -ExclusionPath @($env:WORKSPACE_PATH, $testTemp) -ErrorAction Stop } catch {}
+          try { Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction Stop } catch {}
       - uses: pnpm/action-setup@v4
         with:
           version: 11.28.5

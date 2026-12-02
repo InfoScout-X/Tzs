@@ -10,7 +10,7 @@
  * a session id or a token.
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -86,7 +86,9 @@ function shimOnPath(): void {
   writeFileSync(shim, SHIM, 'utf8')
   writeFileSync(join(dir, 'pnpm.cmd'), `@node "${shim}" "%CD%" %*\r\n`, 'utf8')
   writeFileSync(join(dir, 'pnpm.ps1'), `& node '${shim}' (Get-Location).Path @args\n`, 'utf8')
-  writeFileSync(join(dir, 'pnpm'), `#!/bin/sh\nexec node "${shim}" "$PWD" "$@"\n`, 'utf8')
+  const posix = join(dir, 'pnpm')
+  writeFileSync(posix, `#!/bin/sh\nexec node "${shim}" "$PWD" "$@"\n`, 'utf8')
+  if (process.platform !== 'win32') chmodSync(posix, 0o755)
   const previous = process.env['PATH'] ?? ''
   process.env['PATH'] = `${dir}${delimiter}${previous}`
   restores.push(() => {
