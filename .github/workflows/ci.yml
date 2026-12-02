@@ -58,9 +58,18 @@ jobs:
       - name: Restore incremental build state
         uses: actions/cache@v4
         with:
+          # Anchored to the workspace roots on purpose. `**/lib/types` also recurses into
+          # node_modules, whose pnpm tree is deep enough that the post step OOMs after
+          # ~23 min. `native/system` is left out: its output is not under lib/types, so the
+          # pruner cannot vouch for it, and the gate costs 2 s.
           path: |
-            **/lib/types
-            **/*.tsbuildinfo
+            packages/*/*/lib/types
+            packages/*/*/lib/*.tsbuildinfo
+            apps/*/lib/types
+            apps/*/lib/*.tsbuildinfo
+            vendor/*/lib/types
+            vendor/*/lib/*.tsbuildinfo
+            *.tsbuildinfo
           key: ${{ runner.os }}-node-${{ matrix.node }}-tsc-${{ hashFiles('pnpm-lock.yaml', 'tsconfig*.json') }}-${{ github.sha }}
           restore-keys: |
             ${{ runner.os }}-node-${{ matrix.node }}-tsc-${{ hashFiles('pnpm-lock.yaml', 'tsconfig*.json') }}-
