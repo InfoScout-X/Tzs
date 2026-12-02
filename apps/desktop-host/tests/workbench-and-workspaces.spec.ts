@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -327,4 +327,114 @@ describe('Slice 3 workspace persistence, file guard, and plugin workbench', () =
     const items = ((await list.json()) as { items: Array<{ id: string; state: string }> }).items
     expect(items.find((entry) => entry.id === registered.id)).toMatchObject({ state: 'active' })
   })
+})
+
+/**
+ * S21.2 — the shipped `tzs-base` bundle: deselect, restart, restore.
+ *
+ * Sample C (`19-...spec.md`:1059) asks for the full round trip on a real Host: removing the base
+ * bundle must only drop the selection, must survive a restart without the bundle reappearing, and
+ * must leave every other piece of user state alone so re-adding it restores the desktop.
+ */
+describe('S21.2 built-in tzs-base disable, restart and restore', () => {
+  const cleanups: Array<() => Promise<void> | void> = []
+
+  afterEach(async () => {
+    while (cleanups.length > 0) {
+      const fn = cleanups.pop()
+      await fn?.()
+    }
+  })
+
+  it('keeps the deselect across a restart and restores the selection on re-install', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tzs-s21-base-'))
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+    const stateDir = join(dir, 'state')
+    const workspaceDir = join(dir, 'project')
+    mkdirSync(workspaceDir, { recursive: true })
+    writeFileSync(join(workspaceDir, 'notes.txt'), 'keep me')
+
+    const baseBundleDir = resolve(import.meta.dirname, '../../../packages/util/tzs-base')
+    const manifestPath = join(stateDir, 'profiles', 'desktop', 'package.json')
+    const bundlesOf = (): string[] =>
+      (JSON.parse(readFileSync(manifestPath, 'utf8')) as {
+        tzs: { profile: { bundles: string[] } }
+      }).tzs.profile.bundles
+
+    const first = await launchHost(stateDir)
+    cleanups.push(() => first.stop())
+    const headers = {
+      'x-tzs-request': '1',
+      authorization: `Bearer ${first.token}`,
+      'content-type': 'application/json',
+    }
+    const list = async (origin: string, token: string): Promise<{
+      items: Array<{ name: string; selected: boolean; active: boolean; source: string }>
+    }> => {
+      const response = await fetch(`${origin}/api/v1/plugins/bundles`, {
+        headers: { 'x-tzs-request': '1', authorization: `Bearer ${token}` },
+      })
+      expect(response.status).toBe(200)
+      return (await response.json()) as {
+        items: Array<{ name: string; selected: boolean; active: boolean; source: string }>
+      }
+    }
+
+    // A cold profile is seeded with the bundle, and it is really loaded — not a `not-bundle` row.
+    expect(await list(first.origin, first.token)).toMatchObject({
+      items: [{ name: 'tzs-base', selected: true, active: true, source: 'builtin' }],
+    })
+    expect(bundlesOf()).toEqual(['tzs-base'])
+
+    const added = await fetch(`${first.origin}/api/v1/workspaces`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ path: workspaceDir }),
+    })
+    expect(added.status).toBe(201)
+
+    const removed = await fetch(`${first.origin}/api/v1/plugins/bundles/tzs-base`, {
+      method: 'DELETE',
+      headers,
+    })
+    expect(removed.status).toBe(200)
+    expect(await removed.json()).toEqual({ status: 'removed' })
+    // §6.1: deselection only. The shipped package stays on disk for the re-install to find.
+    expect(existsSync(join(baseBundleDir, 'cordis.patch.yml'))).toBe(true)
+    expect(bundlesOf()).toEqual([])
+    await first.stop()
+
+    // The restart is the point: a fresh launch must not treat the empty list as a cold profile.
+    const second = await launchHost(stateDir)
+    cleanups.push(() => second.stop())
+    expect(bundlesOf()).toEqual([])
+    expect((await list(second.origin, second.token)).items).toEqual([])
+    const workspaces = await fetch(`${second.origin}/api/v1/workspaces`, {
+      headers: { 'x-tzs-request': '1', authorization: `Bearer ${second.token}` },
+    })
+    expect(workspaces.status).toBe(200)
+    const workspaceBody = (await workspaces.json()) as { items: Array<{ path: string }> }
+    expect(workspaceBody.items.map(entry => entry.path)).toEqual([workspaceDir])
+
+    const restored = await fetch(`${second.origin}/api/v1/plugins/bundles`, {
+      method: 'POST',
+      headers: {
+        'x-tzs-request': '1',
+        authorization: `Bearer ${second.token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ name: 'tzs-base' }),
+    })
+    expect(restored.status).toBe(200)
+    // No HMR on this host, so the layer is selected and on disk but only active after a restart.
+    expect(await restored.json()).toMatchObject({ status: 'restart-required', restartReason: 'no-hmr' })
+    expect(bundlesOf()).toEqual(['tzs-base'])
+    await second.stop()
+
+    const third = await launchHost(stateDir)
+    cleanups.push(() => third.stop())
+    expect(await list(third.origin, third.token)).toMatchObject({
+      items: [{ name: 'tzs-base', selected: true, active: true, source: 'builtin' }],
+    })
+  }, 60_000)
 })

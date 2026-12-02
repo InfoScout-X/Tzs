@@ -898,6 +898,28 @@ async function projectBundlePatch(
   return { patchPath: candidate, rows: text === undefined ? 1 : (text.match(/^\s*-\s+id:/gmu) ?? []).length }
 }
 
+/**
+ * Row ids a bundle's patch defines (§6.1 `overridden`).
+ *
+ * Two selected bundles that name the same loader entry are a real override: the later patch wins
+ * inside the composed tree, so the earlier bundle's row stops being the one that runs.
+ * @param packageDir - the package root the patch is relative to.
+ * @param bundle - the `tzs.bundle` block already read off that package's manifest.
+ * @returns the row ids, or `undefined` when the patch is not usable.
+ */
+async function patchRowIds(
+  packageDir: string,
+  bundle: { readonly patch: string | readonly string[] },
+): Promise<readonly string[] | undefined> {
+  const first = Array.isArray(bundle.patch) ? bundle.patch[0] : bundle.patch
+  if (typeof first !== 'string' || !SAFE_PATCH_RE.test(first)) return undefined
+  const candidate = resolve(packageDir, first)
+  if (candidate === packageDir || !isInside(packageDir, candidate)) return undefined
+  const text = await readFile(candidate, 'utf8').catch(() => undefined)
+  if (text === undefined) return undefined
+  return [...text.matchAll(/^\s*-\s+id:\s*'?([^'\s]+)'?/gmu)].map(match => match[1] as string)
+}
+
 async function realpathOrUndefined(path: string): Promise<string | undefined> {
   try {
     return await realpath(path)
@@ -1036,6 +1058,12 @@ export interface BundleInstallerOptions {
    * `pnpm` failure the operator has to read a transcript to understand.
    */
   readonly preflight?: BundlePreflight | undefined
+  /**
+   * Answers for bundles the application ships itself, before the profile's `node_modules` is
+   * consulted (§5.8). A shipped bundle has no registry copy, so an install of one selects it and
+   * verifies it in place instead of asking `pnpm` for a package nobody published.
+   */
+  readonly resolveBundle?: ((name: string) => string | undefined) | undefined
 }
 
 const DEFAULT_REGISTRY = 'https://registry.npmjs.org/'
@@ -1071,6 +1099,7 @@ export class BundleInstaller {
   private readonly sink: OperationLogDiagnosticSink | undefined
   private readonly resolvePermissions: BundlePermissionResolver
   private readonly preflight: BundlePreflight | undefined
+  private readonly resolveBundle: ((name: string) => string | undefined) | undefined
 
   constructor(options: BundleInstallerOptions) {
     this.dir = resolve(options.profileDir)
@@ -1083,6 +1112,7 @@ export class BundleInstaller {
     this.sink = options.onDiagnostic
     this.resolvePermissions = options.resolvePermissions ?? (async name => await installedPermissions(this.dir, name))
     this.preflight = options.preflight
+    this.resolveBundle = options.resolveBundle
   }
 
   /** Profile directory this installer manages. */
@@ -1121,12 +1151,15 @@ export class BundleInstaller {
       patch: target.patch ?? null,
       approvalDecision: target.approval?.decision ?? null,
     })
+    const shipped = this.resolveBundle?.(target.name)
     if (target.approval === undefined) {
       await this.assertPatchPresent(target)
       // Static and free, so it runs before anything that costs a DNS lookup or a child process: a
       // manifest that already fails `§8.10` must be refused as `compat-preflight-failed`.
       await this.preflight?.(target.name, target.version)
-      await this.assertSpecHostReachable()
+      // A shipped bundle is not published anywhere, so there is no registry host to resolve and
+      // no `pnpm` that could produce it.
+      if (shipped === undefined) await this.assertSpecHostReachable()
     }
 
     return await this.transact(context.traceId, async log => {
@@ -1507,16 +1540,26 @@ export class BundleInstaller {
     // Read before the child runs: `pnpm add` is only allowed to move this one entry, and the
     // difference is what proves it.
     const beforeDependencies = (await readProfileManifestDocument(this.dir)).dependencies ?? {}
+    const shipped = this.resolveBundle?.(target.name) !== undefined
     try {
-      const logRef = await this.runPnpm(
-        ['add', spec, '--save-exact', `--config.registry=${this.registry}`],
-        installId,
-        context.traceId,
-      )
-      working = replaceRecord(working, { ...record, logRef, phase: 'applying', updatedAt: this.timestamp() })
+      // §5.8: a shipped bundle is already on disk. Nothing is published to install, so the layer
+      // is selected here and the same verification runs against the app's own copy.
+      const logRef = shipped
+        ? undefined
+        : await this.runPnpm(
+          ['add', spec, '--save-exact', `--config.registry=${this.registry}`],
+          installId,
+          context.traceId,
+        )
+      working = replaceRecord(working, {
+        ...record,
+        ...logRef === undefined ? {} : { logRef },
+        phase: 'applying',
+        updatedAt: this.timestamp(),
+      })
       await this.persist(working, context.traceId)
 
-      const row = await this.verifyInstalled(target, beforeDependencies, resumed)
+      const row = await this.verifyInstalled(target, beforeDependencies, resumed, shipped)
       const manifest = await readProfileManifestDocument(this.dir)
       const selected = readProfileBundles(manifest)
       if (!selected.includes(target.name)) {
@@ -1525,13 +1568,16 @@ export class BundleInstaller {
         await writeProfileBundlesAtomic(this.dir, [...selected, target.name])
       }
       const hmr = hmrEnabled()
+      const overridden = await this.overridesSelectedRows(target.name, selected)
       const body = {
-        status: hmr ? 'applied' : 'restart-required',
+        // §6.1: an install that displaces an already-selected bundle's rows is `overridden`, not
+        // `applied`. The tree keeps running what it ran before, so nothing is reported as active.
+        status: overridden ? 'overridden' : hmr ? 'applied' : 'restart-required',
         installId,
         // `row.active` already answers "is it running in this Host", so it is not overridden here:
         // a `restart-required` install is selected and on disk but not yet active (§5.4).
         row,
-        ...hmr ? {} : { restartReason: 'no-hmr' },
+        ...overridden || hmr ? {} : { restartReason: 'no-hmr' },
       }
       const committed = this.commit(
         working,
@@ -1644,11 +1690,15 @@ export class BundleInstaller {
     }
   }
 
-  /** Verify the package really landed and really is a compatible bundle (§8.1 step 3). */
+  /**
+   * Verify the package really landed and really is a compatible bundle (§8.1 step 3).
+   * @param shipped - the app ships this bundle itself, so no dependency was expected to move.
+   */
   private async verifyInstalled(
     target: NormalizedInstall,
     beforeDependencies: Readonly<Record<string, string>>,
     resumed: ProfileOperationRecord | undefined,
+    shipped: boolean,
   ): Promise<BundleRow> {
     const manifest = await readProfileManifestDocument(this.dir)
     const dependencies = manifest.dependencies ?? {}
@@ -1656,14 +1706,14 @@ export class BundleInstaller {
     // through a peer or a lockfile repair, and committing that would make the caller's approval
     // cover a package they never named.
     const touched = changedDependencies(beforeDependencies, dependencies)
-    if (touched.length !== 1 || touched[0] !== target.name) {
+    if (!shipped && (touched.length !== 1 || touched[0] !== target.name)) {
       throw new ApiError('bundle-install-failed', `pnpm changed ${touched.join(', ') || 'nothing'}, not just ${target.name}.`, {
         code: 'ambiguous-install',
         expected: target.name,
         changed: touched,
       })
     }
-    const packageDir = join(this.dir, 'node_modules', ...target.name.split('/'))
+    const packageDir = this.bundleDir(target.name)
     const raw = await readFile(join(packageDir, 'package.json'), 'utf8').catch(() => undefined)
     if (raw === undefined) {
       throw new ApiError('bundle-install-failed', `Package ${target.name} did not land in the profile.`, {
@@ -1727,6 +1777,38 @@ export class BundleInstaller {
       lastError: null,
       skipped: false,
     }
+  }
+
+  /**
+   * Does the newly selected bundle redefine a loader entry another selected bundle already owns?
+   * (§6.1 `overridden`, sample C)
+   *
+   * The composed tree applies patches in selection order, so a shared row id means the later
+   * bundle silently replaces the earlier one's row — a real configuration override, and one the
+   * caller must see rather than be told the install simply applied.
+   * @param name - the bundle that was just installed.
+   * @param selected - the selection as it stood before this install appended `name`.
+   * @returns whether any other selected bundle defines one of the same row ids.
+   */
+  private async overridesSelectedRows(name: string, selected: readonly string[]): Promise<boolean> {
+    const own = await this.rowIdsOf(name)
+    if (own === undefined || own.length === 0) return false
+    const ids = new Set(own)
+    for (const other of selected) {
+      if (other === name) continue
+      const rows = await this.rowIdsOf(other)
+      if (rows?.some(id => ids.has(id)) === true) return true
+    }
+    return false
+  }
+
+  /** Row ids a package's `tzs.bundle.patch` defines, or `undefined` when it is unreadable. */
+  private async rowIdsOf(name: string): Promise<readonly string[] | undefined> {
+    const packageDir = this.bundleDir(name)
+    const raw = await readFile(join(packageDir, 'package.json'), 'utf8').catch(() => undefined)
+    if (raw === undefined) return undefined
+    const bundle = readPackageBundle(JSON.parse(raw) as TzsPackageManifest)
+    return bundle === undefined ? undefined : await patchRowIds(packageDir, bundle)
   }
 
   /**
@@ -1835,6 +1917,16 @@ export class BundleInstaller {
     }
   }
 
+  /**
+   * Where a bundle's package lives right now: the app's own copy when it ships one, otherwise the
+   * profile's `node_modules` (§5.8).
+   * @param name - bundle name as the profile manifest spells it.
+   * @returns the package directory, whether or not it exists.
+   */
+  private bundleDir(name: string): string {
+    return this.resolveBundle?.(name) ?? join(this.dir, 'node_modules', ...name.split('/'))
+  }
+
   /** Build the rows `GET` and the health aggregate read (§5.4). */
   private async rows(log: ProfileOperationsLog): Promise<readonly BundleRow[]> {
     const manifest = await readProfileManifestDocument(this.dir)
@@ -1843,7 +1935,7 @@ export class BundleInstaller {
     const names = [...new Set([...selected, ...Object.keys(dependencies)])].sort()
     const rows: BundleRow[] = []
     for (const name of names) {
-      const packageDir = join(this.dir, 'node_modules', ...name.split('/'))
+      const packageDir = this.bundleDir(name)
       const raw = await readFile(join(packageDir, 'package.json'), 'utf8').catch(() => undefined)
       const installed: TzsPackageManifest | undefined = raw === undefined ? undefined : JSON.parse(raw)
       const isSelected = selected.includes(name)

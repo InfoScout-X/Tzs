@@ -9,9 +9,12 @@
  * @module @tzs/desktop-host
  */
 
+import { existsSync } from 'node:fs'
 import { readdir, readFile, stat } from 'node:fs/promises'
+import { registerHooks } from 'node:module'
 import { homedir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import {
   AmeMemoryStore,
@@ -26,6 +29,8 @@ import {
   assertCompatible,
   buildCompatCandidate,
   createPluginInstallHandler,
+  type ModEntry,
+  type ModRegistrar,
 } from '@tzs/compat'
 import { ApiError } from '@tzs/contracts'
 import { WorkerSlots } from '@tzs/core'
@@ -50,14 +55,83 @@ import {
 } from '@tzs/worker-runtime'
 import { startDesktopLlmRuntime, type DesktopLlmRuntime } from './llm-runtime.ts'
 import { ContextRuntime } from './context-runtime.ts'
-import { DirectChatService } from './direct-chat.ts'
-import { DesktopPluginHost } from './plugin-host.ts'
+import {
+  DirectChatService,
+  createPonytailPort,
+  createPonytailWiring,
+  type PonytailPort,
+} from './direct-chat.ts'
+import { DesktopPluginHost, resolveDesktopBundle } from './plugin-host.ts'
 import { LocalManifestResolver } from './plugin-resolver.ts'
 import { createWebFrontendHandler, resolveDefaultWebDistDir } from './web-frontend.ts'
 import { createDesktopWorkbench } from './workbench.ts'
 
 /** Program name used in usage and stderr diagnostics. */
 export const HOST_PROGRAM_NAME = 'tzs-desktop-host'
+
+/** Checkout root — `src/` and `lib/` both sit three directories below it. */
+const CHECKOUT_ROOT = fileURLToPath(new URL('../../../', import.meta.url))
+
+/** The one mod this Host mounts itself; every other mod rides the external plugin loader. */
+const PONYTAIL_MOD_ID = 'tzs-ponytail'
+
+/**
+ * Load `mods/tzs-ponytail/hooks/register.ts` as a mod entry (§S19.2), plus the mod's own
+ * rules loader so the Host never re-implements frontmatter stripping or the size ceiling.
+ *
+ * Mod sources use extensionless relative imports that only a bundler resolves, so a resolve
+ * hook adds `.ts` for the duration of the import and is dropped again afterwards. A packaged
+ * build without `mods/` — or a mod that fails to parse — yields `undefined`, and the Host boots
+ * with the prompt-level fallback instead of refusing to start.
+ * @returns the mod entry and rules reader, or `undefined` when the mod is absent or unusable.
+ */
+async function loadPonytailMod(): Promise<
+  { readonly entry: ModEntry; readonly readRules: () => Promise<string> } | undefined
+> {
+  const root = join(CHECKOUT_ROOT, 'mods', PONYTAIL_MOD_ID)
+  const registerPath = join(root, 'hooks', 'register.ts')
+  const rulesPath = join(root, 'hooks', 'rules.ts')
+  if (!existsSync(registerPath) || !existsSync(rulesPath)) return undefined
+  const hooks = registerHooks({
+    resolve: (specifier, context, nextResolve) => {
+      if (specifier.startsWith('.') && !/\.[cm]?[jt]sx?$/.test(specifier)) {
+        for (const candidate of [`${specifier}.ts`, `${specifier}/index.ts`]) {
+          try {
+            return nextResolve(candidate, context)
+          } catch {
+            // Try the next candidate; the original specifier is the last resort.
+          }
+        }
+      }
+      return nextResolve(specifier, context)
+    },
+  })
+  try {
+    const loaded = (await import(pathToFileURL(registerPath).href)) as {
+      register?: (on: ModRegistrar, options: Record<string, unknown>) => void
+    }
+    const rules = (await import(pathToFileURL(rulesPath).href)) as {
+      loadPonytailRules?: (read: (path: string) => Promise<string>) => Promise<string>
+    }
+    if (typeof loaded.register !== 'function' || typeof rules.loadPonytailRules !== 'function') {
+      return undefined
+    }
+    const register = loaded.register.bind(loaded)
+    const loadPonytailRules = rules.loadPonytailRules
+    return {
+      entry: { id: PONYTAIL_MOD_ID, root, register: on => register(on, {}) },
+      readRules: async () =>
+        await loadPonytailRules(async path => await readFile(join(CHECKOUT_ROOT, path), 'utf8')),
+    }
+  } catch (error) {
+    process.stderr.write(
+      `${HOST_PROGRAM_NAME}: ponytail mod unavailable: ${error instanceof Error ? error.message : String(error)}\n`,
+    )
+    return undefined
+  } finally {
+    hooks.deregister()
+  }
+}
 
 /** Parsed command-line configuration for the desktop Host process. */
 export interface DesktopHostArguments {
@@ -575,6 +649,9 @@ export async function main(argv: readonly string[]): Promise<number> {
     const bundles = new BundleInstaller({
       profileDir,
       availableServices: hostServices,
+      // The shipped base bundle lives in this checkout, not in the profile's `node_modules`:
+      // without this the installer would report it as `not-bundle` and POST would try the registry.
+      resolveBundle: resolveDesktopBundle,
       // §8.10: a staged manifest that already fails preflight is refused before the child runs.
       // A package that is not staged locally has no manifest to judge, so it reaches `pnpm`
       // untouched — staying silent there is what keeps registry-only installs working.
@@ -615,6 +692,18 @@ export async function main(argv: readonly string[]): Promise<number> {
       return false
     }
 
+    // §S19.2: the Ponytail mod is mounted onto every direct-chat session through
+    // `DirectChatService`. Without `mods/` in the build the port still ships the prompt-level
+    // fallback, so `/ponytail off` keeps working but the ledger and commands do not.
+    const ponytailMod = await loadPonytailMod()
+    const ponytail: PonytailPort = createPonytailPort(
+      activeRunStore,
+      async () => await (ponytailMod?.readRules() ?? ''),
+      ponytailMod === undefined
+        ? undefined
+        : createPonytailWiring(activeRunStore, [ponytailMod.entry]),
+    )
+
     const directChat = new DirectChatService({
       stateDir: args.stateDir,
       spillDir: args.spillDir,
@@ -623,6 +712,7 @@ export async function main(argv: readonly string[]): Promise<number> {
       memory: activeMemory,
       contextForge: activeContextRuntime.forge,
       configureContext: activeContextRuntime.configure('direct'),
+      ponytail,
     })
     activeDirectChat = directChat
 

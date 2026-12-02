@@ -534,10 +534,16 @@ manifest.dependencies ??= {}
 if (verb === 'add') {
   const dir = join(profile, 'node_modules', ...split.name.split('/'))
   mkdirSync(dir, { recursive: true })
-  const declared = { name: split.name, version: split.version, tzs: { bundle: {} } }
+  const patchSource = process.env['TZS_SHIM_PATCH']
+  const declared = {
+    name: split.name,
+    version: split.version,
+    tzs: { bundle: patchSource === undefined ? {} : { patch: 'cordis.patch.yml' } },
+  }
   const permissions = process.env['TZS_SHIM_PERMISSIONS']
   if (permissions !== undefined) declared.permissions = JSON.parse(permissions)
   writeFileSync(join(dir, 'package.json'), JSON.stringify(declared, null, 2) + '\\n')
+  if (patchSource !== undefined) writeFileSync(join(dir, 'cordis.patch.yml'), readFileSync(patchSource, 'utf8'))
   manifest.dependencies[split.name] = split.version
   // A child that moves a second entry is exactly the ambiguous case §8.1 step 3 refuses.
   const extra = process.env['TZS_SHIM_EXTRA_DEP']
@@ -577,6 +583,8 @@ interface ShimOptions {
   extraDep?: string
   /** Milliseconds the fake `add` stays busy, enough to exceed a shortened `installTimeoutMs`. */
   sleepMs?: number
+  /** Patch file the fake package ships; copied in as its own `cordis.patch.yml`. */
+  patch?: string
 }
 
 /**
@@ -602,12 +610,14 @@ function installShim(options: ShimOptions = {}): ShimProbe {
   if (options.permissions !== undefined) process.env['TZS_SHIM_PERMISSIONS'] = JSON.stringify(options.permissions)
   if (options.extraDep !== undefined) process.env['TZS_SHIM_EXTRA_DEP'] = options.extraDep
   if (options.sleepMs !== undefined) process.env['TZS_SHIM_SLEEP'] = String(options.sleepMs)
+  if (options.patch !== undefined) process.env['TZS_SHIM_PATCH'] = options.patch
   cleanups.push(() => {
     process.env['PATH'] = previous
     delete process.env['TZS_SHIM_HANG']
     delete process.env['TZS_SHIM_PERMISSIONS']
     delete process.env['TZS_SHIM_EXTRA_DEP']
     delete process.env['TZS_SHIM_SLEEP']
+    delete process.env['TZS_SHIM_PATCH']
   })
   return {
     calls: () => (existsSync(counter) ? readFileSync(counter, 'utf8').split(/\r?\n/u).filter(Boolean).length : 0),
@@ -1171,5 +1181,58 @@ describe('§5.8 pnpm transcripts age out on their own window', () => {
     // Age alone is not enough: the uncompensated record is the only account of what happened.
     expect(existsSync(join(stale, 'pnpm.log'))).toBe(false)
     expect(existsSync(join(live, 'pnpm.log'))).toBe(true)
+  })
+})
+
+describe('§6.1 sample C — a bundle that redefines a selected row overrides it', () => {
+  /**
+   * Write a one-row patch file for a fixture bundle.
+   * @param dir - directory to write into.
+   * @param rowId - the loader entry id the bundle claims.
+   * @returns the patch path.
+   */
+  function patchClaiming(dir: string, rowId: string): string {
+    const path = join(dir, `${rowId}.yml`)
+    writeFileSync(path, `- insert:\n  - id: ${rowId}\n    name: '@tzs/echo'\n`, 'utf8')
+    return path
+  }
+
+  it('answers overridden for the second bundle that claims an already-selected row', async () => {
+    const shim = installShim()
+    const profile = installableProfile()
+    // The fixture profile has already been through six committed operations; the next one is 7.
+    seedOperationsLog(profile, { schemaVersion: OPERATION_LOG_SCHEMA_VERSION, revision: 6, operations: [] })
+    const installer = new BundleInstaller({ profileDir: profile, now: () => NOW })
+    const scratch = join(profile, 'patches')
+    mkdirSync(scratch, { recursive: true })
+
+    process.env['TZS_SHIM_PATCH'] = patchClaiming(scratch, 'shared-entry')
+    const first = await installer.install({ name: 'bundle-a' }, { principal: 'root_user', traceId: 't-a' })
+    expect(first.revision).toBe(7)
+    expect(first.body).toMatchObject({ status: 'restart-required', restartReason: 'no-hmr' })
+
+    // B names the same entry, so the composed tree would run B's row and silently drop A's.
+    const second = await installer.install({ name: 'bundle-b' }, { principal: 'root_user', traceId: 't-b' })
+    expect(second.revision).toBe(8)
+    expect(second.body).toMatchObject({ status: 'overridden' })
+    // §6.1: overridden keeps the running state as it was, so no restart is asked for.
+    expect(second.body).not.toHaveProperty('restartReason')
+    expect(shim.calls()).toBe(2)
+    // Both layers stay selected — an override is reported, not silently resolved by dropping one.
+    expect((await installer.list()).rows.map(row => row.name)).toEqual(['@tzs/base', 'bundle-a', 'bundle-b'])
+  })
+
+  it('keeps answering applied when the two bundles claim different rows', async () => {
+    installShim()
+    const profile = installableProfile()
+    const installer = new BundleInstaller({ profileDir: profile, now: () => NOW })
+    const scratch = join(profile, 'patches')
+    mkdirSync(scratch, { recursive: true })
+
+    process.env['TZS_SHIM_PATCH'] = patchClaiming(scratch, 'row-a')
+    await installer.install({ name: 'bundle-a' }, { principal: 'root_user', traceId: 't-a' })
+    process.env['TZS_SHIM_PATCH'] = patchClaiming(scratch, 'row-b')
+    const second = await installer.install({ name: 'bundle-b' }, { principal: 'root_user', traceId: 't-b' })
+    expect(second.body).toMatchObject({ status: 'restart-required', restartReason: 'no-hmr' })
   })
 })

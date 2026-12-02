@@ -1,0 +1,193 @@
+TZS-SPEC-19 v1.2 切片验收记录
+2026-12-02 · Windows · Asia/Shanghai
+规格文件 feasibility-study/19-dsh-ecosystem-integration-and-ponytail-spec.md
+规格 SHA-256 F626F4C777F85FCD7BB178F00C776928F6B7F13A0E7ECBEFE30A116D5EEDD6D4
+分支 feat/s21-2（基于 main 16fc096）
+工作树 d:\MyProject\Test.Project\personal-agent\work\tzs-s21-2
+
+范围：S21.2 三条 —— 默认首启 profile 装配与老用户幂等、S19.2 Ponytail 生产接线合流、
+内置 tzs-base 禁用/重启/恢复闭环与样例 C 覆盖链。S21.1 的 bundle 包与 M2 三态已在
+main 上，本切片只在其上接线。
+
+=== 一、默认首启装配与老用户幂等 ===
+
+写入点 apps/desktop-host/src/plugin-host.ts 原先 initProfile(dir, []) 之后追加
+seedDefaultBundles(dir, DESKTOP_PROFILE_BUNDLES)，DESKTOP_PROFILE_BUNDLES = ['tzs-base']。
+
+判定规则（packages/platform/app-boot/src/profile.ts seedDefaultBundles）三重守卫，
+全部满足才写，且只写 bundles 数组、经 writeProfileBundles 保留 2 空格布局并按 §5.8
+丢掉 dsh.profile.bundles：
+  bundles 参数非空，且 profile 已有 package.json；
+  operations.json 里没有记录过任何 operation（hasRecordedOperations）；
+  当前 tzs.profile.bundles 为空。
+initProfile 本身仍只在文件缺失时写 package.json / cordis.patch.yml / pnpm-workspace.yaml，
+所以老用户的 bundles、disabled: true 行、自定义 config 一律不碰。
+
+operations.json 的判定为什么不是「文件存在」——BundleInstaller.recover() 在 Host 启动
+早期就会创建该文件来承载 revision 计数，冷启动 profile 也会有一个 operations: []。
+按文件存在判定会让所有新用户永远拿不到默认 bundle（实测：直接调 seedDefaultBundles 返回
+true，走真实 Host 后 manifest 里仍是 []）。改为解析 JSON、要求 operations.length > 0；
+文件不可读时按「操作者动过手」处理，宁可不种也不覆盖。
+
+命名对齐：desktop 默认写 tzs-base（仓内真实包 packages/util/tzs-base）。
+packages/util/official-bundles 的 DEFAULT_PROFILE_BUNDLES 仍是 ['@tzs/base']，未动 ——
+该名字在 workspace 里没有对应包，bundles-api.spec.ts:232 的 not-bundle 断言正是它，
+两条线各自保持自己的默认值。
+
+引擎锚点：desktop 不自带 registry 依赖也没有 node_modules/tzs-base，直接走
+resolveBundleDir 会让 E11 把默认 bundle 当「读不到」跳过。因此在
+loadProfileDirectory 上开了 resolveBundle 钩子（app-boot 侧新增可选参数），
+plugin-host 传入 resolveDesktopBundle —— 只回答 tzs-base，返回 checkout 内的
+packages/util/tzs-base。BundleInstaller 也接受同一个钩子（bundleDir / overridesSelectedRows /
+verifyInstalled 全部改走 this.bundleDir），因此 bundles 路由能真实读到内置包：
+version 0.2.2-rc.5、patchPath 末尾 cordis.patch.yml、rows 28、source builtin、
+selected 且 active。
+
+patch 语义：profile 选中 bundle 后 plugin-host 不再命令式挂载同一批服务
+（19 个 hostCtx.plugin(...) 收进 if (!bundleOwnsDesktop)），否则
+vendor/cordis/src/reflect.ts 会抛 service "<name>" has been registered at <fiber>。
+bundle 的 session-persistence 行用 !!js 在加载期取 tzsPath（$TZS_HOME），desktop 用
+--state-dir，故在内存层用 launcherPatches 覆盖该行 config.root 为
+<state-dir>/sessions，两边写同一处。bareModuleBaseUrl 传安装锚点，让 patch 里的裸
+@tzs/* 行从 apps/desktop-host/package.json 解析而不是空的 profile。
+
+实例身份：bundle 经 Loader 的裸说明符解析加载 @tzs/api-gateway 时会是该模块的另一个实例，
+服务断言里的 gateway instanceof TypertGatewayService 恒 false，健康树被误判成
+Desktop RPC services failed to activate。断言改为存在性（typert / remoteAccess /
+typertGateway / settings / settingsController / sessionStatus / sessionPersistence），
+下游 typert.register 与 Peer 对错误形状仍然硬失败。
+
+app-boot 的 root Include 记录也做了同样的跨实例处理：bootstrapIncludes 从模块级
+WeakMap 换成挂在 ctx 上的 Symbol.for('tzs.app-boot.bootstrap-include')。源码检出里
+宿主 import src、bundle 行经安装锚点 import lib，两份 @tzs/app-boot 各有自己的空表，
+config-editor 因此报 profile reload requires the root Include entry。ctx 是同一对象，
+所以 symbol 是唯一能跨实例的载体。
+
+源码态与产物态：import.meta.url 以 .ts 结尾时（vitest 走 tsconfig-paths），宿主与 bundle
+必然落在两张模块图里，bundle 的 19 行与命令式挂载会在 sessions 等名字上互撞。此时
+plugin-host 不种默认 bundle（seedDefaultBundles 传空）、把 loaded.layers 置空，桌面栈仍由
+命令式挂载拥有；产物态（.js）才真正由 bundle 拥有。这是「一个进程只能有一份 Cordis 图」的
+直接后果，不是开关。已知限制：产物态建的 profile 若改用源码态启动，manifest 里已有 tzs-base，
+bundle 行仍会进 Loader —— 代码里以 shortcut: 注释记了这个边界，等 embedding 能与 bundle
+共享模块图时升级。
+
+=== 二、S19.2 Ponytail 生产接线 ===
+
+apps/desktop-host/src/index.ts 新增 loadPonytailMod()：以
+registerHooks({ resolve }) 给 mod 里的无扩展名相对导入补 .ts / /index.ts，再动态
+import mods/tzs-ponytail/hooks/register.ts 与 hooks/rules.ts。mod 目录不存在、两个文件
+任一缺失、import 抛错，都写一行
+"tzs-desktop-host: ponytail mod unavailable: <原因>" 到 stderr 并返回 undefined，
+Host 继续启动（优雅降级）。
+
+接线：createPonytailPort(activeRunStore, readRules, wiring)，
+readRules 用 mod 的 loadPonytailRules 读 presets/skills/ponytail/skills/ponytail/SKILL.md
+（3602 字节 < 4096 上限，读不到时回退内联全文）；wiring 由
+createPonytailWiring(activeRunStore, [{ id: 'tzs-ponytail', root, register }]) 构造；
+作为 ponytail 传给 DirectChatService。因此真实桌面进程具备 /ponytail off|full
+（level 存 tzs.session.<id>）、named slot tzs-ponytail:rules（有 wiring 时不再走
+PONYTAIL_RULES_SECTION 回退）、静态前缀缓存保护与 shortcut: 台账
+（tools.post-execute 写 tzs.project.<root>）。
+
+8 条治理 mod 行仍 disabled: true —— 它们暴露的是 register(on, options)，不是 Cordis
+plugin，Loader 行无法挂载；由 DirectChatService + ModHookBridge 按会话挂载。
+cordis.patch.yml 头部与 mod 段注释已改写说明这条边界（不再写「S21.2 翻成 enabled」），
+因为无论 bridge 是否存在，Loader 都不该 import 它们。
+
+=== 三、内置 tzs-base 禁用 / 重启 / 恢复 + 样例 C ===
+
+DELETE 语义（bundle-installer remove）：只从 tzs.profile.bundles 里移除选中项，
+仅当 manifest.dependencies 里有该名字才跑 pnpm remove；内置包没有 dependencies 项，
+因此不跑 pnpm、不删盘上目录。workbench 用例直接断言卸载后
+packages/util/tzs-base/cordis.patch.yml 仍在。
+再次启动：selection 为空且 operations.json 已记录过 remove，seedDefaultBundles 拒绝种回，
+故不会幽灵复活；workspace 列表与设置原样保留。重新 POST {name:'tzs-base'} 后
+manifest 选择性回来，返回 status restart-required + restartReason no-hmr；第三次启动
+bundles 路由恢复 selected/active 双真。整个闭环跑在真实子进程 Host 上（三次
+spawn apps/desktop-host/lib/index.js，IPC 握手 + REST），不是内存替身。
+
+样例 C（status: 'overridden'）：runInstall 装完后读已选层的 patch 行 id，与新装 bundle
+的行 id 求交；有交集即 body.status = 'overridden' 且不带 restartReason（规范：配置被覆盖
+时保持实际运行态，不当作已激活）。无交集时行为不变（applied / restart-required）。
+测试从 revision 6 起步：装 bundle-a（同 shared-entry）得 revision 7 +
+restart-required/no-hmr；再装 bundle-b（同 shared-entry）得 revision 8 +
+overridden 且无 restartReason，pnpm 替身调用 2 次，行清单
+['@tzs/base','bundle-a','bundle-b']；另有一例两个不同行 id，仍返回 restart-required，
+守住「只有真覆盖才标 overridden」。
+
+=== 定向测试 ===
+
+pnpm exec vitest run apps/desktop-host/tests/workbench-and-workspaces.spec.ts --maxWorkers 1
+退出码 0  6 passed（含新增 S21.2 disable/restart/restore 闭环 2741 ms）
+
+pnpm exec vitest run apps/desktop-host/tests/s13-cf-direct-chat.spec.ts apps/desktop-host/tests/s18-integrated-runtime.spec.ts --maxWorkers 1
+退出码 0  16 passed
+
+pnpm exec vitest run apps/desktop-host/tests/s10-direct-chat-fullstack.spec.ts packages/util/tzs-base/tests --maxWorkers 1
+退出码 0  37 passed（tzs-base bundle 11 + m2-switch 6 + s10 20）
+
+pnpm exec vitest run packages/platform/compat/tests/bundle-installer.spec.ts packages/orchestration/api/tests/bundles-api.spec.ts packages/platform/app-boot/tests --maxWorkers 1
+退出码 0  82 passed（bundle-installer 37、bundles-api 27、app-boot 18）
+
+pnpm exec vitest run --config vitest.e2e.config.ts apps/desktop-host/tests/desktop-host.e2e.spec.ts
+退出码 0  8 passed
+
+pnpm exec vitest run（全量，包含以上全部）
+退出码 0  Test Files 257 passed | 1 skipped (258)，Tests 4293 passed | 43 skipped (4336)，
+Duration 110.08s
+
+=== 静态门禁 ===
+
+pnpm run typecheck                退出码 0  5 gate（host-typert 10758 ms、client-references 1020 ms、
+                                            host-references 911 ms、client-program 924 ms、
+                                            host-program 3556 ms）typecheck PASS 15232 ms
+pnpm run lint                     退出码 0  0 warnings 0 errors（5978 files，8 rules）
+node tools/identity/gate.mjs .    退出码 0  GATE PASS — 0 命中
+pnpm run check:reuse              退出码 0  检查 0 个新文件，跳过 0，豁免 0
+pnpm run verify:cordis-api        退出码 0  contract catalog matches
+
+构建：pnpm exec tsx scripts/build.ts --serial 在本机 host-references gate 会
+exit 3221225501（整树 243 个 project reference 的 tsc -b 进程级崩溃，无类型错误输出）。
+等价路径：分面 tsc -b 编译后跑 tsdown，两步退出码均 0，产物
+apps/desktop-host/lib/index.js 与 packages/platform/app-boot/lib/index.js 落地，
+上述全部真实子进程测试即基于该产物。typecheck 用的是仓库自带 5 gate 方案，
+host-references / host-program 在这条路径上是绿的。
+
+=== 文件清单 ===
+
+修改 apps/desktop-host/src/plugin-host.ts
+     DESKTOP_BUNDLE / DESKTOP_PROFILE_BUNDLES / DESKTOP_SESSION_PERSISTENCE_ROW 常量；
+     resolveDesktopBundle 导出；ensureLoader 接 seedDefaultBundles + loadProfileDirectory
+     (resolveBundle) + 真实 startedBundles + session-persistence root 覆盖 + 5 参 boot +
+     条件化命令式挂载（产物态判定 builtHost）+ 服务存在性断言。
+修改 apps/desktop-host/src/index.ts
+     resolveDesktopBundle 接到 BundleInstaller；loadPonytailMod + createPonytailPort /
+     createPonytailWiring 注入 DirectChatService。
+修改 apps/desktop-host/tests/workbench-and-workspaces.spec.ts
+     新增 S21.2 built-in tzs-base disable, restart and restore 闭环用例。
+修改 apps/desktop-host/tests/desktop-host.e2e.spec.ts
+     冷启动 namespace 投影断言由 [] 改为 ['tzs-base']。
+修改 packages/platform/app-boot/src/profile.ts
+     OPERATIONS_LOG_PATH / hasRecordedOperations / seedDefaultBundles；
+     loadProfileDirectory 新增可选 resolveBundle 钩子。
+修改 packages/platform/app-boot/src/index.ts
+     导出 seedDefaultBundles。
+修改 packages/platform/app-boot/tests/select-bundle.spec.ts
+     新增 S21.2 first-launch bundle seeding 6 例。
+修改 packages/platform/compat/src/bundle-installer.ts
+     options.resolveBundle、bundleDir、patchRowIds、overridesSelectedRows、rowIdsOf；
+     rows / verifyInstalled / runInstall / install 接自带 bundle（免 pnpm、免 registry 探测）；
+     runInstall 返回 overridden。
+修改 packages/platform/compat/tests/bundle-installer.spec.ts
+     SHIM_SOURCE / installShim 支持 TZS_SHIM_PATCH；新增 §6.1 样例 C 两例。
+修改 packages/util/tzs-base/cordis.patch.yml
+     仅注释：8 条 disabled 行改述为由 DirectChatService + ModHookBridge 挂载的架构边界。
+新增 docs/acceptance/tzs-spec-19-s21-2.txt（本文件）。
+
+未改动：.github/workflows/ci.yml、vitest.config.ts、scripts/**、
+apps/desktop/package.json、docs/runbooks/**、根 package.json、pnpm-lock.yaml、
+profiles/cordis.yml。
+
+profiles/cordis.yml                  SHA-256 6ED5E803858E365D3FB8D226D67FC2308BB2D6CB0368E2B4E34C4588FC5BA3EE（未变）
+tzs-base/cordis.patch.yml            SHA-256 47E308A05CD0CC719E5B76D043C8B36F71320145864FED7F8FBA939F701FD731
+                                     （仅注释变化，行集合与 28 行 id 不变；m2-switch 的 rows 28 复测通过）
