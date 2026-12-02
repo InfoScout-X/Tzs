@@ -124,6 +124,17 @@ function hex(byte: number): boolean {
   return (byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 70) || (byte >= 97 && byte <= 102)
 }
 
+function plainStringEnd(line: Buffer, offset: number): number {
+  const quote = line.indexOf(34, offset)
+  if (quote - offset < indexStringBytes) return offset
+  const suffix = line.subarray(offset, quote)
+  if (suffix.includes(92)) return offset
+  for (let control = 0; control < 32; control += 1) {
+    if (suffix.includes(control)) return offset
+  }
+  return quote
+}
+
 /** Shorten overlong JSON strings for index scans without allocating the full decoded body. */
 function indexJson(line: Buffer): Buffer {
   if (line.length <= indexStringBytes) return line
@@ -133,7 +144,12 @@ function indexJson(line: Buffer): Buffer {
     const start = quote + 1
     let end = start
     let cursor = start
+    let pastPrefix = false
     for (; cursor < line.length; cursor += 1) {
+      if (!pastPrefix && cursor - start >= indexStringBytes) {
+        pastPrefix = true
+        cursor = plainStringEnd(line, cursor)
+      }
       const byte = line[cursor]!
       if (byte === 34) break
       if (byte < 32) return line

@@ -78,6 +78,11 @@ it('preserves escaped index prefixes and rejects invalid escapes beyond the prev
   expect(goodRow.endsWith(closing)).toBe(true)
   await writeFile(live, goodRow.slice(0, -closing.length) + '\\x' + closing)
   await expect(readSessionIndex(live)).rejects.toMatchObject({ code: 'CORRUPT_SESSION_LOG' })
+  const plainRow = line(assistant(1, [text('汉'.repeat(3_000))]))
+  await writeFile(live, plainRow)
+  expect((await readSessionIndex(live))[0]?.preview).toBe('汉'.repeat(280))
+  await writeFile(live, plainRow.slice(0, 2_500) + '\t' + plainRow.slice(2_500))
+  await expect(readSessionIndex(live)).rejects.toMatchObject({ code: 'CORRUPT_SESSION_LOG' })
 })
 
 it('preserves content order and correlates reused provider call IDs by native turn and step', async () => {
