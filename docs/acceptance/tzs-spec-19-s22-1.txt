@@ -195,8 +195,12 @@ build PASS 235877 ms。两条关键事实：
      apps/*/lib/types            apps/*/lib/*.tsbuildinfo
      vendor/*/lib/types          vendor/*/lib/*.tsbuildinfo
      *.tsbuildinfo（根这两份 tsconfig.host/client.tsbuildinfo）
-   逐条对着磁盘核过：300 个 lib/types 目录、328 个 tsbuildinfo 全部落在这些路径下，
+   逐条对着磁盘核过（本机完整构建后的树）：300 个 lib/types 目录全部命中；
+   331 个 tsbuildinfo 命中 330 个，唯一例外是 native/system/packages/entry/lib/.tsbuildinfo
+   ——它正是下面说的主动排除项。按归属分布：packages 317、vendor 9、apps 2、
+   根目录 2（tsconfig.host/client.tsbuildinfo）、native 1（排除）。
    packages/*/*/*.tsbuildinfo 这种浅一层的写法覆盖 0 个（真实深度是包内 lib/）。
+   文件数随构建内容浮动，但归属结构不变，所以路径表按结构写、不按数字写。
    native/system 故意不入缓存：它唯一的产物 native/system/packages/entry/lib/
    不在 lib/types 树里，清理门管不到，恢复一份陈旧副本就是无门禁的假绿；
    而 pnpm run build:native-system 在 CI 里只花 1–2 s，不值得为它开这个口子。
@@ -363,9 +367,13 @@ tests 410.54 / env 11.55），热 236.75s（27.29 / 113.47 / 267.63 / 8.58）。
 这是 runner 实例差异，不是改动差异（第一轮那七个运行已经给出同样的结论，
 跨度 221 s）。所以"冷缓存 ≤720 s"这件事，在快实例上成立且余量很大，
 在慢实例上不成立；本切片能控制的是工作量本身，控制不了拿到的实例。
-判定标准因此写成：热跑任意实例 ≤720 s（实测 470 / 311，余量 250 s）；
-冷跑在正常档实例上 ≤720 s（实测 469 s 量级），慢实例上不保证，
-且冷跑的余量受 client-references 单核 tsc 支配，不随本切片的改动变化。
+判定标准因此写成两条，各自标注样本量与推算依据：
+
+  热跑：实测 470 s（单样本，attempt 2）。慢实例没有热跑样本，按第一轮测得的
+        1.3× 实例倍率外推约 611 s，仍在 720 s 内——这是外推，不是实测。
+  冷跑：快实例实测 ≈469 s（run 46916289863 门禁序列）；慢实例实测 911–927 s。
+        冷跑的余量由 client-references 单核 tsc（148–258 s）与 vitest import 阶段
+        （113–159 s）支配，这两项都不随本切片变化，也不在允许改动的文件范围内。
 
 附带记录一次真实事故，供以后复用：第一版 path 写成 **/lib/types 与 **/*.tsbuildinfo，
 Ubuntu 的 Post Restore incremental build state 在 15:41:55Z → 16:05:08Z 跑了
