@@ -1,10 +1,14 @@
-import type { EngineInterface, On } from '@tzs/plugin-api'
 import { expect, it, vi } from 'vitest'
 
-import { registerTaintGuardHooks } from '../../../../mods/tzs-taint-guard/hooks/register.ts'
 import { fingerprintAction, SessionTaintTracker } from '../src/index.ts'
 
-type Hook = ($: EngineInterface, event: Record<string, unknown>, next: () => unknown) => Promise<unknown>
+type Hook = ($: unknown, event: Record<string, unknown>, next: () => unknown) => Promise<unknown>
+type RegisterHook = (name: string, hook: Hook) => { catch(fallback: () => unknown): void }
+
+// Mods load at runtime and live outside the host's TypeScript project.
+const { registerTaintGuardHooks } = await vi.importActual<{
+  registerTaintGuardHooks(on: RegisterHook, tracker: SessionTaintTracker): void
+}>('../../../../mods/tzs-taint-guard/hooks/register.ts')
 
 function mount() {
   const tracker = new SessionTaintTracker()
@@ -14,7 +18,7 @@ function mount() {
     hooks.set(name, registration)
     return { catch: (fallback: () => unknown) => { registration.onError = fallback } }
   }
-  registerTaintGuardHooks(on as On, tracker)
+  registerTaintGuardHooks(on, tracker)
   let sessionId = 'session-1'
   const stat = vi.fn(async (path: string) => {
     if (path === '/project' || path === '.') return { kind: 'dir', realPath: '/project', isLink: false }
@@ -26,7 +30,7 @@ function mount() {
     session: { id: async () => sessionId, cwd: async () => '/project' },
     agent: { list: async () => [{ id: 'child' }, { id: 'grandchild', parentId: 'child' }] },
     fs: { stat },
-  } as unknown as EngineInterface
+  }
   return {
     tracker,
     stat,
