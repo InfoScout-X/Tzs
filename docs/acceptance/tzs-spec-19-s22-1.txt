@@ -399,12 +399,25 @@ import 阶段 159.25 → 162.93 只差 3.7 s，慢的是 tests 里的实际执�
 
 720 s 判定的最终写法（三条，都附样本）：
 
-  热跑 Windows：600 s、708 s 两个样本，均 ≤720 s。余量 12–120 s，
+  热跑 Windows：600 s、708 s、496 s 三个样本，均 ≤720 s。余量 12–224 s，
                 最差值只剩 12 s —— 达标但贴线，不能声称"宽裕"。
-  热跑 Ubuntu：311 s、375 s、451 s，均远低于线。
+  热跑 Ubuntu：311 s、375 s、451 s、417 s，均远低于线。
   冷跑 Windows：860 s、911–927 s；冷跑的门禁序列在快实例上约 469 s。
                 冷跑超标的部分固定来自 client-references 单核 tsc，
                 不在本节允许改动的文件范围内。
+
+最后一次交付提交 eaf1e04（仅本文档）的同一门禁序列，由 workflow_dispatch
+触发的 run 46944791383 验证（webhook 投递在故障恢复期不稳定，push 不保证生成 run）：
+
+  Ubuntu  墙钟 417 s（build 45 / vitest 239）  runner 1000000115
+  Windows 墙钟 496 s（build 49 / vitest 253）  runner 1000000116
+  缓存     Cache restored from key: Windows-node-24-tsc-89eec23f…-bfbcb2acaf58…
+  build    6 gate(s) in 46613 ms（host-references 17032 / client-references 20063）
+  用例     Test Files 256 passed | 2 skipped (258)
+           Tests 4291 passed | 39 skipped (4330)
+
+本节最后一个文档提交不再重复记录：它只改本文件，门禁命令与排程一字未动，
+机制上与 eaf1e04 相同，再记一层只会陷入"文档记文档"的递归。
 
 实例档次必须单列，否则上面的数字会被误读。同一个 d984cf5（缓存 path 还没锚定，
 但 tsc 缓存同样未命中，等价于冷跑）在另一台快实例上的门禁序列：
