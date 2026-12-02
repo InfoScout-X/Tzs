@@ -146,6 +146,24 @@ it('retains work through cooldowns, clears connection errors on success, and nev
   } finally { f.close() }
 })
 
+it('cancels a run after its tenth failed receipt and preserves the failure reason', () => {
+  const f = fixture()
+  const { kernel } = f
+  try {
+    const { runIds } = kernel.ingest({ source: 'app', key: 'retries', type: 'work' })
+    const failed = fence({ outcome: 'failed', error: 'collector failed' })
+    for (let attempt = 1; attempt <= 10; attempt++) {
+      const run = claim(kernel)
+      expect(run).toMatchObject({ id: runIds[0], attempt })
+      const state = attempt < 10 ? 'queued' : 'cancelled'
+      expect(kernel.submitReceipt(run.id, run.claim, 'retry-session', failed)).toMatchObject({ action: 'settled', state })
+      expect(kernel.getRun(run.id)).toMatchObject({ state, error: 'collector failed' })
+      f.advance(10_000)
+    }
+    expect(kernel.claimNext()).toBeNull()
+  } finally { f.close() }
+})
+
 it('repairs at most twice in the same session, and releases unknown work without reusing its session', () => {
   const f = fixture()
   const { kernel } = f

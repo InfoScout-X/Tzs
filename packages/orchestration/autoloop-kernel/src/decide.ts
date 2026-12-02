@@ -1,6 +1,5 @@
 // 复用形态: F5 | 来源: agent-autoloop-main/kernel/decide.ts:176-260 (MIT)
-import type { AutoloopCardKind } from '@tzs/contracts'
-import { V03_ERROR_CODES } from '@tzs/contracts/src/v03-errors.ts'
+import { V03_ERROR_CODES, type AutoloopCardKind } from '@tzs/contracts'
 import { saveEventContext } from './context-builder.ts'
 import type { AutoloopCard, AutoloopRule, AutoloopRun, DueRow, EventInput, EventRow, Wakeup } from './model.ts'
 import type { CardSpec } from './receipt.ts'

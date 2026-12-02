@@ -180,7 +180,7 @@ export class AutoloopKernel {
       if (event === undefined) throw new Error('Missing autoloop event')
       const errors: string[] = []
       const outcome = run.cancelRequested ? 'cancelled' : receipt === null ? 'unknown' : receipt.outcome ?? 'done'
-      const state = outcome === 'failed' ? (run.attempt < MAX_ATTEMPTS ? 'queued' : 'unknown') : outcome
+      const state = outcome === 'failed' ? (run.attempt < MAX_ATTEMPTS ? 'queued' : 'cancelled') : outcome
       let availableAt = now
       if (receipt !== null && outcome === 'failed') {
         const until = quotaUntil(receipt.limitedUntil, now)

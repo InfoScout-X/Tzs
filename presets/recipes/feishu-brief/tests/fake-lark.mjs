@@ -18,6 +18,11 @@ if (args[0] === 'event') {
   } else if (input.mode === 'patch-failure') {
     send({ error: true })
     process.exitCode = 1
+  } else if (input.mode === 'patch-stdin') {
+    if (arg('--data') !== '-') throw new Error('Expected the patch body on stdin')
+    const body = JSON.parse(readFileSync(0, 'utf8'))
+    writeFileSync('fake-patch.json', JSON.stringify(body))
+    send({})
   } else {
     send({})
   }

@@ -377,8 +377,8 @@ export class NodeLarkCliPort implements LarkCliPort, FeishuCardCliPort {
 
   async patchCardMessage(messageId: string, content: string): Promise<void> {
     await this.cardCommand([
-      'im', 'messages', 'patch', '--message-id', messageId, '--as', 'bot', '--data', JSON.stringify({ content }),
-    ])
+      'im', 'messages', 'patch', '--message-id', messageId, '--as', 'bot', '--data', '-',
+    ], JSON.stringify({ content }))
   }
 
   /** Consumes the CLI stream asynchronously and reconnects after a transient disconnect. */
@@ -421,12 +421,20 @@ export class NodeLarkCliPort implements LarkCliPort, FeishuCardCliPort {
     }
   }
 
-  private async cardCommand(args: readonly string[]): Promise<Record<string, unknown>> {
+  private async cardCommand(args: readonly string[], input?: string): Promise<Record<string, unknown>> {
     let printed: string
     try {
-      const { stdout } = await execFileAsync(this.cardBinary, [...this.cardArgs, ...args], {
+      const execution = execFileAsync(this.cardBinary, [...this.cardArgs, ...args], {
         encoding: 'utf8', timeout: this.timeoutMs, windowsHide: true, cwd: this.cwd,
       })
+      const { stdin } = execution.child
+      let stdinError: Error | undefined
+      if (input !== undefined && stdin !== null) {
+        stdin.once('error', error => { stdinError = error })
+        stdin.end(input, 'utf8')
+      }
+      const { stdout } = await execution
+      if (stdinError !== undefined) throw stdinError
       printed = stdout
     } catch (error) {
       if (isRecord(error) && [error['stdout'], error['stderr']].some(value =>

@@ -17,6 +17,7 @@ it('loses neither half of a committed fact when SIGKILL interrupts the next SQLi
     buildSync({
       absWorkingDir: root, entryPoints: [source], outfile: output, bundle: true,
       platform: 'node', format: 'esm', tsconfig: 'tsconfig.base.json', logLevel: 'silent',
+      banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
     })
     const child = spawn(process.execPath, [output, folder], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
     let stdout = ''

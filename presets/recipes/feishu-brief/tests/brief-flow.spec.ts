@@ -139,11 +139,23 @@ it('rejects an absent revision and keeps a skip decision from reading or publish
   }
 })
 
+it('patches a long card by streaming the exact UTF-8 JSON body to lark-cli', async () => {
+  const work = fixture()
+  try {
+    work.set('patch-stdin')
+    const port = new NodeLarkCliPort({ cardBinary: work.binary, cardArgs: work.args, cwd: work.directory })
+    const content = '卡片🙂"\\\n'.repeat(3_000)
+    await port.patchCardMessage('om_long', content)
+    expect(JSON.parse(readFileSync(join(work.directory, 'fake-patch.json'), 'utf8'))).toEqual({ content })
+  } finally { work.close() }
+})
+
 it('maps a failed card CLI authorization response to E25', async () => {
   const work = fixture()
   try {
     work.set('card-auth')
     const port = new NodeLarkCliPort({ cardBinary: work.binary, cardArgs: work.args, cwd: work.directory })
     await expect(port.sendCardMessage(owner, '{}', 'tzs-card-test')).rejects.toMatchObject({ code: 'FEISHU_AUTH_REQUIRED' })
+    await expect(port.patchCardMessage('om_protected', '{}')).rejects.toMatchObject({ code: 'FEISHU_AUTH_REQUIRED' })
   } finally { work.close() }
 })

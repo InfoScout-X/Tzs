@@ -22,8 +22,9 @@ S27 从冻结契约提交 `4e863bf` 开始。内核运行时使用 Node 24 自�
 
 | 验证 | 结果 |
 | --- | --- |
-| AutoLoop 与 sources 单测 | 退出 0，7 文件、26 条通过、0 跳过。含 1 条 10 万步仿真、1 条强杀恢复、7 条飞书卡片及配方测试 |
+| AutoLoop 与 sources 单测 | 退出 0，7 文件、28 条通过、0 跳过。覆盖 10 万步仿真、强杀恢复、第 10 次失败取消和飞书长卡片 stdin 传输 |
 | 两个所属包的 TypeScript 项目构建 | 退出 0 |
+| Node 24 产物加载 | 禁用 TypeScript 类型擦除后，成功加载内核入口和编译后的 `decide.js`，并派发测试事件 |
 | 串行全仓构建 | 退出 0，6 道门禁通过 |
 | identity、reuse、Oxlint | 均退出 0，identity 0 命中。reuse 检查 11 个新源文件 |
 | 保护路径审计 | 退出 0，`store/`、`core/`、`apps/` 与 `pnpm-lock.yaml` 的差异为空 |
