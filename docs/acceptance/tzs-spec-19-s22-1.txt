@@ -347,6 +347,65 @@ tests 410.54 / env 11.55），热 236.75s（27.29 / 113.47 / 267.63 / 8.58）。
 重算一遍 tsc"变成"每次只算改动过的项目"，热跑路径已经 470 s。冷跑要进 720 s，
 需要动 tsc 的并行能力或 vitest 的 import 机制，那是另一条切片。
 
+--- 第三轮：bfbcb2a 上冷热各一，含一次几乎触线 ---
+
+上面 4515a82 的三次 attempt 里，热跑只有 470 s 一个样本。bfbcb2a（ci.yml 增加
+workflow_dispatch，门禁序列一字未动）上取到三次真实运行，冷一次、热两次，
+其中第二次热跑只比 720 s 线低 12 s，必须按原样记录：
+
+  run        触发            缓存  Windows   Ubuntu   runner（WIN / UBU）
+  46936226152 workflow_dispatch 冷   860 s    539 s    1000000109 / 1000000110
+  46938879402 pull_request      热   600 s    375 s    1000000112 / 1000000111
+  46940450141 workflow_dispatch 热   708 s    451 s    1000000113 / 1000000114
+
+逐 step（Windows，秒）：
+
+  step              冷 46936… 热 46938… 热 46940…
+  setup-node             30        21        28
+  install                27        26        73
+  Restore（缓存恢复）     0         5         5
+  build                 300        62        64
+  typecheck              18        24        26
+  lint                   43        41        44
+  vitest                328       312       351
+  desktop-electron       24        21        24
+  test:e2e               24        23        20
+  其余（contract/conformance/verify/check/identity/native/prepare/post）
+                         44        42        47
+  墙钟                  860       600       708
+
+三次的 build 子门禁（Windows，ms）：
+
+  gate                 冷        热 A      热 B
+  host-typert       12344     11695     11943
+  host-references   83095     20974     22886
+  client-references 247758    24895     26562
+  bundle            12871     13370     13461
+  client-check      13843      7447      7983
+  host-check        23617      8589      9151
+  build PASS       296597     58556     61123
+
+热跑两次的子门禁几乎重合（58556 / 61123），diff 只有 2.5 s —— 这说明缓存命中后的
+build 是稳定的，波动不在这里。这一次差异全部落在 vitest：
+
+  vitest Duration   冷 324.01s（transform 36.78 / import 148.73 / tests 380.35）
+                    热 A 309.78s（39.01 / 159.25 / 325.46）
+                    热 B 347.25s（39.65 / 162.93 / 371.59）
+
+热 A 与热 B 是同一 commit、同一门禁、同一缓存路径，Duration 差 37 s，
+import 阶段 159.25 → 162.93 只差 3.7 s，慢的是 tests 里的实际执行（325 → 372），
+即"这台机器上跑测试慢了"。所以 600 与 708 的差不是缓存或代码造成的，
+而是 vitest 段的实例波动。
+
+720 s 判定的最终写法（三条，都附样本）：
+
+  热跑 Windows：600 s、708 s 两个样本，均 ≤720 s。余量 12–120 s，
+                最差值只剩 12 s —— 达标但贴线，不能声称"宽裕"。
+  热跑 Ubuntu：311 s、375 s、451 s，均远低于线。
+  冷跑 Windows：860 s、911–927 s；冷跑的门禁序列在快实例上约 469 s。
+                冷跑超标的部分固定来自 client-references 单核 tsc，
+                不在本节允许改动的文件范围内。
+
 实例档次必须单列，否则上面的数字会被误读。同一个 d984cf5（缓存 path 还没锚定，
 但 tsc 缓存同样未命中，等价于冷跑）在另一台快实例上的门禁序列：
 
@@ -369,11 +428,11 @@ tests 410.54 / env 11.55），热 236.75s（27.29 / 113.47 / 267.63 / 8.58）。
 在慢实例上不成立；本切片能控制的是工作量本身，控制不了拿到的实例。
 判定标准因此写成两条，各自标注样本量与推算依据：
 
-  热跑：实测 470 s（单样本，attempt 2）。慢实例没有热跑样本，按第一轮测得的
-        1.3× 实例倍率外推约 611 s，仍在 720 s 内——这是外推，不是实测。
-  冷跑：快实例实测 ≈469 s（run 46916289863 门禁序列）；慢实例实测 911–927 s。
+  热跑：实测 470 s（单样本，attempt 2）与 600 / 708 s（bfbcb2a 两个样本）。
+        慢实例上的热跑实测 708 s，余量 12 s，仍在线内但贴线。
+  冷跑：快实例实测 ≈469 s（run 46916289863 门禁序列）；慢实例实测 860 / 911–927 s。
         冷跑的余量由 client-references 单核 tsc（148–258 s）与 vitest import 阶段
-        （113–159 s）支配，这两项都不随本切片变化，也不在允许改动的文件范围内。
+        （113–163 s）支配，这两项都不随本切片变化，也不在允许改动的文件范围内。
 
 附带记录一次真实事故，供以后复用：第一版 path 写成 **/lib/types 与 **/*.tsbuildinfo，
 Ubuntu 的 Post Restore incremental build state 在 15:41:55Z → 16:05:08Z 跑了
@@ -458,7 +517,8 @@ docs/runbooks/** 不在本节允许改动范围内，故只记录不改动。
 
 修改 vitest.config.ts（heavy-io 九文件分组 → browser-io 单文件分组）
 修改 .github/workflows/ci.yml（Windows 准备步骤输出 Defender 实际生效状态；
-                                 新增 Restore incremental build state 缓存步骤）
+                                 新增 Restore incremental build state 缓存步骤；
+                                 新增 workflow_dispatch 触发器，门禁序列不变）
 修改 scripts/build.ts（编译前调用孤儿产物清理门）
 新增 scripts/prune-orphan-build-outputs.ts（清理门本体）
 新增 scripts/prune-orphan-build-outputs.spec.ts（4 个用例，含反假绿证明）
