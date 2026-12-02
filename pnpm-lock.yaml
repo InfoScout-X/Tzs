@@ -11987,6 +11987,69 @@ importers:
         specifier: workspace:*
         version: link:../../../vendor/cordis
 
+  packages/util/tzs-base:
+    dependencies:
+      '@tzs/agent':
+        specifier: workspace:*
+        version: link:../../agent/agent
+      '@tzs/agent-loop':
+        specifier: workspace:*
+        version: link:../../agent/agent-loop
+      '@tzs/api-gateway':
+        specifier: workspace:*
+        version: link:../../api/gateway
+      '@tzs/api-remote-access':
+        specifier: workspace:*
+        version: link:../../api/remote-access
+      '@tzs/api-remotes':
+        specifier: workspace:*
+        version: link:../../api/remotes
+      '@tzs/api-settings-controller':
+        specifier: workspace:*
+        version: link:../../api/settings-controller
+      '@tzs/client-modules':
+        specifier: workspace:*
+        version: link:../../client/modules
+      '@tzs/client-ui-session-status':
+        specifier: workspace:*
+        version: link:../../client/ui-session-status
+      '@tzs/commands':
+        specifier: workspace:*
+        version: link:../../interaction/commands
+      '@tzs/config-editor':
+        specifier: workspace:*
+        version: link:../../platform/config-editor
+      '@tzs/llm':
+        specifier: workspace:*
+        version: link:../../agent/llm
+      '@tzs/session':
+        specifier: workspace:*
+        version: link:../../session/session
+      '@tzs/session-persistence-sqlite':
+        specifier: workspace:*
+        version: link:../../session/session-persistence-sqlite
+      '@tzs/session-projection':
+        specifier: workspace:*
+        version: link:../../session/session-projection
+      '@tzs/settings':
+        specifier: workspace:*
+        version: link:../../platform/settings
+      '@tzs/system-prompt':
+        specifier: workspace:*
+        version: link:../../agent/system-prompt
+      '@tzs/token-meter':
+        specifier: workspace:*
+        version: link:../../agent/token-meter
+      '@tzs/tool-executor-native':
+        specifier: workspace:*
+        version: link:../../agent/tool-executor-native
+      '@tzs/tools':
+        specifier: workspace:*
+        version: link:../../agent/tools
+      '@tzs/typert-registry':
+        specifier: workspace:*
+        version: link:../../typert/registry
+
   packages/util/values:
     devDependencies:
       '@tzs/cordis':

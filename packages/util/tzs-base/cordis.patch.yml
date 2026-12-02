@@ -1,0 +1,140 @@
+# The builtin desktop bundle (TZS-SPEC-19 §5.3, §R1).
+#
+# `profiles/cordis.yml` stays the minimal composition root it always was: one `@tzs/echo`
+# row. This patch is what a profile gets on top when it selects `tzs-base` in
+# `tzs.profile.bundles`, so "full desktop" and "echo only" are the same code path with a
+# different bundle list instead of two launchers (M2).
+#
+# Rows mirror the mount order `apps/desktop-host/src/plugin-host.ts` used to perform
+# imperatively. That call sequence is the reference for this file: every row here exists
+# there, with the same config, and a package that is not mounted there is not mounted here.
+#
+# Note that `@tzs/echo` is deliberately absent: it lives in the profile root config, and a
+# bundle that re-inserted it would make the echo boot state depend on this package.
+#
+# S21.2 boundary: this file only carries rows that resolve today. The seven governance
+# `mods/tzs-*` hook modules plus `mods/tzs-ponytail` are listed at the bottom as disabled
+# rows, because `ModHookBridge` (S19.2, in flight on a parallel branch) is the plugin that
+# turns a `.tzs-plugin` hook module into a Loader entry. A disabled row is never imported
+# (`vendor/loader/src/config/entry.ts:133`), so booting this bundle cannot fail on a symbol
+# that does not exist yet. S21.2 flips them to enabled once the bridge lands.
+
+- insert:
+    # ---- sessions and projections -------------------------------------------------------
+    - id: tzs-base:session
+      name: '@tzs/session'
+
+    - id: tzs-base:session-projection
+      name: '@tzs/session-projection'
+
+    # ---- model and prompt ---------------------------------------------------------------
+    - id: tzs-base:llm
+      name: '@tzs/llm'
+
+    - id: tzs-base:system-prompt
+      name: '@tzs/system-prompt'
+
+    # ---- tools and commands -------------------------------------------------------------
+    - id: tzs-base:tools
+      name: '@tzs/tools'
+
+    - id: tzs-base:tool-executor
+      name: '@tzs/tool-executor-native'
+
+    - id: tzs-base:token-meter
+      name: '@tzs/token-meter'
+
+    - id: tzs-base:commands
+      name: '@tzs/commands'
+
+    # ---- agents -------------------------------------------------------------------------
+    - id: tzs-base:agents
+      name: '@tzs/agent'
+
+    - id: tzs-base:agent-loop
+      name: '@tzs/agent-loop'
+
+    # ---- remote access, typing and persistence ------------------------------------------
+    - id: tzs-base:typert
+      name: '@tzs/typert-registry'
+
+    - id: tzs-base:remote-access
+      name: '@tzs/api-remote-access'
+
+    # The state root is resolved at load time rather than frozen into this file: a bundle is
+    # installed once and copied across machines, so an absolute path here would pin every
+    # profile to the machine that assembled it.
+    - id: tzs-base:session-persistence
+      name: '@tzs/session-persistence-sqlite'
+      config:
+        root: !!js "ctx.get('tzsPath')({ category: 'state' }, 'sessions')"
+        compression: none
+        listConcurrency: 2
+        frameEvents: 64
+
+    # A Remote service the Web client treats as a required entry: its `sessionStatus/follow`
+    # stream is what the page opens first. It injects `sessions` and `sessionPersistence`.
+    - id: tzs-base:session-status
+      name: '@tzs/client-ui-session-status'
+
+    - id: tzs-base:typert-gateway
+      name: '@tzs/api-gateway'
+
+    # The sole caller of `typertGateway.registerRemoteEvents`, i.e. the only supply for the
+    # `$events` stream each page generation opens.
+    - id: tzs-base:api-remotes
+      name: '@tzs/api-remotes'
+
+    # ---- settings -----------------------------------------------------------------------
+    - id: tzs-base:config-editor
+      name: '@tzs/config-editor'
+
+    - id: tzs-base:settings
+      name: '@tzs/settings'
+
+    - id: tzs-base:settings-controller
+      name: '@tzs/api-settings-controller'
+
+    # ---- client module composition ------------------------------------------------------
+    # Discovers every Loader entry that declares `tzs.client` and publishes their client
+    # bundles to the Web client, so the client half of the desktop rides on the rows above
+    # instead of a second list that could drift from it.
+    - id: tzs-base:client-modules
+      name: '@tzs/client-modules'
+
+    # ---- governance mods (owned by S21.2, gated on the S19.2 bridge) --------------------
+    # Each of these is a `.tzs-plugin` hook module exposing `register(on, options)`, not a
+    # Cordis plugin, so a Loader row cannot mount one on its own. They are listed here so the
+    # roster is complete and reviewable; `disabled: true` keeps the Loader from importing
+    # them, which is what lets this file ship before the bridge exists.
+    - id: tzs-base:mod-agents-md
+      name: '../../../mods/tzs-agents-md/hooks/register.ts'
+      disabled: true
+
+    - id: tzs-base:mod-compliance
+      name: '../../../mods/tzs-compliance/hooks/register.ts'
+      disabled: true
+
+    - id: tzs-base:mod-diff-view
+      name: '../../../mods/tzs-diff-view/hooks/register.ts'
+      disabled: true
+
+    - id: tzs-base:mod-easel
+      name: '../../../mods/tzs-easel/hooks/register.ts'
+      disabled: true
+
+    - id: tzs-base:mod-outbound-guard
+      name: '../../../mods/tzs-outbound-guard/hooks/register.ts'
+      disabled: true
+
+    - id: tzs-base:mod-policy-seat
+      name: '../../../mods/tzs-policy-seat/hooks/register.ts'
+      disabled: true
+
+    - id: tzs-base:mod-telemetry
+      name: '../../../mods/tzs-telemetry/hooks/register.ts'
+      disabled: true
+
+    - id: tzs-base:mod-ponytail
+      name: '../../../mods/tzs-ponytail/hooks/register.ts'
+      disabled: true

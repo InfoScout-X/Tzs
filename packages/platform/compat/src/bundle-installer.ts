@@ -873,6 +873,31 @@ function isInside(root: string, candidate: string): boolean {
   return candidate === root || candidate.startsWith(root.endsWith(sep) ? root : `${root}${sep}`)
 }
 
+/**
+ * Project one bundle's patch onto the list row (§5.4).
+ *
+ * `tzs.bundle.patch` in an installed package is data `pnpm` brought in, not a request this Host
+ * validated, so the path is fenced the same way an install request's patch is: relative, no `..`
+ * segment, no drive letter, and the resolved file a strict child of the package directory. A
+ * manifest that asks for anything else simply projects as "no patch" — the row stays visible, the
+ * list never publishes an escaped path, and nothing outside the package is read.
+ *
+ * @param packageDir - the installed package root the patch is relative to.
+ * @param bundle - the `tzs.bundle` block already read off that package's manifest.
+ * @returns the patch file and its row count, or `undefined` when the path is not usable.
+ */
+async function projectBundlePatch(
+  packageDir: string,
+  bundle: { readonly patch: string | readonly string[] },
+): Promise<{ readonly patchPath: string; readonly rows: number } | undefined> {
+  const first = Array.isArray(bundle.patch) ? bundle.patch[0] : bundle.patch
+  if (typeof first !== 'string' || !SAFE_PATCH_RE.test(first)) return undefined
+  const candidate = resolve(packageDir, first)
+  if (candidate === packageDir || !isInside(packageDir, candidate)) return undefined
+  const text = await readFile(candidate, 'utf8').catch(() => undefined)
+  return { patchPath: candidate, rows: text === undefined ? 1 : (text.match(/^\s*-\s+id:/gmu) ?? []).length }
+}
+
 async function realpathOrUndefined(path: string): Promise<string | undefined> {
   try {
     return await realpath(path)
@@ -1646,7 +1671,8 @@ export class BundleInstaller {
       })
     }
     const installed: TzsPackageManifest = JSON.parse(raw)
-    if (readPackageBundle(installed) === undefined) {
+    const landed = readPackageBundle(installed)
+    if (landed === undefined) {
       throw new ApiError('bundle-install-failed', `Package ${target.name} declares no tzs.bundle.`, {
         code: 'not-bundle',
       })
@@ -1685,6 +1711,7 @@ export class BundleInstaller {
         })
       }
     }
+    const projection = await projectBundlePatch(packageDir, landed)
     return {
       id: target.name,
       name: target.name,
@@ -1695,8 +1722,8 @@ export class BundleInstaller {
       // selected and on disk is not yet `active` here.
       active: hmrEnabled(),
       source: dependencies[target.name] === undefined ? 'builtin' : 'installed',
-      patchPath: null,
-      rows: 1,
+      patchPath: projection?.patchPath ?? null,
+      rows: projection?.rows ?? 1,
       lastError: null,
       skipped: false,
     }
@@ -1820,7 +1847,9 @@ export class BundleInstaller {
       const raw = await readFile(join(packageDir, 'package.json'), 'utf8').catch(() => undefined)
       const installed: TzsPackageManifest | undefined = raw === undefined ? undefined : JSON.parse(raw)
       const isSelected = selected.includes(name)
-      const isBundle = installed !== undefined && readPackageBundle(installed) !== undefined
+      const bundle = installed === undefined ? undefined : readPackageBundle(installed)
+      const isBundle = bundle !== undefined
+      const projection = bundle === undefined ? undefined : await projectBundlePatch(packageDir, bundle)
       const blocked = log.operations.some(record =>
         record.target === name && (record.phase === 'recovery_required' || RECOVERABLE_PHASES.has(record.phase)))
       rows.push({
@@ -1831,8 +1860,10 @@ export class BundleInstaller {
         selected: isSelected,
         active: isSelected && isBundle && !blocked,
         source: dependencies[name] === undefined ? 'builtin' : 'installed',
-        patchPath: null,
-        rows: 1,
+        patchPath: projection?.patchPath ?? null,
+        // §5.4 counts the loader rows this bundle contributes; the patch's `- id:` entries are
+        // that count. An unreadable patch keeps the historical placeholder of one row.
+        rows: projection?.rows ?? 1,
         lastError: blocked
           ? { code: 'recovery-required', message: 'A previous operation on this bundle needs compensation.' }
           : isSelected && !isBundle

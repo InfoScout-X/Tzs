@@ -1,0 +1,119 @@
+TZS-SPEC-19 v1.2 切片验收记录
+2026-12-02 · Windows · Asia/Shanghai
+规格文件 feasibility-study/19-dsh-ecosystem-integration-and-ponytail-spec.md
+规格 SHA-256 F626F4C777F85FCD7BB178F00C776928F6B7F13A0E7ECBEFE30A116D5EEDD6D4
+分支 feat/s21-1-pre05（基于 feat/integration 27466af）
+工作树 d:\MyProject\Test.Project\personal-agent\work\tzs-s21
+
+范围：PRE-05 + S21.1。S21.2 的默认首启 profile 行为、旧 profile 迁移、DELETE 只取消选择
+语义均未纳入，避免破坏既有空 profile 测试。
+
+=== PRE-05 ===
+症状 @tzs/client-ui-sidebar-documentpreview 浏览器端抛出
+require("./client.rolldown-runtime.js") missed the module table。
+
+根因 rolldown 在共享 helper 被三个以上动态 chunk 依赖时把 \0rolldown/runtime.js
+拆成独立 chunk client.rolldown-runtime.js，入口 client.js 用同步静态 require 引它；
+而 packages/client/modules/src/client/system.ts 的 resolve() 只查 loadCache 与
+factories，该 chunk 从未被 require.async 拉取，因此必然抛错。
+
+排除的修法 codeSplitting:false 能消除 runtime chunk 但破坏懒加载。groups（含函数、
+正则、debugName）、minSize、minModuleSize、minShareCount、
+optimization.chunkOptimization、experimental.chunkOptimization、
+experimentalInlineCommonChunks（要求 format:'es'）逐项实测均不生效；
+codeSplitting 只能放在 output 层。
+
+定稿实现 构建期把 runtime chunk 的 factory body 提成函数声明，注入每个消费 chunk，
+并把 require("./client.rolldown-runtime.js") 换成 __tzsRolldownRuntime()；同时清空
+imports 与 dynamicImports 边、删除该 chunk 与 .map。守卫覆盖多于一个 runtime chunk、
+无 factory body、内联后仍残留、替换次数为 0 四种漂移，均抛错而不是静默放过。
+纯逻辑放在 packages/client/ui-sidebar-documentpreview/tests/inline-rolldown-runtime.ts，
+tsdown.config.ts 只做薄封装——客户端 program 只列入 tests 目录，
+从测试反向 import 构建配置会连带把 packages/client/tsdown.client.ts 拉进该 program（TS6307）。
+
+产物核对 packages/client/ui-sidebar-documentpreview/lib
+client.js 287.7 KB、client.excel.js 4942.4 KB、client.pdf.js 2369.7 KB、
+client.frontmatter-fields.js 249.5 KB；四个 chunk 均含 __tzsRolldownRuntime，
+均不含 rolldown-runtime 字样；client.js 内 require.async( 计数 3，懒加载完好。
+
+=== S21.1 ===
+内置 bundle packages/util/tzs-base —— 仓内第一个声明 tzs.bundle 的包，包名无 scope。
+package.json 声明 "tzs": { "bundle": { "patch": "./cordis.patch.yml" } } 与 20 个精确
+@tzs/* 依赖；cordis.patch.yml 单条 - insert:，28 行：
+20 行可解析桌面核心（session、session-projection、llm、system-prompt、tools、
+tool-executor、token-meter、commands、agents、agent-loop、typert、remote-access、
+session-persistence、session-status、typert-gateway、api-remotes、config-editor、
+settings、settings-controller、client-modules），
+8 行治理 mod 以 disabled: true 先落地（agents-md、compliance、diff-view、easel、
+outbound-guard、policy-seat、telemetry、ponytail）。不含独立 @tzs/echo 行。
+session-persistence 的 root 用 !!js 在加载期取 tzsPath，避免把绝对路径钉进可复制的 bundle。
+
+S19.2 解耦 八个 mod 行指向 mods/<name>/hooks/register.ts，全部 disabled: true。
+vendor/loader/src/config/entry.ts:133 对 disabled 行直接 return，不触发 import，
+因此 ModHookBridge 尚未合流时也能安全落地；S21.2 再翻成 enabled。
+
+§9 边界 patch 文件数 1（≤8）；bundles 数组 1（≤64）；客户端模块 79（≤200）；
+client.js 287.7 KB（≤8 MiB）。
+
+### 投影修复
+packages/platform/compat/src/bundle-installer.ts 的 rows() 原先硬编码 patchPath: null、
+rows: 1。改为从 readPackageBundle 取首个 patch 路径与文件，解析得到就填绝对路径，
+读不到保持 null 与 1；rows 按 patch 里 "- id:" 行数计。source 沿用
+dependencies[name] === undefined ? 'builtin' : 'installed'，内置 tzs-base 因不在 profile
+dependencies 里而天然为 builtin；selected 沿用 selected.includes(name)，
+因此不选中时该行根本不出现，既有两条夹具断言（bundles-api.spec.ts 只期望 @tzs/base 一行、
+bundle-installer.spec.ts 的 rows 名单）保持不变。
+
+apps/desktop-host/src/workbench.ts 无需改动：该文件没有 bundle 投影逻辑，
+BUILTIN_PLUGINS 是四个内置插件的 UI 摘要（kind: 'builtin'），与 bundle 语义无关；
+bundle 端口由 apps/desktop-host/src/index.ts:634 直接接到 BundleInstaller。
+
+### M2 三态
+
+pnpm exec vitest run packages/client/ui-sidebar-documentpreview/tests packages/util/tzs-base/tests packages/platform/compat/tests/bundle-installer.spec.ts packages/orchestration/api/tests/bundles-api.spec.ts --maxWorkers 1
+退出码 0
+Test Files  5 passed (5)
+     Tests  84 passed (84)
+
+M2 用真实进程与真实树验证，不使用内存替身：
+仅 echo（bundles 为空）—— 子进程退出码 0，stderr 无 did not activate；
+进程内引导后 18 个桌面服务全部缺失，证明 echo 态确实没有装配桌面核心。
+选中 tzs-base —— 子进程退出码 0，stderr 无 did not activate；
+进程内引导后 18 个桌面服务全部就绪（sessions、sessionProjections、systemPrompt、tools、
+commands、agents、agentLoop、llm、tokenMeter、typert、remoteAccess、typertGateway、
+sessionPersistence、sessionStatus、settings、settingsController、configEditor、
+clientModules）。
+bundle 路由 —— 经真实 socket 的 GET /api/v1/plugins/bundles 返回单行
+name tzs-base、selected true、active true、source builtin、lastError null、
+patchPath 以 cordis.patch.yml 结尾、rows 28；未选中时该路由不返回任何行。
+切回 echo —— 移除 tzs-base 后退出码 0、无 did not activate；重新加回后完整恢复。
+
+### 构建与门禁
+
+pnpm exec tsx scripts/build.ts --serial
+退出码 0
+host-typert 7976 ms、host-references 707 ms、client-references 736 ms、
+bundle 6846 ms、host-check 2267 ms、client-check 1910 ms —— build PASS 6 gate。
+本机并行 pnpm run build 会随机 exit 3221225477（0xC0000005 访问冲突），
+每次崩在不同 gate，同一条命令单独执行退出码 0，故收口统一用 --serial。
+
+pnpm run lint                  退出码 0  0 warnings 0 errors（5974 files）
+node tools/identity/gate.mjs .  退出码 0  0 命中
+pnpm run check:reuse           退出码 0  检查 1 个新文件，跳过 0，豁免 0
+pnpm run verify:cordis-api     退出码 0  contract catalog matches
+pnpm run verify:persistence-format 退出码 0  format fingerprint matches
+pnpm run verify:third-party-notices 退出码 0  THIRD_PARTY_NOTICES.md up to date
+
+### 文件清单
+
+新增 packages/util/tzs-base/{package.json, cordis.patch.yml, tsconfig.json,
+tsdown.config.ts, src/index.ts, tests/bundle.spec.ts, tests/m2-switch.spec.ts}
+新增 packages/client/ui-sidebar-documentpreview/tests/{inline-rolldown-runtime.ts,
+pre05-rolldown-runtime.spec.ts}
+修改 packages/client/ui-sidebar-documentpreview/tsdown.config.ts（薄封装注入插件）
+修改 packages/platform/compat/src/bundle-installer.ts（rows 投影）
+修改 tsconfig.host.json（登记新包，构建链必需）
+修改 pnpm-lock.yaml（pnpm install --offline 结算新 workspace 包）
+
+profiles/cordis.yml 未改动，SHA-256 6ED5E803858E365D3FB8D226D67FC2308BB2D6CB0368E2B4E34C4588FC5BA3EE
+tzs-base/cordis.patch.yml SHA-256 AFB7D4DBA29897D223D7B3C3C9BD2964E5FBF8A6B78113E2483D4923CCB92C92
