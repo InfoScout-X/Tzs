@@ -34,6 +34,7 @@ const maxSelectedSequences = 40
 
 async function scan(
   path: string, options: SessionIndexOptions, visit: (event: unknown, row: ReturnType<typeof projectSessionRow>) => void,
+  previewOnly = false,
 ): Promise<void> {
   const metadata = options.metadataPath ?? path.replace(/(?:\.jsonl(?:\.zst[d]?)?)?$/u, '.meta.json')
   await readSessionMetadata(metadata)
@@ -47,13 +48,13 @@ async function scan(
       previous = row.entry.seq
     }
     visit(event, row)
-  })
+  }, previewOnly)
 }
 
 /** Scan the bounded log for detached summaries only, without writing a cache on reads. */
 export async function readSessionIndex(path: string, options: SessionIndexOptions = {}): Promise<PagedSessionIndexEntry[]> {
   const entries: PagedSessionIndexEntry[] = []
-  await scan(path, options, (_event, row) => { if (row !== undefined) entries.push(row.entry) })
+  await scan(path, options, (_event, row) => { if (row !== undefined) entries.push(row.entry) }, true)
   return entries
 }
 

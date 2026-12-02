@@ -62,6 +62,20 @@ it('reads concatenated frames around skippable data, split UTF-8, and an incompl
   expect((await readSessionPage(archive)).items[0]?.parts).toEqual([{ kind: 'text', text: '跨帧😀' }])
 })
 
+it('preserves escaped index prefixes and rejects invalid escapes beyond the preview', async () => {
+  const { live } = await fixture()
+  const prefix = '\x00'.repeat(279) + '"'
+  const content = prefix + '汉😀\\'.repeat(1_000)
+  const goodRow = line(assistant(1, [text(content)]))
+  await writeFile(live, goodRow)
+  expect((await readSessionIndex(live))[0]?.preview).toBe(prefix)
+  expect((await readSessionPage(live)).items[0]?.parts).toEqual([{ kind: 'text', text: content }])
+  const closing = '"}]}}}\n'
+  expect(goodRow.endsWith(closing)).toBe(true)
+  await writeFile(live, goodRow.slice(0, -closing.length) + '\\x' + closing)
+  await expect(readSessionIndex(live)).rejects.toMatchObject({ code: 'CORRUPT_SESSION_LOG' })
+})
+
 it('preserves content order and correlates reused provider call IDs by native turn and step', async () => {
   const { live } = await fixture()
   const rows = [1, 2].flatMap(turn => [
@@ -131,8 +145,8 @@ it('loads bounded large-line previews with limited RSS and rejects a 50 MiB deco
   const { archive } = await fixture()
   const rowBytes = 2 * MiB
   const archiveFrames = Array.from({ length: 25 }, (_, seq) => {
-    const prefixBytes = Buffer.byteLength(line(user(seq, '')))
-    return zstdCompressSync(Buffer.from(line(user(seq, 'X'.repeat(rowBytes - prefixBytes)))))
+    const prefixBytes = Buffer.byteLength(line(assistant(seq, [text('')])))
+    return zstdCompressSync(Buffer.from(line(assistant(seq, [text('X'.repeat(rowBytes - prefixBytes))]))))
   })
   expect(rowBytes * archiveFrames.length).toBe(50 * MiB)
   await writeFile(archive, Buffer.concat(archiveFrames.slice(0, 16)))
@@ -155,9 +169,10 @@ it('loads bounded large-line previews with limited RSS and rejects a 50 MiB deco
     `, archive,
   ], { env: { ...process.env, TSX_TSCONFIG_PATH: resolve('tsconfig.base.json') } })
   const { index, elapsed, rssDelta, heapDelta } = JSON.parse(stdout) as {
-    index: { preview: string }[]; elapsed: number; rssDelta: number; heapDelta: number
+    index: { kind: string; preview: string }[]; elapsed: number; rssDelta: number; heapDelta: number
   }
   expect(index).toHaveLength(16)
+  expect(index.every(item => item.kind === 'assistant/message')).toBe(true)
   expect(index.every(item => item.preview === 'X'.repeat(280))).toBe(true)
   expect(detachSlicedString('😀'.repeat(100_000).slice(10, 60))).toBe('😀'.repeat(25))
   console.info(`S34 large archive index 32 MiB: ${elapsed.toFixed(1)} ms, peak RSS delta ${(rssDelta / MiB).toFixed(1)} MiB, retained heap delta ${(heapDelta / MiB).toFixed(1)} MiB`)

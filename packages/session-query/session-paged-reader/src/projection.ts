@@ -78,7 +78,7 @@ export function projectSessionRow(event: unknown, includeInternal: boolean): Ses
   const parent = row.parentSeq ?? data?.parentSeq
   const parentSeq = isSequence(parent) && parent < row.seq ? parent : undefined
   return {
-    entry: { seq: row.seq, kind: body.kind, preview: copyPreview(preview.trimStart()),
+    entry: { seq: row.seq, kind: detachSlicedString(body.kind), preview: copyPreview(preview),
       ...(parentSeq === undefined ? {} : { parentSeq }) },
     body,
   }

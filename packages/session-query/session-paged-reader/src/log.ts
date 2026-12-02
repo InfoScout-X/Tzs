@@ -7,6 +7,9 @@ import { TzsError } from '@tzs/error'
 
 const MiB = 1024 * 1024
 const chunkBytes = 64 * 1024
+// Retain enough bytes for a 280-unit preview even when every character is escaped.
+const indexStringBytes = 2048
+const jsonEscapes = [34, 47, 92, 98, 102, 110, 114, 116]
 export const SESSION_LOG_LIMITS = Object.freeze({
   compressed: 8 * MiB, frame: 8 * MiB, decoded: 32 * MiB, line: 2 * MiB,
 })
@@ -97,8 +100,46 @@ async function* decodedFrames(data: Buffer): AsyncGenerator<Buffer> {
   }
 }
 
+function hex(byte: number): boolean {
+  return (byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 70) || (byte >= 97 && byte <= 102)
+}
+
+/** Shorten overlong JSON strings for index scans without allocating the full decoded body. */
+function indexJson(line: Buffer): Buffer {
+  if (line.length <= indexStringBytes) return line
+  const spans: Buffer[] = []
+  let copied = 0
+  for (let quote = line.indexOf(34); quote !== -1; quote = line.indexOf(34, quote + 1)) {
+    const start = quote + 1
+    let end = start
+    let cursor = start
+    for (; cursor < line.length; cursor += 1) {
+      const byte = line[cursor]!
+      if (byte === 34) break
+      if (byte < 32) return line
+      if (byte === 92) {
+        const escape = line[++cursor]
+        if (escape === 117) {
+          for (let digit = 0; digit < 4; digit += 1) if (!hex(line[++cursor] ?? 0)) return line
+        } else if (escape === undefined || !jsonEscapes.includes(escape)) {
+          return line
+        }
+      }
+      if (cursor - start < indexStringBytes) end = cursor + 1
+    }
+    if (cursor >= line.length) return line
+    if (end !== cursor) {
+      while (end > start && (line[end]! & 0xc0) === 0x80) end -= 1
+      spans.push(line.subarray(copied, end))
+      copied = cursor
+    }
+    quote = cursor
+  }
+  return spans.length === 0 ? line : Buffer.concat([...spans, line.subarray(copied)])
+}
+
 /** Visit one decoded record at a time. Raw JSON lines never leave the scan. */
-export async function scanSessionLog(path: string, visit: (event: unknown) => void): Promise<void> {
+export async function scanSessionLog(path: string, visit: (event: unknown) => void, previewOnly: boolean): Promise<void> {
   const compressed = /\.jsonl\.zst[d]?$/u.test(path)
   const file = await open(path, 'r')
   try {
@@ -116,7 +157,7 @@ export async function scanSessionLog(path: string, visit: (event: unknown) => vo
       if (line.length === 0 || (line.length === 1 && line[0] === 13)) return
       let value: unknown
       try {
-        value = JSON.parse(line.toString('utf8'))
+        value = JSON.parse((previewOnly ? indexJson(line) : line).toString('utf8'))
       } catch {
         if (tail) return
         throw corruptLog()
