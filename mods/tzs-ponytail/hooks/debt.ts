@@ -172,11 +172,15 @@ const ENTRY_MARKER = /(?:\/\/|\/\*)\s*shortcut:\s*(.+?)(?:\s*\*\/)?\s*$/u
 
 /**
  * The store key a project's ledger lives under.
+ *
+ * Backslashes fold to forward slashes here rather than at each caller: the
+ * project root arrives from a host that spells paths natively, while the key
+ * must be one string per directory on every platform.
  * @param canonicalRoot the realpath-normalised project root, so two spellings
  *   of one directory share a ledger and two projects never share one.
  */
 export function projectLedgerKey(canonicalRoot: string): string {
-  return `tzs.project.${canonicalRoot}`
+  return `tzs.project.${canonicalRoot.replaceAll('\\', '/')}`
 }
 
 /**

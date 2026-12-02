@@ -50,6 +50,20 @@ interface LevelReader {
   readonly session: { id(): Promise<string> }
 }
 
+/**
+ * One session's ponytail state.
+ *
+ * Keyed by session id, never held in a single closure cell: one mod instance
+ * serves every session in the process, so a shared `let level` would let the
+ * session opened last decide what an earlier one renders, and file its ledger
+ * rows under the wrong project.
+ */
+interface SessionState {
+  level: PonytailLevel
+  projectRoot: string
+  namedSlot: boolean
+}
+
 /** The named-slot capability, present only when the host mounted a registry. */
 interface SlotWriter {
   readonly prompt?: {
@@ -112,42 +126,60 @@ type EngineSlice = LevelReader & LedgerReader & SlotWriter
 export function register(on: On, options: PluginOptions): void {
   const configured = options.level
   const bridgeOn = on as unknown as BridgeRegistrar
+  /** The rule text is identical for every session, so one copy serves them all. */
   let rules = ''
+  /** One state cell per session id; nothing here is process-global. */
+  const sessions = new Map<string, SessionState>()
   /**
-   * The level the named slot renders at. A section's `text` is read
-   * synchronously at every assembly, so the level is cached here and refreshed
-   * by the command and by each prompt pass — never awaited from inside a render.
+   * The session whose turn is being assembled.
+   *
+   * A render is synchronous, so it cannot await `$.session.id()`. Whichever
+   * session dispatched last is the one the assembler is about to render: the
+   * host dispatches `prompt.context` before the request is built.
    */
-  let level: PonytailLevel = DEFAULT_PONYTAIL_LEVEL
-  /** Set when the host gave us a named slot: then the slot carries the rules, not a block. */
-  let namedSlot = false
-  /**
-   * The workspace the ledger is keyed by: the session's own cwd, so one mod
-   * instance serving sessions in different workspaces still files every row
-   * under the right project.
-   */
-  let projectRoot = ''
+  let rendered: SessionState | undefined
+  /** One slot per context: registering the same name twice throws. */
+  let slotRegistered = false
+
+  const stateOf = (sessionId: string): SessionState => {
+    let state = sessions.get(sessionId)
+    if (state === undefined) {
+      state = { level: DEFAULT_PONYTAIL_LEVEL, projectRoot: '', namedSlot: false }
+      sessions.set(sessionId, state)
+    }
+    return state
+  }
 
   const levelOf = async ($: LevelReader): Promise<PonytailLevel> =>
     resolvePonytailLevel(await $.store.get(levelKeyOf(await $.session.id())), configured)
 
   /** The root a ledger is keyed by; forward slashes, so one directory is one key. */
-  const rootOf = ($: SlotWriter, cwd?: string): string =>
-    (cwd ?? (projectRoot.length > 0 ? projectRoot : $.plugin?.root ?? '.')).replaceAll('\\', '/')
+  const rootOf = (state: SessionState, $: SlotWriter, cwd?: string): string =>
+    (cwd ?? (state.projectRoot.length > 0 ? state.projectRoot : $.plugin?.root ?? '.')).replaceAll('\\', '/')
+
+  /** The state of the session this dispatch belongs to. */
+  const currentState = async ($: LevelReader): Promise<{ id: string; state: SessionState }> => {
+    const id = await $.session.id()
+    return { id, state: stateOf(id) }
+  }
 
   on('session.start', async ($, e, next) => {
     rules = await loadPonytailRules(path => $.fs.read(path))
-    level = await levelOf($)
-    projectRoot = rootOf($ as unknown as SlotWriter, (e as { cwd?: string }).cwd)
+    const { state } = await currentState($)
+    state.level = await levelOf($)
+    state.projectRoot = rootOf(state, $ as unknown as SlotWriter, (e as { cwd?: string }).cwd)
     const slot = $ as unknown as SlotWriter
-    if (typeof slot.prompt?.section === 'function') {
+    rendered = state
+    if (typeof slot.prompt?.section === 'function' && !slotRegistered) {
       // One slot, registered once, re-read on every assembly: `off` renders the
       // empty string and the assembler drops it, so the slot costs zero bytes
       // without ever moving — which is what keeps the cached prefix stable.
+      // The closure reads whichever session dispatched last, so a session that
+      // answered `off` renders no rules while its neighbour still gets them.
       slot.prompt.section(SECTION_NAME, slot.prompt.order('PONYTAIL_RULES'), () =>
-        level === 'off' ? '' : rules,
+        rendered?.level === 'off' ? '' : rules,
       )
-      namedSlot = true
+      slotRegistered = true
     }
     await $.command.register({
       name: 'ponytail',
@@ -164,7 +196,9 @@ export function register(on: On, options: PluginOptions): void {
     const chosen = parsePonytailLevel(e.args)
     const key = levelKeyOf(await $.session.id())
     if ((await $.store.get(key)) !== chosen) await $.store.set(key, chosen)
-    level = chosen
+    const { state } = await currentState($)
+    state.level = chosen
+    rendered = state
     return {
       text:
         chosen === 'full'
@@ -178,7 +212,8 @@ export function register(on: On, options: PluginOptions): void {
       if (command !== 'ponytail-debt') {
         return next({ ...e, args: report.skill })
       }
-      const ledger = parseLedger(await $.store.get(projectLedgerKey(rootOf($, undefined))))
+      const { state } = await currentState($)
+      const ledger = parseLedger(await $.store.get(projectLedgerKey(rootOf(state, $, undefined))))
       if (ledger.entries.length > 0) {
         return { text: renderDebtLedger(ledger.entries.map(toHit)) }
       }
@@ -191,9 +226,15 @@ export function register(on: On, options: PluginOptions): void {
 
   on('prompt.context', async ($, e, next) => {
     if (rules.length === 0) rules = await loadPonytailRules(path => $.fs.read(path))
-    level = await levelOf($)
-    if (namedSlot) return next(e)
-    if (level === 'off') return next(e)
+    const { state } = await currentState($)
+    state.level = await levelOf($)
+    // The assembler is about to render this session's slot.
+    rendered = state
+    if (state.namedSlot || slotRegistered) {
+      state.namedSlot = true
+      return next(e)
+    }
+    if (state.level === 'off') return next(e)
     return next({ ...e, blocks: [...e.blocks, { name: BLOCK_NAME, text: rules }] })
   })
 
@@ -216,16 +257,24 @@ export function register(on: On, options: PluginOptions): void {
   bridgeOn('tools.post-execute', async ($, e, next) => {
     const batch = e as unknown as ToolBatch
     if (!batch.ok || batch.relPaths.length === 0) return next(e)
-    const key = projectLedgerKey(batch.projectRoot ?? rootOf($, undefined))
+    const { state } = await currentState($)
+    const key = projectLedgerKey(batch.projectRoot ?? rootOf(state, $, undefined))
     let ledger = parseLedger(await $.store.get(key))
     for (const relPath of batch.relPaths) {
       let text: string
       try {
         text = await $.fs.read(relPath)
       } catch (error) {
-        // A path the guard refused, or a file the tool removed again: the ledger
-        // keeps what it had rather than failing the turn over bookkeeping.
-        $.ui.log(`ponytail: skipped ${relPath}: ${error instanceof Error ? error.message : String(error)}`)
+        const reason = error instanceof Error ? error.message : String(error)
+        const missing = (error as { readonly code?: unknown }).code === 'ENOENT' || reason.startsWith('ENOENT')
+        // A refusal means the path was never ours: leave the ledger alone.
+        if (!missing) {
+          $.ui.log(`ponytail: skipped ${relPath}: ${reason}`)
+          continue
+        }
+        // The file is gone, so its rows are gone too: clearing them is what
+        // keeps a deleted comment from haunting the ledger for ever.
+        ledger = mergeLedger(ledger, relPath, [])
         continue
       }
       ledger = mergeLedger(ledger, relPath, scanEntries(relPath, text))

@@ -50,3 +50,19 @@ export const Config: z<Config> = z.object({
 export function apply(ctx: Context, config: Config): void {
   ctx.plugin(config.mode === 'native' ? NativeToolExecutor : PtcToolExecutor)
 }
+
+/**
+ * The turn report model — the three fixed blocks and the `shortcut:` ledger.
+ *
+ * Not deprecated: the executor selection above is legacy, but the report is the
+ * live contract between a finished turn and whatever renders it.
+ */
+export {
+  EMPTY_WORK_REPORT,
+  buildWorkReport,
+  isValidationTool,
+  parseWorkReportBlocks,
+  type WorkReport,
+  type WorkReportInput,
+  type WorkReportShortcut,
+} from './report.ts'

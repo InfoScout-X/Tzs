@@ -97,7 +97,8 @@ export interface ModHost {
   readonly fs: { readonly read: (relPath: string) => Promise<string> }
   readonly process: ModProcessPort
   readonly command: { readonly register: (definition: ModCommandDefinition) => Promise<void> | void }
-  readonly prompt: ModPromptPort
+  /** Absent when the host has no named-slot registry; a mod must guard for that. */
+  readonly prompt?: ModPromptPort
   readonly ui: { readonly log: (message: string) => void }
   readonly plugin: { readonly root: string }
 }
@@ -107,7 +108,8 @@ export interface ModHookPorts {
   readonly settings: ModSettingsPort
   readonly workspaceGuard: ModWorkspaceGuardPort
   readonly process: ModProcessPort
-  readonly prompt: ModPromptPort
+  /** Omitted when the host has no named-section registry. */
+  readonly prompt?: ModPromptPort
   readonly sessionId: () => Promise<string>
   /** Reads a path the bridge already proved is inside the workspace. */
   readonly readText: (absolutePath: string) => Promise<string>
@@ -137,6 +139,16 @@ export interface ModHookMount {
 
 /** Keys whose values a mod must not see: redacted by name, one level deep. */
 const SECRET_KEY = /(token|secret|password|passwd|api[_-]?key|credential|bearer|cookie)/iu
+
+/**
+ * The only key prefixes a mod may reach through `$.store`.
+ *
+ * A mod's bookkeeping is session- and project-scoped; everything else in the
+ * settings store belongs to the harness, so an unlisted key is refused rather
+ * than redacted — redaction would still let a mod name `llm.apiKey` and learn
+ * whether it exists.
+ */
+export const MOD_STORE_PREFIXES: readonly string[] = Object.freeze(['tzs.session.', 'tzs.project.'])
 
 /**
  * Replace secret-looking values with a marker.
@@ -175,10 +187,19 @@ export function mountModHooks(
 
   const hostFor = (root: string): ModHost => ({
     store: {
-      get: key => ports.settings.read(key),
-      set: async (key, value) => { await ports.settings.write(key, value) },
-      delete: async key => { await ports.settings.remove(key) },
-      keys: async prefix => ports.settings.keys(prefix),
+      // A mod reaches only its own namespaces: the settings store also holds the
+      // harness's credentials, and a redacted `undefined` still tells a mod which
+      // keys exist, so an unlisted key is refused outright.
+      get: async key => ports.settings.read(assertModKey(key)),
+      set: async (key, value) => { await ports.settings.write(assertModKey(key), value) },
+      delete: async key => { await ports.settings.remove(assertModKey(key)) },
+      keys: async prefix => {
+        if (prefix !== undefined) return ports.settings.keys(assertModPrefix(prefix))
+        // No prefix means "my keys", never "every key": the two mod namespaces,
+        // listed separately, so the settings store is never enumerated wholesale.
+        const listed = await Promise.all(MOD_STORE_PREFIXES.map(known => ports.settings.keys(known)))
+        return listed.flat()
+      },
     },
     settings: { read: async key => redactSetting(await ports.settings.read(key)) },
     session: { id: ports.sessionId },
@@ -193,7 +214,7 @@ export function mountModHooks(
     },
     process: ports.process,
     command: { register: async definition => { await ports.registerCommand?.(definition) } },
-    prompt: ports.prompt,
+    ...(ports.prompt === undefined ? {} : { prompt: ports.prompt }),
     ui: { log },
     plugin: { root },
   })
@@ -226,24 +247,51 @@ export function mountModHooks(
 
   const dispatch = async (event: string, payload: unknown): Promise<unknown> => {
     let current = payload
-    let answer: unknown
-    for (const binding of bindings.filter(entry => entry.event === event && matches(entry.matcher, current))) {
-      if (!live) return answer
-      answer = await binding.hook(
+    // Matched once, against the payload the host sent: a hook that rewrites the
+    // payload must not pull in listeners the host never addressed.
+    const matched = bindings.filter(entry => entry.event === event && matches(entry.matcher, payload))
+    for (const binding of matched) {
+      if (!live) return current
+      let advanced = false
+      const answer = await binding.hook(
         hostFor(binding.root),
         current as never,
-        async (next: never) => { current = next; return answer },
+        async (next: never) => { advanced = true; current = next; return current },
       )
-      if (answer !== undefined) current = answer
+      // Not calling `next` is how a hook answers instead of the ones below it:
+      // the chain stops here, exactly as the engine's own hooks behave.
+      if (!advanced) return answer === undefined ? current : answer
     }
-    return answer
+    return current
   }
 
   return {
-    dispatch: async (event, payload) => (live ? await dispatch(event, payload) : undefined),
+    // After release the event is a no-op and the payload passes through
+    // untouched, so a late dispatch can never rewrite state.
+    dispatch: async (event, payload) => (live ? await dispatch(event, payload) : payload),
     dispose,
     get live() { return live },
   }
+}
+
+/**
+ * Refuse a key outside the mod namespaces.
+ * @param key the key a mod asked for.
+ * @returns the same key, when a mod owns it.
+ */
+function assertModKey(key: string): string {
+  if (MOD_STORE_PREFIXES.some(prefix => key.startsWith(prefix))) return key
+  throw new Error(`sandbox-denied: "${key}" is outside the mod store`)
+}
+
+/**
+ * Refuse a key listing that could reach outside the mod namespaces.
+ * @param prefix the prefix a mod asked for.
+ * @returns the same prefix, when it stays inside one mod namespace.
+ */
+function assertModPrefix(prefix: string): string {
+  if (MOD_STORE_PREFIXES.some(known => prefix.startsWith(known) || known.startsWith(prefix))) return prefix
+  throw new Error(`sandbox-denied: "${prefix}" is outside the mod store`)
 }
 
 /**

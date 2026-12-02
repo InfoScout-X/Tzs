@@ -49,6 +49,8 @@ interface HarnessOptions {
   readonly grep?: string
   /** Files the workspace guard lets through, keyed by relative path. */
   readonly files?: Map<string, string>
+  /** Paths the guard refuses, which is a refusal and not a deleted file. */
+  readonly denied?: readonly string[]
   /** Whether the host mounts a named prompt slot, as production does after S19.2. */
   readonly prompt?: boolean
 }
@@ -106,7 +108,13 @@ function harness(init: HarnessOptions = {}) {
     },
     fs: {
       read: async (path: string) => {
-        const file = files.get(path.replace(/^\.\//u, ''))
+        const relPath = path.replace(/^\.\//u, '')
+        if (init.denied?.includes(relPath) === true) {
+          // A refusal must never be mistaken for a deleted file: the ledger is
+          // keyed by project, so guessing here would clear rows we do not own.
+          throw new Error(`sandbox-denied: ${relPath}`)
+        }
+        const file = files.get(relPath)
         if (file !== undefined) return file
         if (path !== PONYTAIL_RULES_PATH || init.rulesText === undefined) {
           throw new Error(`ENOENT: ${path}`)
@@ -532,13 +540,28 @@ describe('T8 incremental ledger', () => {
   })
 
   it('logs and skips a path the guard refused', async () => {
-    const app = await live()
+    const app = await live({ denied: ['src/missing.ts'] })
 
     await app.postExecute({ ok: true, relPaths: ['src/missing.ts'] })
 
     expect(app.logged).toHaveLength(1)
     expect(app.logged[0]).toContain('src/missing.ts')
     expect(parseLedger(app.store.get(projectLedgerKey('/repo'))).entries).toEqual([])
+  })
+
+  it('clears a file\'s rows when the file itself was deleted', async () => {
+    const app = await live()
+    app.files.set('src/a.ts', marker('deleted, revisit later'))
+    await app.postExecute({ ok: true, relPaths: ['src/a.ts'] })
+    expect(parseLedger(app.store.get(projectLedgerKey('/repo'))).entries).toHaveLength(1)
+
+    // The next batch names the same path after the file is gone: ENOENT means
+    // the rows have no source any more, so they go. A refusal is not that.
+    app.files.delete('src/a.ts')
+    await app.postExecute({ ok: true, relPaths: ['src/a.ts'] })
+
+    expect(parseLedger(app.store.get(projectLedgerKey('/repo'))).entries).toEqual([])
+    expect(app.logged).toHaveLength(0)
   })
 
   it('caps a 505 row ledger at 500 and says it truncated', async () => {
