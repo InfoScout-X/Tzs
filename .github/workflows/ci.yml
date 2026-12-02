@@ -8,6 +8,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Same gate set, same order. Only the trigger is manual, so a run whose
+  # delivery event was lost can be re-requested without an empty commit.
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
