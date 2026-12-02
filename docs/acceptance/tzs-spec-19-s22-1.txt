@@ -1,0 +1,184 @@
+TZS-SPEC-19 v1.2 切片验收记录
+2026-12-02 · Windows · Asia/Shanghai
+规格文件 feasibility-study/19-dsh-ecosystem-integration-and-ponytail-spec.md
+规格 SHA-256 F626F4C777F85FCD7BB178F00C776928F6B7F13A0E7ECBEFE30A116D5EEDD6D4
+分支 feat/s22-1-ci-12m（基于 main 16fc096）
+工作树 d:\MyProject\Test.Project\personal-agent\work\tzs-s22-ci
+PR https://github.com/InfoScout-X/Tzs/pull/7
+
+范围：S22.1 的 CI 总耗时攻坚与 DOC1–DOC4 核对。目标为 TZS-SPEC-19 §12.5 的
+"双平台均绿且各不超过 12 分钟"。本节只调整测试排程与 Windows 准备步骤的可见性，
+不新增、不删除、不跳过、不重排任何一道门禁，不改动任何测试文件与断言。
+
+=== 瓶颈定位（先量后改） ===
+
+基线取同一源码 main 16fc096 的 push run 46853848402（jobs 143365355931 / 143365356343），
+不做跨 commit 比较。两者逐 step 秒数：
+
+  step                      Windows   Ubuntu
+  install                        37       19
+  build                         238      169
+  typecheck                      15        8
+  lint                           36       25
+  vitest                        318      221
+  test:contract                   3        2
+  test:conformance                3        2
+  build:desktop-electron         22       10
+  test:e2e                       26        9
+  verify:cordis-api               4        3
+  verify:persistence-format       3        1
+  verify:third-party-notices      1        1
+  check:identity                 10        3
+  check:reuse                     1        0
+  job 总墙钟                     766      487
+
+PR #4 / PR #5 上报的 Windows 796–908 s 来自更早的 commit 7ba99e1 / 8d26fe5，
+本节的"改前"一律以同源码 766 s 为准，796–908 s 仅作旁证。
+
+build 内部六道 gate（Windows 基线）：host-typert 10003 ms、host-references 73813 ms、
+client-references 195494 ms、bundle 11206 ms、client-check 11492 ms、host-check 19167 ms，
+build PASS 235877 ms。两条关键事实：
+
+1. runner 只有 2 个可用 CPU。日志逐次打印 "build: complete with 2 worker(s)
+   (2 available CPU(s))"，所以"4 vCPU、3 核空转"的前提不成立。client-references
+   195–213 s 与 host-references 61–84 s 并行，前者结束后到 bundle 之间那一段，
+   实际上是单核在跑一个大 tsc——这是 tsc 的固有形状，不是排程失误：
+   TS 6.0.3 的 tsc -b 没有并行开关（--help --all 里只有 -b / -i / --tsBuildInfoFile /
+   --assumeChangesOnlyAffectDirectDependencies），client 引用图是单个 96 项目、
+   1325 文件的强连通分量，关键路径 593 文件 = 完美双核均分的 89%，没有可再切的空间。
+
+2. vitest 的 heavy-io 分组是一段纯单核尾巴。fileParallelism: false 会让
+   Vitest 把该 project 的 maxWorkers 强制为 1（coverage chunk 第 223 行注释：
+   "ignore user config, parallelism cannot be implemented without limiting workers"），
+   而分组之间严格串行（cli-api 第 3691–3784 行的 for-of + await allSettled）。
+   九个文件连续跑 60.7 s（基线）／65.3 s／64.0 s，另一个核全程空闲。
+   按文件耗时统计，unit 段 303 s 窗口里有 77 s 一个文件都没在跑、
+   141 s 只有一个文件在跑，平均并发 1.07。
+
+=== 改动 ===
+
+1. vitest.config.ts：把原本 9 个文件的 heavy-io 串行分组收回到 unit 池，
+   只保留一个单文件分组 browser-io（groupOrder 1、fileParallelism: false），
+   成员是 packages/agent/agent-loop/tests/s7-browser-use-and-lsp.spec.ts ——
+   它真的会拉起 Chromium（BrowserUsePlaywrightMcp，timeout 180000），
+   在争抢的机器上正是"慢主机变成假失败"的来源。
+
+   收回其余八个的依据是逐个核对而不是推断：九个文件全部用 mkdtemp/tmpdir 隔离
+   临时目录；全仓库 packages/**/tests 与 apps/**/tests 中不存在固定端口
+   （grep port:/listen( 无命中）；唯一的 PATH 注入
+   apps/desktop-host/tests/s18-integrated-runtime.spec.ts:82 shimOnPath() 是
+   进程内 mkdtempSync 建的目录，并在 afterEach 里还原；
+   apps/desktop-host/tests/s10-direct-chat-fullstack.spec.ts:535 的
+   join(harness.workspaceDir, '.tzs', 'skills') 在每次运行自己的 workspace 内。
+
+   maxWorkers 保持 main 原值 defaultParallelism(...)，即 runner 上 2 个 fork。
+   曾试过把 CI 的 fork 预算抬高（先 ×2 = 4，后 +1 = 3），实测无效且有害：
+   4 fork 时并发从 1.04 升到 2.1，但每个文件慢 1.7–2.1 倍，CPU 总和从 246 s
+   涨到 512 s，总墙钟一次 693 s 一次 770 s，纯噪声；3 fork 时
+   packages/api/gateway/tests/stream-server.host.spec.ts 的
+   "counts a downlink write that waited in the send buffer as liveness"
+   在 30064 ms 触顶 testTimeout 30_000 —— 那是一句纯挂钟活性断言
+   （20 ms 心跳 + vi.waitFor），争抢下必然漂移。两个方案都已回退。
+
+2. .github/workflows/ci.yml 的 "Prepare Windows runner storage"：
+   原来的两段 try { ... -ErrorAction Stop } catch {} 会把策略拒绝完全吞掉，
+   日志里看不出排除到底生效没有。改为把结果打出来，并把 node_modules 加入排除列表。
+   本 runner 实测输出：
+
+     exclusion paths in effect: C:\; D:\; D:\a\_temp; D:\a\Tzs\Tzs; D:\a\Tzs\Tzs\node_modules
+     realtime protection: False
+
+   即两次调用都真的生效了。这一步的时长（5–6 s）与 TEMP/TMP 设置保持原样，
+   门禁序列一条未动。
+
+3. 试过并回退的：把 host-check 提前到 client-references 窗口内、让 client-check
+   不等 bundle（目的是填满那条空转的核）。实测在 2 CPU 上两个 CPU 密集型 tsc
+   同时跑会各自慢约 4 倍：client-check 11.5 s → 47.2 s、bundle 11.2 s → 48.5 s、
+   host-check 19.2 s → 26.5 s，build 从 235877 ms 涨到 324764 ms，净亏 89 s。
+   "检查等 bundle" 原本是内存约束（8 GiB × 3 进程在 16 GiB 机器上 exit 0xC0000005），
+   在 2 核上它同时也是吞吐最优顺序。已按 main 原样恢复，
+   scripts/build.ts 与 scripts/parallelism.ts 相对 main 零 diff。
+
+=== 前后计时对照 ===
+
+同一源码、同一批锁定 runner、同一条 ci.yml 门禁序列，只数第一道门禁到最后一道结束：
+
+  运行                                           Windows   Ubuntu
+  main 16fc096（run 46853848402）                  766 s    487 s
+  分支首次 run 46893350518 / commit d3dbbb4        654 s    629 s
+  同 run 复跑（稳定性确认，jobs 143510754523/5079） 677 s    637 s
+
+Windows：766 s → 654 s / 677 s，两次都在 720 s 以内，最差值余量 43 s。
+Ubuntu：两次 629 s / 637 s，也在 720 s 以内。Ubuntu 相对 487 s 的基线变慢是
+runner 抖动而非本改动所致——本次改动只删一段串行尾巴，不可能给任何平台增加工作量；
+Ubuntu build 在同一时段从 169 s 变成 261–263 s，vitest 从 221 s 变成 243–249 s，
+与该基线 run 恰好落在快机器上的事实一致。PR #4/#5 的 Ubuntu 区间为 543–678 s，
+两次新运行都落在这个区间内。
+
+分步对照（Windows，秒；"复跑"为 job 143510755079）：
+
+  step                      main  首次  复跑
+  install                     37    20    24
+  build                      238   233   241
+  typecheck                   15    14    14
+  lint                        36    32    33
+  vitest                     318   252   260
+  test:contract                3     3     2
+  test:conformance             3     3     3
+  build:desktop-electron      22    18    19
+  test:e2e                    26    20    19
+  五道 verify/check            19    17    18
+  其余（setup/checkout/post）  49    42    44
+  总墙钟                     766   654   677
+
+vitest 内部（Windows）：基线 Duration 315.03s（transform 38.93 / import 138.80 /
+tests 323.80 / environment 9.82）；首次 249.81s（26.84 / 123.11 / 277.66 / 8.32）；
+复跑 257.32s（27.78 / 121.99 / 293.79 / 8.23）。串行尾巴从 62.5 s 降到 6.4 s
+（只剩 s7-browser-use 一个文件），这是唯一一处稳定可复现的净收益。
+
+build 内部（Windows，复跑）：host-typert 10642 ms、host-references 63290 ms、
+client-references 199095 ms、bundle 10650 ms、client-check 10474 ms、
+host-check 17830 ms，build PASS 238223 ms。
+
+=== 全量性与断言 ===
+
+两次运行的用例集合完全一致，与基线逐项相同：
+
+  Test Files  255 passed | 2 skipped (257)
+  Tests  4287 passed | 39 skipped (4326)
+
+分组改为 unit 256 个文件 + browser-io 1 个文件；改动前后按 include/exclude
+逐条求并集比对，missing 0、extra 0、overlap 0，browser-io 精确解析为
+packages/agent/agent-loop/tests/s7-browser-use-and-lsp.spec.ts。
+没有任何标注被放宽：testTimeout 30_000、hookTimeout 30_000、
+expect.poll 15_000/100 全部为 main 原值，heavy-io 原有的 fileParallelism: false
+语义原封不动地保留在 browser-io 上。SQLite 持久性相关用例全部在 unit 池中通过。
+
+=== DOC1–DOC4 ===
+
+四份文档在真实 CI 里全部对齐（本地 verify:persistence-format 需要 lib/ 产物，
+本机无法冷构建，故以 CI 为准）：
+
+  pnpm run verify:cordis-api             退出码 0  gen-cordis-api: contract catalog matches
+  pnpm run verify:persistence-format     退出码 0  gen-persistence-format: format fingerprint matches
+  pnpm run verify:third-party-notices    退出码 0  THIRD_PARTY_NOTICES.md is up to date.
+
+DOC4 feasibility-study/18-dsh-ecosystem-migration-spec.ARCHIVE.md 已在归档位
+（62328 字节，单条导入 commit 50faad5），本次不需要改动。该文件 §4.3 里自己的
+DOC1 指向 docs/runbooks/EXTERNAL-PLUGINS.md，与 doc-19 §4.3 的编号不同；
+docs/runbooks/** 不在本节允许改动范围内，故只记录不改动。
+
+其余门禁同一次运行的结果：
+  pnpm run lint                 0 warnings 0 errors
+  node tools/identity/gate.mjs .  GATE PASS — 0 命中
+  pnpm run check:reuse          PASS — 检查 0 个新文件，跳过 0 个，豁免 0 个
+
+=== 文件清单 ===
+
+修改 vitest.config.ts（heavy-io 九文件分组 → browser-io 单文件分组）
+修改 .github/workflows/ci.yml（Windows 准备步骤输出 Defender 实际生效状态）
+新增 docs/acceptance/tzs-spec-19-s22-1.txt
+
+scripts/build.ts、scripts/parallelism.ts、scripts/compile-referenced-projects.ts
+相对 main 无 diff；apps/**、packages/**、mods/**、docs/runbooks/**、
+pnpm-lock.yaml 均未触碰。
