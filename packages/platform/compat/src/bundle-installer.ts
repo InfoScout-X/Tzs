@@ -1820,7 +1820,11 @@ export class BundleInstaller {
       const raw = await readFile(join(packageDir, 'package.json'), 'utf8').catch(() => undefined)
       const installed: TzsPackageManifest | undefined = raw === undefined ? undefined : JSON.parse(raw)
       const isSelected = selected.includes(name)
-      const isBundle = installed !== undefined && readPackageBundle(installed) !== undefined
+      const bundle = installed === undefined ? undefined : readPackageBundle(installed)
+      const isBundle = bundle !== undefined
+      const firstPatch = bundle === undefined ? undefined : Array.isArray(bundle.patch) ? bundle.patch[0] : bundle.patch
+      const patchFile = firstPatch === undefined ? undefined : join(packageDir, firstPatch)
+      const patchText = patchFile === undefined ? undefined : await readFile(patchFile, 'utf8').catch(() => undefined)
       const blocked = log.operations.some(record =>
         record.target === name && (record.phase === 'recovery_required' || RECOVERABLE_PHASES.has(record.phase)))
       rows.push({
@@ -1831,8 +1835,10 @@ export class BundleInstaller {
         selected: isSelected,
         active: isSelected && isBundle && !blocked,
         source: dependencies[name] === undefined ? 'builtin' : 'installed',
-        patchPath: null,
-        rows: 1,
+        patchPath: patchFile ?? null,
+        // §5.4 counts the loader rows this bundle contributes; the patch's `- id:` entries are
+        // that count. An unreadable patch keeps the historical placeholder of one row.
+        rows: patchText === undefined ? 1 : (patchText.match(/^\s*-\s+id:/gm) ?? []).length,
         lastError: blocked
           ? { code: 'recovery-required', message: 'A previous operation on this bundle needs compensation.' }
           : isSelected && !isBundle

@@ -1,0 +1,60 @@
+{
+  "name": "tzs-base",
+  "description": "The builtin desktop bundle: one patch that turns the minimal echo composition root into the full desktop capability set.",
+  "version": "0.2.2-rc.5",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://example.invalid/tzs.git",
+    "directory": "packages/util/tzs-base"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "tzs": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/agent": "workspace:*",
+    "@tzs/agent-loop": "workspace:*",
+    "@tzs/api-gateway": "workspace:*",
+    "@tzs/api-remote-access": "workspace:*",
+    "@tzs/api-remotes": "workspace:*",
+    "@tzs/api-settings-controller": "workspace:*",
+    "@tzs/client-modules": "workspace:*",
+    "@tzs/client-ui-session-status": "workspace:*",
+    "@tzs/commands": "workspace:*",
+    "@tzs/config-editor": "workspace:*",
+    "@tzs/llm": "workspace:*",
+    "@tzs/session": "workspace:*",
+    "@tzs/session-persistence-sqlite": "workspace:*",
+    "@tzs/session-projection": "workspace:*",
+    "@tzs/settings": "workspace:*",
+    "@tzs/system-prompt": "workspace:*",
+    "@tzs/token-meter": "workspace:*",
+    "@tzs/tool-executor-native": "workspace:*",
+    "@tzs/tools": "workspace:*",
+    "@tzs/typert-registry": "workspace:*"
+  },
+  "files": [
+    "cordis.patch.yml",
+    "lib/index.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ]
+}
