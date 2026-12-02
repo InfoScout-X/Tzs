@@ -1,4 +1,4 @@
 {
-  "description": "Hook entry reserved for the taint policy.",
+  "description": "Labels external tool results and checks tainted actions before execution.",
   "modules": ["./register.ts"]
 }
