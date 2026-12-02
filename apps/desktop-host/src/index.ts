@@ -341,7 +341,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     memory = new AmeMemoryStore(memoryPath)
     runStore = new AgentRunStore(join(args.stateDir, 'agent-runs.sqlite'))
     try {
-      llmRuntime = await startDesktopLlmRuntime({ stateDir: args.stateDir, runStore })
+      llmRuntime = await startDesktopLlmRuntime({ stateDir: args.stateDir, spillDir: args.spillDir, runStore })
     } catch (error) {
       llmStartupError = error instanceof Error ? error.message : String(error)
       process.stderr.write(`${HOST_PROGRAM_NAME}: LLM subsystem degraded on startup: ${llmStartupError}\n`)

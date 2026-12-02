@@ -9,22 +9,24 @@
  * per mode, ledger rows that survive a restart, and a diagnostics surface that cannot leak a path,
  * a session id or a token.
  */
-import { randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, join } from 'node:path'
+import { delimiter, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, it } from 'vitest'
 import { AmeMemoryStore } from '@tzs/ame-memory'
 import { startHost, type ContextHealthView, type RunningHost } from '@tzs/api'
 import { initProfile } from '@tzs/app-boot'
+import LocalAttachmentStore from '@tzs/attachment-local'
 import { BundleInstaller } from '@tzs/compat'
 import { Context } from '@tzs/cordis'
-import { LlmService, type ModelDescriptor } from '@tzs/llm'
+import { LlmService, createUserMessage, type LlmRequest, type ModelDescriptor } from '@tzs/llm'
 import { Session, SessionId } from '@tzs/session'
 import { AgentRunStore, ReactLoopWorkerAdapter } from '@tzs/worker-runtime'
 import { ContextRuntime } from '../src/context-runtime.ts'
 import { DirectChatService } from '../src/direct-chat.ts'
+import { startDesktopLlmRuntime } from '../src/llm-runtime.ts'
 
 const model: ModelDescriptor = {
   id: 'integrated-test',
@@ -34,7 +36,9 @@ const model: ModelDescriptor = {
   contextWindow: 128_000,
   maxOutputTokens: 4096,
   wireOverheadTokens: 16,
-  vision: false,
+  // A vision model on purpose: a text-only descriptor makes the registry project images away
+  // before the adapter bridge ever resolves them, so the P1 regression below could never fail.
+  vision: true,
   isFree: true,
   reasoning: { supported: false, canDisable: true, efforts: ['off'], defaultEffort: 'off', dialect: 'reasoning_effort', alwaysThinkingFactor: 1 },
   caching: { mode: 'none', accounting: 'inclusive', perAccountIsolated: false },
@@ -99,6 +103,7 @@ interface Fixture {
   readonly workerAdapter: ReactLoopWorkerAdapter
   readonly host: RunningHost
   readonly llmContext: Context
+  readonly llmRequests: LlmRequest[]
   readonly runStore: AgentRunStore
   readonly memory: AmeMemoryStore
   readonly directTree: { ctx?: Context }
@@ -107,7 +112,15 @@ interface Fixture {
   health(): Promise<Record<string, unknown>>
 }
 
-async function boot(): Promise<Fixture> {
+interface BootOptions {
+  readonly attachments?: boolean
+}
+
+/** Boot the production shape: one `LlmService` owned by the LLM tree, shared with both
+ * conversation trees. `attachments: false` reproduces the pre-fix Host, where the service
+ * tree had no attachment store — the state §S18.2's shared service must never be in.
+ */
+async function boot(options: BootOptions = {}): Promise<Fixture> {
   const root = mkdtempSync(join(tmpdir(), 'tzs-s18-integrated-'))
   scratch.push(root)
   const stateDir = join(root, 'state')
@@ -125,7 +138,13 @@ async function boot(): Promise<Fixture> {
   const memory = new AmeMemoryStore(join(stateDir, 'ame.sqlite'))
   const llmContext = new Context()
   await llmContext.plugin(LlmService)
+  // P1: `LlmService` resolves image bytes through its OWN tree's `attachments` service, so the
+  // store has to live here — not only in the conversation trees that share the service.
+  if (options.attachments !== false) {
+    await llmContext.plugin(LocalAttachmentStore, { dshHome: resolve(spillDir) })
+  }
   const llm = llmContext.llm
+  const llmRequests: LlmRequest[] = []
   llm.registerProvider({
     id: model.provider,
     displayName: model.displayName,
@@ -134,6 +153,7 @@ async function boot(): Promise<Fixture> {
     resolveModel: id => id === model.id ? model : undefined,
     complete: async () => { throw new Error('Expected a streamed request') },
     async * stream(request) {
+      llmRequests.push(request)
       yield {
         type: 'text-delta',
         text: request.purpose === 'compaction'
@@ -218,7 +238,7 @@ async function boot(): Promise<Fixture> {
   })
 
   return {
-    root, stateDir, workspace, runtime, directChat, workerAdapter, host, llmContext,
+    root, stateDir, workspace, runtime, directChat, workerAdapter, host, llmContext, llmRequests,
     runStore, memory, directTree, workerTree, call,
     health: async () => (await (await call('/health')).json()) as Record<string, unknown>,
   }
@@ -322,6 +342,68 @@ it('S18.6 reports both modes side by side over one ledger and survives a restart
   } finally {
     restarted.close()
   }
+})
+
+it('S18.2 keeps attachment access on the shared LlmService', async () => {
+  // The pre-fix Host shared one `LlmService` across trees but mounted the attachment store only
+  // in the conversation trees, so every image request died inside the provider bridge with
+  // `Image attachment storage is unavailable`. Both halves below ride the real bridge: the
+  // adapter request is inspected after `toCanonicalMessages` replaced the block with base64.
+  const shared = await boot()
+  const logo = readFileSync(resolve(import.meta.dirname, '../../web/public/tzs-logo.png'))
+  const ref = await shared.llmContext.attachments.saveImage({
+    data: logo, mediaType: 'image/png', name: 'tzs-logo.png',
+  })
+  const imageTurn = createUserMessage({
+    source: { kind: 'user' },
+    content: [
+      { type: 'text', text: 'What is in this picture?' },
+      { type: 'image', attachment: ref },
+    ],
+  })
+
+  const chunks: unknown[] = []
+  for await (const chunk of shared.llmContext.llm.stream({
+    provider: model.provider, model: model.id, messages: [imageTurn],
+  })) chunks.push(chunk)
+  expect(chunks.some(chunk => (chunk as { type?: string }).type === 'finish')).toBe(true)
+  expect(chunks.filter(chunk => (chunk as { reason?: { kind?: string } }).reason?.kind === 'error')).toEqual([])
+
+  const delivered = shared.llmRequests.at(-1)!.messages.at(-1)!.content
+  const image = Array.isArray(delivered) ? delivered.find(part => part.type === 'image') : undefined
+  expect(image).toMatchObject({ type: 'image', mimeType: 'image/png' })
+  // The adapter received the stored bytes, not a placeholder: recompute the digest the store
+  // names the object by. `saveImage` normalizes, so only the read-back bytes can match.
+  const base64 = image?.type === 'image' ? image.data : undefined
+  expect(base64).toBeTypeOf('string')
+  expect(`sha256:${createHash('sha256').update(Buffer.from(base64!, 'base64')).digest('hex')}`)
+    .toBe(String(ref.attachmentId))
+
+  // And the regression is real: drop the store and the same request fails at the bridge.
+  const orphan = await boot({ attachments: false })
+  const failed: unknown[] = []
+  for await (const chunk of orphan.llmContext.llm.stream({
+    provider: model.provider, model: model.id, messages: [imageTurn],
+  })) failed.push(chunk)
+  const finish = failed.find(chunk => (chunk as { type?: string }).type === 'finish') as
+    { reason?: { kind?: string; failure?: { message?: string } } } | undefined
+  expect(finish?.reason?.kind).toBe('error')
+  expect(finish?.reason?.failure?.message).toBe('Image attachment storage is unavailable')
+  expect(orphan.llmRequests).toEqual([])
+})
+
+it('S18.2 mounts the attachment store in the tree that owns the production LlmService', async () => {
+  // The fixture above proves the mechanism; this one proves the production boot actually wires it.
+  // Without the `spillDir` hand-off in `startDesktopLlmRuntime`, the real Host serves image
+  // requests through a tree that has no `attachments` service and P1 comes back.
+  const directory = mkdtempSync(join(tmpdir(), 'tzs-s18-llm-runtime-'))
+  scratch.push(directory)
+  const spillDir = join(directory, 'spill')
+  const runtime = await startDesktopLlmRuntime({ stateDir: directory, spillDir })
+  restores.push(() => runtime.dispose())
+  expect(runtime.ctx.get('attachments')).toBeDefined()
+  const readPath = runtime.ctx.get('attachmentReadPath')
+  expect(readPath?.({ attachmentId: 'sha256:abc' } as never)).toBe('attachment:sha256:abc')
 })
 
 it('S18.6 degrades the whole health board when the context runtime cannot answer', async () => {
