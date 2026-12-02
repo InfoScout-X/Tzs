@@ -1,0 +1,54 @@
+TZS-SPEC-19 v1.2 · S22.2 验收记录
+2026-12-02 · Windows x64 · Asia/Shanghai
+分支 feat/s22-2-installer，基线 16fc096af4395a5337d4548dd8bc5a1c26204ce0
+规格 feasibility-study/19-dsh-ecosystem-integration-and-ponytail-spec.md
+规格 SHA-256 F626F4C777F85FCD7BB178F00C776928F6B7F13A0E7ECBEFE30A116D5EEDD6D4
+切片 feasibility-study/handbook/06-SLICES-S20-TO-S22.md S22.2
+切片 SHA-256 FFDBB63BE314F95E5B6DB7F42A8E0FFD958DA3AE4467AE4A56AAB88F13849080
+
+=== 版本与载荷血缘 ===
+旧打包脚本写死 0.1.0，桌面清单原为 0.0.0。
+apps/desktop/package.json 的 0.2.0 统一派生安装器文件名、NSIS DisplayVersion
+及 resources/app/package.json 的 version。依赖声明和锁文件无差异。
+
+源路径 → win-unpacked/ 下的目标
+  Electron 工具链的 electron.exe → Tzs.exe
+  apps/desktop/dist-electron/{main,preload}.cjs → resources/app/dist-electron/
+  apps/desktop/dist-renderer/ → resources/app/dist-renderer/
+  apps/desktop/dist-runtime/primary-runtime/ → resources/primary-runtime/
+  apps/web/dist/ → resources/web-dist/
+  THIRD_PARTY_NOTICES.md → resources/THIRD_PARTY_NOTICES.md
+  presets/ → resources/presets/
+  组装时生成桌面清单 → resources/app/package.json
+
+已核对 apps/desktop-host/src/workbench.ts。打包后的 Host 从
+resources/primary-runtime/index.mjs 解析 ../presets/skills 和 ../presets/mcp/catalog.json。
+预设树包含 MCP catalog.json 和 LICENSE-AUDIT.md，以及 ponytail、ponytail-audit、
+ponytail-debt、ponytail-review 四份 SKILL.md 和同包 LICENSE。
+组装单测使用仓库的预设和第三方声明，并用临时产物模拟构建输出。
+测试覆盖逐字节复制、版本传播、NSIS 路径、关键文件缺失和工具链诊断。
+
+=== 本地自动化 ===
+  pnpm install --frozen-lockfile --offline  退出 0
+  node node_modules/vitest/vitest.mjs run scripts/package-win-exe.spec.ts --maxWorkers 1
+    退出 0，27/27 通过
+  pnpm run typecheck --serial  退出 0，5 道门禁通过（111967 ms）
+    本机 Node 子进程曾以 3221225477 或 3221226505 退出，无 TypeScript 诊断。
+    切换到本机备用 Node 24.22.3 后串行复跑通过。
+  pnpm run typecheck  退出 0，5 道门禁通过（10894 ms），沿用备用 Node
+  pnpm run lint（Oxlint）  退出 0
+  node tools/identity/gate.mjs .  退出 0，0 命中
+  pnpm run check:reuse  退出 0
+  pnpm run verify:third-party-notices  退出 0，声明与生成结果一致
+
+=== 冻结快照最终打包 ===
+本机进程、用户及系统环境未配置 TZS_ELECTRON_PATH 和 TZS_MAKENSIS_PATH。
+待配置工具链后在冻结快照执行最终打包。
+  冻结 Git SHA 和工具链版本  待记
+  Tzs-Setup-0.2.0-x64.exe SHA-256  待生成并核验
+  win-unpacked/Tzs.exe SHA-256  待生成并核验
+  SHA256SUMS.txt SHA-256 和清单匹配结果  待生成并核验
+  实际解包版的 resources 目录和逐文件血缘  待在隔离目录核验
+  0.1.0 升级与回退样本及 SHA-256  待确认
+
+S22.3 的干净机 8 步、升级回退和 5 项原始测量见 docs/runbooks/DOD-REPORT.md 的待填项。

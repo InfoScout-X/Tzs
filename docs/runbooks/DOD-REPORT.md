@@ -36,7 +36,52 @@ pnpm test:e2e
 
 ---
 
-## 3. Remaining External Release Engineering Steps (Outside In-Repo Test Harness)
+## 3. Windows x64 0.2.0 Delivery
+
+### S22.2 Installer and payload verification
+
+| Check | Evidence or result |
+| --- | --- |
+| Desktop manifest, packaged app manifest, installer filename and NSIS `DisplayVersion` agree | `scripts/package-win-exe.spec.ts` verifies version `0.2.0` |
+| Payload layout and required inputs | The same suite verifies copy fidelity and missing-input errors for the Electron entry points, renderer, Host entry point, web SPA, notices, MCP catalog and four ponytail skills with their license |
+| Local toolchain configuration | The same suite verifies canonical and legacy variables and checks the diagnostics for missing or invalid paths |
+| Frozen source snapshot and installation toolchain versions | Pending. Record the Git SHA and the Electron x64 and NSIS versions used for the release build |
+| Installer, portable executable and checksum manifest | Pending. Record SHA-256 for `Tzs-Setup-0.2.0-x64.exe`, `win-unpacked/Tzs.exe` and `SHA256SUMS.txt`. Compare the two executable hashes with the manifest |
+| Payload from the release snapshot | Pending. In an isolated directory with no workspace `node_modules`, compare the unpacked Host entry point, Electron bundles, renderer and web files with the build outputs. Compare `resources/presets` and `resources/THIRD_PARTY_NOTICES.md` with the snapshot, then verify `resources/app/package.json` declares `0.2.0` |
+| 0.1.0 upgrade and rollback sample | Pending. Record the retained installer's location and SHA-256 |
+
+Configure `TZS_ELECTRON_PATH` and `TZS_MAKENSIS_PATH`, then run `pnpm run package:win` from the frozen snapshot. The command builds the desktop artifacts and writes its outputs under `apps/desktop/dist/`. Record the evidence in [the S22.2 acceptance log](../acceptance/tzs-spec-19-s22-2.txt).
+
+### S22.3 Clean Windows x64 acceptance
+
+Test machine, SSD, source snapshot, installer SHA-256, operator and evidence directory are pending.
+
+| Step | Evidence to capture | Result |
+| --- | --- | --- |
+| 1. Install | Install path, shortcuts and registry `DisplayVersion` | Pending |
+| 2. First launch on a clean account | IPC handshake, boot graph, first submission and window title | Pending |
+| 3. OFM label | Model list and channel label beside input | Pending |
+| 4. WorkBuddy | Real OAuth, model selection, quota badge, `active` and `generation` | Pending |
+| 5. Context compaction | `/compact` trace, next turn, checkpoint, ledger and retained markers | Pending |
+| 6. Ponytail mode | Prompt assembly before and after `/ponytail off` | Pending |
+| 7. Close window | Active assignment stays in tray. Idle exit releases the SQLite directory lock | Pending |
+| 8. Host crash recovery | Restart attempts, restored session and orchestration, and `Residual` record | Pending |
+
+The 0.1.0 → 0.2.0 upgrade and rollback drill is pending. Record the isolated profile baseline SHA, migration and readability results, rollback logs and the `D-3` data protection evidence.
+
+### S22.3 Measured release thresholds
+
+| Metric | Threshold | Raw evidence and result |
+| --- | --- | --- |
+| Consecutive plugin installations | At least 9 of 10 successful | Pending. Record all 10 outcomes |
+| Deduplicated first-screen JavaScript | At most 6,000,000 bytes | Pending. Record URLs and decompressed sizes through first interaction |
+| Cold startup | At most 4.000 s in each of 3 SSD runs | Pending. Record each duration through Host handshake and first available submission |
+| Token reduction after compaction | At least 30% before rounding | Pending. Record model, initial and final token counts |
+| 13-gate CI duration | At most 12 minutes on Ubuntu and on Windows | Pending. Link both original S22.1 timing logs |
+
+---
+
+## 4. Remaining External Release Engineering Steps (Outside In-Repo Test Harness)
 
 The following `§13` T8 release-packaging milestones require external CI infrastructure and signing secrets that are intentionally not checked into source control:
 

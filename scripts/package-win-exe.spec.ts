@@ -5,11 +5,17 @@
  * paths are pinned here: canonical variables win, legacy names still work, and a
  * missing or wrong location fails with a message that names the variable to set.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { ensureLocalToolchain, resolveLocalToolchain } from './package-win-exe.ts'
+import {
+  assembleWinUnpacked,
+  ensureLocalToolchain,
+  renderNsisScript,
+  resolveAppVersion,
+  resolveLocalToolchain,
+} from './package-win-exe.ts'
 
 const cleanups: Array<() => void> = []
 
@@ -39,6 +45,74 @@ function makensisExe(): string {
   writeFileSync(path, '')
   return path
 }
+
+it('uses the desktop manifest version in the installer filename and registry', () => {
+  const desktopManifest = new URL('../apps/desktop/package.json', import.meta.url)
+  const version = resolveAppVersion()
+  expect(version).toBe('0.2.0')
+  expect(version).toBe(JSON.parse(readFileSync(desktopManifest, 'utf8')).version)
+  const script = renderNsisScript(version)
+  expect(script).toContain('!define APP_VERSION "0.2.0"')
+  expect(script).toContain('"DisplayVersion" "0.2.0"')
+  expect(script).toMatch(/OutFile ".*Tzs-Setup-0\.2\.0-x64\.exe"/)
+  expect(script).toMatch(/File \/r ".*win-unpacked\\\*\.\*"/)
+})
+
+const requiredPayload = [
+  ['apps/desktop/build/icon.ico', 'icon.ico'],
+  ['apps/desktop/dist-electron/main.cjs', 'app/dist-electron/main.cjs'],
+  ['apps/desktop/dist-electron/preload.cjs', 'app/dist-electron/preload.cjs'],
+  ['apps/desktop/dist-renderer/index.html', 'app/dist-renderer/index.html'],
+  ['apps/desktop/dist-runtime/primary-runtime/index.mjs', 'primary-runtime/index.mjs'],
+  ['apps/web/dist/index.html', 'web-dist/index.html'],
+  ['THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_NOTICES.md'],
+  ['presets/mcp/catalog.json', 'presets/mcp/catalog.json'],
+  ['presets/skills/ponytail/LICENSE', 'presets/skills/ponytail/LICENSE'],
+  ...['ponytail', 'ponytail-audit', 'ponytail-debt', 'ponytail-review'].map((skill) => {
+    const path = `presets/skills/ponytail/skills/${skill}/SKILL.md`
+    return [path, path] as const
+  }),
+] as const
+
+function payloadFixture(): { repoRoot: string; unpackedDir: string } {
+  const repoRoot = tempDir()
+  for (const [source] of requiredPayload) {
+    const path = join(repoRoot, source)
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, source)
+  }
+  return { repoRoot, unpackedDir: join(repoRoot, 'win-unpacked') }
+}
+
+describe('assembleWinUnpacked', () => {
+  it('copies the resources byte for byte and writes the desktop version', () => {
+    const { repoRoot, unpackedDir } = payloadFixture()
+    const presets = new URL('../presets/', import.meta.url)
+    cpSync(presets, join(repoRoot, 'presets'), { recursive: true })
+    cpSync(new URL('../THIRD_PARTY_NOTICES.md', import.meta.url), join(repoRoot, 'THIRD_PARTY_NOTICES.md'))
+    const electron = electronDir()
+    writeFileSync(join(electron, 'electron.exe'), 'Electron runtime')
+    assembleWinUnpacked(electron, repoRoot, unpackedDir, resolveAppVersion())
+    expect(readFileSync(join(unpackedDir, 'Tzs.exe'), 'utf8')).toBe('Electron runtime')
+    const resources = join(unpackedDir, 'resources')
+    for (const [source, destination] of requiredPayload) {
+      expect(readFileSync(join(resources, destination))).toEqual(readFileSync(join(repoRoot, source)))
+    }
+    expect(readFileSync(join(resources, 'presets/mcp/LICENSE-AUDIT.md')))
+      .toEqual(readFileSync(new URL('mcp/LICENSE-AUDIT.md', presets)))
+    expect(JSON.parse(readFileSync(join(resources, 'app/package.json'), 'utf8'))).toMatchObject({
+      version: '0.2.0',
+      main: 'dist-electron/main.cjs',
+    })
+  })
+
+  it.each(requiredPayload)('fails when %s is missing', (source) => {
+    const { repoRoot, unpackedDir } = payloadFixture()
+    rmSync(join(repoRoot, source))
+    const electron = electronDir()
+    expect(() => assembleWinUnpacked(electron, repoRoot, unpackedDir, resolveAppVersion())).toThrow(source)
+  })
+})
 
 describe('resolveLocalToolchain', () => {
   it('resolves nothing when the environment names no toolchain', () => {
@@ -88,6 +162,20 @@ describe('ensureLocalToolchain', () => {
       TZS_ELECTRON_PATH: electronDir(),
       TZS_MAKENSIS_PATH: join(tempDir(), 'missing', 'makensis.exe'),
     })).toThrow(/TZS_MAKENSIS_PATH/)
+  })
+
+  it('rejects directories in place of the toolchain executables', () => {
+    const dir = tempDir()
+    mkdirSync(join(dir, 'electron.exe'))
+    expect(() => ensureLocalToolchain({ TZS_ELECTRON_PATH: dir, TZS_MAKENSIS_PATH: makensisExe() }))
+      .toThrow(/TZS_ELECTRON_PATH/)
+    expect(() => ensureLocalToolchain({ TZS_ELECTRON_PATH: electronDir(), TZS_MAKENSIS_PATH: dir }))
+      .toThrow(/TZS_MAKENSIS_PATH/)
+  })
+
+  it('has no hard-coded drive-rooted path in the packaging source', () => {
+    const source = readFileSync(new URL('./package-win-exe.ts', import.meta.url), 'utf8')
+    expect(source).not.toMatch(/['"`][a-z]:[\\/]/i)
   })
 
   it('returns the verified toolchain', () => {
