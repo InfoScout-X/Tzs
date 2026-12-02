@@ -419,6 +419,16 @@ import 阶段 159.25 → 162.93 只差 3.7 s，慢的是 tests 里的实际执�
 本节最后一个文档提交不再重复记录：它只改本文件，门禁命令与排程一字未动，
 机制上与 eaf1e04 相同，再记一层只会陷入"文档记文档"的递归。
 
+最终实证以 e432c4f 的 pull_request 触发 run 46948801317 为准（webhook 恢复后
+push 能正常生成 run，无需再手动 dispatch）：
+
+  Ubuntu  墙钟 414 s（build 46 / vitest 234 / lint 38 / typecheck 19）runner 1000000122
+  Windows 墙钟 499 s（build 51 / vitest 240 / lint 34 / typecheck 17）runner 1000000121
+  缓存    Restore 3 s、Post 3 s，无 OOM，路径锚定生效
+  结论    双平台 SUCCESS；Windows 499 s，距 720 s 线余量 221 s
+
+此后的提交若只改本文档，不再追加计时记录，机制不变。
+
 实例档次必须单列，否则上面的数字会被误读。同一个 d984cf5（缓存 path 还没锚定，
 但 tsc 缓存同样未命中，等价于冷跑）在另一台快实例上的门禁序列：
 
