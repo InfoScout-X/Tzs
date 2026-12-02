@@ -33,6 +33,22 @@ it('allows an exact local file or read-only search after a web result', () => {
 })
 
 it.each([
+  { tool: 'Grep', input: { path: '.', glob: '.env', pattern: 'KEY' } },
+  { tool: 'Glob', input: { pattern: '**/.env*' } },
+  { tool: 'Glob', input: { path: '.', pattern: '**/.credentials*' } },
+  { tool: 'Glob', input: { path: '.', pattern: '**/{.env,.credentials.yaml}' } },
+  { tool: 'List', input: { path: '.', glob: '.credentials.yaml' } },
+  { tool: 'ListDirectory', input: { directory: '.ssh' } },
+])('denies sensitive directory searches from a tainted turn ($tool $input)', action => {
+  const tracker = new SessionTaintTracker()
+  const label = tracker.ingest('research', 'web', 'Ordinary external article.').label
+  const consumeApproval = () => { throw new Error('Hard denials cannot consume approval') }
+  expect(evaluateTaintPolicy(action, {
+    labels: tracker.labels('research'), workspaceRoot: '/project', workspacePathVerified: true, consumeApproval,
+  })).toEqual({ decision: 'deny', code: 'TAINT_POLICY_BLOCKED', labelIds: [label.id] })
+})
+
+it.each([
   ['C:\\Repo\\Src\\page.ts', 'c:\\repo', 'Src/page.ts'],
   ['C:src\\page.ts', 'C:\\repo', undefined],
   ['C:\\repo-other\\page.ts', 'C:\\repo', undefined],

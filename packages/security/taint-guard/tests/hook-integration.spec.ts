@@ -1,14 +1,35 @@
+import { fileURLToPath } from 'node:url'
+import { buildSync } from 'esbuild'
 import { expect, it, vi } from 'vitest'
 
 import { fingerprintAction, SessionTaintTracker } from '../src/index.ts'
 
 type Hook = ($: unknown, event: Record<string, unknown>, next: () => unknown) => Promise<unknown>
-type RegisterHook = (name: string, hook: Hook) => { catch(fallback: () => unknown): void }
+type RegisterHook = (name: string, hook: Hook) => (() => void) | { catch(fallback: () => unknown): void }
 
-// Mods load at runtime and live outside the host's TypeScript project.
-const { registerTaintGuardHooks } = await vi.importActual<{
+// Load the Mod against workspace source without installing its standalone
+// runtime dependency into the checkout used by Vitest.
+const root = new URL('../../../../', import.meta.url)
+const [mod] = buildSync({
+  absWorkingDir: fileURLToPath(root),
+  entryPoints: ['mods/tzs-taint-guard/hooks/register.ts'],
+  alias: { '@tzs/taint-guard': './packages/security/taint-guard/src/index.ts' },
+  banner: {
+    js: "import { createRequire } from 'node:module'; const require = createRequire("
+      + JSON.stringify(new URL('package.json', root).href) + ');',
+  },
+  bundle: true,
+  format: 'esm',
+  platform: 'node',
+  tsconfig: 'tsconfig.base.json',
+  write: false,
+}).outputFiles
+if (mod === undefined) throw new Error('Expected the taint Mod bundle')
+const modUrl = 'data:text/javascript;base64,' + Buffer.from(mod.contents).toString('base64')
+const { register, registerTaintGuardHooks }: {
+  register(on: RegisterHook): void
   registerTaintGuardHooks(on: RegisterHook, tracker: SessionTaintTracker): void
-}>('../../../../mods/tzs-taint-guard/hooks/register.ts')
+} = await import(/* @vite-ignore */ modUrl)
 
 function mount() {
   const tracker = new SessionTaintTracker()
@@ -51,6 +72,33 @@ function mount() {
 const allow = { decision: 'allow' }
 const bash = { tool: 'Bash', input: { command: 'git status' } }
 const post = { session_id: 'session-1', cwd: '/project', tool_input: {}, tool_use_id: 'read-result' }
+
+it('registers with a ModHookBridge disposer and fails closed inside all three guarded callbacks', async () => {
+  const hooks = new Map<string, Hook>()
+  expect(() => register((name, hook) => {
+    hooks.set(name, hook)
+    return () => { hooks.delete(name) }
+  })).not.toThrow()
+  const fail = () => { throw new Error('Fixture host failure') }
+  const check = hooks.get('tool.check')
+  const after = hooks.get('classic.PostToolUse')
+  const afterFailure = hooks.get('classic.PostToolUseFailure')
+  if (check === undefined || after === undefined || afterFailure === undefined) {
+    throw new Error('Expected all guarded hooks to register')
+  }
+  await expect(check({}, bash, fail)).resolves.toEqual({
+    decision: 'deny', reason: 'E26 TAINT_POLICY_BLOCKED: taint check failed',
+  })
+  await expect(after({}, post, fail)).resolves.toEqual({
+    block: 'E26 TAINT_POLICY_BLOCKED: failed to classify tool output',
+  })
+  await expect(afterFailure({}, post, fail)).resolves.toEqual({
+    block: 'E26 TAINT_POLICY_BLOCKED: failed to classify tool error',
+  })
+  await expect(after({}, {
+    ...post, tool_name: 'WebFetch', tool_response: 'An external fixture',
+  }, () => ({}))).resolves.toMatchObject({ updatedToolOutput: expect.stringContaining('origin="web"') })
+})
 
 it('wraps external output, escalates the next action and preserves existing denials', async () => {
   const { run, tracker } = mount()
@@ -99,6 +147,10 @@ it('allows verified local reads and treats escaping links as external', async ()
   })).toMatchObject({ updatedToolOutput: expect.stringContaining('origin="external-file"') })
   expect(await run('tool.check', read, allow)).toEqual(allow)
   expect(await run('tool.check', linked, allow)).toMatchObject({ decision: 'ask' })
+  const grep = { tool: 'Grep', input: { path: 'src/readme.ts', pattern: 'title' }, tool_use_id: 'grep', approver: 'person' }
+  expect(await run('tool.check', grep, allow)).toEqual(allow)
+  expect(await run('tool.check', { ...grep, input: { ...grep.input, glob: '.env' } }, allow))
+    .toMatchObject({ decision: 'deny', reason: expect.stringContaining('E26 TAINT_POLICY_BLOCKED') })
 })
 
 it('carries taint into a running child before spawn returns and resets only on owner input', async () => {

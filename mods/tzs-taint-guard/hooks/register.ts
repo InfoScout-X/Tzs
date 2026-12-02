@@ -4,7 +4,11 @@ import type { EngineInterface, On } from '@tzs/plugin-api'
 import {
   evaluateTaintPolicy, SessionTaintTracker, toolKey, toolOutputSource, workspaceRelativePath, workspaceToolPath,
   type TaintAction,
-} from '../../../packages/security/taint-guard/src/index.ts'
+} from '@tzs/taint-guard'
+
+const taintCheckFailure = () => ({ decision: 'deny', reason: 'E26 TAINT_POLICY_BLOCKED: taint check failed' } as const)
+const toolOutputFailure = () => ({ block: 'E26 TAINT_POLICY_BLOCKED: failed to classify tool output' })
+const toolErrorFailure = () => ({ block: 'E26 TAINT_POLICY_BLOCKED: failed to classify tool error' })
 
 function agentScope(sessionId: string, agentId?: string): string {
   return agentId === undefined ? sessionId : JSON.stringify([sessionId, agentId])
@@ -73,74 +77,89 @@ export function registerTaintGuardHooks(on: On, tracker: SessionTaintTracker): v
     return next(event)
   })
 
-  on('tool.check', async ($, event, next) => {
-    const verdict = await next(event)
-    if (verdict.decision === 'deny') return verdict
-    if (event.ceiling === 'deny') return { decision: 'deny', reason: 'This action is blocked by managed policy.' }
-    const sessionId = await $.session.id()
-    const scope = agentScope(sessionId, event.agentId)
-    if (event.agentId !== undefined && !delegates.get(sessionId)?.has(scope)) {
-      // A child can begin before the spawning hook has returned.
-      const agents = await $.agent.list()
-      const lineage = []
-      const seen = new Set<string>()
-      for (let id: string | undefined = event.agentId; id !== undefined;) {
-        const agent = agents.find(entry => entry.id === id)
-        if (agent === undefined || seen.has(id)) {
-          return { decision: 'deny', reason: 'E26 TAINT_POLICY_BLOCKED: missing delegation lineage' }
+  const check = on('tool.check', async ($, event, next) => {
+    try {
+      const verdict = await next(event)
+      if (verdict.decision === 'deny') return verdict
+      if (event.ceiling === 'deny') return { decision: 'deny', reason: 'This action is blocked by managed policy.' }
+      const sessionId = await $.session.id()
+      const scope = agentScope(sessionId, event.agentId)
+      if (event.agentId !== undefined && !delegates.get(sessionId)?.has(scope)) {
+        // A child can begin before the spawning hook has returned.
+        const agents = await $.agent.list()
+        const lineage = []
+        const seen = new Set<string>()
+        for (let id: string | undefined = event.agentId; id !== undefined;) {
+          const agent = agents.find(entry => entry.id === id)
+          if (agent === undefined || seen.has(id)) {
+            return { decision: 'deny', reason: 'E26 TAINT_POLICY_BLOCKED: missing delegation lineage' }
+          }
+          lineage.unshift(agent)
+          seen.add(id)
+          id = agent.parentId
         }
-        lineage.unshift(agent)
-        seen.add(id)
-        id = agent.parentId
+        for (const agent of lineage) link(sessionId, agent.id, agent.parentId)
       }
-      for (const agent of lineage) link(sessionId, agent.id, agent.parentId)
+      if (!tracker.hasUntrustedTaint(scope)) return verdict
+
+      const workspaceRoot = await $.session.cwd()
+      const action = { tool: event.tool, input: event.input }
+      const verified = await workspacePathVerified($, action, workspaceRoot)
+      const decision = evaluateTaintPolicy(action, {
+        labels: tracker.labels(scope),
+        workspaceRoot,
+        workspacePathVerified: verified,
+        ...(event.tool_use_id === undefined ? {} : {
+          consumeApproval: fingerprint => tracker.consumeOneTimeApproval(scope, fingerprint),
+        }),
+      })
+      if (decision.decision === 'allow') return verdict
+      const evidence = tracker.labels(scope).filter(label => decision.labelIds.includes(label.id))
+        .map(label => [label.origin, label.id, ...label.matchedPatterns].join('/')).join(', ')
+      const reason = 'E26 TAINT_POLICY_BLOCKED: external content (' + evidence + ')'
+      // A generic host callback is not proof of a human approval. Hosts can
+      // grant the exact fingerprint after recording an explicit confirmation.
+      if (decision.decision === 'deny' || event.approver !== 'person' || event.tool_use_id === undefined) {
+        return { decision: 'deny', reason }
+      }
+      return { decision: 'ask', reason }
+    } catch {
+      return taintCheckFailure()
     }
-    if (!tracker.hasUntrustedTaint(scope)) return verdict
+  })
+  if (typeof check?.catch === 'function') check.catch(taintCheckFailure)
 
-    const workspaceRoot = await $.session.cwd()
-    const action = { tool: event.tool, input: event.input }
-    const verified = await workspacePathVerified($, action, workspaceRoot)
-    const decision = evaluateTaintPolicy(action, {
-      labels: tracker.labels(scope),
-      workspaceRoot,
-      workspacePathVerified: verified,
-      ...(event.tool_use_id === undefined ? {} : {
-        consumeApproval: fingerprint => tracker.consumeOneTimeApproval(scope, fingerprint),
-      }),
-    })
-    if (decision.decision === 'allow') return verdict
-    const evidence = tracker.labels(scope).filter(label => decision.labelIds.includes(label.id))
-      .map(label => [label.origin, label.id, ...label.matchedPatterns].join('/')).join(', ')
-    const reason = 'E26 TAINT_POLICY_BLOCKED: external content (' + evidence + ')'
-    // A generic host callback is not proof of a human approval. Hosts can
-    // grant the exact fingerprint after recording an explicit confirmation.
-    if (decision.decision === 'deny' || event.approver !== 'person' || event.tool_use_id === undefined) {
-      return { decision: 'deny', reason }
+  const post = on('classic.PostToolUse', async ($, event, next) => {
+    try {
+      const outcome = await next(event)
+      if (outcome.block !== undefined || outcome.preventContinuation) return outcome
+      const action = { tool: event.tool_name, input: event.tool_input }
+      const verified = await workspacePathVerified($, action, event.cwd)
+      const source = toolOutputSource(action, verified)
+      const text = resultText(outcome.updatedMCPToolOutput ?? outcome.updatedToolOutput ?? event.tool_response)
+      const tagged = tracker.ingest(agentScope(event.session_id, event.agent_id), source.origin, text, source)
+      if (tagged.label.trustLevel !== 'untrusted-external') return outcome
+      const { updatedToolOutput: _tool, updatedMCPToolOutput: _mcp, ...rest } = outcome
+      return event.mcp_server !== undefined || event.tool_name.startsWith('mcp__')
+        ? { ...rest, updatedMCPToolOutput: tagged.text }
+        : { ...rest, updatedToolOutput: tagged.text }
+    } catch {
+      return toolOutputFailure()
     }
-    return { decision: 'ask', reason }
-  }).catch(() => ({ decision: 'deny', reason: 'E26 TAINT_POLICY_BLOCKED: taint check failed' }))
+  })
+  if (typeof post?.catch === 'function') post.catch(toolOutputFailure)
 
-  on('classic.PostToolUse', async ($, event, next) => {
-    const outcome = await next(event)
-    if (outcome.block !== undefined || outcome.preventContinuation) return outcome
-    const action = { tool: event.tool_name, input: event.tool_input }
-    const verified = await workspacePathVerified($, action, event.cwd)
-    const source = toolOutputSource(action, verified)
-    const text = resultText(outcome.updatedMCPToolOutput ?? outcome.updatedToolOutput ?? event.tool_response)
-    const tagged = tracker.ingest(agentScope(event.session_id, event.agent_id), source.origin, text, source)
-    if (tagged.label.trustLevel !== 'untrusted-external') return outcome
-    const { updatedToolOutput: _tool, updatedMCPToolOutput: _mcp, ...rest } = outcome
-    return event.mcp_server !== undefined || event.tool_name.startsWith('mcp__')
-      ? { ...rest, updatedMCPToolOutput: tagged.text }
-      : { ...rest, updatedToolOutput: tagged.text }
-  }).catch(() => ({ block: 'E26 TAINT_POLICY_BLOCKED: failed to classify tool output' }))
-
-  on('classic.PostToolUseFailure', async ($, event, next) => {
-    const outcome = await next(event)
-    if (event.is_interrupt || outcome.block !== undefined || outcome.preventContinuation) return outcome
-    const action = { tool: event.tool_name, input: event.tool_input }
-    const source = toolOutputSource(action, await workspacePathVerified($, action, event.cwd))
-    const tagged = tracker.ingest(agentScope(event.session_id, event.agent_id), source.origin, event.error, source)
-    return tagged.label.trustLevel === 'untrusted-external' ? { ...outcome, block: tagged.text } : outcome
-  }).catch(() => ({ block: 'E26 TAINT_POLICY_BLOCKED: failed to classify tool error' }))
+  const postFailure = on('classic.PostToolUseFailure', async ($, event, next) => {
+    try {
+      const outcome = await next(event)
+      if (event.is_interrupt || outcome.block !== undefined || outcome.preventContinuation) return outcome
+      const action = { tool: event.tool_name, input: event.tool_input }
+      const source = toolOutputSource(action, await workspacePathVerified($, action, event.cwd))
+      const tagged = tracker.ingest(agentScope(event.session_id, event.agent_id), source.origin, event.error, source)
+      return tagged.label.trustLevel === 'untrusted-external' ? { ...outcome, block: tagged.text } : outcome
+    } catch {
+      return toolErrorFailure()
+    }
+  })
+  if (typeof postFailure?.catch === 'function') postFailure.catch(toolErrorFailure)
 }

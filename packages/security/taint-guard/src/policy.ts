@@ -20,6 +20,7 @@ export interface TaintPolicyContext {
 
 const localRead = new Set(['read', 'glob', 'grep', 'list', 'ls', 'listdirectory', 'searchfiles'])
 const directoryRead = new Set(['glob', 'list', 'ls', 'listdirectory'])
+const bulkRead = new Set([...directoryRead, 'grep', 'searchfiles'])
 const localWrite = new Set(['write', 'writefile', 'edit', 'multiedit', 'notebookedit'])
 const shellTool = /^(?:bash|shell|powershell|pwsh|exec|execfile|spawn|terminal|repl|runcommand|executecommand|subprocess|processrun|processspawn|cmd)$/u
 const desktopTool = /(?:desktop|computer|window)(?:cua|use|control|click|action)|^(?:desktop|computer|cua)$/u
@@ -27,7 +28,7 @@ const writeTool = /^(?:edit|write|writefile|applypatch|multiedit|deletefile|move
 const outboundTool = /^(?:mcp|mcp__|mcp[/.:-])|browser|webfetch|websearch|fetch|http|request|webhook|feishu|lark|github|email|sendmail|slack|publish|prcomment/u
 
 // Adapted from the upstream sensitive-path and high-risk shell tables.
-const credentialPath = /(?:^|[/"'\s:])(?:\.(?:ssh|aws|gnupg|tzs)(?:[/\s"']|$)|llm(?:[/\s"']|$)|\.env(?:\.[\w.-]+)?\b|\.?credentials(?:\.[\w.-]+)?\b|[^/\s"']+\.(?:pem|key|pfx|p12)\b|secrets?\.(?:json|ya?ml|txt)\b|etc\/(?:passwd|shadow|sudoers)\b)/iu
+const credentialPath = /(?:^|[/"'\s:{},\[])(?:\.(?:ssh|aws|gnupg|tzs)(?=[/\s"'*?,}\]]|$)|llm(?=[/\s"'*?,}\]]|$)|\.env(?:\.[\w.-]+)?\b|\.?credentials(?:\.[\w.-]+)?\b|[^/\s"']+\.(?:pem|key|pfx|p12)\b|secrets?\.(?:json|ya?ml|txt)\b|etc\/(?:passwd|shadow|sudoers)\b)/iu
 const destructive = /(?:\brm\s+(?:-[\w]+\s+)*-[\w]*[rf][\w]*\s|\bremove-item\b[\s\S]*?-recurse\b|\bgit\s+reset\s+--hard\b|\b(?:drop|truncate)\s+(?:database|table)\b|\b(?:mkfs|diskpart)\b|\bdd\s+.*\bof=)/iu
 const shellNetwork = /\b(?:curl|wget|invoke-(?:webrequest|restmethod)|irm|iwr|scp|rsync|ssh|nc|netcat|fetch|webhook|sendmail)\b|\b(?:git\s+push|gh\s+(?:pr|issue|api)|npm\s+publish)\b|https?:\/\//iu
 const localShellOutput = /^(?:git\s+status(?:\s+(?:--short|--porcelain|-sb))?|(?:pnpm\s+(?:run\s+)?|npm\s+run\s+)?vitest(?:\s+run)?|node\s+node_modules[/\\]vitest[/\\]vitest\.mjs(?:\s+run)?)\s*$/iu
@@ -126,7 +127,8 @@ export function evaluateTaintPolicy(action: TaintAction, ctx: TaintPolicyContext
   const path = isLocalReadTool(key) ? workspaceToolPath(action) : undefined
   const text = argumentsText(action.input)
   const isShell = shellTool.test(key)
-  const sensitive = credentialPath.test((path ?? text).replace(/\\/gu, '/'))
+  const sensitive = credentialPath.test(text.replace(/\\/gu, '/'))
+    || (path !== undefined && credentialPath.test(path.replace(/\\/gu, '/')))
   const looksDestructive = (path === undefined && destructive.test(text))
     || /^(?:deletefile|removefile|deletedatabase|dropdatabase)$/u.test(key)
   const isOutbound = outboundTool.test(action.tool.toLowerCase())
@@ -135,7 +137,8 @@ export function evaluateTaintPolicy(action: TaintAction, ctx: TaintPolicyContext
 
   const dangerousInjection = active.some(label => hasHighRiskSignal(label.matchedPatterns))
   const maySend = isOutbound || isShell || (path === undefined && !writeTool.test(key))
-  if ((maySend && containsSecrets(text))
+  if ((sensitive && bulkRead.has(key))
+    || (maySend && containsSecrets(text))
     || (dangerousInjection && (looksDestructive || (sensitive
       && (isLocalReadTool(key) || isShell || isOutbound || writeTool.test(key)))))) {
     return { decision: 'deny', code: V03_ERROR_CODES.E26, labelIds }
