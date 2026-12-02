@@ -535,10 +535,19 @@ if (verb === 'add') {
   const dir = join(profile, 'node_modules', ...split.name.split('/'))
   mkdirSync(dir, { recursive: true })
   const patchSource = process.env['TZS_SHIM_PATCH']
+  const patchSources = process.env['TZS_SHIM_PATCH_FILES']
+  let bundlePatch = patchSource === undefined ? undefined : 'cordis.patch.yml'
+  if (patchSources !== undefined) {
+    bundlePatch = JSON.parse(patchSources).map((source, index) => {
+      const name = 'patch-' + index + '.yml'
+      writeFileSync(join(dir, name), readFileSync(source, 'utf8'))
+      return name
+    })
+  }
   const declared = {
     name: split.name,
     version: split.version,
-    tzs: { bundle: patchSource === undefined ? {} : { patch: 'cordis.patch.yml' } },
+    tzs: { bundle: bundlePatch === undefined ? {} : { patch: bundlePatch } },
   }
   const permissions = process.env['TZS_SHIM_PERMISSIONS']
   if (permissions !== undefined) declared.permissions = JSON.parse(permissions)
@@ -585,6 +594,8 @@ interface ShimOptions {
   sleepMs?: number
   /** Patch file the fake package ships; copied in as its own `cordis.patch.yml`. */
   patch?: string
+  /** Patch files the fake package declares as a multi-file array (§5.2 allows up to 8). */
+  patches?: readonly string[]
 }
 
 /**
@@ -611,6 +622,7 @@ function installShim(options: ShimOptions = {}): ShimProbe {
   if (options.extraDep !== undefined) process.env['TZS_SHIM_EXTRA_DEP'] = options.extraDep
   if (options.sleepMs !== undefined) process.env['TZS_SHIM_SLEEP'] = String(options.sleepMs)
   if (options.patch !== undefined) process.env['TZS_SHIM_PATCH'] = options.patch
+  if (options.patches !== undefined) process.env['TZS_SHIM_PATCH_FILES'] = JSON.stringify(options.patches)
   cleanups.push(() => {
     process.env['PATH'] = previous
     delete process.env['TZS_SHIM_HANG']
@@ -618,6 +630,7 @@ function installShim(options: ShimOptions = {}): ShimProbe {
     delete process.env['TZS_SHIM_EXTRA_DEP']
     delete process.env['TZS_SHIM_SLEEP']
     delete process.env['TZS_SHIM_PATCH']
+    delete process.env['TZS_SHIM_PATCH_FILES']
   })
   return {
     calls: () => (existsSync(counter) ? readFileSync(counter, 'utf8').split(/\r?\n/u).filter(Boolean).length : 0),
@@ -1234,5 +1247,77 @@ describe('§6.1 sample C — a bundle that redefines a selected row overrides it
     process.env['TZS_SHIM_PATCH'] = patchClaiming(scratch, 'row-b')
     const second = await installer.install({ name: 'bundle-b' }, { principal: 'root_user', traceId: 't-b' })
     expect(second.body).toMatchObject({ status: 'restart-required', restartReason: 'no-hmr' })
+  })
+
+  it('does not let an unparsable neighbour block a healthy install', async () => {
+    const shim = installShim()
+    const profile = installableProfile()
+    const installer = new BundleInstaller({ profileDir: profile, now: () => NOW })
+    const scratch = join(profile, 'patches')
+    mkdirSync(scratch, { recursive: true })
+
+    // An inherited package whose manifest no longer parses says nothing about the rows it used
+    // to own, so the override check has to treat it as "unknown" rather than fail the install.
+    const brokenDir = join(profile, 'node_modules', 'bundle-broken')
+    mkdirSync(brokenDir, { recursive: true })
+    writeFileSync(join(brokenDir, 'package.json'), '{ "name": "bundle-broken",', 'utf8')
+    writeFileSync(
+      join(profile, 'package.json'),
+      `${JSON.stringify({
+        name: 'tzs-profile-fixture',
+        version: '0.0.0',
+        private: true,
+        dependencies: {},
+        tzs: { profile: { bundles: ['@tzs/base', 'bundle-broken'] } },
+      }, null, 2)}\n`,
+      'utf8',
+    )
+
+    process.env['TZS_SHIM_PATCH'] = patchClaiming(scratch, 'shared-entry')
+    const reply = await installer.install({ name: 'bundle-a' }, { principal: 'root_user', traceId: 't-a' })
+    expect(reply.status).toBe(200)
+    expect(reply.body).toMatchObject({ status: 'restart-required', restartReason: 'no-hmr' })
+    expect(shim.calls()).toBe(1)
+    expect((await installer.list()).rows.map(row => row.name)).toEqual(['@tzs/base', 'bundle-a', 'bundle-broken'])
+  })
+
+  it('finds an override declared in the second of several patch files', async () => {
+    installShim()
+    const profile = installableProfile()
+    const installer = new BundleInstaller({ profileDir: profile, now: () => NOW })
+    const scratch = join(profile, 'patches')
+    mkdirSync(scratch, { recursive: true })
+
+    process.env['TZS_SHIM_PATCH'] = patchClaiming(scratch, 'shared-entry')
+    await installer.install({ name: 'bundle-a' }, { principal: 'root_user', traceId: 't-a' })
+
+    // §5.2 lets one bundle spread its rows over up to eight files; a collision declared in the
+    // tail displaces the earlier row exactly as much as one declared in the head.
+    delete process.env['TZS_SHIM_PATCH']
+    process.env['TZS_SHIM_PATCH_FILES'] = JSON.stringify([
+      patchClaiming(scratch, 'unrelated-entry'),
+      patchClaiming(scratch, 'shared-entry'),
+    ])
+    const second = await installer.install({ name: 'bundle-b' }, { principal: 'root_user', traceId: 't-b' })
+    expect(second.body).toMatchObject({ status: 'overridden' })
+    expect(second.body).not.toHaveProperty('restartReason')
+  })
+
+  it('reads a double-quoted row id as the same id', async () => {
+    installShim()
+    const profile = installableProfile()
+    const installer = new BundleInstaller({ profileDir: profile, now: () => NOW })
+    const scratch = join(profile, 'patches')
+    mkdirSync(scratch, { recursive: true })
+
+    process.env['TZS_SHIM_PATCH'] = patchClaiming(scratch, 'shared-entry')
+    await installer.install({ name: 'bundle-a' }, { principal: 'root_user', traceId: 't-a' })
+
+    // YAML quoting is the author's choice; `"shared-entry"` and `shared-entry` name one row.
+    const quoted = join(scratch, 'quoted.yml')
+    writeFileSync(quoted, '- insert:\n  - id: "shared-entry"\n    name: \'@tzs/echo\'\n', 'utf8')
+    process.env['TZS_SHIM_PATCH'] = quoted
+    const second = await installer.install({ name: 'bundle-b' }, { principal: 'root_user', traceId: 't-b' })
+    expect(second.body).toMatchObject({ status: 'overridden' })
   })
 })

@@ -83,12 +83,12 @@ const PONYTAIL_MOD_ID = 'tzs-ponytail'
  * hook adds `.ts` for the duration of the import and is dropped again afterwards. A packaged
  * build without `mods/` — or a mod that fails to parse — yields `undefined`, and the Host boots
  * with the prompt-level fallback instead of refusing to start.
+ * @param root - mod directory; defaults to the checkout's `mods/tzs-ponytail`.
  * @returns the mod entry and rules reader, or `undefined` when the mod is absent or unusable.
  */
-async function loadPonytailMod(): Promise<
-  { readonly entry: ModEntry; readonly readRules: () => Promise<string> } | undefined
-> {
-  const root = join(CHECKOUT_ROOT, 'mods', PONYTAIL_MOD_ID)
+export async function loadPonytailMod(
+  root: string = join(CHECKOUT_ROOT, 'mods', PONYTAIL_MOD_ID),
+): Promise<{ readonly entry: ModEntry; readonly readRules: () => Promise<string> } | undefined> {
   const registerPath = join(root, 'hooks', 'register.ts')
   const rulesPath = join(root, 'hooks', 'rules.ts')
   if (!existsSync(registerPath) || !existsSync(rulesPath)) return undefined

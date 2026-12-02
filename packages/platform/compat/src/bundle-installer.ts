@@ -874,6 +874,24 @@ function isInside(root: string, candidate: string): boolean {
 }
 
 /**
+ * Parse a manifest that is already on disk, treating damage as absence.
+ *
+ * Every reader here describes state this Host inherited from an earlier run. A file that no
+ * longer parses says nothing about what it used to declare, so it reads as "no manifest" — the
+ * affected bundle reports `not-bundle` and the rest of the profile keeps working. A manifest this
+ * Host has just written is parsed strictly instead: there the damage is this run's own bug.
+ * @param raw - the file's text.
+ * @returns the parsed manifest, or `undefined` when it is not valid JSON.
+ */
+function parseManifest(raw: string): TzsPackageManifest | undefined {
+  try {
+    return JSON.parse(raw) as TzsPackageManifest
+  } catch {
+    return undefined
+  }
+}
+
+/**
  * Project one bundle's patch onto the list row (§5.4).
  *
  * `tzs.bundle.patch` in an installed package is data `pnpm` brought in, not a request this Host
@@ -898,26 +916,53 @@ async function projectBundlePatch(
   return { patchPath: candidate, rows: text === undefined ? 1 : (text.match(/^\s*-\s+id:/gmu) ?? []).length }
 }
 
+/** How many patch files one `tzs.bundle.patch` array may carry (§5.2). */
+const MAX_BUNDLE_PATCHES = 8
+
 /**
- * Row ids a bundle's patch defines (§6.1 `overridden`).
+ * One `- id:` per line, quoted or bare. YAML quoting is the author's choice, so all three forms
+ * name the same row and must be read as one.
+ */
+const PATCH_ROW_ID_RE = /^\s*-\s+id:\s*(?:'([^'\r\n]+)'|"([^"\r\n]+)"|([^\s#'"]+))/gmu
+
+/**
+ * Row ids a bundle's patches define (§6.1 `overridden`).
  *
  * Two selected bundles that name the same loader entry are a real override: the later patch wins
- * inside the composed tree, so the earlier bundle's row stops being the one that runs.
- * @param packageDir - the package root the patch is relative to.
+ * inside the composed tree, so the earlier bundle's row stops being the one that runs. Every patch
+ * file counts — a manifest may spread its rows over up to {@link MAX_BUNDLE_PATCHES} files, and a
+ * collision declared in the second one displaces just as much as one in the first.
+ *
+ * Paths are fenced twice: lexically (relative, no `..`, strict child) and again on realpath, so a
+ * symlink inside the package cannot point the reader at a file outside it.
+ * @param packageDir - the package root the patches are relative to.
  * @param bundle - the `tzs.bundle` block already read off that package's manifest.
- * @returns the row ids, or `undefined` when the patch is not usable.
+ * @returns the distinct row ids, or `undefined` when no patch could be read.
  */
 async function patchRowIds(
   packageDir: string,
   bundle: { readonly patch: string | readonly string[] },
 ): Promise<readonly string[] | undefined> {
-  const first = Array.isArray(bundle.patch) ? bundle.patch[0] : bundle.patch
-  if (typeof first !== 'string' || !SAFE_PATCH_RE.test(first)) return undefined
-  const candidate = resolve(packageDir, first)
-  if (candidate === packageDir || !isInside(packageDir, candidate)) return undefined
-  const text = await readFile(candidate, 'utf8').catch(() => undefined)
-  if (text === undefined) return undefined
-  return [...text.matchAll(/^\s*-\s+id:\s*'?([^'\s]+)'?/gmu)].map(match => match[1] as string)
+  const declared = Array.isArray(bundle.patch) ? bundle.patch : [bundle.patch]
+  const packageReal = await realpathOrUndefined(packageDir)
+  if (packageReal === undefined) return undefined
+  const ids = new Set<string>()
+  let readable = false
+  for (const entry of declared.slice(0, MAX_BUNDLE_PATCHES)) {
+    if (typeof entry !== 'string' || !SAFE_PATCH_RE.test(entry)) continue
+    const lexical = resolve(packageDir, entry)
+    if (lexical === packageDir || !isInside(packageDir, lexical)) continue
+    const candidate = await realpathOrUndefined(lexical)
+    if (candidate === undefined || candidate === packageReal || !isInside(packageReal, candidate)) continue
+    const text = await readFile(candidate, 'utf8').catch(() => undefined)
+    if (text === undefined) continue
+    readable = true
+    for (const match of text.matchAll(PATCH_ROW_ID_RE)) {
+      const id = match[1] ?? match[2] ?? match[3]
+      if (id !== undefined) ids.add(id)
+    }
+  }
+  return readable ? [...ids] : undefined
 }
 
 async function realpathOrUndefined(path: string): Promise<string | undefined> {
@@ -1720,7 +1765,12 @@ export class BundleInstaller {
         code: 'not-bundle',
       })
     }
-    const installed: TzsPackageManifest = JSON.parse(raw)
+    const installed = parseManifest(raw)
+    if (installed === undefined) {
+      throw new ApiError('bundle-install-failed', `Package ${target.name} landed with an unparsable manifest.`, {
+        code: 'not-bundle',
+      })
+    }
     const landed = readPackageBundle(installed)
     if (landed === undefined) {
       throw new ApiError('bundle-install-failed', `Package ${target.name} declares no tzs.bundle.`, {
@@ -1802,12 +1852,20 @@ export class BundleInstaller {
     return false
   }
 
-  /** Row ids a package's `tzs.bundle.patch` defines, or `undefined` when it is unreadable. */
+  /**
+   * Row ids a package's `tzs.bundle.patch` defines, or `undefined` when it is unreadable.
+   *
+   * An already-selected package is data this Host inherited, not one it just installed: a manifest
+   * that no longer parses says nothing about the rows it used to own. Treating that as "no rows"
+   * keeps the override check advisory, so one corrupt neighbour cannot fail an unrelated install.
+   */
   private async rowIdsOf(name: string): Promise<readonly string[] | undefined> {
     const packageDir = this.bundleDir(name)
     const raw = await readFile(join(packageDir, 'package.json'), 'utf8').catch(() => undefined)
     if (raw === undefined) return undefined
-    const bundle = readPackageBundle(JSON.parse(raw) as TzsPackageManifest)
+    const manifest = parseManifest(raw)
+    if (manifest === undefined) return undefined
+    const bundle = readPackageBundle(manifest)
     return bundle === undefined ? undefined : await patchRowIds(packageDir, bundle)
   }
 
@@ -1937,7 +1995,9 @@ export class BundleInstaller {
     for (const name of names) {
       const packageDir = this.bundleDir(name)
       const raw = await readFile(join(packageDir, 'package.json'), 'utf8').catch(() => undefined)
-      const installed: TzsPackageManifest | undefined = raw === undefined ? undefined : JSON.parse(raw)
+      // A manifest that no longer parses is a missing manifest for projection purposes: the row
+      // stays listed and reports `not-bundle`, and one damaged neighbour cannot fail the whole list.
+      const installed: TzsPackageManifest | undefined = raw === undefined ? undefined : parseManifest(raw)
       const isSelected = selected.includes(name)
       const bundle = installed === undefined ? undefined : readPackageBundle(installed)
       const isBundle = bundle !== undefined
