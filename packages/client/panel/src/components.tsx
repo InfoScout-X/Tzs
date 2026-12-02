@@ -1029,3 +1029,101 @@ export function LlmSettingsPanel({
     </div>
   )
 }
+
+/**
+ * One `shortcut:` row, as the ledger draws it.
+ *
+ * Declared here rather than imported: the panel's only dependency is
+ * `@tzs/contracts`, and the shape is four fields. The producing side
+ * (`@tzs/agent-tool-presentation/report`) is structurally identical, so the two
+ * still meet without a build edge between them.
+ */
+export interface WorkReportShortcutView {
+  readonly relPath: string
+  readonly line: number
+  readonly text: string
+}
+
+/** The three fixed blocks and the ledger, as the panel receives them. */
+export interface WorkReportView {
+  readonly skipped: readonly string[]
+  readonly unverified: readonly string[]
+  readonly risks: readonly string[]
+  readonly editedWithoutValidation: boolean
+  readonly editedFiles: number
+  readonly shortcuts: readonly WorkReportShortcutView[]
+  readonly truncated: boolean
+}
+
+/**
+ * What a turn did, in the three blocks ponytail used to ask the model to write.
+ *
+ * The blocks are always drawn, empty or not: a structure that vanishes when it
+ * has nothing to say is a structure nobody learns to trust. When the turn edited
+ * files and proved nothing, the unverified block says so whether or not the model
+ * mentioned it.
+ * @param props - the report, the language, and how many ledger rows to show.
+ */
+export function WorkReportPanel({
+  report,
+  locale,
+  ledgerRows = 50,
+}: Localised & {
+  readonly report: WorkReportView
+  readonly ledgerRows?: number
+}) {
+  const rows = report.shortcuts.slice(0, Math.max(0, ledgerRows))
+  const hidden = report.shortcuts.length - rows.length
+  const block = (title: string, items: readonly string[], empty: boolean, extra?: ReactNode) => (
+    <section className="tzs-report-block" data-block={title}>
+      <h4>{title}</h4>
+      {items.length === 0 ? null : (
+        <ul>
+          {items.map(item => (
+            <li key={item}>{item}</li>
+          ))}
+        </ul>
+      )}
+      {empty ? <p className="tzs-empty">{label('reportEmpty', locale)}</p> : null}
+      {extra}
+    </section>
+  )
+  const reminder = report.editedWithoutValidation ? (
+    <p className="tzs-report-warning" role="note">
+      {label('reportUnverifiedReminder', locale, { files: report.editedFiles })}
+    </p>
+  ) : undefined
+  return (
+    <section className="tzs-work-report">
+      {block(label('reportSkipped', locale), report.skipped, report.skipped.length === 0)}
+      {block(
+        label('reportUnverified', locale),
+        report.unverified,
+        report.unverified.length === 0 && reminder === undefined,
+        reminder,
+      )}
+      {block(label('reportRisks', locale), report.risks, report.risks.length === 0)}
+      <section className="tzs-report-ledger">
+        <h4>{label('reportShortcuts', locale)}</h4>
+        {rows.length === 0 ? (
+          <p className="tzs-empty">{label('reportShortcutsEmpty', locale)}</p>
+        ) : (
+          <ul>
+            {rows.map(row => (
+              <li key={`${row.relPath}:${row.line}:${row.text}`}>
+                <code>
+                  {row.relPath}:{row.line}
+                </code>{' '}
+                {row.text}
+              </li>
+            ))}
+          </ul>
+        )}
+        {hidden > 0 ? <p className="tzs-more">{label('reportMore', locale, { count: hidden })}</p> : null}
+        {report.truncated ? (
+          <p className="tzs-more">{label('reportTruncated', locale, { rows: report.shortcuts.length })}</p>
+        ) : null}
+      </section>
+    </section>
+  )
+}

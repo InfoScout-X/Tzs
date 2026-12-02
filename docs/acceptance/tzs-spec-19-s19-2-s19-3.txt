@@ -1,0 +1,354 @@
+TZS-SPEC-19 S19.2 + S19.3 验收记录（整改后）
+============================================
+
+规格:  feasibility-study/19-dsh-ecosystem-integration-and-ponytail-spec.md
+       sha256 f626f4c777f85fcd7bb178f00c776928f6b7f13a0e7ecbefe30a116d5eedd6d4
+手册:  feasibility-study/handbook/05-SLICES-S18-TO-S19.md (S19.2 = :362-409, S19.3 = :413-459)
+       sha256 b0acc12eb48db2398582a989ff9c050bdef1ceb1ea32a1466a115bededaa2ade
+基线:  7a2fc87 (origin/main, PR #3 已合并)，工作分支 feat/s19-2-3，独立 worktree work/tzs-s19
+日期:  2026-12-02
+
+本次为验收发现 P0-1 / P1-1..P1-4 / P2-1..P2-2 的整改记录，接替同目录上一版。
+
+一、交付文件
+------------
+
+packages/platform/compat/src/mod-hook-bridge.ts
+  dd2a595b4c5892ba8060e8fcacbfcfdf909c0474513ba5e5e48101317cf191eb  12730 字节  （新建）
+packages/platform/compat/src/index.ts
+  f22b0f43e059c55d11beb0b7e26239492b3f1800e828fa61bf20b625b44ba525  4347 字节  （追加导出一块）
+packages/platform/compat/tests/mod-hook-bridge.spec.ts
+  cc3f720b366508c3d7f32b1a8a8aa3dcf5491be5adb634d13fd1d38723c0bc26  12846 字节  （新建）
+packages/agent/system-prompt/src/index.ts
+  22d90cef84798c7bc2791ae01388787d6d22c9470b711a9ae662b90ede72295d  30485 字节
+packages/agent/agent-tool-presentation/src/report.ts
+  88bbd6334855dce389cc7a654f2489f6516ae375f589b21bec83df77036723ad  7410 字节  （新建）
+packages/agent/agent-tool-presentation/src/index.ts
+  482db7e7eeb768d928114f14f466da6151b082b16fe7928ecfbc11f099d4e000  2215 字节
+packages/agent/agent-tool-presentation/tests/report.spec.ts
+  e090688feb5182e5c3a3024e16767551adef40e896d56b809ae58f5f0d02f144  5000 字节  （新建）
+packages/client/panel/src/copy.ts
+  c2b649e467bd747be015a2c25493d283a65e0b1a29a0c069b47fa377535e3e72  16889 字节
+packages/client/panel/src/components.tsx
+  86ac50ce6ad2988532f2a0f11d11f99188e19d7d83f814c9e7fd121db2af7c58  39779 字节
+packages/client/panel/src/index.ts
+  e33440a971a194ddd1103468bc5d1f7e182a94b13d0de0cf74eff205e6e9d1f8  1989 字节
+packages/client/panel/tests/components.spec.tsx
+  d977c58223b9e2e66a26ecfca46145d9d21f0d76d931d501d7b264a7f8e971cc  20203 字节
+mods/tzs-ponytail/hooks/debt.ts
+  40c44acec65b699b6c1b9ac236ef8c85042e1b798768233efc996be477366e2d  13224 字节
+mods/tzs-ponytail/hooks/register.ts
+  24abd169f3eaf9506481d4cc9a714c3e911a0ea74dfabb229e1bb4f06f74e9c2  11301 字节
+mods/tzs-ponytail/hooks/rules.ts
+  72d60ca91d31188fe0108cd9b498e0fd2df37663f11045a9568a1c03cfeb24f5  5467 字节
+mods/tzs-ponytail/hooks/hooks.json
+  f559209bece2071ca4fedb7dc6978c5fe6e8f697b93c95aa8e53ae521b99613a  1144 字节
+mods/tzs-ponytail/tests/mode.spec.ts
+  24511bce7112abbc22b3fe6a6cdee3e1a29c96913b1795b9c23ff8e7fd3e8f33  27300 字节
+mods/tzs-ponytail/README.md
+  15fbfaf0e7f415fb26dc6b3ed0f1d4bd493016ad3569f73517ce0f6762e96a98  2997 字节
+apps/desktop-host/src/direct-chat.ts
+  e8e8189531e72cfe13aa7b40a18d33dd10f0be71a9c4c0884674c33e493805a6  142558 字节
+apps/desktop-host/tests/s13-cf-direct-chat.spec.ts
+  0677cd010c998cfd51e468987750789247e4835b05f14d8def54d6783ea3bfc7  29401 字节
+
+二、P0-1 / P1-4：四类 hook 真实接入 DirectChatService
+----------------------------------------------------
+
+上一版的桥是孤岛：mountModHooks 有实现、有单测，但生产代码零调用方，
+验收因此全部落在假 $ 上。现在 DirectChatService 每个 agent handle 都挂一次
+真实桥，四类 hook 由真实内核事件驱动。
+
+挂载点（apps/desktop-host/src/direct-chat.ts）：
+
+  openAgentHandle 末尾
+    mountSessionMods(runtimeCtx, handle.agent.ctx, live, wiring)
+      → mountModHooks(handle.agent.ctx, wiring.entries, ports)
+      → 存进 this.ponytailMounts: Map<sessionId, ModHookMount>
+      → dispatch('session.start', { cwd, surface: null, isInteractive: true })
+
+  桥挂在 agent 的 ctx 上，不是服务级 ctx：mountModHooks 内部的
+  ctx.effect(() => () => dispose(), 'compat.mountModHooks()') 因此随该 agent
+  的 Fiber 一起释放，会话销毁不需要额外调用。
+
+四类 hook 的派发来源：
+
+  1. session.start   openAgentHandle，handle 就位之后。mod 读 tzs.session.<id>，
+                     缺省继承全局 'full'，然后向真实 SystemPrompt 注册具名段
+                     tzs-ponytail:rules。
+  2. prompt.context  每轮装配前（CODING_TOOL_DEFINITIONS 注册循环之前）派发，
+                     让别处写入的档位当轮生效，无需重新注册槽位。
+  3. agent.spawn     由 Worker 派生路径派发；只读评审与 SuperAgent Worker 强制
+                     剥离档位，可写子代理仅在显式传参时接收。
+  4. tools.post-execute  内核没有这个事件名，改为在 session/event 的 turn/end
+                     上派发：本轮 tool/call 记 callId → relPath，tool/result
+                     且 isError !== true 才收进 writtenPaths，turn/end 时去重后
+                     一次派发 { ok: true, relPaths, projectRoot }。
+
+槽位所有权只有一方：服务端只在 ponytail.wiring === undefined（没有 mod）时
+才自己注册 tzs-ponytail:rules，否则由 mod 注册。同名注册两次会抛错，这条
+判据是硬约束。
+
+命令注销器（第二轮验收修复）：mountSessionMods 里原先用 let disposeCommands
+标量接收 runtimeCtx.commands.register 的返回值，而 ponytail 一次 session.start
+会注册 4 个命令（ponytail + 三份报告），每次赋值覆盖前值，会话销毁时只释放了
+最后一个，前三个命令与会话的绑定一直挂到进程结束。改为
+const disposeCommands: Array<() => void> = []，注册时 push，ctx.effect 清理时
+逐个调用。
+
+三处由此暴露并修掉的真实缺陷（假 $ 阶段全部看不见）：
+
+  一、handleSlashCommand 只认 /help /clear /compact /permission /model，
+      其余一律 return undefined，所以 /ponytail off 从来没到过 mod。现在在
+      内置命令之后、return undefined 之前，向该会话的 mount 派发
+      command.run 并回填 system-notice。内置命令先匹配，mod 无法劫持
+      /clear 或 /permission。
+
+  二、prompt.context 生产路径上从未派发过（只有单测里假 $ 派发），档位跨
+      轮不刷新。
+
+  三、规格违规：direct-chat:system 是 order 100 的静态 section()，却把
+      Workspace root: <cwd> 与 Permission preset: <preset> 写进了正文。
+      cwd 一变静态前缀就失效，与 S19.2「绝不破坏静态系统提示前缀缓存」
+      直接冲突。现在这两项迁到动态 context() 槽位
+      direct-chat:workspace（getContextOrder('WORKING_DIRECTORY')）与
+      direct-chat:permissions（getContextOrder('APPROVAL_POLICY')），
+      静态段只剩身份与 ask_user 说明。
+
+四、P1-1 / P2-1：桥的安全与中间件语义
+------------------------------------
+
+P1-1（越权读凭据）：$.store.get / set / delete 原先直接透传 ports.settings，
+mod 一句 $.store.get('llm.apiKey') 就绕过了 $.settings.read 的 redactSetting。
+现在
+
+  MOD_STORE_PREFIXES = ['tzs.session.', 'tzs.project.']
+  assertModKey(key)     非授权前缀抛 sandbox-denied: "<key>" is outside the mod store
+  assertModPrefix(prefix) 同上
+  keys(prefix)          无前缀时只枚举这两个命名空间，有前缀时先校验
+
+单测覆盖：允许读写两个命名空间；$.store.get('llm.apiKey')、
+$.store.set('system.secret', …) 与越界 keys() 全部抛错。
+
+复验追加（第二轮验收）：assertModPrefix 原先写的是
+MOD_STORE_PREFIXES.some(known => prefix.startsWith(known) || known.startsWith(prefix))，
+后半截让 ''、't'、'tzs.' 全部通过，随后 ports.settings.keys(prefix) 把宿主
+包括 llm.apiKey 在内的全部 key 交给 mod —— 等于把命名空间守卫整个绕过。
+删掉 known.startsWith(prefix) 后只允许从命名空间往下收窄。单测补
+$.store.keys('')、$.store.keys('tzs.')、$.store.keys('t') 三条，均要求抛
+sandbox-denied。回退该修复实测：这三个尝试全部成功，失败数从 6 掉到 3。
+
+P2-1（短路语义与 dispose 返回值）：dispatch 改成真正的链式 run(index, payload)，
+只有当前 hook 显式调用 next(updatedPayload) 才继续下一条匹配 listener；不调用
+next() 就直接返回（command.run 处理完 /ponytail 即属此类）。释放后
+dispatch 返回**原始 payload**（不是 undefined），实现、JSDoc、单测与本文一致。
+单测：前一个 hook 不调 next() 时第二个同事件 listener 零调用。
+
+五、P1-2 / P1-3：导出与状态隔离
+------------------------------
+
+P1-2：packages/agent/agent-tool-presentation/src/index.ts 已 re-export
+report.ts 的 EMPTY_WORK_REPORT / parseWorkReportBlocks / buildWorkReport /
+isValidationTool / WorkReport / WorkReportInput / WorkReportShortcut，
+report.spec.ts 从 ../src/index.ts 导入（因而直接验证 re-export 本身），
+原有 deprecated 导出未动。lib/types/index.d.ts 生成产物已确认含这 7 项。
+
+P1-3a（多会话串台）：具名段闭包原先捕获第一个会话的 state，同一 ctx 上第二个
+会话永远渲染第一个会话的档位。现在
+
+  let rendered: SessionState | undefined
+  let slotRegistered = false
+
+session.start 只在该 ctx 上注册一次槽位（同名二次注册会抛），渲染闭包读
+rendered；command.run 与 prompt.context 都会把 rendered 指向当前会话 state。
+档位与 projectRoot 按 sessionId 存 Map，互不污染。
+
+P1-3b（幽灵行）：tools.post-execute 读文件失败分两类——
+sandbox-denied / 越界：写一行 ui.log，台账不动（拒绝不是删除，猜错会清掉
+别的项目的行）；ENOENT：该文件已被删除，mergeLedger(ledger, relPath, [])
+清空其历史行并落盘。
+
+六、S19.3 增量台账与三项呈现（不变部分）
+--------------------------------------
+
+debt.ts：ENTRY_MARKER 只认 // shortcut: 与 /* shortcut:；条目
+{ relPath, line, text } 存正斜杠相对路径，不存绝对路径与代码原文；
+compareEntries 按 relPath → line → text 码位升序（不用 localeCompare）；
+mergeLedger 按 relPath 粒度替换、排序、去相邻重复、截到 500 且 truncated
+粘性；queryShortcuts(ledger, { limit = 50, cursor }) 上限 200，越界、非法
+游标、越过末尾分别报 invalid-params。
+
+projectLedgerKey 本轮修掉一个真实缺陷：原实现直接拼 canonicalRoot，宿主传
+的是 Windows 原生反斜杠，于是台账写在 tzs.project.C:\Users\...\workspace，
+而读取方按正斜杠取，永远读不到。现在在共享函数里折叠：
+tzs.project.${canonicalRoot.replaceAll('\\', '/')}。
+
+呈现层：report.ts 的 buildWorkReport 永远返回三个数组（空态也是数组，
+结构不隐藏）；edits.length > 0 && !ranValidation 时置 editedWithoutValidation
+并给出编辑文件数；isValidationTool 只认证据（lsp / run_tests 直接为真，
+命令文本匹配 vitest|jest|tsc|oxlint|pnpm test|lint|typecheck|build 等，
+失败的 shell 一律为假）。panel 侧 WorkReportPanel 三个固定块各出
+section.tzs-report-block[data-block]，空块出 p.tzs-empty 而非整块消失，
+未验证块在 editedWithoutValidation 时追加 p.tzs-report-warning[role=note]，
+台账块按 ledgerRows 分页并说明隐藏条数与截断。
+
+七、具名顺序快照（真实 SystemPrompt，packages/agent/system-prompt/src/index.ts:136-193）
+------------------------------------------------------------------------------------
+
+本切片只插入一项，其余顺序原样未动。
+
+SECTION_ORDERS（节选，按值升序）
+  HARNESS_IDENTITY            -1000
+  DEPLOYMENT_PERSONA_PREFIX       0
+  PONYTAIL_RULES                100   ← 本切片新增
+  PLAN_POLICY                   500
+  TEAM_POLICY                   600
+  PTC_ONLY                      800
+  FILE_REFERENCE                900
+  TOOL_BASH                    1000
+  …                            （工具段 1000..3100）
+  TOOLS_SDK                    5000
+  DELIVERABLE_FILE_REFERENCES  9000
+  STRUCTURED_OUTPUT            9900
+  HARNESS_SOURCE              10000
+  WEB_SURFACE                 10100
+  DEPLOYMENT_PERSONA_SUFFIX   10200
+
+CONTEXT_ORDERS（未改动）
+  WORKING_DIRECTORY 100 / SANDBOX_POLICY 110 / APPROVAL_POLICY 115 /
+  SUBAGENT_DELEGATION 120 / HARNESS_SOURCE 200 / WEB_SURFACE 210 / PLUGIN_CLIS 220
+
+断言（s13 的 H-1 用例，读的是真实注册表）：
+  getSectionOrder('PONYTAIL_RULES') === 100
+  DEPLOYMENT_PERSONA_PREFIX < PONYTAIL_RULES < PLAN_POLICY
+  getContextOrder('WORKING_DIRECTORY') < getContextOrder('HARNESS_SOURCE')
+
+八、定向单测（rebase 到 7a2fc87 之后实测）
+----------------------------------------
+
+node node_modules/vitest/vitest.mjs run \
+  packages/platform/compat/tests/mod-hook-bridge.spec.ts \
+  mods/tzs-ponytail/tests/mode.spec.ts \
+  apps/desktop-host/tests/s13-cf-direct-chat.spec.ts \
+  apps/desktop-host/tests/s18-integrated-runtime.spec.ts \
+  packages/client/panel packages/agent/agent-tool-presentation --maxWorkers 1
+
+  退出码 0，11 文件 232 通过，22.06 s
+
+  |unit|     packages/client/panel/tests/order.spec.ts              10
+  |unit|     packages/agent/agent-tool-presentation/tests/report.spec.ts  16
+  |unit|     packages/client/panel/tests/store.spec.ts              14
+  |unit|     packages/client/panel/tests/controller.spec.ts         16
+  |unit|     mods/tzs-ponytail/tests/mode.spec.ts                   53
+  |unit|     packages/client/panel/tests/components.spec.tsx        40
+  |unit|     packages/client/panel/tests/copy.spec.ts               18
+  |unit|     packages/platform/compat/tests/mod-hook-bridge.spec.ts 16
+  |unit|     packages/client/panel/tests/client.spec.ts             33
+  |unit|     apps/desktop-host/tests/s13-cf-direct-chat.spec.ts      12
+  |heavy-io| apps/desktop-host/tests/s18-integrated-runtime.spec.ts   4
+
+真机用例（s13，全部用真实 Context + LlmService + SystemPrompt + mountModHooks
++ mods/tzs-ponytail，不是 stub）：
+
+  S19.2 mounts the real mod through the bridge, keeps the prefix stable,
+  and records debt
+    模型真实收到 system prompt 里含 ## The smallest complete change 恰好一次、
+    不含内部标记；工具写入 // shortcut: 后 turn/end 把台账落进
+    tzs.project.<workspace>，entries[0] = ['notes.ts', 1]；
+    /ponytail off 之后再跑一轮，该段消失且前缀是原前缀的前缀。
+
+  H-1 keeps the real SystemPrompt prefix byte-identical across workspaces
+  and switches 1 → 0 → 1        557 ms
+    两个 workspace 各开一个会话，system prompt 逐字节相同、都不含 cwd 与
+    'Workspace root:'；同一会话 full → off → full 段数 1 → 0 → 1，
+    full 复原后与首次 full 逐字节相等；邻居会话不受影响。
+
+  H-2 keeps a real Worker out of the session level and leaves the ledger
+  alone after release
+    真实 ReactLoopWorkerAdapter 的 system prompt 不含 ponytail 段（会话为 off
+    也不继承）；deleteSession + dispose 后迟到事件对台账零改动。
+
+mode.spec.ts 本轮新增/改写：
+  logs and skips a path the guard refused（denied 走 sandbox-denied 分支）
+  clears a file's rows when the file itself was deleted（ENOENT 清空且零日志）
+  —— 上一版无法区分「拒绝」与「删除」，ENOENT 清空路径在测试里不可达。
+
+mod-hook-bridge.spec.ts（16 条）覆盖：ctx.effect 释放后 live === false 且迟到
+dispatch 零回调、dispose 后返回原始 payload、redactSetting 对嵌套对象/数组里
+token/apiKey/password/secret/cookie/bearer 全部 [redacted]、$.store 命名空间
+隔离（含 keys 越界）、$.fs.read 的 sandbox-denied 与 invalid-params、
+中间件短路。
+
+九、门禁结果（rebase 到 7a2fc87 之后逐条重跑）
+--------------------------------------------
+
+pnpm run typecheck（tsx scripts/build.ts --scope typecheck）
+  退出码 0，typecheck PASS — 5 gate(s) in 12100 ms
+  host-typert / client-references / client-program / host-references /
+  host-program 全绿（host-program 2708 ms）
+  注：本机跑该命令需 NODE_OPTIONS=--max-old-space-size=12288，
+      否则 client-references 会以 3221226505 崩掉。
+
+pnpm run lint
+  退出码 0，Found 0 warnings and 0 errors. 6.7 s on 5973 files with 8 rules。
+node tools/identity/gate.mjs .
+  退出码 0，GATE PASS — 0 命中
+pnpm run check:reuse
+  退出码 0，check:reuse PASS — 检查 0 个新文件，跳过 0 个，豁免 0 个。
+pnpm run verify:cordis-api
+  退出码 0，gen-cordis-api: contract catalog matches
+
+十、偏离与取舍
+--------------
+
+1. 内核没有 session.start / prompt.context / agent.spawn / tools.post-execute
+   这些事件名（它们只存在于 types/tzs-plugin-api.d.ts 这个 DSH 表面，Tzs
+   内核从不发出）。因此桥自己持有 dispatch(event, payload)，由宿主在真实的
+   session/event、turn/end、Worker 派生点上调用。tools.post-execute 是本切片
+   定义的派发名，不是内核事件。
+
+2. @tzs/compat 不能 import @tzs/worker-runtime / @tzs/settings /
+   @tzs/system-prompt（要动依赖表与 pnpm-lock.yaml，属红线）。所以桥只依赖
+   鸭子类型的端口：ModSettingsPort、ModWorkspaceGuardPort{resolve}、
+   ModProcessPort、ModPromptPort{order, section}、sessionId、readText、
+   registerCommand、log、projectRoot。
+
+3. 同因，redactSetting 是从 packages/platform/settings/src/redact.ts 复制而非
+   import；packages/client/panel 也自行声明 WorkReportView 而不是依赖 atp。
+
+4. queryShortcuts(projectRoot, …) 把 root 折算进 key 而不是引入 realpath 助手：
+   mods/ 下没有 package.json，无法 import 工作区工具。真实 realpath 由宿主
+   的 WorkspaceGuard 完成。
+
+5. SECTION_ORDERS / CONTEXT_ORDERS 在 system-prompt 里是模块私有的，顺序只能
+   经注入的 prompt.order(name) 拿到，绝不改表。
+
+6. mods/** 不在 pnpm workspace 也不在 tsconfig.host.json 里，所以 s13 只能在
+   运行时拼 specifier 加载 register.ts（loadPonytailRegister），TypeScript 不
+   参与类型检查；mods/tsconfig.json 的 types 为 []（无 Buffer / process）。
+
+十一、已知遗留
+--------------
+
+1. packages/client 的 Typert / remote 声明是生成产物，本切片未提交它们。
+2. 本机 client-references 需要 12288 堆，属环境问题，非代码问题。
+3. mode.spec.ts 仍用假 $（覆盖 mod 逻辑分支），s13 用真 Cordis 装配（覆盖集成
+   与缓存行为）；两者互补，都不对 mods/ 跑 tsc。
+4. direct-chat.ts 里 createPonytailWiring 的 settings.keys 只记得本进程写过的
+   键，重启后枚举为空；目前没有调用方依赖跨重启枚举（台账与档位都按具体 key
+   读写）。若将来需要枚举，应改为在 AgentRunStore 上补一个 list 端口。
+
+十二、PR #4 首轮 CI 回归与复验
+------------------------------
+
+首次 run 46846652384 的 Ubuntu / Windows 都复现两条 S10 历史断言失败。无
+PonytailPort 的 DirectChatService 也注册了工作区和权限动态槽，SystemPrompt 因而
+把额外的 runtime-context 写成 user/message，改变了上传及持久 inbox 的原生事件序列。
+
+将这两个动态槽限定在已配置 PonytailPort 的 Direct Chat。其他宿主继续使用原有
+系统段与事件序列。H-1 追加实际模型出站断言，确认不同工作区和权限仍从动态上下文
+进入模型，静态前缀保持字节一致。
+
+本机原有两条 S10 用例修复前失败，修复后按原断言通过。S10、S13、mod-hook-bridge、
+Ponytail 档位、工作报告与面板合跑 6 文件 / 157 例通过，退出 0。
+串行 typecheck 及 lint、check:identity、check:reuse、verify:cordis-api 均退出 0。

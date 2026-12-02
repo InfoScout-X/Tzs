@@ -136,6 +136,9 @@ export interface PromptAssembly extends PromptPresentation {
 const SECTION_ORDERS = {
   HARNESS_IDENTITY: -1000,
   DEPLOYMENT_PERSONA_PREFIX: 0,
+  // Standing working-style rules sit right after the persona and before policy:
+  // they read as part of who the agent is, not as a task instruction.
+  PONYTAIL_RULES: 100,
   PLAN_POLICY: 500,
   TEAM_POLICY: 600,
   PTC_ONLY: 800,
@@ -199,6 +202,14 @@ export const PERSONA_PREFIX_SECTION = 'deployment:persona-prefix'
 
 /** Deployment persona suffix section name shared by global and scoped contributions. */
 export const PERSONA_SUFFIX_SECTION = 'deployment:persona-suffix'
+
+/**
+ * The standing working-style rules section name. The host registers it once per
+ * session and lets its text follow the current level: at `full` the rules, at
+ * `off` the empty string. The slot stays registered either way, so switching
+ * levels never reorders the prompt and never re-registers a section.
+ */
+export const PONYTAIL_RULES_SECTION = 'tzs-ponytail:rules'
 
 /** Valid variable names: how they are written between the braces. */
 const VARIABLE_NAME = /^[a-z][a-z0-9_]*$/

@@ -159,3 +159,19 @@ export {
   type SnapshotManifest,
   type WriteOptions,
 } from './bundle-installer.ts'
+
+export {
+  mountModHooks,
+  redactSetting,
+  type ModCommandDefinition,
+  type ModEntry,
+  type ModHook,
+  type ModHookMount,
+  type ModHookPorts,
+  type ModHost,
+  type ModProcessPort,
+  type ModPromptPort,
+  type ModRegistrar,
+  type ModSettingsPort,
+  type ModWorkspaceGuardPort,
+} from './mod-hook-bridge.ts'

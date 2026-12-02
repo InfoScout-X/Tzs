@@ -18,7 +18,9 @@ import { Session, SessionId } from '@tzs/session'
 import { estimateContent } from '@tzs/token-meter/estimate'
 import TokenMeter from '@tzs/token-meter'
 import { AgentRunStore, CodingToolExecutor, ReactLoopWorkerAdapter } from '@tzs/worker-runtime'
-import { DirectChatService } from '../src/direct-chat.ts'
+import {
+  DirectChatService, createPonytailPort, createPonytailWiring,
+} from '../src/direct-chat.ts'
 
 const model: ModelDescriptor = {
   id: 'budget-test',
@@ -341,4 +343,282 @@ it('F-4 prunes over-limit history during Direct Chat compaction and keeps the or
   const replacement = session.snapshotEvents().find(event => event.type === 'tool/result' && event.sourceEventSeqs?.includes(original.seq))
   expect(replacement).toBeDefined()
   expect(session.snapshotEvents()).toContainEqual(original)
+})
+
+const RULES = 'STANDING-RULES-MARKER: the smallest complete change wins.'
+
+function systemText(request: LlmRequest | undefined): string {
+  const head = request?.messages.find(message => message.role === 'system')
+  if (head === undefined) return ''
+  return typeof head.content === 'string'
+    ? head.content
+    : head.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n')
+}
+
+/**
+ * Import the real mod at run time.
+ *
+ * A static import would drag `mods/` into the host program, which has no
+ * `@tzs/plugin-api` ambient declaration; a computed specifier keeps TypeScript
+ * out of it while Vitest still resolves and transpiles the module.
+ */
+async function loadPonytailRegister(): Promise<(on: unknown, options: unknown) => void> {
+  const specifier = ['..', '..', '..', '..', 'mods', 'tzs-ponytail', 'hooks', 'register.ts'].join('/')
+  const module = await import(specifier) as { register: (on: unknown, options: unknown) => void }
+  return module.register
+}
+
+it('S19.2 mounts the real mod through the bridge, keeps the prefix stable, and records debt', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'tzs-s19-ponytail-'))
+  const workspace = join(root, 'workspace')
+  mkdirSync(workspace)
+  const runStore = new AgentRunStore(join(root, 'runs.sqlite'))
+  const context = new Context()
+  await context.plugin(LlmService)
+  const llm = context.llm
+  const requests: LlmRequest[] = []
+  let step = 0
+  llm.registerProvider({
+    id: model.provider, displayName: model.displayName, routes: [model.provider],
+    listModels: () => [model], resolveModel: id => id === model.id ? model : undefined,
+    complete: async () => { throw new Error('Expected streaming') },
+    async * stream(request) {
+      requests.push(request)
+      if (request.purpose === 'compaction') { yield { type: 'finish', finishReason: 'stop' }; return }
+      if (++step === 1) {
+        yield {
+          type: 'tool-call', id: 'write-1', name: 'write_file',
+          arguments: JSON.stringify({ path: 'notes.ts', content: '// shortcut: no cache yet, add one when reads hurt\nexport const a = 1\n' }),
+        }
+        yield { type: 'finish', finishReason: 'tool-calls' }
+        return
+      }
+      yield { type: 'text-delta', text: 'Done.' }
+      yield { type: 'finish', finishReason: 'stop' }
+    },
+  })
+  const register = await loadPonytailRegister()
+  const port = createPonytailPort(runStore, () => RULES, createPonytailWiring(runStore, [
+    { id: 'tzs-ponytail', root: '/mods/tzs-ponytail', register: (on) => { register(on, {}) } },
+  ]))
+  const service = new DirectChatService({
+    stateDir: root, spillDir: join(root, 'spill'), runStore, llm, llmService: llm, ponytail: port,
+  })
+  onTestFinished(async () => {
+    await service.dispose()
+    await context.fiber.dispose()
+    runStore.close()
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  const { sessionId } = await service.port.createSession({
+    title: 'Ponytail fixture', workspaceDir: workspace, provider: model.provider, modelId: model.id,
+  })
+  await service.port.sendMessage(sessionId, { text: 'Write notes.ts.' })
+  await expect.poll(async () => (await service.port.getSession(sessionId)).turnState).toBe('idle')
+
+  // The real mod registered its named section on this agent: the section is in
+  // the assembled prompt and carries the mod's own rule text, not the stub.
+  const first = requests.find(request => request.purpose !== 'compaction')
+  const before = systemText(first)
+  expect(before).toContain('## The smallest complete change')
+  expect(before.split('## The smallest complete change')).toHaveLength(2)
+  expect(before).not.toContain(RULES)
+
+  // The write turn reached the real ledger through the real bridge dispatch.
+  // Forwarding is fire-and-forget on purpose — a mod must never delay or fail a
+  // turn — so the store lands a few tasks after `turnState` reports idle.
+  const ledgerKey = `tzs.project.${workspace.replaceAll('\\', '/')}`
+  type Ledger = { entries: readonly { relPath: string; line: number; text: string }[] }
+  await expect.poll(() => runStore.getSetting<Ledger>(ledgerKey)?.entries.length).toBe(1)
+  const ledger = runStore.getSetting<Ledger>(ledgerKey)
+  expect(ledger?.entries.map(entry => [entry.relPath, entry.line])).toEqual([['notes.ts', 1]])
+  expect(ledger?.entries[0]?.text).toBe('no cache yet, add one when reads hurt')
+
+  // `/ponytail off` through the real command the mod registered empties the slot
+  // without disturbing the rest of the static prefix.
+  await service.port.sendMessage(sessionId, { text: '/ponytail off' })
+  await expect.poll(async () => (await service.port.getSession(sessionId)).turnState).toBe('idle')
+  await service.port.sendMessage(sessionId, { text: 'Say done again.' })
+  await expect.poll(async () => (await service.port.getSession(sessionId)).turnState).toBe('idle')
+  const after = systemText(requests.filter(request => request.purpose !== 'compaction').at(-1))
+  expect(after).not.toContain('## The smallest complete change')
+  // Everything else survives byte for byte; only the rules run and one separator go.
+  expect(after.length).toBeLessThan(before.length)
+  expect(before).toContain(after.slice(0, Math.min(200, after.length)))
+})
+
+it('H-1 keeps the real SystemPrompt prefix byte-identical across workspaces and switches 1 → 0 → 1', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'tzs-s19-h1-'))
+  const first = join(root, 'workspace-one')
+  const second = join(root, 'workspace-two')
+  mkdirSync(first)
+  mkdirSync(second)
+  const runStore = new AgentRunStore(join(root, 'runs.sqlite'))
+  const context = new Context()
+  await context.plugin(LlmService)
+  const llm = context.llm
+  const requests: LlmRequest[] = []
+  llm.registerProvider({
+    id: model.provider, displayName: model.displayName, routes: [model.provider],
+    listModels: () => [model], resolveModel: id => id === model.id ? model : undefined,
+    complete: async () => { throw new Error('Expected streaming') },
+    async * stream(request) {
+      requests.push(request)
+      yield { type: 'text-delta', text: 'Ok.' }
+      yield { type: 'finish', finishReason: 'stop' }
+    },
+  })
+  const register = await loadPonytailRegister()
+  let runtime: Context | undefined
+  const service = new DirectChatService({
+    stateDir: root, spillDir: join(root, 'spill'), runStore, llm, llmService: llm,
+    configureContext: async ctx => { runtime = ctx },
+    ponytail: createPonytailPort(runStore, () => RULES, createPonytailWiring(runStore, [
+      { id: 'tzs-ponytail', root: '/mods/tzs-ponytail', register: (on) => { register(on, {}) } },
+    ])),
+  })
+  onTestFinished(async () => {
+    await service.dispose()
+    await context.fiber.dispose()
+    runStore.close()
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  const turn = async (sessionId: string, text: string) => {
+    await service.port.sendMessage(sessionId, { text })
+    await expect.poll(async () => (await service.port.getSession(sessionId)).turnState).toBe('idle')
+  }
+  const lastSystem = () => systemText(requests.filter(request => request.purpose !== 'compaction').at(-1))
+  const lastContext = () => requests.at(-1)?.messages
+    .filter(message => message.role === 'user')
+    .flatMap(message => typeof message.content === 'string' ? [message.content]
+      : message.content.flatMap(part => part.type === 'text' ? [part.text] : []))
+    .join('\n')
+
+  const one = await service.port.createSession({
+    title: 'H1 one', workspaceDir: first, provider: model.provider, modelId: model.id,
+  })
+  await turn(one.sessionId, 'First workspace.')
+  const full = lastSystem()
+  expect(full.split('## The smallest complete change')).toHaveLength(2)
+  expect(lastContext()).toContain(`Workspace root: ${one.workspaceDir}`)
+  expect(lastContext()).toContain('Permission preset: workspace-write')
+
+  // A named slot is only trustworthy if its order is the registry's, not a
+  // literal a test invented: read the real table off the live service.
+  const systemPrompt = runtime!.get('systemPrompt') as {
+    getSectionOrder(name: string): number
+    getContextOrder(name: string): number
+  }
+  expect(systemPrompt.getSectionOrder('PONYTAIL_RULES')).toBe(100)
+  expect(systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX'))
+    .toBeLessThan(systemPrompt.getSectionOrder('PONYTAIL_RULES'))
+  expect(systemPrompt.getSectionOrder('PONYTAIL_RULES'))
+    .toBeLessThan(systemPrompt.getSectionOrder('PLAN_POLICY'))
+  // Process-specific facts must not sit in the cacheable prefix at all.
+  expect(systemPrompt.getContextOrder('WORKING_DIRECTORY'))
+    .toBeLessThan(systemPrompt.getContextOrder('HARNESS_SOURCE'))
+
+  const two = await service.port.createSession({
+    title: 'H1 two', workspaceDir: second, provider: model.provider, modelId: model.id,
+    permissionPreset: 'read-only',
+  })
+  await turn(two.sessionId, 'Second workspace.')
+  const other = lastSystem()
+  // A different workspace changes the dynamic context and nothing else: the
+  // static prefix is byte-identical, so the provider cache survives a cwd move.
+  expect(other).toBe(full)
+  expect(full).not.toContain(first)
+  expect(full).not.toContain(second)
+  expect(full).not.toContain('Workspace root:')
+  expect(full).not.toContain('Permission preset:')
+  expect(lastContext()).toContain(`Workspace root: ${two.workspaceDir}`)
+  expect(lastContext()).toContain('Permission preset: read-only')
+
+  // full → off → full on one session: one run, none, one — never re-registered.
+  await turn(one.sessionId, '/ponytail off')
+  await turn(one.sessionId, 'Off now.')
+  const off = lastSystem()
+  expect(off).not.toContain('## The smallest complete change')
+  await turn(one.sessionId, '/ponytail full')
+  await turn(one.sessionId, 'Full again.')
+  const again = lastSystem()
+  expect(again.split('## The smallest complete change')).toHaveLength(2)
+  expect(again).toBe(full)
+
+  // The other session never saw the level change.
+  await turn(two.sessionId, 'Neighbour.')
+  expect(lastSystem()).toBe(full)
+})
+
+it('H-2 keeps a real Worker out of the session level and leaves the ledger alone after release', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'tzs-s19-h2-'))
+  const workspace = join(root, 'workspace')
+  mkdirSync(workspace)
+  const runStore = new AgentRunStore(join(root, 'runs.sqlite'))
+  const context = new Context()
+  await context.plugin(LlmService)
+  const llm = context.llm
+  const requests: LlmRequest[] = []
+  llm.registerProvider({
+    id: model.provider, displayName: model.displayName, routes: [model.provider],
+    listModels: () => [model], resolveModel: id => id === model.id ? model : undefined,
+    complete: async () => { throw new Error('Expected streaming') },
+    async * stream(request) {
+      requests.push(request)
+      yield { type: 'text-delta', text: 'Ok.' }
+      yield { type: 'finish', finishReason: 'stop' }
+    },
+  })
+  const register = await loadPonytailRegister()
+  const port = createPonytailPort(runStore, () => RULES, createPonytailWiring(runStore, [
+    { id: 'tzs-ponytail', root: '/mods/tzs-ponytail', register: (on) => { register(on, {}) } },
+  ]))
+  const service = new DirectChatService({
+    stateDir: root, spillDir: join(root, 'spill'), runStore, llm, llmService: llm, ponytail: port,
+  })
+  const worker = new ReactLoopWorkerAdapter({ stateDir: root, runStore, llm, llmService: llm })
+  onTestFinished(async () => {
+    await worker.dispose()
+    await service.dispose()
+    await context.fiber.dispose()
+    runStore.close()
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  const turn = async (sessionId: string, text: string) => {
+    await service.port.sendMessage(sessionId, { text })
+    await expect.poll(async () => (await service.port.getSession(sessionId)).turnState).toBe('idle')
+  }
+
+  const direct = await service.port.createSession({
+    title: 'H2 direct', workspaceDir: workspace, provider: model.provider, modelId: model.id,
+  })
+  await turn(direct.sessionId, 'Turn one.')
+  await turn(direct.sessionId, '/ponytail off')
+
+  // The controlling session is off; a Worker launched beside it must not pick
+  // that up — it composes its own prompt and inherits no scoped section.
+  await launchWorker(worker, runStore, workspace)
+  const workerSystem = requests
+    .map(request => systemText(request))
+    .find(text => text.includes('Tzs SuperAgent Worker'))
+  expect(workerSystem).toBeDefined()
+  expect(workerSystem).not.toContain('## The smallest complete change')
+
+  // The level also survives a handle teardown: the store still says off, so a
+  // reopened session assembles without the rules.
+  await turn(direct.sessionId, 'Turn two.')
+  const directAfter = systemText(requests.filter(request => request.purpose !== 'compaction').at(-1))
+  expect(directAfter).not.toContain('## The smallest complete change')
+
+  // Releasing the session must stop late writes: the ledger is whatever the
+  // turns left, and disposing again changes nothing.
+  const ledgerKey = `tzs.project.${workspace.replaceAll('\\', '/')}`
+  const before = JSON.stringify(runStore.getSetting(ledgerKey) ?? null)
+  await service.port.deleteSession(direct.sessionId)
+  await service.dispose()
+  await worker.dispose()
+  expect(JSON.stringify(runStore.getSetting(ledgerKey) ?? null)).toBe(before)
 })

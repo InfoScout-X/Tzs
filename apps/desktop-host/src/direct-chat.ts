@@ -25,6 +25,14 @@ import { AgentRegistry, type Agent, type AgentHandle, type AssistantStreamFrame 
 import { AgentLoop, reconcileContextCheckpoints, type ContextForgeBridgeState } from '@tzs/agent-loop'
 import type { AmeMemoryStore } from '@tzs/ame-memory'
 import {
+  mountModHooks,
+  type ModCommandDefinition,
+  type ModEntry,
+  type ModHookMount,
+  type ModHookPorts,
+  type ModPromptPort,
+} from '@tzs/compat'
+import {
   ApiSessionAgentController, ApiSessionList, buildModelCatalogForRegistry, canOpenNativePath, HistoryController, history, listSessionSkills,
   nativeFileApplications, openNativeAssociatedPath, openNativeFileApplication, readSessionImage, rejectNotFound,
   prepareSessionFork, resolveHistoryRequest, resolveSessionForkSeq, revealNativePath,
@@ -108,7 +116,7 @@ import SqliteSessionQueryEngine from '@tzs/session-query-sqlite'
 import SessionTitleService, { foldSessionTitle, normalizeSessionTitle } from '@tzs/session-title'
 import * as filesystemSkills from '@tzs/skill-filesystem'
 import { SkillService } from '@tzs/skills'
-import SystemPrompt from '@tzs/system-prompt'
+import SystemPrompt, { PONYTAIL_RULES_SECTION, type PromptSectionOrderName } from '@tzs/system-prompt'
 import TokenMeter from '@tzs/token-meter'
 import * as nativeToolExecutor from '@tzs/tool-executor-native'
 import { ToolsService, type JsonSchemaNode, type ToolDefinition } from '@tzs/tools'
@@ -381,6 +389,200 @@ export interface DirectChatServiceOptions {
   /** Mount optional host-owned runtime plugins on this session context. */
   readonly configureContext?: (context: Context) => Promise<void>
   readonly approvalTimeoutMs?: number
+  /**
+   * Standing working-style rules, supplied by whichever host wired the mod
+   * hook bridge. Absent means no rules slot is mounted and no batch is sent.
+   */
+  readonly ponytail?: PonytailPort
+}
+
+/**
+ * What Direct Chat needs from the standing-rules hook, and nothing more. The
+ * host reads the level out of mod storage and forwards it here; the service
+ * never imports the mods themselves.
+ */
+export interface PonytailPort {
+  /**
+   * The mods to mount on each session's own context, and the host capabilities
+   * they get. Absent means no mod is mounted: the service then only reads the
+   * level and mounts the rules section itself.
+   */
+  readonly wiring?: PonytailWiring
+  /** The rules text for a session, or the empty string when the level is off. */
+  readonly rulesFor: (sessionId: string) => string | Promise<string>
+}
+
+/** The mods a session mounts, plus everything they may touch except per-session facts. */
+export interface PonytailWiring {
+  readonly entries: readonly ModEntry[]
+  /** `prompt`, `sessionId` and `projectRoot` are per-session, so the service fills them in. */
+  readonly ports: Omit<ModHookPorts, 'prompt' | 'sessionId' | 'projectRoot'>
+}
+
+/**
+ * Mount one session's mods on that session's own context.
+ *
+ * Per-agent instead of app-wide on purpose: the bridge's `ctx.effect` ties the
+ * bindings to this agent's fiber, so a session that closes takes its hooks with
+ * it and a late event finds no listener. The mod owns the `tzs-ponytail:rules`
+ * slot once mounted, which is why the service stops registering that section.
+ * @param runtimeCtx the runtime context, which owns the command registry.
+ * @param ctx the session's agent context.
+ * @param live the session the mod is serving.
+ * @param wiring the mounted mods and their host capabilities.
+ * @returns the mount.
+ */
+function mountSessionMods(
+  runtimeCtx: Context,
+  ctx: Context,
+  live: LiveDirectSession,
+  wiring: PonytailWiring,
+): ModHookMount {
+  let disposeSection: (() => void) | undefined
+  // One mod may register several commands, so each remover has to be kept: a
+  // single slot would leave every one but the last bound to a dead session.
+  const disposeCommands: Array<() => void> = []
+  const prompt: ModPromptPort = {
+    order: name => ctx.systemPrompt.getSectionOrder(name as PromptSectionOrderName),
+    section: (name, order, text) => {
+      disposeSection = ctx.systemPrompt.section({ name, order, interpolate: false, text })
+    },
+  }
+  const mount: ModHookMount = mountModHooks(ctx, wiring.entries, {
+    ...wiring.ports,
+    prompt,
+    sessionId: async () => live.record.sessionId,
+    projectRoot: live.record.workspaceDir,
+    registerCommand: async (definition: ModCommandDefinition) => {
+      disposeCommands.push(runtimeCtx.commands.register({
+        name: definition.name,
+        description: definition.description,
+        ...(definition.argumentHint === undefined ? {} : { input: { hint: definition.argumentHint } }),
+        // One command name, one handler: the mod answers `/name args` through
+        // the same dispatcher its other hooks use, so the level it writes is
+        // the level its slot reads on the next assembly.
+        handler: async (invocation) => {
+          const answer = await mount.dispatch('command.run', {
+            command: definition.name,
+            args: invocation.rawInput.trim(),
+            origin: { kind: 'composer' },
+            presentation: { isFullscreen: false, columns: 80 },
+          }) as { readonly text?: string } | undefined
+          return { kind: 'success', ...(answer?.text === undefined ? {} : { text: answer.text }) }
+        },
+      }))
+    },
+  })
+  // The bridge holds its own fiber effect; this drops the two things it created
+  // through the ports above when the session goes away.
+  ctx.effect(() => () => {
+    for (const dispose of disposeCommands) dispose()
+    disposeSection?.()
+  }, 'direct-chat.ponytail')
+  return mount
+}
+
+/** Set by `/ponytail off`, read back on every turn; absent means the default. */
+export const PONYTAIL_LEVEL_KEY = (sessionId: string): string => `tzs.session.${sessionId}`
+
+/**
+ * The host capabilities the standing-rules mods get, over the run store's
+ * settings table plus a real workspace guard.
+ *
+ * `keys()` is the one capability the run store cannot serve — it has no way to
+ * enumerate rows — so this port remembers the keys it wrote in this process.
+ * shortcut: `keys()` forgets across a restart, give the run store a listing query when a mod needs enumeration.
+ * @param runStore the host's settings KV.
+ * @param entries the mods to mount on each session.
+ * @returns wiring for {@link createPonytailPort}.
+ */
+export function createPonytailWiring(runStore: AgentRunStore, entries: readonly ModEntry[]): PonytailWiring {
+  const written = new Set<string>()
+  const settings = {
+    read: async (key: string): Promise<unknown> => runStore.getSetting<unknown>(key),
+    write: async (key: string, value: unknown): Promise<void> => {
+      runStore.setSetting(key, value)
+      written.add(key)
+    },
+    // `null` rather than a delete: the table has no DELETE path, and every
+    // reader here treats a missing row and a null row the same.
+    remove: async (key: string): Promise<void> => {
+      runStore.setSetting(key, null)
+      written.delete(key)
+    },
+    keys: async (prefix: string): Promise<readonly string[]> =>
+      [...written].filter(key => key.startsWith(prefix)),
+  }
+  return {
+    entries,
+    ports: {
+      settings,
+      workspaceGuard: {
+        resolve: async (projectRoot, relPath) => {
+          try {
+            return await new WorkspaceGuard(projectRoot).resolvePath(relPath, { mustExist: false })
+          } catch {
+            // Escapes or a broken root: the bridge turns this into sandbox-denied.
+            return undefined
+          }
+        },
+      },
+      process: {
+        run: async (argv, options) => {
+          const [command, ...args] = argv
+          if (command === undefined) throw new Error('invalid-params: process.run needs a command')
+          return await new Promise<{ readonly stdout: string }>((resolveRun, rejectRun) => {
+            const child = spawn(command, args, {
+              cwd: options?.cwd,
+              env: buildSanitizedChildEnv(),
+              windowsHide: true,
+            })
+            let stdout = ''
+            child.stdout.setEncoding('utf8')
+            child.stdout.on('data', (chunk: string) => { stdout += chunk })
+            child.on('error', rejectRun)
+            child.on('close', () => resolveRun({ stdout }))
+          })
+        },
+      },
+      readText: async absolutePath => await readFile(absolutePath, 'utf8'),
+    },
+  }
+}
+
+/**
+ * The production port: the level lives in the run store's settings table, and
+ * the rules text comes from whichever caller mounted the mod.
+ *
+ * Pass `wiring` to hand each session a real `mountModHooks` mount (the mod then
+ * owns both the rules slot and the `shortcut:` ledger). Leave it out and the
+ * service falls back to reading `readRules()` itself, which is what a host with
+ * no mod loader gets.
+ * @param runStore the host's settings KV.
+ * @param readRules reads the rules text once; a throw is treated as no rules.
+ * @param wiring the mods to mount per session, if the host has any.
+ * @returns a port {@link DirectChatService} can take.
+ */
+export function createPonytailPort(
+  runStore: AgentRunStore,
+  readRules: () => string | Promise<string>,
+  wiring?: PonytailWiring,
+): PonytailPort {
+  let cached: string | undefined
+  return {
+    ...(wiring === undefined ? {} : { wiring }),
+    rulesFor: async (sessionId) => {
+      if (runStore.getSetting<unknown>(PONYTAIL_LEVEL_KEY(sessionId)) === 'off') return ''
+      if (cached === undefined) {
+        try {
+          cached = await readRules()
+        } catch {
+          cached = ''
+        }
+      }
+      return cached
+    },
+  }
 }
 
 function deriveAutoTitle(prompt: string): string {
@@ -394,6 +596,28 @@ function deriveAutoTitle(prompt: string): string {
 
 function isWriteTool(toolName: string): boolean {
   return toolName === 'write_file' || toolName === 'edit_file'
+}
+
+/**
+ * The workspace-relative path a write tool acts on, or `undefined` when the
+ * arguments carry no usable one. Absolute paths and `..` are refused here so a
+ * forwarded batch never names a file outside the workspace.
+ */
+function workspaceRelPath(argumentsJson: string): string | undefined {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(argumentsJson)
+  } catch {
+    return undefined
+  }
+  if (parsed === null || typeof parsed !== 'object') return undefined
+  const raw = (parsed as Record<string, unknown>).path
+  if (typeof raw !== 'string') return undefined
+  const relPath = raw.replaceAll('\\', '/').replace(/^\.\//u, '')
+  if (relPath.length === 0) return undefined
+  if (relPath.startsWith('/') || /^[A-Za-z]:/u.test(relPath)) return undefined
+  if (relPath.split('/').includes('..')) return undefined
+  return relPath
 }
 
 function isShellTool(toolName: string): boolean {
@@ -439,6 +663,8 @@ export class DirectChatService {
   private readonly terminals = new Map<string, LiveTerminalSession>()
   private readonly browserSessions = new Map<string, LiveBrowserSession>()
   private readonly bridgedProviders = new Map<string, () => void>()
+  /** One mounted mod set per open session; released with the agent handle. */
+  private readonly ponytailMounts = new Map<string, ModHookMount>()
   private cordisCtx: Context | undefined
   private historyController: HistoryController | undefined
   private sessionCommands: SessionCommandController | undefined
@@ -1684,6 +1910,7 @@ export class DirectChatService {
             // ignore
           }
           live.handle = undefined
+          this.ponytailMounts.delete(sessionId)
         }
         this.sessions.delete(sessionId)
         try {
@@ -2281,6 +2508,23 @@ export class DirectChatService {
       }
     }
 
+    // A mounted mod owns the commands it registered; the built-ins above win so
+    // a mod can never take over /clear or /permission.
+    const mount = this.ponytailMounts.get(live.record.sessionId)
+    const modCommand = cmd.startsWith('/') ? cmd.slice(1) : ''
+    if (mount !== undefined && modCommand.length > 0) {
+      const answer = (await mount.dispatch('command.run', {
+        command: modCommand,
+        args: arg,
+        origin: { kind: 'composer' },
+        presentation: { isFullscreen: false, columns: 80 },
+      })) as { readonly text?: string } | undefined
+      if (answer?.text !== undefined) {
+        this.appendEvent(live, 'system-notice', 0, { command: cmd, text: answer.text })
+        return answer.text
+      }
+    }
+
     return undefined
   }
 
@@ -2448,8 +2692,15 @@ export class DirectChatService {
       })
       let turnError: string | undefined
       let turnEndEvent: Extract<SessionEvent, { type: 'turn/end' }> | undefined
+      // Write calls are paired with their results and forwarded once, at the
+      // end of the turn: a call whose own result reports an error wrote nothing.
+      const pendingWrites = new Map<string, string>()
+      const writtenPaths: string[] = []
 
       try {
+        const ponytail = this.options.ponytail
+        const workspacePrompt = `Workspace root: ${rec.workspaceDir}`
+        const permissionsPrompt = `Permission preset: ${rec.permissionPreset}`
         disposers.push(
           agent.ctx.systemPrompt.section({
             name: 'direct-chat:system',
@@ -2457,12 +2708,68 @@ export class DirectChatService {
             interpolate: false,
             text: [
               'You are Tzs Direct Chat Assistant running on the unified ReactLoopAgent kernel.',
-              `Workspace root: ${rec.workspaceDir}`,
-              `Permission preset: ${rec.permissionPreset}`,
+              ...(ponytail === undefined ? [workspacePrompt, permissionsPrompt] : []),
               'Use tools responsibly, ask the user via ask_user when ambiguous decisions arise, and respond clearly in the user language.',
             ].join('\n'),
           }),
         )
+
+        // Configured hosts need a stable Ponytail prefix. Unconfigured hosts
+        // preserve their existing Session journal and system prompt.
+        if (ponytail !== undefined) {
+          const systemPrompt = agent.ctx.systemPrompt
+          disposers.push(
+            systemPrompt.context({
+              name: 'direct-chat:workspace',
+              order: systemPrompt.getContextOrder('WORKING_DIRECTORY'),
+              interpolate: false,
+              text: workspacePrompt,
+            }),
+            systemPrompt.context({
+              name: 'direct-chat:permissions',
+              order: systemPrompt.getContextOrder('APPROVAL_POLICY'),
+              interpolate: false,
+              text: permissionsPrompt,
+            }),
+          )
+        }
+
+        if (ponytail !== undefined && ponytail.wiring === undefined) {
+          // Fallback owner only: with a mounted mod that mod already registered
+          // `tzs-ponytail:rules` on this agent's context, and registering it a
+          // second time throws. Without one, read once per turn and hand the
+          // section a plain string — an empty string leaves the slot registered
+          // but contributes zero bytes, which is what keeps the cacheable prefix
+          // stable across a level change.
+          let rules = ''
+          try {
+            rules = await ponytail.rulesFor(rec.sessionId)
+          } catch {
+            // A rules lookup that fails must not cost the user their turn.
+            rules = ''
+          }
+          const systemPrompt = agent.ctx.systemPrompt
+          disposers.push(
+            systemPrompt.section({
+              name: PONYTAIL_RULES_SECTION,
+              order: systemPrompt.getSectionOrder('PONYTAIL_RULES'),
+              interpolate: false,
+              text: rules,
+            }),
+          )
+        }
+
+        // Refresh the mod's view of this session before the prompt is assembled:
+        // a level written by another window, or by a previous turn's command,
+        // lands here without re-registering the slot.
+        const turnMount = this.ponytailMounts.get(rec.sessionId)
+        if (turnMount !== undefined) {
+          try {
+            await turnMount.dispatch('prompt.context', { blocks: [] })
+          } catch {
+            // A mod that cannot refresh must not cost the user their turn.
+          }
+        }
 
         for (const toolDef of CODING_TOOL_DEFINITIONS) {
           disposers.push(
@@ -2508,11 +2815,39 @@ export class DirectChatService {
           agent.ctx.on('session/event', (session, event) => {
             if (session !== agent.session) return
             if (event.type === 'tool/result') live.fileSearch?.invalidate()
+            if (event.type === 'tool/call') {
+              if (isWriteTool(event.data.name)) {
+                const relPath = workspaceRelPath(event.data.arguments)
+                if (relPath !== undefined) pendingWrites.set(event.data.callId, relPath)
+              }
+            } else if (event.type === 'tool/result') {
+              const relPath = pendingWrites.get(event.data.message.toolCallId)
+              pendingWrites.delete(event.data.message.toolCallId)
+              if (relPath !== undefined && event.data.message.isError !== true) writtenPaths.push(relPath)
+            }
             if (event.type === 'turn/start') {
               turnEndEvent = undefined
               turnError = undefined
+              pendingWrites.clear()
+              writtenPaths.length = 0
             } else if (event.type === 'turn/end') {
               turnEndEvent = event
+              // Forwarded at the boundary, so a hook sees one batch per turn and
+              // nothing arrives after the session's disposers have run: the mount
+              // lives on this agent's fiber and is gone by then.
+              const mount = this.ponytailMounts.get(rec.sessionId)
+              if (mount !== undefined) {
+                pendingWrites.clear()
+                // Every path here already had a result without `isError`, so the
+                // batch is a success list; a turn that errored wrote nothing extra.
+                void mount
+                  .dispatch('tools.post-execute', {
+                    ok: true,
+                    relPaths: [...new Set(writtenPaths)],
+                    projectRoot: rec.workspaceDir,
+                  })
+                  .catch(() => {})
+              }
             } else if (event.type === 'user/message' && event.data.source.kind === 'user' && 'rpcId' in event.data.source) {
               const text = event.data.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n')
               if (rec.messageCount === 0 && (rec.title === 'New Chat' || rec.title === '新对话') && text.length > 0) {
@@ -3026,6 +3361,23 @@ export class DirectChatService {
       throw error
     }
     live.handle = handle
+    // Fired once per opened handle, on that agent's own context: the mod reads
+    // this session's stored level, registers its named section against the real
+    // `SystemPrompt`, and from then on receives this session's tool batches.
+    const wiring = this.options.ponytail?.wiring
+    if (wiring !== undefined) {
+      try {
+        const mount = mountSessionMods(runtimeCtx, handle.agent.ctx, live, wiring)
+        this.ponytailMounts.set(live.record.sessionId, mount)
+        await mount.dispatch('session.start', {
+          cwd: live.record.workspaceDir,
+          surface: null,
+          isInteractive: true,
+        })
+      } catch {
+        // A mod that cannot start must not cost the user the session.
+      }
+    }
     return handle
   }
 

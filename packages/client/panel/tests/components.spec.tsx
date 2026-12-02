@@ -22,6 +22,7 @@ import {
   StateBoard,
   TicketDetailPanel,
   TicketList,
+  WorkReportPanel,
   formatLocalInstant,
 } from '../src/components.tsx'
 import { label } from '../src/copy.ts'
@@ -459,5 +460,80 @@ describe('FindingList', () => {
 
   it('says the list is empty when the watchdog has nothing to report', () => {
     expect(html(<FindingList findings={[]} locale="en" />)).toContain(label('emptyFindings', 'en'))
+  })
+})
+
+describe('WorkReportPanel', () => {
+  const SHORTCUTS = [
+    { relPath: 'src/a.ts', line: 4, text: 'no retry, add when the API lands' },
+    { relPath: 'src/b.ts', line: 9, text: 'single file only, split when it grows' },
+  ]
+
+  const REPORT = {
+    skipped: ['the mobile layout'],
+    unverified: [],
+    risks: ['the queue still drops on restart'],
+    editedWithoutValidation: false,
+    editedFiles: 0,
+    shortcuts: SHORTCUTS,
+    truncated: false,
+  }
+
+  it('draws the three blocks with their real values', () => {
+    const rendered = html(<WorkReportPanel report={REPORT} locale="en" />)
+
+    expect(rendered).toContain('data-block="Skipped"')
+    expect(rendered).toContain('the mobile layout')
+    expect(rendered).toContain('data-block="Unverified"')
+    expect(rendered).toContain('data-block="Known risks"')
+    expect(rendered).toContain('the queue still drops on restart')
+  })
+
+  it('shows the empty state rather than hiding a block', () => {
+    const rendered = html(<WorkReportPanel report={REPORT} locale="en" />)
+
+    expect(rendered).toContain(label('reportEmpty', 'en'))
+    expect(rendered.match(/tzs-empty/gu)?.length).toBe(1)
+  })
+
+  it('renders every block empty when the turn did nothing', () => {
+    const rendered = html(
+      <WorkReportPanel
+        report={{ ...REPORT, skipped: [], risks: [], shortcuts: [] }}
+        locale="zh-Hans"
+      />,
+    )
+
+    expect(rendered.match(/tzs-empty/gu)?.length).toBe(4)
+    expect(rendered).toContain(label('reportShortcutsEmpty', 'zh-Hans'))
+    expect(rendered).toContain('跳过项')
+  })
+
+  it('flags an edit with no passing validation whether or not the model said so', () => {
+    const rendered = html(
+      <WorkReportPanel
+        report={{ ...REPORT, editedWithoutValidation: true, editedFiles: 3 }}
+        locale="en"
+      />,
+    )
+
+    expect(rendered).toContain('tzs-report-warning')
+    expect(rendered).toContain(label('reportUnverifiedReminder', 'en', { files: 3 }))
+    expect(rendered).toContain('3')
+  })
+
+  it('lists the ledger rows and pages them', () => {
+    const rendered = html(<WorkReportPanel report={REPORT} locale="en" ledgerRows={1} />)
+
+    expect(rendered).toContain('src/a.ts:4')
+    expect(rendered).toContain('no retry, add when the API lands')
+    expect(rendered).not.toContain('src/b.ts:9')
+    expect(rendered).toContain(label('reportMore', 'en', { count: 1 }))
+  })
+
+  it('says when the ledger was truncated', () => {
+    const rendered = html(<WorkReportPanel report={{ ...REPORT, truncated: true }} locale="en" />)
+
+    expect(rendered).toContain(label('reportTruncated', 'en', { rows: SHORTCUTS.length }))
   })
 })
