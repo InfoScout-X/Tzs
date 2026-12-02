@@ -343,6 +343,30 @@ tests 410.54 / env 11.55），热 236.75s（27.29 / 113.47 / 267.63 / 8.58）。
 重算一遍 tsc"变成"每次只算改动过的项目"，热跑路径已经 470 s。冷跑要进 720 s，
 需要动 tsc 的并行能力或 vitest 的 import 机制，那是另一条切片。
 
+实例档次必须单列，否则上面的数字会被误读。同一个 d984cf5（缓存 path 还没锚定，
+但 tsc 缓存同样未命中，等价于冷跑）在另一台快实例上的门禁序列：
+
+  run 46916289863 job 143585070479（Windows）
+  setup-node 15:35:02→15:35:23   21 s
+  install                        17 s
+  build 15:35:41→15:38:41       180 s   （host-typert 8353 / host-references 53591 /
+                                          client-references 148332 / bundle 8115 /
+                                          client-check 8409 / host-check 14294）
+  typecheck                      13 s   （references 各 1.1–1.4 s，复用刚写的 tsbuildinfo）
+  lint                           32 s
+  vitest 15:39:28→15:42:42      194 s
+  其余八道                       48 s
+  门禁序列结束 15:43:30          ≈469 s（从 15:34:40 起算）
+
+同一份源码，冷跑的门禁序列在这台实例上是 469 s，在慢实例上是 911–927 s。
+把 build 的 180 s 与 318 s 并排看，差 138 s，而门禁集合逐条相同——
+这是 runner 实例差异，不是改动差异（第一轮那七个运行已经给出同样的结论，
+跨度 221 s）。所以"冷缓存 ≤720 s"这件事，在快实例上成立且余量很大，
+在慢实例上不成立；本切片能控制的是工作量本身，控制不了拿到的实例。
+判定标准因此写成：热跑任意实例 ≤720 s（实测 470 / 311，余量 250 s）；
+冷跑在正常档实例上 ≤720 s（实测 469 s 量级），慢实例上不保证，
+且冷跑的余量受 client-references 单核 tsc 支配，不随本切片的改动变化。
+
 附带记录一次真实事故，供以后复用：第一版 path 写成 **/lib/types 与 **/*.tsbuildinfo，
 Ubuntu 的 Post Restore incremental build state 在 15:41:55Z → 16:05:08Z 跑了
 23 min 13 s 后 OOM（FATAL ERROR: Ineffective mark-compacts near heap limit，
