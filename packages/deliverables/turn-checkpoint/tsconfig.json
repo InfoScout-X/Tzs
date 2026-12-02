@@ -10,6 +10,12 @@
   "references": [
     {
       "path": "../../orchestration/contracts"
+    },
+    {
+      "path": "../../platform/atomic-write"
+    },
+    {
+      "path": "../../platform/error"
     }
   ]
 }
