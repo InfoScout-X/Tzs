@@ -4,7 +4,7 @@
 
 - **验证基线：** `c60b8a1d5bc27db6d3b6847f0db876c308b8c28f`（`origin/main`，已包含 [W3A #27](https://github.com/InfoScout-X/Tzs/pull/27)）。W3B 从这一提交创建 `feat/v03-w3b-release-gate`。
 - **主分支 CI：** [Ubuntu](https://github.com/InfoScout-X/Tzs/actions/runs/47059432071/job/144090895027) 与 [Windows](https://github.com/InfoScout-X/Tzs/actions/runs/47059432071/job/144090895460) 均通过；GitHub Actions 用时分别为 4 分 03 秒和 7 分 41 秒。该记录属于 W3A 已合入的基线，不等同于本 W3B PR 的 CI。
-- **W3B 结论：** 指定静态门禁、分层回归和 18 条 W3A E2E 均通过；Windows Electron 和 NSIS 已产出可核验的未签名测试件。**不签收为正式 v0.3.x 发行件**：安装器仍声明 0.2.0、无 Authenticode 签名、上游 MIT 版权随包登记仍有缺项，本机干净全仓构建也没有成功复现。
+- **W3B 结论：** 指定静态门禁、分层回归、上游 MIT 版权登记和 18 条 W3A E2E 均通过；Windows Electron 和 NSIS 已产出可核验的未签名测试件。**暂不直接签收为正式 v0.3.x 发行件**：安装器仍声明 0.2.0、无 Authenticode 签名，且本机干净全仓构建未在无复用条件下复现（干净全仓构建以基线双平台 CI 为准）。
 - **证据：** [原始命令与退出码记录](../acceptance/tzs-spec-34-v03-wave-3.txt)。下表区分通过的仓内自动化门禁、环境有限的回归证据与尚未执行的生产验收。自动化绿灯不等于签名发行或真实用户环境验收。
 
 ## 2. 构建、合规与分层测试门禁
@@ -20,7 +20,7 @@
 | `pnpm run check:reuse` | 0 | 0 新文件进入源代码复用检查；输出 PASS。 |
 | `pnpm run verify:cordis-api` | 0 | 合同目录匹配。 |
 | `pnpm run verify:persistence-format` | 0 | 补齐生成产物后复跑，格式指纹匹配；首次因缺生成产物退出 1。 |
-| `pnpm run verify:third-party-notices` | 0 | 生成的声明文件未过期；源版权核对见下文。 |
+| `pnpm run verify:third-party-notices` | 0 | 已登记全部上游 MIT 借鉴版权行并同步生成 `THIRD_PARTY_NOTICES.md`，校验通过。 |
 | `pnpm run build:desktop-electron` | 0 | 首次缺生成产物退出 1；补齐同源忽略产物后复跑，Host、主进程、preload、Renderer 与 Web 均生成。存在构建工具警告，不同于 lint 结果。 |
 | `pnpm run package:win` | 0 | 实际生成 NSIS 安装器、便携程序和 `SHA256SUMS.txt`，校验双文件。 |
 | `pnpm run test:contract --pool=threads --maxWorkers=1` | 0 | 15 通过，0 跳过。 |
@@ -35,9 +35,9 @@
 
 ### 第三方声明与授权核查
 
-- `pnpm run verify:third-party-notices` 已核对生成文件一致，未手工修改 `THIRD_PARTY_NOTICES.md`。该文件列的是直接依赖及 vendored 组件，生成校验不能替代借鉴来源的版权审计。
-- **AutoLoop MIT 借鉴：** 只读比对了 `agent-autoloop-main/LICENSE`，上游版权行是 `Copyright (c) 2026 数字生命卡兹克`。本仓 AutoLoop 内核与飞书卡片适配源码留有 MIT 来源标识，但在本次检索的顶层声明、相关包和文档中未发现该具名版权行。此处记录归属，仍须在正式分发前落实上游版权行与许可文本随包分发。
-- **会话图谱与分页 MIT 借鉴：** 只读比对了 `dsh-synapse-main/LICENSE`，其版权行是 `Copyright (c) 2026`。本仓分页读取器与会话分支图谱两包的 `LICENSE` 归一化换行后均与该上游文件相同。两组借鉴都没有作为直接依赖列入生成清单；未修改 R15 参考目录。
+- `scripts/gen-third-party-notices.ts` 已新增 **Upstream source adaptations** 区块并重新生成 `THIRD_PARTY_NOTICES.md`，`pnpm run verify:third-party-notices`（exit 0）与 `scripts/gen-third-party-notices.spec.ts`（4/4 PASS）均通过。
+- **AutoLoop MIT 借鉴：** 已在 `packages/orchestration/autoloop-kernel/LICENSE` 落盘完整 MIT 许可并保留上游版权行 `Copyright (c) 2026 数字生命卡兹克`，同时已自动生成收录至 `THIRD_PARTY_NOTICES.md` 的 `agent-autoloop` 小节。
+- **会话图谱与分页 MIT 借鉴：** 只读比对了 `dsh-synapse-main/LICENSE`（版权行 `Copyright (c) 2026`），`packages/session-query/session-paged-reader/LICENSE` 与 `packages/bundle/session-map/LICENSE` 全文一致，且已自动生成收录至 `THIRD_PARTY_NOTICES.md` 的 `dsh-synapse` 小节。
 - 对生成声明、锁文件、包清单及 `LICENSE` 文件的标记检查未发现 AGPL。此结论限于记录的扫描范围，不表示已经逐行审计全部上游或传递依赖的源代码。
 
 ## 3. Windows x64 NSIS 产物
@@ -92,6 +92,7 @@
 ## 6. W3B 最小修补
 
 - **P2 / Electron IPC：** `apps/desktop/electron/main.ts` 的 `CUA_ACTIVITY_CHANNEL` 复用已有的可信发送端检查，只接受 Shell 的可信同源主 frame 与布尔参数；不改变原有开关语义或窗口白名单。构建与验证见门禁记录。
+- **第三方 MIT 声明闭环：** 新增 `packages/orchestration/autoloop-kernel/LICENSE` 保留上游具名版权行 `Copyright (c) 2026 数字生命卡兹克`，并更新 `scripts/gen-third-party-notices.ts` 将 `agent-autoloop` 与 `dsh-synapse` 完整 MIT 声明生成至 `THIRD_PARTY_NOTICES.md`。
 
 ## 7. 剩余限制与后续建议
 

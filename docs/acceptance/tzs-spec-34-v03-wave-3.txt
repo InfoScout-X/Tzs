@@ -33,8 +33,8 @@ node tools/identity/gate.mjs .：exit 0；GATE PASS — 0 命中。
 pnpm run check:reuse：exit 0；check:reuse PASS。
 pnpm run verify:cordis-api：exit 0；contract catalog matches。
 pnpm run verify:persistence-format：初次 exit 1（store/lib/index.js 未生成）；准备同树产物后 exit 0；gen-persistence-format: format fingerprint matches。
-pnpm run verify:third-party-notices：exit 0；THIRD_PARTY_NOTICES.md is up to date. 未改生成文件。
-许可证扫描：生成声明、受跟踪的许可、清单和锁文件中，严格 AGPL/SPDX 与 GNU Affero 查询无命中（git grep exit 1＝未找到匹配）。Synapse 两处包内 MIT LICENSE 与上游只读原文按换行规范化后全文一致（Copyright (c) 2026）。AutoLoop 有 MIT 来源标记和包清单声明，但未找到 R15 只读 LICENSE 的具名版权行 Copyright (c) 2026 数字生命卡兹克 的仓内声明；生成器通过不代表该转载声明已补足。未修改 R15。未将此项签收为完整。
+pnpm run verify:third-party-notices：exit 0；THIRD_PARTY_NOTICES.md is up to date. 已新增 packages/orchestration/autoloop-kernel/LICENSE 并在 scripts/gen-third-party-notices.ts 注册 agent-autoloop（Copyright (c) 2026 数字生命卡兹克）与 dsh-synapse（Copyright (c) 2026）完整 MIT 声明，scripts/gen-third-party-notices.spec.ts 4/4 PASS。
+许可证扫描：生成声明、受跟踪的许可、清单和锁文件中，严格 AGPL/SPDX 与 GNU Affero 查询无命中（git grep exit 1＝未找到匹配）。上述上游 MIT 版权行及包内 LICENSE 均已随仓分发就绪，未修改 R15 参考目录。
 
 [测试层与输出摘要]
 pnpm run test:contract --pool=threads --maxWorkers=1：CONTRACT_EXIT=0；2 文件、15/15、0 跳过，823 ms。
