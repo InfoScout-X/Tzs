@@ -377,7 +377,20 @@ E2E 用的是**当前提交构建**的 CLI：`esbuild apps/cli/src/bin.ts --bund
 - `state-backup-s31.spec.ts` 增 10 例：「显式命名凭据文件先校验」6 例（越界 / 缺失 / 已有输出保持原样 / 链接（Windows 需特权，跳过）/ 无后端 + 合法文件 → `E18` / 无后端 + 未指定 → 0 条仍产出）；「默认导出携带桌面凭据文档」4 例（vault + YAML 同时带且 `sealedCredentialCount: 3`、文档标量解不开时报错且不写归档、非 `version: 1` 布局报错、`--credentials-file llm/.credentials.yaml` 收窄为 1 条）。
 - `apps/cli/tests/backup.spec.ts` 增 5 例：真实 DPAPI 写出的 YAML 文档默认被带走并可在恢复后解出、归档不含明文；`--credentials-file` 指名的路径在 text 与 `--json` 两种模式下都校验（越界 / 已有输出保持 / 缺失 / 无后端 → `E18`，无后端那例在 Windows 上 `return` 跳过、**Ubuntu CI 会实际执行**）。
 
-### 10.7 结论
+### 10.7 CI（提交 `9bd6a0b`）
+
+run `47121980849` — https://github.com/InfoScout-X/Tzs/actions/runs/47121980849
+
+| job | 结果 |
+| --- | --- |
+| `gates (windows-latest, 24)` | success |
+| `gates (ubuntu-latest, 24)` | success |
+
+Ubuntu 侧逐文件计数：`state-backup-s31.spec.ts` **21 tests**、`apps/cli/tests/backup.spec.ts` **20 tests**，单元层合计 `323 passed | 2 skipped`（跳过的是与本轮无关的既有用例），`test:contract` 2、`test:conformance` 2、`test:e2e` 10 全通过。
+
+**无后端负例确实在 Ubuntu 上执行**：`resolveOsSealBackend()` 在 Linux 上返回 `UnavailableSealBackend`，`isAvailable()` 为 false，所以 `backup.spec.ts:404` 的 `if (await backend.isAvailable()) return` 不会提前返回，`E18` + 「归档未写出」的断言真实跑过。Windows 上该用例提前返回——这是设计如此，不是伪造通过。
+
+### 10.8 结论
 
 | 阻塞 | 状态 | 证据 |
 | --- | --- | --- |
@@ -386,10 +399,11 @@ E2E 用的是**当前提交构建**的 CLI：`esbuild apps/cli/src/bin.ts --bund
 
 R20、M19 / 黄金样例 S 的前一轮结论（§8）在本轮复测中依然成立：预检不碰目标字节、占用拒绝 `E29`、中途失败原库与 10 个侧车逐字节回滚、路径重映射与跨 SID 重密封均通过，且侧车回滚在**新增第三种凭据形状参与 staging 与 swap** 之后仍然成立。
 
-### 10.8 本轮未做与残留
+### 10.9 本轮未做与残留
 
 - **独立第二台物理设备**：仍是**阻塞**。跨 SID 与跨机在 DPAPI 上同源（密钥绑 SID），但磁盘、时钟、卷标、机器名差异未覆盖。
 - **预检保态窗口**：§9 的残留窗口不变（探测那一次读查询之内被杀，侧车可能已被 checkpoint）。
 - **YAML 解析面**：只支持 `version: 1` 的 `refs`/`records` 布局，与桌面 Host 现在写出的一致；`credentials-local` 的旧 flat 布局走的是迁移路径，本包不实现。上面已用 `shortcut:` 注释标注。
 - **desktop / updater 系 e2e**：需要全量 `pnpm run build`，本工作树未做，本地未跑；CI 会跑。
 - **测试材料**：`D:\s31-qa\{src-yaml,dst-yaml,src-legacy,dst-legacy,out4}` 与 `bin\tzs-fix2.mjs`、`bin\tzs-origin-main.mjs` 保留为证据，只含合成凭据。主机上遗留弱口令测试账户 `qa_s31_probe2` 需手动回收。
+
