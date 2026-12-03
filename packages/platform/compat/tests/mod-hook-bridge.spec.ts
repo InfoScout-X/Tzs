@@ -103,6 +103,31 @@ describe('mountModHooks: lifetime', () => {
 })
 
 describe('mountModHooks: chain', () => {
+  it('hands a policy mod the terminal decision and only Host-owned workspace metadata', async () => {
+    const terminal = vi.fn(() => ({ decision: 'allow' }))
+    const stat = vi.fn(async (path: string) => path === '/repo/note.txt'
+      ? { realPath: path, isLink: false, kind: 'file' as const } : undefined)
+    const bridge = mountModHooks(freshContext(), [{
+      id: 'guard',
+      root: '/mods/guard',
+      register(on) {
+        on('tool.check', async ($, event, next) => {
+          expect(await $.session.cwd()).toBe('/repo')
+          expect(await $.fs.stat('/repo/note.txt', { resolve: true })).toEqual({
+            realPath: '/repo/note.txt', isLink: false, kind: 'file',
+          })
+          expect(await $.fs.stat('/untrusted/note.txt')).toBeUndefined()
+          expect(await next(event)).toEqual({ decision: 'allow' })
+          return { decision: 'deny', reason: 'TAINT_POLICY_BLOCKED' }
+        })
+      },
+    }], ports({ stat }))
+    const event = { tool: 'external_write' }
+    expect(await bridge.dispatch('tool.check', event, terminal)).toEqual({ decision: 'deny', reason: 'TAINT_POLICY_BLOCKED' })
+    expect(terminal).toHaveBeenCalledOnce()
+    expect(terminal).toHaveBeenCalledWith(event)
+  })
+
   it('stops at the first hook that answers without calling next', async () => {
     const order: string[] = []
     const entries: ModEntry[] = [

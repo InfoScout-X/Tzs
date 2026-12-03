@@ -49,6 +49,7 @@ import {
 import { LlmService } from '@tzs/llm'
 import ConfigEditor from '@tzs/config-editor'
 import { ApiError } from '@tzs/contracts'
+import type { CredentialProvider } from '@tzs/credentials'
 import { SessionStore } from '@tzs/session'
 import * as sessionPersistenceSqlite from '@tzs/session-persistence-sqlite'
 import { SessionProjectionRegistry } from '@tzs/session-projection'
@@ -135,7 +136,11 @@ export class DesktopPluginHost {
    *   management API (`/api/v1/llm/*`) reads. When omitted (tests, embedding) the host
    *   boots a private one instead.
    */
-  constructor(private readonly stateDir: string, private readonly sharedLlm?: LlmService) {}
+  constructor(
+    private readonly stateDir: string,
+    private readonly sharedLlm?: LlmService,
+    private readonly sharedCredentials?: CredentialProvider,
+  ) {}
 
   /** Start the Host services before serving the desktop. */
   async start(sessions: DirectChatService): Promise<void> {
@@ -372,6 +377,7 @@ export class DesktopPluginHost {
           // isolates service tables per root, so publishing the desktop runtime's instance
           // here is the only way to keep one catalog across both trees.
           if (sharedLlm !== undefined) ctx.reflect.provide('llm', unwrapTraceable(sharedLlm))
+          if (this.sharedCredentials !== undefined) ctx.reflect.provide('credentials', this.sharedCredentials)
         },
         // Bare `@tzs/*` rows in a bundle patch belong to this installation, not to the profile
         // project: without the anchor they would resolve against the profile, which has no

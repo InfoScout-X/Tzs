@@ -97,3 +97,7 @@ export type {
   UpsertMcpServerRequest,
   UserPreferencesView,
 } from './direct-chat-types.ts'
+export {
+  parseFailoverSettings, type AutoloopMutation, type CredentialSealingHealth, type FailoverSettings, type MemoryMutation,
+  type SessionPageInput, type V03ManagementPort,
+} from './v03-routes.ts'

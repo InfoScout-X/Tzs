@@ -60,6 +60,12 @@ export interface ModProcessPort {
   run(argv: readonly string[], options?: { readonly cwd?: string }): Promise<{ readonly stdout: string }>
 }
 
+interface ModPathInfo {
+  readonly realPath: string
+  readonly isLink: boolean
+  readonly kind: 'file' | 'directory' | 'other'
+}
+
 /** A slash command a mod registers. */
 export interface ModCommandDefinition {
   readonly name: string
@@ -93,8 +99,12 @@ export interface ModHost {
   }
   /** Settings, read through redaction. Writes go through the store, never here. */
   readonly settings: { readonly read: (key: string) => Promise<unknown> }
-  readonly session: { readonly id: () => Promise<string> }
-  readonly fs: { readonly read: (relPath: string) => Promise<string> }
+  readonly session: { readonly id: () => Promise<string>; readonly cwd: () => Promise<string> }
+  readonly fs: {
+    readonly read: (relPath: string) => Promise<string>
+    readonly stat: (path: string, options?: { readonly resolve?: boolean }) => Promise<ModPathInfo | undefined>
+  }
+  readonly agent: { readonly list: () => Promise<readonly { readonly id: string; readonly parentId?: string }[]> }
   readonly process: ModProcessPort
   readonly command: { readonly register: (definition: ModCommandDefinition) => Promise<void> | void }
   /** Absent when the host has no named-slot registry; a mod must guard for that. */
@@ -117,6 +127,9 @@ export interface ModHookPorts {
   readonly log?: (message: string) => void
   /** The workspace a session runs in; relative paths resolve against it. */
   readonly projectRoot?: string
+  /** Host-owned metadata probe confined to the session workspace. */
+  readonly stat?: (path: string) => Promise<ModPathInfo | undefined>
+  readonly listAgents?: ModHost['agent']['list']
 }
 
 /** One bound listener. */
@@ -130,7 +143,7 @@ interface Binding {
 /** What `mountModHooks` answers with. */
 export interface ModHookMount {
   /** Dispatch one event through its bindings, in registration order. */
-  dispatch(event: string, payload: unknown): Promise<unknown>
+  dispatch(event: string, payload: unknown, terminal?: (payload: unknown) => unknown): Promise<unknown>
   /** Whether the mount still delivers events. */
   readonly live: boolean
   /** Unbind everything now; a late event then finds no listener. */
@@ -202,8 +215,10 @@ export function mountModHooks(
       },
     },
     settings: { read: async key => redactSetting(await ports.settings.read(key)) },
-    session: { id: ports.sessionId },
+    session: { id: ports.sessionId, cwd: async () => ports.projectRoot ?? '' },
+    agent: { list: ports.listAgents ?? (async () => []) },
     fs: {
+      stat: async path => await ports.stat?.(path),
       read: async (relPath) => {
         const projectRoot = ports.projectRoot
         if (projectRoot === undefined) throw new Error(`invalid-params: no workspace root for "${relPath}"`)
@@ -239,11 +254,15 @@ export function mountModHooks(
     }
   }
 
-  const dispose = (): void => {
+  const clear = (): void => {
     live = false
     bindings.length = 0
   }
-  ctx.effect(() => () => { dispose() }, 'compat.mountModHooks()')
+  const release = ctx.effect(() => clear, 'compat.mountModHooks()')
+  const dispose = (): void => {
+    clear()
+    void release()
+  }
 
   const dispatch = async (event: string, payload: unknown): Promise<unknown> => {
     let current = payload
@@ -268,7 +287,21 @@ export function mountModHooks(
   return {
     // After release the event is a no-op and the payload passes through
     // untouched, so a late dispatch can never rewrite state.
-    dispatch: async (event, payload) => (live ? await dispatch(event, payload) : payload),
+    async dispatch(event, payload, terminal) {
+      if (terminal === undefined) return live ? await dispatch(event, payload) : payload
+      const matched = bindings.filter(entry => entry.event === event && matches(entry.matcher, payload))
+      const invoke = async (index: number, input: unknown): Promise<unknown> => {
+        const binding = live ? matched[index] : undefined
+        if (binding === undefined) return await terminal(input)
+        let downstream: Promise<unknown> | undefined
+        const result = await binding.hook(hostFor(binding.root), input as never, next => {
+          downstream ??= invoke(index + 1, next)
+          return downstream
+        })
+        return result === undefined && downstream !== undefined ? await downstream : result
+      }
+      return await invoke(0, payload)
+    },
     dispose,
     get live() { return live },
   }

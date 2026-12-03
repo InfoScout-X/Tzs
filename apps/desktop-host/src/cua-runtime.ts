@@ -1,0 +1,116 @@
+// reuse-exempt: The Host binds a trusted arm/kill control and the existing approval UI to the S33 controller.
+import { readFile } from 'node:fs/promises'
+import { invalidParams, type DesktopCuaTarget } from '@tzs/contracts'
+import {
+  DesktopCuaController, selectDesktopUiaDriver, type DesktopAllowRule, type DesktopCuaCommand, type DesktopUiaDriver,
+} from '@tzs/desktop-cua'
+import type { ToolDefinition } from '@tzs/tools'
+
+export interface CuaRuntime {
+  tool(tainted: () => boolean, approve: (proposal: Record<string, unknown>) => Promise<boolean>): ToolDefinition
+  kill(): void
+  close(): void
+}
+
+function field(input: unknown, key: string): Record<string, unknown> {
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) invalidParams(key, 'Expected an object')
+  return input as Record<string, unknown>
+}
+
+function text(input: unknown, key: string, max = 1024): string {
+  if (typeof input !== 'string' || input.trim() === '' || input.length > max) invalidParams(key, 'Expected a nonempty string')
+  return input
+}
+
+export async function readCuaAllowlist(path: string): Promise<readonly DesktopAllowRule[]> {
+  const data: unknown = JSON.parse(await readFile(path, 'utf8'))
+  if (!Array.isArray(data) || data.length === 0 || data.length > 64) invalidParams('allow', 'Expected one to 64 window targets')
+  return data.map(value => {
+    const target = field(value, 'target')
+    return {
+      windowHandle: text(target['windowHandle'], 'windowHandle'),
+      processName: text(target['processName'], 'processName'),
+      windowTitle: text(target['windowTitle'], 'windowTitle'),
+    }
+  })
+}
+
+function command(args: Record<string, unknown>): DesktopCuaCommand {
+  switch (args['kind']) {
+    case 'inspect': return { kind: 'inspect' }
+    case 'screenshot': return { kind: 'screenshot' }
+    case 'typeText': return { kind: 'typeText', text: text(args['text'], 'text', 4096) }
+    case 'pressKey': return { kind: 'pressKey', key: text(args['key'], 'key', 64) }
+    case 'click': {
+      if (args['ref'] !== undefined) return { kind: 'click', ref: text(args['ref'], 'ref', 256) }
+      const x = args['x']
+      const y = args['y']
+      if (typeof x !== 'number' || !Number.isFinite(x) || typeof y !== 'number' || !Number.isFinite(y)) {
+        invalidParams('position', 'Click requires a control reference or coordinates')
+      }
+      return { kind: 'click', x, y }
+    }
+    default: return invalidParams('kind', 'Unknown desktop action')
+  }
+}
+
+export async function startCua(
+  allow: readonly DesktopAllowRule[], arm: boolean, driver?: DesktopUiaDriver,
+  registerKill?: (stop: () => void) => () => void,
+): Promise<CuaRuntime> {
+  const controller = new DesktopCuaController({ allow, driver: driver ?? await selectDesktopUiaDriver(AbortSignal.timeout(5_000)) })
+  // The Host kill endpoint owns this callback for the lifetime of the controller.
+  let stop: (() => void) | undefined
+  const detach = controller.registerKillSwitch(handler => {
+    stop = handler
+    const release = registerKill?.(handler)
+    return () => { stop = undefined; release?.() }
+  })
+  if (arm) controller.arm()
+  return {
+    kill: () => { stop?.() },
+    close: detach,
+    tool(tainted, approve) {
+      return {
+        name: 'desktop_cua',
+        description: 'Inspect or act on an explicitly allowed desktop window.',
+        parameters: {
+          type: 'object', required: ['target', 'action'], additionalProperties: false,
+          properties: {
+            target: {
+              type: 'object', required: ['windowHandle', 'processName', 'windowTitle'], additionalProperties: false,
+              properties: { windowHandle: { type: 'string' }, processName: { type: 'string' },
+                windowTitle: { type: 'string' }, automationId: { type: 'string' } },
+            },
+            action: {
+              type: 'object', required: ['kind'], additionalProperties: false,
+              properties: { kind: { type: 'string', enum: ['inspect', 'screenshot', 'click', 'typeText', 'pressKey'] },
+                text: { type: 'string' }, key: { type: 'string' }, ref: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' } },
+            },
+          },
+        },
+        output: { schema: { type: 'object' }, render: (_args, output) => [{ type: 'text', text: JSON.stringify(output) }] },
+        async execute(value, exec) {
+          const args = field(value, 'arguments')
+          const targetFields = field(args['target'], 'target')
+          const automationId = targetFields['automationId']
+          const target: DesktopCuaTarget = {
+            windowHandle: text(targetFields['windowHandle'], 'windowHandle'),
+            processName: text(targetFields['processName'], 'processName'),
+            windowTitle: text(targetFields['windowTitle'], 'windowTitle'),
+            ...(automationId === undefined ? {} : { automationId: text(automationId, 'automationId') }),
+          }
+          const action = command(field(args['action'], 'action'))
+          const isTainted = tainted()
+          const guard = await controller.guard(target, action, { tainted: isTainted })
+          const approvalToken = guard.decision === 'require-approval' && await approve({ target, action })
+            ? controller.grantApproval(target, action) : undefined
+          exec.signal.throwIfAborted()
+          return await controller.execute(target, action, {
+            tainted: isTainted || tainted(), ...(approvalToken === undefined ? {} : { approvalToken }),
+          })
+        },
+      }
+    },
+  }
+}

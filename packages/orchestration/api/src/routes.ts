@@ -42,6 +42,7 @@ import {
 } from '@tzs/contracts'
 import type { CommandContext, Engine, InterventionDecideOptions, TriggerInput } from '@tzs/core'
 import { computeModelContextProfile, type LlmProviderAdapter, type ModelDescriptor } from '@tzs/llm'
+import { routeV03, type V03ManagementPort } from './v03-routes.ts'
 import {
   API_PREFIX,
   MAX_BODY_BYTES,
@@ -581,6 +582,7 @@ export interface ApiDeps {
   readonly onTicketStopped?: (ticketId: string) => Promise<void> | void
   /** Optional §6.2 Direct Chat, Attachment, PTY, Browser, LSP, and Schedule port. */
   readonly directChat?: DirectChatPort
+  readonly v03?: V03ManagementPort
 }
 
 /** A route's answer, before it becomes HTTP. */
@@ -1176,6 +1178,8 @@ export class Api {
   }
 
   private async route(call: Call): Promise<Reply> {
+    const v03 = await routeV03(call, this.deps.v03, () => this.body(call))
+    if (v03 !== undefined) return v03
     const [first, second, third, fourth, fifth] = call.segments
     if (first === 'triggers' && second === undefined && call.method === 'POST') {
       return this.createTrigger(call)

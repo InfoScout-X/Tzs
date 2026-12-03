@@ -41,6 +41,7 @@ import type {
   WorkbenchManagementPort,
 } from './routes.ts'
 import type { DirectChatPort } from './direct-chat-types.ts'
+import type { V03ManagementPort } from './v03-routes.ts'
 import { listen, type Bound, type ListenOptions } from './server.ts'
 import type { Principal } from './transport.ts'
 
@@ -106,6 +107,7 @@ export interface HostOptions {
   readonly workbench?: WorkbenchManagementPort
   /** Optional §6.2 Direct Chat, Attachment, PTY, Browser, LSP, and Schedule port. */
   readonly directChat?: DirectChatPort
+  readonly v03?: V03ManagementPort
   /** Optional supplier of `§8.8` intervention decision guards and execution callback. */
   readonly interventionOptions?: () => InterventionDecideOptions
   /** Optional cadence override for {@link Passes} in milliseconds (default 2,000 ms). */
@@ -283,6 +285,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       ...(options.taskRuntime === undefined ? {} : { taskRuntime: options.taskRuntime }),
       ...(options.workbench === undefined ? {} : { workbench: options.workbench }),
       ...(options.directChat === undefined ? {} : { directChat: options.directChat }),
+      ...(options.v03 === undefined ? {} : { v03: options.v03 }),
       ...(options.interventionOptions === undefined
         ? {}
         : { interventionOptions: options.interventionOptions }),
