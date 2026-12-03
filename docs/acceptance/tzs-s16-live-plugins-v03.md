@@ -86,7 +86,7 @@
 
 副本内 junction 共 **797** 个，全部 `LinkType=Junction`，Target 落在副本自己的 `node_modules/.pnpm/<pkg>@<ver>/node_modules/<pkg>`（例如 `jsdom@29.1.1`、`react@18.3.1`、`typescript@5.9.3`、`vitest@4.1.11`），**无一条指向 `D:\DeepSeek_Harness_tools`**。→ 副本自包含，未穿透写回 R15。
 
-依赖解析闭包（`evidence/ofm-resolve.json`）：从副本 `package.json` 用 `createRequire` 解析 5 个关键包，`realpath` 全部落在副本内（`"inside": true`）—— `@deepseek-ai/cordis`、`@deepseek-ai/schemastery`、`dsh-llm-legacy`、`zod`、`@standard-schema/spec`。脚本 `probe-resolve.mjs` 661 B `8821E9A8…B248AE`。
+依赖解析闭包（`evidence/ofm-resolve.json`）：从副本 `package.json` 用 `createRequire` 解析 5 个关键包，`realpath` 全部落在副本内（`"inside": true`）—— Cordis、Schemastery、`dsh-llm-legacy`、`zod`、`@standard-schema/spec`。脚本 `probe-resolve.mjs` 661 B `8821E9A8…B248AE`。
 
 ### 2.3 首个失败样本（可复现）
 
