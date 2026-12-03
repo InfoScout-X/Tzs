@@ -9,6 +9,7 @@ import {
   Tag,
 } from '@tzs/client-ui-primitives'
 import type { TzsHostClient } from '../api/host-client.ts'
+import { MemoryInspector } from './MemoryInspector.tsx'
 import type { Locale } from '../shell/AppShell.tsx'
 
 export interface MemoryViewProps {
@@ -75,6 +76,8 @@ export function MemoryView({ client, locale }: MemoryViewProps): React.ReactElem
               : 'Search SQLite FTS5 / Trigram persistent agent memories and verify their session evidence references.'}
           </p>
         </div>
+
+        <MemoryInspector api={client.wave2} zh={zh} />
 
         <div className="tzs-settings-card" style={{ gap: 10 }}>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>

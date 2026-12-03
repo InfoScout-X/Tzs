@@ -43,6 +43,7 @@ import type {
   TzsHostClient,
   UserPreferences,
 } from '../api/host-client.ts'
+import { FailoverSettings } from './FailoverSettings.tsx'
 import type { Locale } from '../shell/AppShell.tsx'
 import { PERMISSION_PRESET_OPTIONS } from './DirectChatView.tsx'
 
@@ -736,6 +737,7 @@ export function SettingsModal({
 
             {activeTab === 'models' && (
               <>
+                {client !== null && <FailoverSettings api={client.wave2} models={models} zh={zh} onCatalogChanged={onRefreshCatalog} />}
                 <div className="tzs-settings-card">
                   <div style={{ fontWeight: 500 }}>
                     {zh ? '默认执行模型（WorkBuddy / Our-Free-Model 自由切换）' : 'Default Execution Model'}

@@ -3,6 +3,24 @@
  * management API and Electron's hardened `window.tzsShell` preload bridge.
  */
 
+import { Wave2HostApi, chatFailure } from './wave2.ts'
+
+export class HostHttpError extends Error {
+  readonly code: string | undefined
+  readonly details: unknown
+
+  constructor(readonly status: number, body: unknown, fallback: string) {
+    const data = body !== null && typeof body === 'object'
+      ? body as { readonly message?: unknown; readonly error?: { readonly message?: unknown; readonly details?: unknown }; readonly details?: unknown }
+      : {}
+    const message = data.error?.message ?? data.message
+    super(typeof message === 'string' ? message : fallback)
+    this.name = 'HostHttpError'
+    this.code = chatFailure(body).code
+    this.details = data.error?.details ?? data.details ?? body
+  }
+}
+
 export interface HostConnection {
   readonly origin: string
   readonly token: string
@@ -314,6 +332,7 @@ export interface McpServerConfig {
 }
 
 export class TzsHostClient {
+  readonly wave2 = new Wave2HostApi(this)
   private connection: HostConnection
 
   constructor(connection: HostConnection) {
@@ -348,10 +367,12 @@ export class TzsHostClient {
     path: string,
     body?: unknown,
     extraHeaders?: Record<string, string>,
+    signal?: AbortSignal,
   ): Promise<T> {
     const url = `${this.connection.origin}${path}`
     const init: RequestInit = {
       method,
+      ...(signal === undefined ? {} : { signal }),
       headers: this.headers({
         ...(body === undefined ? {} : { 'content-type': 'application/json' }),
         ...extraHeaders,
@@ -367,14 +388,13 @@ export class TzsHostClient {
       parsed = { raw: text }
     }
     if (!res.ok) {
-      const errObj = parsed as { error?: { message?: string }; message?: string }
-      throw new Error(errObj.error?.message ?? errObj.message ?? `HTTP ${String(res.status)} on ${method} ${path}`)
+      throw new HostHttpError(res.status, parsed, `HTTP ${String(res.status)} on ${method} ${path}`)
     }
     return parsed as T
   }
 
-  get<T>(path: string): Promise<T> {
-    return this.request<T>('GET', path)
+  get<T>(path: string, signal?: AbortSignal): Promise<T> {
+    return this.request<T>('GET', path, undefined, undefined, signal)
   }
 
   post<T>(path: string, body?: unknown): Promise<T> {
@@ -391,6 +411,18 @@ export class TzsHostClient {
 
   delete<T>(path: string): Promise<T> {
     return this.request<T>('DELETE', path)
+  }
+
+  async rpc<T>(method: 'session/fork' | 'settings/describe' | 'settings/mutate' | 'credentials/set', args: Readonly<Record<string, unknown>>): Promise<T> {
+    const rpcId = crypto.randomUUID()
+    const response = await this.post<{
+      readonly type: string
+      readonly rpcId: string
+      readonly result: { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: unknown }
+    }>(`/api/${method}`, { type: 'client-request', rpcId, method, payload: { args } })
+    if (response.type !== 'server-response' || response.rpcId !== rpcId) throw new Error('Unmatched Host response')
+    if (!response.result.ok) throw new HostHttpError(200, { error: response.result.error }, 'Host operation failed')
+    return response.result.value
   }
 
   attachmentUrl(attachmentId: string): string {

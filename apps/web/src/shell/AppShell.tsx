@@ -1178,6 +1178,7 @@ export function AppShell({ ctx }: AppShellProps): React.ReactElement {
 
           {activeView.kind === 'chat' && clientRef.current !== null && (
             <DirectChatView
+              key={activeView.sessionId}
               client={clientRef.current}
               sessionId={activeView.sessionId}
               locale={locale}
@@ -1197,6 +1198,7 @@ export function AppShell({ ctx }: AppShellProps): React.ReactElement {
 
           {activeView.kind === 'ticket' && clientRef.current !== null && (
             <ConversationView
+              key={activeView.ticketId}
               client={clientRef.current}
               ticketId={activeView.ticketId}
               locale={locale}
@@ -1256,6 +1258,11 @@ export function AppShell({ ctx }: AppShellProps): React.ReactElement {
             runLog={activeView.kind === 'ticket' ? activeRunLog : null}
             ticketArtifacts={activeView.kind === 'ticket' ? activeArtifacts : []}
             locale={locale}
+            sessionId={activeView.kind === 'chat' ? activeView.sessionId : undefined}
+            onSessionContinued={(sessionId) => {
+              setActiveView({ kind: 'chat', sessionId })
+              void refreshData()
+            }}
             requestedTab={rightTabRequest?.tab}
             requestedTabNonce={rightTabRequest?.nonce}
             onClose={() => setRightOpen(false)}
