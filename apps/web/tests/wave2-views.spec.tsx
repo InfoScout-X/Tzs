@@ -75,15 +75,18 @@ it('shows conflict files and requires explicit force confirmation before retryin
     HTMLDialogElement.prototype.close = function () { this.open = false }
   }
   const fetch = vi.fn<typeof globalThis.fetch>()
-    .mockResolvedValueOnce(response({ code: 'CHECKPOINT_DIRTY_CONFLICT', conflicts: [{ path: 'dirty.ts' }] }, 409))
+    .mockResolvedValueOnce(response({ error: {
+      code: 'CHECKPOINT_DIRTY_CONFLICT', message: 'Workspace changed', traceId: 'trace-1',
+      conflicts: [{ path: 'dirty.ts', reason: 'modified-externally' }],
+    } }, 409))
     .mockResolvedValueOnce(response({ restoredFiles: ['dirty.ts'], deletedFiles: [], conflicts: [], undoCheckpointId: 'undo-1' }))
   vi.stubGlobal('fetch', fetch)
   const checkpoint = { checkpointId: 'c-1', sessionId: 's-1', turnSeq: 4, workspaceRoot: '/work', createdAt: '',
-    entries: [{ path: 'dirty.ts', preHash: 'a', postHash: 'b', binary: false }] }
+    entries: [{ path: 'checkpoint.ts', preHash: 'a', postHash: 'b', binary: false }] }
   await render(<CheckpointControls api={api} checkpoint={checkpoint} zh={false} />)
   await click('Undo workspace changes')
   await click('Confirm rollback')
-  expect(element.querySelector('dialog')?.textContent).toContain('dirty.ts')
+  expect([...element.querySelectorAll('dialog ul li')].map(item => item.textContent)).toEqual(['dirty.ts'])
   expect(button('Confirm force overwrite').disabled).toBe(true)
   await act(async () => element.querySelector<HTMLInputElement>('input[type=checkbox]')!.click())
   await click('Confirm force overwrite')
@@ -95,7 +98,7 @@ it('shows conflict files and requires explicit force confirmation before retryin
 it('loads a scope, pins a memory, consolidates, and unmerges the selected target', async () => {
   const entry = { id: 'memory-1', scope: 'project', excerpt: 'Remember the tests', pinned: false, decayScore: 0.22, status: 'active', version: 1 }
   const list = vi.spyOn(api, 'memoryEntries').mockResolvedValue({ items: [entry] })
-  vi.spyOn(api, 'memoryStats').mockResolvedValue({ active: 1, archived: 0, operations: 1 })
+  vi.spyOn(api, 'memoryStats').mockResolvedValue({ active: 1, archived: 0 })
   const pin = vi.spyOn(api, 'pinMemory').mockResolvedValue({})
   const merge = vi.spyOn(api, 'consolidateMemory').mockResolvedValue([
     { operationId: 'op', consolidatedEntryId: 'merged', archivedEntryIds: [entry.id] },

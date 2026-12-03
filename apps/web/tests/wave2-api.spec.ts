@@ -22,7 +22,10 @@ it('queries the message pages endpoint with cancellation and keeps the index sep
 
 it('preserves the E16 conflict paths and sends force only on the explicit retry', async () => {
   const fetch = vi.fn<typeof globalThis.fetch>()
-    .mockResolvedValueOnce(response({ code: 'CHECKPOINT_DIRTY_CONFLICT', conflicts: [{ path: 'a.ts' }] }, 409))
+    .mockResolvedValueOnce(response({ error: {
+      code: 'CHECKPOINT_DIRTY_CONFLICT', message: 'Workspace changed', traceId: 'trace-1',
+      conflicts: [{ path: 'a.ts', reason: 'modified-externally' }],
+    } }, 409))
     .mockResolvedValueOnce(response({ restoredFiles: ['a.ts'], deletedFiles: [], conflicts: [], undoCheckpointId: 'undo-1' }))
   vi.stubGlobal('fetch', fetch)
   const error = await client.wave2.rollbackCheckpoint('s-1', 3, ['a.ts']).catch((failure: unknown) => failure)
@@ -34,6 +37,15 @@ it('preserves the E16 conflict paths and sends force only on the explicit retry'
   expect(fetch.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
     { turnSeq: 3, files: ['a.ts'] }, { turnSeq: 3, files: ['a.ts'], force: true },
   ])
+})
+
+it.each([
+  { conflicts: ['a.ts'] },
+  { details: { conflicts: [{ path: 'a.ts' }] } },
+  { paths: ['a.ts'] },
+  { error: { details: { conflicts: [{ path: 'a.ts' }] } } },
+])('extracts conflict paths from %j', value => {
+  expect(conflictPaths(value)).toEqual(['a.ts'])
 })
 
 it('maps failover rule IDs, limits memory detail to its scope and uses the existing fork cursor', async () => {
@@ -70,11 +82,18 @@ it('writes provider settings through scoped RPC and stores the secret separately
   })
   vi.stubGlobal('fetch', fetch)
   await client.wave2.saveProvider({
-    id: 'bridge', protocol: 'openai-compatible', baseUrl: 'https://local.test/v1', models: [{ id: 'new' }], apiKey: 'fixture-key',
+    id: 'bridge', protocol: 'openai-compatible', baseUrl: 'https://local.test/v1', models: [{ id: 'new', capabilities: { vision: true } }], apiKey: 'fixture-key',
   })
-  expect(requests.map(row => row.method)).toEqual(['settings/describe', 'settings/mutate', 'credentials/set'])
-  expect(requests[1]?.args).toEqual(['llm-pi-ai', [{ op: 'set', path: ['providers', 'bridge'],
-    value: { api: 'openai-completions', baseURL: 'https://local.test/v1', apiKeyEnv: 'TZS_BYOK_BRIDGE', models: [{ id: 'existing' }, { id: 'new' }] },
-  }], 7])
-  expect(requests[2]?.args).toEqual(['TZS_BYOK_BRIDGE', 'fixture-key'])
+  expect(requests).toEqual([
+    { method: 'settings/describe', args: {} },
+    { method: 'settings/mutate', args: {
+      ns: 'llm-pi-ai',
+      ops: [{ op: 'set', path: ['providers', 'bridge'], value: {
+        api: 'openai-completions', baseURL: 'https://local.test/v1', apiKeyEnv: 'TZS_BYOK_BRIDGE',
+        models: [{ id: 'existing' }, { id: 'new', input: ['text', 'image'] }],
+      } }],
+      expectedRevision: 7,
+    } },
+    { method: 'credentials/set', args: { ref: 'TZS_BYOK_BRIDGE', value: 'fixture-key' } },
+  ])
 })

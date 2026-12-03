@@ -23,6 +23,7 @@ export interface DiscoveredModel {
   readonly realServingCeiling?: number
   readonly tools?: boolean
   readonly vision?: boolean
+  readonly capabilities?: { readonly vision?: boolean }
 }
 export interface ByokProvider {
   readonly id: string
@@ -60,7 +61,7 @@ export interface MemoryEntries {
 export interface MemoryStats {
   readonly active: number
   readonly archived: number
-  readonly operations: number
+  readonly operations?: number
 }
 export interface ChatFailure {
   readonly code?: string
@@ -89,7 +90,9 @@ export function chatFailure(value: unknown): ChatFailure {
 
 export function conflictPaths(value: unknown): string[] {
   const raw = object(value)
+  const error = object(raw.error)
   const conflicts = raw.conflicts ?? object(raw.details).conflicts ?? raw.paths
+    ?? error.conflicts ?? object(error.details).conflicts
   if (!Array.isArray(conflicts)) return []
   return conflicts.flatMap((entry: unknown) => {
     const path = typeof entry === 'string' ? entry : object(entry).path
@@ -136,26 +139,33 @@ export class Wave2HostApi {
     const keyRef = 'TZS_BYOK_' + provider.id.toUpperCase().replaceAll('-', '_')
     const baseURL = provider.protocol === 'ollama' ? new URL('v1', provider.baseUrl.replace(/\/?$/u, '/')).href : provider.baseUrl
     const ns = 'llm-pi-ai'
-    const config = await this.client.rpc<{ readonly writable: boolean; readonly namespaces: readonly { readonly ns: string; readonly revision: number; readonly value: unknown }[] }>('settings/describe', [])
+    const config = await this.client.rpc<{ readonly writable: boolean; readonly namespaces: readonly { readonly ns: string; readonly revision: number; readonly value: unknown }[] }>('settings/describe', {})
     const current = config.namespaces.find(item => item.ns === ns)
     if (!config.writable || current === undefined) throw new Error('Provider settings are unavailable')
     const settings = object(current.value)
     const prior = object(object(settings.providers)[provider.id])
     const existing = Array.isArray(prior.models) ? prior.models.map(object) : []
     const models = new Map(existing.flatMap(model => typeof model.id === 'string' ? [[model.id, model] as const] : []))
-    for (const model of provider.models ?? []) models.set(model.id, {
-      ...models.get(model.id), id: model.id,
-      ...(model.displayName === undefined ? {} : { name: model.displayName }),
-      ...(model.contextWindow === undefined ? {} : { contextWindow: model.contextWindow }),
-      ...(model.vision === undefined ? {} : { input: model.vision ? ['text', 'image'] : ['text'] }),
-    })
+    for (const model of provider.models ?? []) {
+      const vision = model.vision ?? model.capabilities?.vision
+      models.set(model.id, {
+        ...models.get(model.id), id: model.id,
+        ...(model.displayName === undefined ? {} : { name: model.displayName }),
+        ...(model.contextWindow === undefined ? {} : { contextWindow: model.contextWindow }),
+        ...(vision === undefined ? {} : { input: vision ? ['text', 'image'] : ['text'] }),
+      })
+    }
     const profile = {
       ...prior, api: protocol.wire, baseURL,
       ...(provider.apiKey === undefined ? {} : { apiKeyEnv: keyRef }),
       models: [...models.values()],
     }
-    await this.client.rpc('settings/mutate', [ns, [{ op: 'set', path: ['providers', provider.id], value: profile }], current.revision])
-    if (provider.apiKey !== undefined) await this.client.rpc('credentials/set', [keyRef, provider.apiKey])
+    await this.client.rpc('settings/mutate', {
+      ns,
+      ops: [{ op: 'set', path: ['providers', provider.id], value: profile }],
+      expectedRevision: current.revision,
+    })
+    if (provider.apiKey !== undefined) await this.client.rpc('credentials/set', { ref: keyRef, value: provider.apiKey })
   }
   async discoverProvider(provider: 'ollama' | 'lm-studio'): Promise<{ readonly models: readonly DiscoveredModel[] }> {
     const result = await this.client.post<{ readonly models?: readonly DiscoveredModel[] } | readonly DiscoveredModel[]>('/api/v1/llm/local/probe', { provider })

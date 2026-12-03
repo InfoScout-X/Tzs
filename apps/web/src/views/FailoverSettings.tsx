@@ -128,7 +128,7 @@ export function FailoverSettings({ api, models, zh, onCatalogChanged }: {
           <button type="button" onClick={() => setChannel(spec.id, model.id)}>{model.displayName ?? model.id}</button>
           {(model.realServingCeiling ?? model.contextWindow) !== undefined && <span>{zh ? '上下文' : 'Context'} {model.realServingCeiling ?? model.contextWindow}</span>}
           {model.tools && <span className="tzs-wave2-badge">{zh ? '工具' : 'Tools'}</span>}
-          {model.vision && <span className="tzs-wave2-badge">{zh ? '视觉' : 'Vision'}</span>}
+          {(model.vision ?? model.capabilities?.vision) && <span className="tzs-wave2-badge">{zh ? '视觉' : 'Vision'}</span>}
         </div>)}
       </div>
     })}

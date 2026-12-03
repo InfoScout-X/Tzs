@@ -413,7 +413,7 @@ export class TzsHostClient {
     return this.request<T>('DELETE', path)
   }
 
-  async rpc<T>(method: 'session/fork' | 'settings/describe' | 'settings/mutate' | 'credentials/set', args: unknown): Promise<T> {
+  async rpc<T>(method: 'session/fork' | 'settings/describe' | 'settings/mutate' | 'credentials/set', args: Readonly<Record<string, unknown>>): Promise<T> {
     const rpcId = crypto.randomUUID()
     const response = await this.post<{
       readonly type: string
