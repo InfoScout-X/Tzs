@@ -138,16 +138,17 @@ busy=true  lock_read   verdict=database is locked
 
 两者夹住一个结论：没有任何一种打开方式既能检出占用又不碰字节。因此修复取「先捕获、再探测、后回填」：
 
-1. `captureTargetDatabases()` 在探测前把每个目标库及其 `-wal`/`-shm` 读进内存（读不到的记 `undefined`）；
+1. `probeTargetDatabase()` 对**每个**目标库单独捕获 `-wal`/`-shm` 与主库字节，探测后立刻回填——逐个而不是整批，是因为后面的库抛出时前面的空闲库不能被留在 checkpoint 状态；
 2. 探测本身改为 `locking_mode = EXCLUSIVE` + 一条读查询（**不 `BEGIN`**），空闲库被改写的 `-wal` 由第 1 步回填补齐；
-3. `restoreOriginals()` 只在 `targetWasIdle` 为真时执行——**被占用的库 SQLite 什么都没改，也不能去写**（Windows 会拒绝 rename，实测 `EPERM ... .tmp`）；
-4. swap 锁内再跑一次 `assertTargetIdle`，覆盖「预检通过到第一次 `moveAside` 之间 Host 启动」的窗口。
+3. 回填有守卫 `if (!busy)`：**被占用的库不写回**——SQLite 在那里什么都没改，也写不进去（Windows 会拒绝 rename，实测 `EPERM ... .tmp`，这是第一版的失败原因）；
+4. `assertHostSchema` 也会打开目标库，故整批 `captureTargetDatabases()` 紧接着它之后、`mkdir(safetyDir)` 之前由 `restoreOriginals()` 回填一次；外层 `catch` 同样回填，保证任何拒绝路径都不留 checkpoint；
+5. swap 锁内再跑一次 `assertTargetIdle`，覆盖「预检通过到第一次 `moveAside` 之间 Host 启动」的窗口。
 
 ## 6. 三项修复的实现
 
 ### 6.1 预检保持目标原态（R20）
 
-`packages/platform/state-backup/src/restore.ts`：新增 `captureTargetDatabases` / `restoreTargetDatabases`，主流程在 `assertTargetIdle` 之前捕获、在探测后与异常路径回填；`targetWasIdle` 守卫避免向被占用的库写回。
+`packages/platform/state-backup/src/restore.ts`：新增 `probeTargetDatabase`（逐库捕获—探测—回填，`!busy` 守卫）、`captureTargetDatabases` / `restoreTargetDatabases`（整批捕获与回填，含 `atime`/`mtime` 还原），主流程在 `assertHostSchema` 之后、`mkdir(safetyDir)` 之前调用 `restoreOriginals()`，外层 `catch` 同样调用；swap 锁内再探一次。
 
 `packages/platform/state-backup/src/sqlite.ts`：`isDatabaseInUse` 从 `BEGIN EXCLUSIVE; ROLLBACK` 改为 `locking_mode = EXCLUSIVE` + `SELECT COUNT(*) FROM sqlite_master`，注释按实测重写。
 
@@ -208,7 +209,7 @@ busy=true  lock_read   verdict=database is locked
 - **独立第二台物理设备**：本机只有一台 Windows，按任务约定记为**阻塞**。用两个真实 Windows 用户（不同 SID、不同 DPAPI 主密钥、不同状态目录）替代；硬件差异（磁盘、时钟、卷标）未覆盖。
 - **与 PR #34 分支上的并行修复重复**：`qa/v03-s31-cross-user-restore` 在 `c673363` 之后多出 `be9c643`（同样处理这三项）。两者取舍不同，需负责人裁定合并方向：
   - 凭据覆盖：`be9c643` 要求显式 `--credentials <目录>`，并把「默认该指哪个 vault」交叉记录给 S24；本分支让**默认**就覆盖 `llm/our-free-model/vault`（正是任务第 3 条「默认 CLI 备份覆盖桌面凭据」的字面要求），`--credentials-file` 只作收窄。
-  - 预检保态：`be9c643` 在 `sqlite.ts` 内做「快照—探测—回填」，对空闲库有效；本分支额外用 `targetWasIdle` 守卫**避免向被占用的库写回**（Windows 会 `EPERM` 拒绝 rename），并在 swap 锁内再探一次。
+  - 预检保态：`be9c643` 在 `sqlite.ts` 内做「快照—探测—回填」，对空闲库有效；本分支额外用 `if (!busy)` 守卫**避免向被占用的库写回**（Windows 会 `EPERM` 拒绝 rename），逐库处理以免某个忙库让前面的空闲库留在 checkpoint 状态，并在 swap 锁内再探一次。
   - 归档格式：`be9c643` 用「模板 + 槽位」递归替换，通用性更强但格式改动更大；本分支用 `kind` 区分两种形状，旧归档零改动可读。
 - **本地 e2e 未全跑**：`desktop` / `updater` 系 e2e 需要全量 `pnpm run build`（本工作树未做），本地 6 个文件因 `Cannot find module ...lib/index.js` 失败，与本次改动无关。CI 会全跑。
 - **残留窗口**：预检保态是「捕获—探测—回填」，若进程恰在探测与回填之间被杀，目标库的侧车可能已被 checkpoint。窗口是一次读查询之内，数据不丢（WAL 内容并入主库），但该窗口内 R20 的「不改目标字节」不成立。swap 锁内二次探测缩小的是另一个窗口（预检到置換），两者不重叠。

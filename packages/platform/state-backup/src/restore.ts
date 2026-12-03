@@ -237,7 +237,9 @@ async function probeTargetDatabase(path: string): Promise<boolean> {
   const busy = isDatabaseInUse(path)
   if (!busy) await restoreTargetDatabases(captured)
   return busy
-}/**
+}
+
+/**
  * Refuse the restore while a process still has any database the archive would replace open.
  *
  * The probe takes a write lock because that is the only portable way to see a concurrent writer;
