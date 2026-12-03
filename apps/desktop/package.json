@@ -1,7 +1,7 @@
 {
   "name": "@tzs/desktop",
   "description": "Tzs desktop Electron shell abstraction and React renderer client composing @tzs/panel",
-  "version": "0.0.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "main": "lib/index.js",

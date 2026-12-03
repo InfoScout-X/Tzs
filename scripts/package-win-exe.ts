@@ -25,19 +25,27 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { buildDesktopElectronArtifacts } from './bundle-desktop-electron.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 const DESKTOP_DIR = resolve(REPO_ROOT, 'apps/desktop')
 const DIST_DIR = resolve(DESKTOP_DIR, 'dist')
 const UNPACKED_DIR = resolve(DIST_DIR, 'win-unpacked')
-const BUILD_DIR = resolve(DESKTOP_DIR, 'build')
-const ICON_PATH = resolve(BUILD_DIR, 'icon.ico')
-const ICON_PNG_PATH = resolve(BUILD_DIR, 'icon.png')
+const ICON_PATH = resolve(DESKTOP_DIR, 'build/icon.ico')
 
 const APP_NAME = 'Tzs'
-const APP_VERSION = '0.1.0'
+
+export function resolveAppVersion(): string {
+  const manifest = JSON.parse(readFileSync(join(DESKTOP_DIR, 'package.json'), 'utf8')) as {
+    readonly version?: unknown
+  } | null
+  const version = manifest?.version
+  if (typeof version !== 'string' || !/^\d+\.\d+\.\d+(?:-[\da-z.-]+)?(?:\+[\da-z.-]+)?$/i.test(version)) {
+    throw new Error('apps/desktop/package.json must declare a valid desktop version.')
+  }
+  return version
+}
 
 /** Local toolchain locations every packaging step must read from. */
 export interface LocalToolchain {
@@ -75,13 +83,13 @@ export function ensureLocalToolchain(env: NodeJS.ProcessEnv): LocalToolchain {
   if (electronDir === undefined || electronDir === '') {
     throw new Error('Electron runtime directory is not configured. Set TZS_ELECTRON_PATH to the directory holding electron.exe.')
   }
-  if (!existsSync(join(electronDir, 'electron.exe'))) {
+  if (!statSync(join(electronDir, 'electron.exe'), { throwIfNoEntry: false })?.isFile()) {
     throw new Error(`Electron runtime not found at ${electronDir}. Set TZS_ELECTRON_PATH to a directory holding electron.exe.`)
   }
   if (makensisExe === undefined || makensisExe === '') {
     throw new Error('NSIS compiler is not configured. Set TZS_MAKENSIS_PATH to makensis.exe.')
   }
-  if (!existsSync(makensisExe)) {
+  if (!statSync(makensisExe, { throwIfNoEntry: false })?.isFile()) {
     throw new Error(`NSIS compiler makensis.exe not found at ${makensisExe}. Set TZS_MAKENSIS_PATH to makensis.exe.`)
   }
   return { electronDir, makensisExe }
@@ -93,29 +101,56 @@ function sha256File(filePath: string): string {
   return hash.digest('hex')
 }
 
-function assembleWinUnpacked(electronDir: string): void {
-  rmSync(UNPACKED_DIR, { recursive: true, force: true })
-  mkdirSync(UNPACKED_DIR, { recursive: true })
+const requiredPackageFiles = [
+  'apps/desktop/build/icon.ico',
+  'apps/desktop/dist-electron/main.cjs',
+  'apps/desktop/dist-electron/preload.cjs',
+  'apps/desktop/dist-renderer/index.html',
+  'apps/desktop/dist-runtime/primary-runtime/index.mjs',
+  'apps/web/dist/index.html',
+  'THIRD_PARTY_NOTICES.md',
+  'presets/mcp/catalog.json',
+  'presets/skills/ponytail/LICENSE',
+  ...['ponytail', 'ponytail-audit', 'ponytail-debt', 'ponytail-review'].map(
+    (skill) => `presets/skills/ponytail/skills/${skill}/SKILL.md`,
+  ),
+]
+
+export function assembleWinUnpacked(
+  electronDir: string,
+  repoRoot: string,
+  unpackedDir: string,
+  appVersion: string,
+): void {
+  for (const file of requiredPackageFiles) {
+    if (!statSync(join(repoRoot, file), { throwIfNoEntry: false })?.isFile()) {
+      throw new Error(`Missing required Windows package file: ${file}`)
+    }
+  }
+
+  const desktopDir = join(repoRoot, 'apps/desktop')
+  const resourcesDir = join(unpackedDir, 'resources')
+  rmSync(unpackedDir, { recursive: true, force: true })
+  mkdirSync(unpackedDir, { recursive: true })
 
   // Copy Electron x64 runtime files, renaming electron.exe -> Tzs.exe and omitting default_app.asar.
   for (const entry of readdirSync(electronDir, { withFileTypes: true })) {
     const src = join(electronDir, entry.name)
     if (entry.name.toLowerCase() === 'electron.exe') {
-      copyFileSync(src, join(UNPACKED_DIR, `${APP_NAME}.exe`))
+      copyFileSync(src, join(unpackedDir, `${APP_NAME}.exe`))
       continue
     }
     if (entry.name.toLowerCase() === 'resources') {
-      mkdirSync(join(UNPACKED_DIR, 'resources'), { recursive: true })
       continue
     }
     if (entry.name.toLowerCase() === 'source.txt') {
       continue
     }
-    cpSync(src, join(UNPACKED_DIR, entry.name), { recursive: true })
+    cpSync(src, join(unpackedDir, entry.name), { recursive: true })
   }
 
   // Populate clean resources/app directory (main + preload + static Vite renderer).
-  const appDir = join(UNPACKED_DIR, 'resources', 'app')
+  const appDir = join(resourcesDir, 'app')
   mkdirSync(join(appDir, 'dist-electron'), { recursive: true })
   mkdirSync(join(appDir, 'dist-renderer'), { recursive: true })
 
@@ -125,7 +160,7 @@ function assembleWinUnpacked(electronDir: string): void {
       {
         name: 'tzs-desktop',
         productName: APP_NAME,
-        version: APP_VERSION,
+        version: appVersion,
         private: true,
         main: 'dist-electron/main.cjs',
       },
@@ -136,53 +171,42 @@ function assembleWinUnpacked(electronDir: string): void {
   )
 
   copyFileSync(
-    resolve(DESKTOP_DIR, 'dist-electron/main.cjs'),
+    join(desktopDir, 'dist-electron/main.cjs'),
     join(appDir, 'dist-electron/main.cjs'),
   )
   copyFileSync(
-    resolve(DESKTOP_DIR, 'dist-electron/preload.cjs'),
+    join(desktopDir, 'dist-electron/preload.cjs'),
     join(appDir, 'dist-electron/preload.cjs'),
   )
-  cpSync(resolve(DESKTOP_DIR, 'dist-renderer'), join(appDir, 'dist-renderer'), { recursive: true })
+  cpSync(join(desktopDir, 'dist-renderer'), join(appDir, 'dist-renderer'), { recursive: true })
 
   // Copy standalone self-contained Host runtime (`primary-runtime/` incl. native koffi win32-x64 addon),
   // primary Route A web SPA (`resources/web-dist/`), bundled presets, third-party notices, and official icons.
-  const hostSrcDir = resolve(DESKTOP_DIR, 'dist-runtime/primary-runtime')
-  const hostOutDir = join(UNPACKED_DIR, 'resources', 'primary-runtime')
-  cpSync(hostSrcDir, hostOutDir, { recursive: true })
-
-  const presetsSrc = resolve(REPO_ROOT, 'presets')
-  if (existsSync(presetsSrc)) {
-    cpSync(presetsSrc, join(UNPACKED_DIR, 'resources', 'presets'), { recursive: true })
-  }
-  const noticesSrc = resolve(REPO_ROOT, 'THIRD_PARTY_NOTICES.md')
-  if (existsSync(noticesSrc)) {
-    copyFileSync(noticesSrc, join(UNPACKED_DIR, 'resources', 'THIRD_PARTY_NOTICES.md'))
-  }
-
-  const webDistSrc = resolve(REPO_ROOT, 'apps/web/dist')
-  if (!existsSync(join(webDistSrc, 'index.html'))) {
-    throw new Error(`Built @tzs/web-frontend SPA not found at ${webDistSrc}`)
-  }
-  cpSync(webDistSrc, join(UNPACKED_DIR, 'resources', 'web-dist'), { recursive: true })
-  copyFileSync(ICON_PATH, join(UNPACKED_DIR, 'resources', 'icon.ico'))
-  if (existsSync(ICON_PNG_PATH)) {
-    copyFileSync(ICON_PNG_PATH, join(UNPACKED_DIR, 'resources', 'icon.png'))
+  cpSync(join(desktopDir, 'dist-runtime/primary-runtime'), join(resourcesDir, 'primary-runtime'), { recursive: true })
+  cpSync(join(repoRoot, 'presets'), join(resourcesDir, 'presets'), { recursive: true })
+  copyFileSync(join(repoRoot, 'THIRD_PARTY_NOTICES.md'), join(resourcesDir, 'THIRD_PARTY_NOTICES.md'))
+  cpSync(join(repoRoot, 'apps/web/dist'), join(resourcesDir, 'web-dist'), { recursive: true })
+  copyFileSync(join(desktopDir, 'build/icon.ico'), join(resourcesDir, 'icon.ico'))
+  const iconPngPath = join(desktopDir, 'build/icon.png')
+  if (existsSync(iconPngPath)) {
+    copyFileSync(iconPngPath, join(resourcesDir, 'icon.png'))
   }
 }
 
-function buildNsisInstaller(makensisExe: string): string {
-  const installerPath = resolve(DIST_DIR, `${APP_NAME}-Setup-${APP_VERSION}-x64.exe`)
-  const nsiPath = resolve(DIST_DIR, 'tzs-installer.nsi')
-  const nsiScript = [
+function installerPathFor(appVersion: string): string {
+  return resolve(DIST_DIR, `${APP_NAME}-Setup-${appVersion}-x64.exe`)
+}
+
+export function renderNsisScript(appVersion: string): string {
+  return [
     'Unicode True',
     `!define APP_NAME "${APP_NAME}"`,
-    `!define APP_VERSION "${APP_VERSION}"`,
+    `!define APP_VERSION "${appVersion}"`,
     `!define APP_EXE "${APP_NAME}.exe"`,
     `!define UNINST_KEY "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${APP_NAME}"`,
     '',
     'Name "${APP_NAME} ${APP_VERSION}"',
-    `OutFile "${installerPath}"`,
+    `OutFile "${installerPathFor(appVersion)}"`,
     'InstallDir "$LOCALAPPDATA\\Programs\\${APP_NAME}"',
     'InstallDirRegKey HKCU "${UNINST_KEY}" "InstallLocation"',
     'RequestExecutionLevel user',
@@ -206,7 +230,7 @@ function buildNsisInstaller(makensisExe: string): string {
     '  CreateShortCut "$DESKTOP\\${APP_NAME}.lnk" "$INSTDIR\\${APP_EXE}" "" "$INSTDIR\\resources\\icon.ico"',
     '',
     '  WriteRegStr HKCU "${UNINST_KEY}" "DisplayName" "${APP_NAME}"',
-    '  WriteRegStr HKCU "${UNINST_KEY}" "DisplayVersion" "${APP_VERSION}"',
+    `  WriteRegStr HKCU "\${UNINST_KEY}" "DisplayVersion" "${appVersion}"`,
     '  WriteRegStr HKCU "${UNINST_KEY}" "Publisher" "Tzs Contributors"',
     '  WriteRegStr HKCU "${UNINST_KEY}" "InstallLocation" "$INSTDIR"',
     '  WriteRegStr HKCU "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\\resources\\icon.ico"',
@@ -225,11 +249,14 @@ function buildNsisInstaller(makensisExe: string): string {
     'SectionEnd',
     '',
   ].join('\r\n')
+}
 
-  writeFileSync(nsiPath, nsiScript, 'utf8')
+function buildNsisInstaller(makensisExe: string, appVersion: string): string {
+  const nsiPath = resolve(DIST_DIR, 'tzs-installer.nsi')
+  writeFileSync(nsiPath, renderNsisScript(appVersion), 'utf8')
   execFileSync(makensisExe, ['/V2', nsiPath], { stdio: 'inherit', windowsHide: true })
   rmSync(nsiPath, { force: true })
-  return installerPath
+  return installerPathFor(appVersion)
 }
 
 export async function packageWindowsExe(): Promise<{
@@ -237,20 +264,14 @@ export async function packageWindowsExe(): Promise<{
   readonly unpackedExePath: string
 }> {
   const toolchain = ensureLocalToolchain(process.env)
-  mkdirSync(BUILD_DIR, { recursive: true })
-  mkdirSync(DIST_DIR, { recursive: true })
-
-  if (!existsSync(ICON_PATH)) {
-    throw new Error(`Tzs icon not found at ${ICON_PATH}. Expected official circular logo in apps/desktop/build/icon.ico.`)
-  }
-
+  const appVersion = resolveAppVersion()
   await buildDesktopElectronArtifacts()
-  assembleWinUnpacked(toolchain.electronDir)
-  const installerPath = buildNsisInstaller(toolchain.makensisExe)
+  assembleWinUnpacked(toolchain.electronDir, REPO_ROOT, UNPACKED_DIR, appVersion)
+  const installerPath = buildNsisInstaller(toolchain.makensisExe, appVersion)
   const unpackedExePath = join(UNPACKED_DIR, `${APP_NAME}.exe`)
 
   const sums = [
-    `${sha256File(installerPath)}  ${APP_NAME}-Setup-${APP_VERSION}-x64.exe`,
+    `${sha256File(installerPath)}  ${basename(installerPath)}`,
     `${sha256File(unpackedExePath)}  win-unpacked/${APP_NAME}.exe`,
   ].join('\n') + '\n'
   writeFileSync(resolve(DIST_DIR, 'SHA256SUMS.txt'), sums, 'utf8')
