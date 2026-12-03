@@ -44,7 +44,14 @@ export type ExternalPluginState = (typeof EXTERNAL_PLUGIN_STATES)[number]
 export interface PluginWebRoute {
   readonly kind: 'exact' | 'prefix'
   readonly path: string
-  readonly handler: (req: IncomingMessage, res: ServerResponse, peer?: unknown) => void | Promise<void>
+  /**
+   * Node handler this shim answers with. A Fetch `resource` route (the shape
+   * `@tzs/client-modules` registers for `/plugins`) leaves this undefined: this shim
+   * cannot serve a `Request`/`Response` pair, so {@link PluginWebServerService.handleHttp}
+   * declines it and the Desktop Web frontend fallback — the composition that rendered the
+   * page's boot graph — answers instead.
+   */
+  readonly handler?: (req: IncomingMessage, res: ServerResponse, peer?: unknown) => void | Promise<void>
   readonly auth?:
     | 'anonymous'
     | 'required'
@@ -121,6 +128,9 @@ export class PluginWebServerService extends Service {
     const route = this.match(pathname)
     if (route === undefined) return false
 
+    const handler = route.handler
+    if (handler === undefined) return false
+
     const authMode =
       typeof route.auth === 'function'
         ? route.auth({
@@ -139,7 +149,7 @@ export class PluginWebServerService extends Service {
     }
 
     try {
-      await route.handler(req, res)
+      await handler(req, res)
     } catch (error: unknown) {
       if (!res.headersSent && !res.writableEnded) {
         res.writeHead(500, { 'content-type': 'application/json; charset=utf-8' })
