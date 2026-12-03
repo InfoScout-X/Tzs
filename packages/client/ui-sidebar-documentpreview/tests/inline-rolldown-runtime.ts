@@ -22,8 +22,19 @@
  */
 
 const ACCESSOR = '__tzsRolldownRuntime'
-const FACTORY_HEADER = 'factory: (require) => {'
-const FACTORY_TAIL = 'return module.exports;'
+/**
+ * Factory header tsdown's banner writes. Minified output drops the spaces and renames the
+ * parameter (`factory:e=>{`), so the pattern admits a bare identifier, an arrow parameter list
+ * and a `function` expression.
+ */
+const FACTORY_HEADER = /factory\s*:\s*(?:async\s+)?(?:\([^)]*\)\s*=>|function\s*\([^)]*\)|[\w$]+\s*=>)\s*\{/
+/**
+ * Chunk trailer: the factory's own `}`, the optional chunk-style marker tsdown appends after
+ * it, then `});` closing the `__ModuleLoader__.load({…})` call. Anchoring on the trailer —
+ * rather than on the `return module.exports;` text the footer writes — is what survives
+ * minification, which folds that statement into `return …, t.exports`.
+ */
+const CHUNK_TRAILER = /\}\s*(?:\/\*__tzsChunkStyles_[0-9a-f]+__\*\/\s*)?\}\);(?:\s*\/\/# sourceMappingURL=.*)?\s*$/
 
 /** The fields this transform reads off an emitted chunk. */
 export interface OutputChunkLike {
@@ -41,6 +52,16 @@ export type BundleLike = Record<string, OutputChunkLike | { type: string }>
 /** Narrow an emitted output to a chunk; the asset half carries no `code`. */
 function isChunk(output: OutputChunkLike | { type: string }): output is OutputChunkLike {
   return output.type === 'chunk'
+}
+
+/** The factory body, or `''` when the emitted text has neither the header nor the trailer. */
+function factoryBody(code: string): string {
+  const header = FACTORY_HEADER.exec(code)
+  if (header === null) return ''
+  const start = header.index + header[0].length
+  const trailer = CHUNK_TRAILER.exec(code)
+  if (trailer === null || trailer.index < start) return ''
+  return code.slice(start, trailer.index).trim()
 }
 
 /** Append a declaration after the code but before the trailing sourcemap comment, which only resolves while it stays last. */
@@ -62,15 +83,15 @@ export function inlineRolldownRuntimeChunk(bundle: BundleLike, runtimeModuleId: 
   }
   const [chunk] = runtime
   if (chunk === undefined) return
-  const bodyStart = chunk.code.indexOf(FACTORY_HEADER)
-  const bodyEnd = bodyStart < 0 ? -1 : chunk.code.indexOf(FACTORY_TAIL, bodyStart)
-  if (bodyStart < 0 || bodyEnd < 0) {
+  const body = factoryBody(chunk.code)
+  if (body === '') {
     throw new Error(`client bundle compiler: rolldown runtime chunk ${JSON.stringify(chunk.fileName)} has no factory body`)
   }
-  const body = chunk.code.slice(bodyStart + FACTORY_HEADER.length, bodyEnd + FACTORY_TAIL.length)
   const declaration = `function ${ACCESSOR}() {${body}\n}`
   const escaped = chunk.fileName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const request = new RegExp(`require\\((['"])\\./${escaped}\\1\\)`, 'g')
+  // Minification renames the factory's `require` parameter (`factory:e=>{ … e("./client.rolldown-runtime.js") }`),
+  // so the call is matched by shape rather than by the name the banner uses.
+  const request = new RegExp(`(?<![\\w$.])[\\w$]+\\((['"])\\./${escaped}\\1\\)`, 'g')
   let replacements = 0
   for (const output of Object.values(bundle)) {
     if (!isChunk(output)) continue
@@ -81,7 +102,8 @@ export function inlineRolldownRuntimeChunk(bundle: BundleLike, runtimeModuleId: 
     output.imports = output.imports.filter(specifier => specifier !== `./${chunk.fileName}`)
     output.dynamicImports = output.dynamicImports.filter(specifier => specifier !== `./${chunk.fileName}`)
     if (output.code.includes(`./${chunk.fileName}`)) {
-      throw new Error(`client bundle compiler: ${output.fileName} still requires ${JSON.stringify(chunk.fileName)} after inlining`)
+      const at = output.code.indexOf(`./${chunk.fileName}`)
+      throw new Error(`client bundle compiler: ${output.fileName} still requires ${JSON.stringify(chunk.fileName)} after inlining <<<CTX>>>${output.code.slice(Math.max(0, at - 120), at + 80)}<<<END>>>`)
     }
     if (output.code.includes(ACCESSOR)) output.code = appendBeforeSourceMapComment(output.code, declaration)
   }

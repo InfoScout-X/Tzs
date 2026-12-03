@@ -7,6 +7,7 @@
 import type { Context, Fiber } from '@tzs/cordis'
 import Loader from '@tzs/cordis-plugin-loader'
 import type { BootManifest, ClientModuleLoader } from '@tzs/client-modules/client'
+import { bootCriticalEntryIds } from '@tzs/client-modules/client'
 import { STATE_LABELS } from './loader-status.ts'
 
 /** Entry state label as the boot page renders it. */
@@ -15,24 +16,11 @@ export type EntryStateLabel = (typeof STATE_LABELS)[keyof typeof STATE_LABELS] |
 /**
  * Entry names whose presence defines a usable Web client.
  *
- * The list is global rather than page or profile metadata. A name absent from
- * the boot manifest does not affect startup; a listed entry that is present
- * must activate. The list covers the module system, Session control, the
- * renderer and application frame, the Session view with its sidebar, and the
- * Session status table those views read through `useSessionStatus`. It is the
- * minimum fatal set: an entry that a listed entry waits on leaves it
- * inactive, so that entry's failure also rejects startup.
+ * The list is global rather than page or profile metadata; the Host composes it
+ * (with its `inject` closure and the `immediately` rows) into the initial-load
+ * batches, so a listed entry is present here unless the package is not installed.
  */
-const requiredClientEntryNames = new Set<string>([
-  '@tzs/client-modules',
-  '@tzs/api-session-controller',
-  '@tzs/client-ui-renderer',
-  '@tzs/client-ui-layout',
-  '@tzs/client-ui-session',
-  '@tzs/client-ui-session-status',
-  '@tzs/client-ui-chat',
-  '@tzs/client-ui-sidebar',
-])
+const requiredClientEntryNames = new Set<string>(bootCriticalEntryIds)
 
 /** Inputs of {@link bootClient}. */
 export interface ClientBootOptions {

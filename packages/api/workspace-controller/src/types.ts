@@ -33,6 +33,8 @@ declare module '@tzs/typert-protocol' {
   interface RemoteErrorDetailsMap {
     /** The requested directory cannot back a Workspace. */
     'workspace/invalid-path': { readonly path: string }
+    /** The platform did not report a usable Documents directory. */
+    'workspace/documents-unavailable': Record<string, never>
     /** Another Workspace already uses the requested name. */
     'workspace/name-conflict': { readonly name: string }
     /**

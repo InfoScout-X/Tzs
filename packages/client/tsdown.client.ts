@@ -579,6 +579,10 @@ function clientConfig(manifest: PackageManifest, packageDir: string, entry: stri
     outDir: 'lib',
     format: 'cjs',
     platform: 'browser',
+    // Spec §12.4 counts decoded bytes before the composer is usable, and the `/plugins`
+    // combo route serves these artifacts verbatim: an unminified factory bundle spends
+    // that budget on whitespace and local names.
+    minify: true,
     // Types ship from lib/types (tsc); dts here would wrap the banner/footer into
     // .d.cts and break the loader's parse of `window.__ModuleLoader__.load`.
     dts: false,

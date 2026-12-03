@@ -129,6 +129,32 @@ export interface BootModuleRow {
   external: string[]
 }
 
+/**
+ * Entry names whose presence defines a usable Web client.
+ *
+ * The list is global rather than page or profile metadata. A name absent from
+ * the boot manifest does not affect startup; a listed entry that is present
+ * must activate. The list covers the module system, Session control, the
+ * renderer and application frame, the Session view with its sidebar, and the
+ * Session status table those views read through `useSessionStatus`. It is the
+ * minimum fatal set: an entry that a listed entry waits on leaves it
+ * inactive, so that entry's failure also rejects startup.
+ *
+ * The Host composes this set, every row their `inject` edges reach, and rows
+ * marked `immediately` into the initial combo batches; every other row keeps
+ * its graph entry but is created on first use (§12.4 first-screen budget).
+ */
+export const bootCriticalEntryIds: readonly string[] = [
+  '@tzs/client-modules',
+  '@tzs/api-session-controller',
+  '@tzs/client-ui-renderer',
+  '@tzs/client-ui-layout',
+  '@tzs/client-ui-session',
+  '@tzs/client-ui-session-status',
+  '@tzs/client-ui-chat',
+  '@tzs/client-ui-sidebar',
+]
+
 /** The cordis-plugin view of one boot row: what entry composition needs (optional wire fields normalized). */
 export interface BootPluginRow {
   /** Entry name == package name. */
@@ -137,6 +163,12 @@ export interface BootPluginRow {
   inject: string[]
   /** Stage-one prefetch tier (false when the wire omits it). */
   immediately: boolean
+  /**
+   * True when the row belongs to no initial-load batch: it keeps its graph entry
+   * and its single-resource combo reference, so entry composition creates it on
+   * release instead of at boot.
+   */
+  deferred: boolean
   /** Synced Config values; undefined when the row has none. */
   config?: SyncedConfigValues
 }
@@ -254,7 +286,7 @@ export function parseBootManifest(wire: unknown): BootManifest {
     throw new Error('client-modules: boot manifest batches must be an array')
   }
   const moduleFields: Omit<BootModuleRow, 'initialUrl'>[] = []
-  const plugins: BootPluginRow[] = []
+  const plugins: Omit<BootPluginRow, 'deferred'>[] = []
   const seenEntryIds = new Set<string>()
   for (const value of graph.entries as unknown[]) {
     if (typeof value !== 'object' || value === null) {
@@ -325,13 +357,16 @@ export function parseBootManifest(wire: unknown): BootManifest {
     }
   }
   const modules = moduleFields.map((row): BootModuleRow => {
-    const initialUrl = initialUrls.get(row.id)
-    if (initialUrl === undefined) {
-      throw new Error(`client-modules: boot manifest entry "${row.id}" belongs to no initial-load batch`)
-    }
-    return { ...row, initialUrl }
+    // A row outside every initial batch is deferred, not invalid: its single-resource
+    // reference is the only URL it ever needs, so it becomes its own arrival target.
+    return { ...row, initialUrl: initialUrls.get(row.id) ?? row.url }
   })
-  return { rev: graph.rev, ...(release === undefined ? {} : { release }), modules, plugins }
+  return {
+    rev: graph.rev,
+    ...(release === undefined ? {} : { release }),
+    modules,
+    plugins: plugins.map(row => ({ ...row, deferred: initialUrls.get(row.id) === undefined })),
+  }
 }
 
 /**

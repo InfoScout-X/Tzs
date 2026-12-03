@@ -154,6 +154,8 @@ export interface DesktopHostArguments {
   readonly autoloopConfig?: string
   readonly cuaAllowlist?: string
   readonly cuaArm?: boolean
+  /** System Documents directory reported by the embedding shell. */
+  readonly documentsDir?: string
 }
 
 /** Trusted integrations owned by the embedding shell. */
@@ -169,7 +171,7 @@ function usage(): string {
     `usage: ${HOST_PROGRAM_NAME} [--state-dir <path>] [--memory-dir <path>] `
     + `[--spill-dir <path>] [--plugin-manifests-dir <path>] [--web-dist <path>] [--port <n>] `
     + `[--version <v>] [--build <b>] [--tzs-secret=<secret>] [--os-seal-policy <mode>] `
-    + `[--autoloop-config <path>] [--cua-allowlist <path>] [--cua-arm]`
+    + `[--autoloop-config <path>] [--cua-allowlist <path>] [--cua-arm] [--documents-dir <path>]`
   )
 }
 
@@ -198,6 +200,7 @@ export function parseHostArguments(argv: readonly string[]): DesktopHostArgument
       'autoloop-config': { type: 'string', multiple: false },
       'cua-allowlist': { type: 'string', multiple: false },
       'cua-arm': { type: 'boolean', multiple: false },
+      'documents-dir': { type: 'string', multiple: false },
     },
   })
 
@@ -235,6 +238,7 @@ export function parseHostArguments(argv: readonly string[]): DesktopHostArgument
     ...(values['autoloop-config'] === undefined ? {} : { autoloopConfig: resolve(values['autoloop-config']) }),
     ...(values['cua-allowlist'] === undefined ? {} : { cuaAllowlist: resolve(values['cua-allowlist']) }),
     ...(values['cua-arm'] === true ? { cuaArm: true } : {}),
+    ...(values['documents-dir'] === undefined ? {} : { documentsDir: resolve(values['documents-dir']) }),
   }
 }
 
@@ -765,6 +769,7 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
       taint,
       ...(activeLlm === undefined ? {} : { byok: activeLlm.byok }),
       ...(cua === undefined ? {} : { cua }),
+      ...(args.documentsDir === undefined ? {} : { documentsDirectory: args.documentsDir }),
     })
     activeDirectChat = directChat
     const automation = args.autoloopConfig === undefined ? undefined : await readAutoloopConfig(args.autoloopConfig)

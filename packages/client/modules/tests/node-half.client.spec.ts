@@ -525,7 +525,13 @@ describe('S14: desktop web-app roster', () => {
     }
     const manifest = modulesClient.parseBootManifest(graph)
     expect(manifest.plugins.map(({ id }) => id).sort()).toStrictEqual([...names].sort())
-    expect(graph.batches.flatMap(({ entries }) => entries).sort()).toStrictEqual([...names].sort())
+    // Rows outside the first screen's closure stay in the graph but join no initial batch,
+    // so the batches carry exactly the roster minus the deferred tier.
+    const deferred = manifest.plugins.filter(row => row.deferred).map(row => row.id)
+    expect(deferred.length).toBeGreaterThan(0)
+    const batched = graph.batches.flatMap(({ entries }) => entries)
+    expect(batched.sort()).toStrictEqual([...names].filter(name => !deferred.includes(name)).sort())
+    for (const id of deferred) expect(names).toContain(id)
     for (const batch of graph.batches) {
       expect(Buffer.byteLength(batch.url)).toBeLessThanOrEqual(3 * 1024)
       const response = await routeRequest(route, `/${batch.url}`)

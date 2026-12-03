@@ -44,7 +44,7 @@ import { readPackageTzsManifest } from '@tzs/package-manifest'
 import type { TzsPackageManifest } from '@tzs/package-manifest'
 import type { Principal } from '@tzs/typert-protocol'
 import { PACKAGE_ASSET_SEGMENT, packageAssetMediaType } from './assets.ts'
-import { exactPackageSpecifier, parseDshClient, stripClientSuffix } from './client/manifest.ts'
+import { bootCriticalEntryIds, exactPackageSpecifier, parseDshClient, stripClientSuffix } from './client/manifest.ts'
 import { SyncedConfigPublisher } from './config-sync.ts'
 import type { WebBootBatch, WebBootBatchPhase, WebBootEntry, WebBootGraph, WebBootRelease } from './client/manifest.ts'
 
@@ -594,6 +594,41 @@ const CLIENT_MODULES_ID = '@tzs/client-modules'
 const PARSER_PRELOAD_IDS = [CLIENT_MODULES_ID] as const
 
 /**
+ * The rows the first screen loads: the fatal set every page needs, the rows marked
+ * stage-one prefetch, and everything those request.
+ *
+ * The closure follows `inject` (a row's factories must arrive before it
+ * materializes) and `external` (a factory may `require` the module while the row is
+ * still running). Rows outside it keep their graph entry and single-resource
+ * reference, and the page creates them when it releases the deferred tier.
+ * @param entries - composed rows in module-graph order.
+ * @returns ids of the rows an initial-load batch carries.
+ */
+export function eagerEntryIds(entries: readonly WebBootEntry[]): Set<string> {
+  const rowsById = new Map<string, WebBootEntry>()
+  for (const entry of entries) rowsById.set(entry.id, entry)
+  const critical = new Set(bootCriticalEntryIds)
+  const eager = new Set<string>()
+  const visit = (id: string): void => {
+    if (eager.has(id)) return
+    const entry = rowsById.get(id)
+    if (entry === undefined) return
+    eager.add(id)
+    for (const name of [...(entry.inject ?? []), ...(entry.external ?? [])]) {
+      visit(rowsById.get(name) === undefined ? stripClientSuffix(name) : name)
+    }
+  }
+  for (const entry of entries) {
+    if (critical.has(entry.id) || entry.immediately === true) visit(entry.id)
+  }
+  // Without a known first-screen core there is nothing to defer against: a graph that
+  // carries no critical row (a fixture roster, a stripped build) keeps loading eagerly
+  // rather than deferring every row and rendering an empty page.
+  if (eager.size === 0) for (const entry of entries) eager.add(entry.id)
+  return eager
+}
+
+/**
  * The boot protocol as index injection rows. The inline registration queue
  * precedes the application-batch preload and the blocking bootstrap batch. Its
  * `create()` method materializes the modules
@@ -862,12 +897,16 @@ export class ClientModuleRegistry extends Service {
 
   private compose(): WebBootGraph {
     const entries = orderByModuleGraph([...this.table.values()].map(record => record.entry))
+    const eager = eagerEntryIds(entries)
     const bootstrap = PARSER_PRELOAD_IDS
       .map(id => this.table.get(id))
       .filter((record): record is WebPluginRecord => record !== undefined)
     const bootstrapIds = new Set(bootstrap.map(record => record.entry.id))
+    // Deferred rows keep their graph entry and single-resource reference but join no
+    // initial-load batch: the page creates them when it releases the deferred tier,
+    // and until then they cost nothing on the first screen (§12.4).
     const application = entries
-      .filter(entry => !bootstrapIds.has(entry.id))
+      .filter(entry => !bootstrapIds.has(entry.id) && eager.has(entry.id))
       .map(entry => this.table.get(entry.id))
       .filter((record): record is WebPluginRecord => record !== undefined)
     const artifacts: BatchArtifact[] = []
