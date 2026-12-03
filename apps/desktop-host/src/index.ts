@@ -32,7 +32,8 @@ import {
   type ModEntry,
   type ModRegistrar,
 } from '@tzs/compat'
-import { ApiError } from '@tzs/contracts'
+import { ApiError, type OsSealBackend, type OsSealPolicyMode } from '@tzs/contracts'
+import type { DesktopUiaDriver } from '@tzs/desktop-cua'
 import { WorkerSlots } from '@tzs/core'
 import {
   readLaunchSecret,
@@ -40,6 +41,7 @@ import {
   type HostToShell,
 } from '@tzs/desktop-ipc'
 import type { CanonicalEffort } from '@tzs/llm'
+import { TurnCheckpointRecorder } from '@tzs/turn-checkpoint'
 import { DirectoryLockedError, lockHeldBySomeone } from '@tzs/orchestration-store'
 import {
   AgentRunStore,
@@ -65,6 +67,10 @@ import { DesktopPluginHost, resolveDesktopBundle } from './plugin-host.ts'
 import { LocalManifestResolver } from './plugin-resolver.ts'
 import { createWebFrontendHandler, resolveDefaultWebDistDir } from './web-frontend.ts'
 import { createDesktopWorkbench } from './workbench.ts'
+import { readAutoloopConfig, startAutoloop, type HostedAutoloop } from './autoloop-runtime.ts'
+import { readCuaAllowlist, startCua, type CuaRuntime } from './cua-runtime.ts'
+import { loadTaintRuntime, mountWorkerTaint } from './taint-runtime.ts'
+import { diagnosticsManagement, memoryManagement } from './v03-management.ts'
 
 /** Program name used in usage and stderr diagnostics. */
 export const HOST_PROGRAM_NAME = 'tzs-desktop-host'
@@ -72,7 +78,7 @@ export const HOST_PROGRAM_NAME = 'tzs-desktop-host'
 /** Checkout root — `src/` and `lib/` both sit three directories below it. */
 const CHECKOUT_ROOT = fileURLToPath(new URL('../../../', import.meta.url))
 
-/** The one mod this Host mounts itself; every other mod rides the external plugin loader. */
+/** The working-style mod entry id. */
 const PONYTAIL_MOD_ID = 'tzs-ponytail'
 
 /**
@@ -144,6 +150,17 @@ export interface DesktopHostArguments {
   readonly version: string
   readonly build: string
   readonly secret: string | undefined
+  readonly sealPolicyMode?: OsSealPolicyMode
+  readonly autoloopConfig?: string
+  readonly cuaAllowlist?: string
+  readonly cuaArm?: boolean
+}
+
+/** Trusted integrations owned by the embedding shell. */
+export interface DesktopHostWiring {
+  readonly sealer?: OsSealBackend
+  readonly cuaDriver?: DesktopUiaDriver
+  readonly registerCuaKill?: (kill: () => void) => () => void
 }
 
 /** Return the CLI usage line in English. */
@@ -151,7 +168,8 @@ function usage(): string {
   return (
     `usage: ${HOST_PROGRAM_NAME} [--state-dir <path>] [--memory-dir <path>] `
     + `[--spill-dir <path>] [--plugin-manifests-dir <path>] [--web-dist <path>] [--port <n>] `
-    + `[--version <v>] [--build <b>] [--tzs-secret=<secret>]`
+    + `[--version <v>] [--build <b>] [--tzs-secret=<secret>] [--os-seal-policy <mode>] `
+    + `[--autoloop-config <path>] [--cua-allowlist <path>] [--cua-arm]`
   )
 }
 
@@ -176,6 +194,10 @@ export function parseHostArguments(argv: readonly string[]): DesktopHostArgument
       version: { type: 'string', multiple: false },
       build: { type: 'string', multiple: false },
       'tzs-secret': { type: 'string', multiple: false },
+      'os-seal-policy': { type: 'string', multiple: false },
+      'autoloop-config': { type: 'string', multiple: false },
+      'cua-allowlist': { type: 'string', multiple: false },
+      'cua-arm': { type: 'boolean', multiple: false },
     },
   })
 
@@ -191,6 +213,13 @@ export function parseHostArguments(argv: readonly string[]): DesktopHostArgument
       : resolveDefaultWebDistDir(import.meta.dirname)
   const port = parsePort(values.port)
   const secret = readLaunchSecret(argv)
+  const sealPolicyMode = values['os-seal-policy']
+  if (sealPolicyMode !== undefined && sealPolicyMode !== 'strict' && sealPolicyMode !== 'warn-plaintext') {
+    throw new Error('Expected --os-seal-policy strict or warn-plaintext')
+  }
+  if (values['cua-arm'] === true && values['cua-allowlist'] === undefined) {
+    throw new Error('Desktop CUA arming requires --cua-allowlist')
+  }
 
   return {
     stateDir,
@@ -202,6 +231,10 @@ export function parseHostArguments(argv: readonly string[]): DesktopHostArgument
     version: values.version ?? '0.0.0',
     build: values.build ?? 'desktop',
     secret,
+    ...(sealPolicyMode === undefined ? {} : { sealPolicyMode }),
+    ...(values['autoloop-config'] === undefined ? {} : { autoloopConfig: resolve(values['autoloop-config']) }),
+    ...(values['cua-allowlist'] === undefined ? {} : { cuaAllowlist: resolve(values['cua-allowlist']) }),
+    ...(values['cua-arm'] === true ? { cuaArm: true } : {}),
   }
 }
 
@@ -333,7 +366,7 @@ export function createProcessIpcChannel(
  * @param argv - CLI arguments excluding the Node executable and script path.
  * @returns process exit code (`0` on graceful shutdown, non-zero on startup failure or lock contention).
  */
-export async function main(argv: readonly string[]): Promise<number> {
+export async function main(argv: readonly string[], wiring: DesktopHostWiring = {}): Promise<number> {
   let args: DesktopHostArguments
   try {
     args = parseHostArguments(argv)
@@ -364,6 +397,8 @@ export async function main(argv: readonly string[]): Promise<number> {
   let llmRuntime: DesktopLlmRuntime | undefined
   let contextRuntime: ContextRuntime | undefined
   let pluginHost: DesktopPluginHost | undefined
+  let autoloop: HostedAutoloop | undefined
+  let cua: CuaRuntime | undefined
   let llmStartupError: string | undefined
   const closeMemory = (): void => {
     if (memory === undefined || memoryClosed) return
@@ -381,6 +416,8 @@ export async function main(argv: readonly string[]): Promise<number> {
       detachTerminalWs = undefined
       await detachRemoteStreams?.()
       detachRemoteStreams = undefined
+      cua?.close()
+      await autoloop?.close()
     } finally {
       try {
         await activeDirectChat?.dispose()
@@ -415,7 +452,11 @@ export async function main(argv: readonly string[]): Promise<number> {
     memory = new AmeMemoryStore(memoryPath)
     runStore = new AgentRunStore(join(args.stateDir, 'agent-runs.sqlite'))
     try {
-      llmRuntime = await startDesktopLlmRuntime({ stateDir: args.stateDir, spillDir: args.spillDir, runStore })
+      llmRuntime = await startDesktopLlmRuntime({
+        stateDir: args.stateDir, spillDir: args.spillDir, runStore,
+        ...(wiring.sealer === undefined ? {} : { sealer: wiring.sealer }),
+        ...(args.sealPolicyMode === undefined ? {} : { sealPolicyMode: args.sealPolicyMode }),
+      })
     } catch (error) {
       llmStartupError = error instanceof Error ? error.message : String(error)
       process.stderr.write(`${HOST_PROGRAM_NAME}: LLM subsystem degraded on startup: ${llmStartupError}\n`)
@@ -622,7 +663,8 @@ export async function main(argv: readonly string[]): Promise<number> {
 
     const activePluginHost = new DesktopPluginHost(
       args.stateDir,
-      activeLlm === undefined ? undefined : activeLlm.llm,
+      activeLlm?.llm,
+      activeLlm?.ctx.credentials,
     )
     pluginHost = activePluginHost
 
@@ -704,6 +746,12 @@ export async function main(argv: readonly string[]): Promise<number> {
         : createPonytailWiring(activeRunStore, [ponytailMod.entry]),
     )
 
+    const note = (message: string): void => { process.stderr.write(`${HOST_PROGRAM_NAME}: ${message}\n`) }
+    const taint = await loadTaintRuntime(join(CHECKOUT_ROOT, 'mods', 'tzs-taint-guard'), note)
+    if (args.cuaAllowlist !== undefined) {
+      cua = await startCua(await readCuaAllowlist(args.cuaAllowlist), args.cuaArm === true, wiring.cuaDriver, wiring.registerCuaKill)
+    }
+    const checkpoints = new TurnCheckpointRecorder({ stateDir: args.stateDir })
     const directChat = new DirectChatService({
       stateDir: args.stateDir,
       spillDir: args.spillDir,
@@ -713,8 +761,17 @@ export async function main(argv: readonly string[]): Promise<number> {
       contextForge: activeContextRuntime.forge,
       configureContext: activeContextRuntime.configure('direct'),
       ponytail,
+      checkpoints,
+      taint,
+      ...(activeLlm === undefined ? {} : { byok: activeLlm.byok }),
+      ...(cua === undefined ? {} : { cua }),
     })
     activeDirectChat = directChat
+    const automation = args.autoloopConfig === undefined ? undefined : await readAutoloopConfig(args.autoloopConfig)
+    autoloop = await startAutoloop(
+      args.stateDir, join(CHECKOUT_ROOT, 'presets', 'recipes', 'feishu-brief'), automation,
+      directChat.autoloopDispatch(automation?.workspaceDir ?? args.stateDir), note,
+    )
 
     host = await startHost({
       stateDirectory: args.stateDir,
@@ -744,6 +801,18 @@ export async function main(argv: readonly string[]): Promise<number> {
       taskRuntime,
       workbench,
       directChat: directChat.port,
+      v03: {
+        checkpoints: directChat.v03Checkpoints(checkpoints),
+        history: directChat.v03History(),
+        ...(activeLlm === undefined ? {} : { llm: activeLlm.byok }),
+        autoloop,
+        memory: memoryManagement(activeMemory),
+        diagnostics: diagnosticsManagement(args.stateDir, activeLlm?.byok),
+        killCua: () => {
+          if (cua === undefined) throw new ApiError('browser-driver-unavailable', 'Desktop CUA is not configured')
+          cua.kill()
+        },
+      },
       listen: {
         port: args.port,
         fallbackHandler: combinedFallback,
@@ -771,7 +840,10 @@ export async function main(argv: readonly string[]): Promise<number> {
           memory: activeMemory,
           stateDir: args.stateDir,
           contextForge: activeContextRuntime.forge,
-          configureContext: activeContextRuntime.configure('worker'),
+          configureContext: async (context) => {
+            await activeContextRuntime.configure('worker')(context)
+            mountWorkerTaint(context, taint)
+          },
           defaultMaxSteps: DEFAULT_WORKER_MAX_STEPS,
           resolveOriginPrompt: (triggerId) => {
             const row = store.one<{ value: string }>('SELECT value FROM trigger WHERE id = ?', triggerId)

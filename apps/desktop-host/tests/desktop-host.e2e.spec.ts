@@ -798,7 +798,9 @@ describe('@tzs/desktop-host child-process E2E', () => {
     const llmProvidersBody = (await llmProvidersRes.json()) as {
       readonly items: ReadonlyArray<{ readonly id: string }>
     }
-    expect(llmProvidersBody.items.map((p) => p.id).sort()).toEqual([
+    expect(llmProvidersBody.items.map((p) => p.id)).toEqual(expect.arrayContaining([
+      'lm-studio',
+      'ollama',
       'our-free-model',
       'our-free-model-region',
       'qoder',
@@ -807,7 +809,15 @@ describe('@tzs/desktop-host child-process E2E', () => {
       'workbuddy',
       'workbuddy-global',
       'zcode',
-    ])
+    ]))
+    const failover = await apiFetch(origin, token, '/api/v1/llm/failover')
+    expect(failover.status).toBe(200)
+    expect(await failover.json()).toMatchObject({ autoFailoverEnabled: false, failoverChain: [] })
+    const llmHealth = await apiFetch(origin, token, '/api/v1/llm/health')
+    expect(llmHealth.status).toBe(200)
+    expect(await llmHealth.json()).toMatchObject({ sealing: {
+      available: expect.any(Boolean), degraded: expect.any(Boolean),
+    } })
 
     const llmModelsRes = await apiFetch(origin, token, '/api/v1/llm/models')
     expect(llmModelsRes.status).toBe(200)

@@ -16,10 +16,13 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { delimiter, join, resolve } from 'node:path'
 import { Context } from '@tzs/cordis'
 import LocalAttachmentStore from '@tzs/attachment-local'
-import { createLlmManagementPort, type LlmDefaultSelection, type LlmManagementPort } from '@tzs/api'
+import { createLlmManagementPort, type CredentialSealingHealth, type LlmDefaultSelection, type LlmManagementPort } from '@tzs/api'
 import { planModelContextBudget } from '@tzs/context-forge'
-import { ApiError } from '@tzs/contracts'
+import { ApiError, type OsSealBackend, type OsSealPolicyMode } from '@tzs/contracts'
+import LocalCredentialProvider from '@tzs/credentials-local'
+import { resolveOsSealBackend } from '@tzs/credentials-os-seal'
 import { CredentialVault, LlmService, type CanonicalEffort } from '@tzs/llm'
+import type { ByokProviderAdapter } from '@tzs/llm-providers'
 import {
   CHANNEL_PACK_PROVIDERS,
   ChannelPackAccountPool,
@@ -35,6 +38,7 @@ import {
 } from '@tzs/llm-workbuddy'
 import { resolvePreferredModel, type AgentRunStore } from '@tzs/worker-runtime'
 import { ATTACHMENT_PATH_PREFIX } from './attachment-read.ts'
+import { defaultByokAdapters, mountByokRuntime, type ByokRuntime } from './byok-runtime.ts'
 
 /** Options for booting {@link startDesktopLlmRuntime}. */
 export interface DesktopLlmRuntimeOptions {
@@ -55,6 +59,10 @@ export interface DesktopLlmRuntimeOptions {
    * an operator names the sources explicitly here or through `TZS_IMPORT_POOLS_DIRS`.
    */
   readonly importPoolDirs?: readonly string[]
+  readonly sealer?: OsSealBackend
+  readonly sealPolicyMode?: OsSealPolicyMode
+  readonly byokAdapters?: readonly ByokProviderAdapter[]
+  readonly onSealWarning?: (message: string) => void
 }
 
 /** Environment variable listing import sources, separated by `path.delimiter`. */
@@ -85,6 +93,7 @@ export interface DesktopLlmRuntime {
   readonly workbuddyCnPool: WorkBuddyAccountPool
   readonly workbuddyGlobalPool: WorkBuddyAccountPool
   readonly channelPackPool: ChannelPackAccountPool
+  readonly byok: ByokRuntime
   /** Dispose the Cordis tree and every provider adapter cleanly (idempotent). */
   dispose(): Promise<void>
 }
@@ -103,6 +112,18 @@ export async function startDesktopLlmRuntime(
   const workbuddyDir = join(llmRootDir, 'workbuddy')
   const ofmDir = join(llmRootDir, 'our-free-model')
   const ofmVaultDir = join(ofmDir, 'vault')
+  const sealer = options.sealer ?? await resolveOsSealBackend()
+  let available = false
+  try {
+    available = sealer.kind !== 'unavailable' && await sealer.isAvailable()
+  } catch {
+    // A bridge can disconnect before the Host is ready.
+  }
+  const sealPolicyMode = options.sealPolicyMode ?? (available ? 'strict' : 'warn-plaintext')
+  const degraded = !available && sealPolicyMode === 'warn-plaintext'
+  const sealHealth: CredentialSealingHealth = { backend: sealer.kind, available, policy: sealPolicyMode, degraded }
+  const warn = options.onSealWarning ?? (message => { process.emitWarning(message, { code: 'OS_SEAL_UNAVAILABLE' }) })
+  if (degraded) warn('Desktop credential sealing is unavailable; plaintext fallback is active')
 
   const workbuddyCnPool = new WorkBuddyAccountPool({
     region: 'cn',
@@ -113,7 +134,8 @@ export async function startDesktopLlmRuntime(
     stateDir: workbuddyDir,
   })
 
-  const channelPackVault = new CredentialVault({ baseDir: ofmVaultDir })
+  const sealing = { sealer, sealPolicyMode }
+  const channelPackVault = new CredentialVault({ baseDir: ofmVaultDir, ...sealing })
   const channelPackPool = new ChannelPackAccountPool({
     stateDir: ofmDir,
     vault: channelPackVault,
@@ -125,6 +147,7 @@ export async function startDesktopLlmRuntime(
   const ctx = new Context()
   try {
     await ctx.plugin(LlmService)
+    await ctx.plugin(LocalCredentialProvider, { path: join(llmRootDir, '.credentials.yaml'), ...sealing })
     // `LlmService` resolves image bytes through `this.ctx.get('attachments')` when it bridges
     // a provider adapter, so the store has to live in THIS tree. Historically it lived in the
     // Direct Chat tree because Direct Chat owned the service; S18.2 shares one service across
@@ -158,6 +181,13 @@ export async function startDesktopLlmRuntime(
     await ctx.fiber.dispose()
     throw new Error('Failed to activate Cordis LlmService in desktop-host runtime')
   }
+  let byok: ByokRuntime
+  try {
+    byok = mountByokRuntime(llm, options.byokAdapters ?? await defaultByokAdapters(ctx.credentials), options.runStore)
+  } catch (error) {
+    await ctx.fiber.dispose()
+    throw error
+  }
 
   const oauthFlow = new WorkBuddyOAuthFlow({
     pools: {
@@ -188,6 +218,7 @@ export async function startDesktopLlmRuntime(
   return {
     ctx,
     llm,
+    byok: { ...byok, sealing: () => ({ ...sealHealth }) },
     port: createLlmManagementPort(llm, {
       computeContextProfile: (model) => planModelContextBudget(model),
       startWorkBuddyOAuth: async (region) => {
@@ -416,6 +447,7 @@ export async function startDesktopLlmRuntime(
     async dispose(): Promise<void> {
       if (disposed) return
       disposed = true
+      byok.dispose()
       await ctx.fiber.dispose()
     },
   }
