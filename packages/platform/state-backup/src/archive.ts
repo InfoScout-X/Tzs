@@ -25,8 +25,10 @@ import { StateBackupError } from './errors.ts'
  * `envelope-store` is a map of `name -> sealed envelope` (`credentials.json`).
  * `vault-record` is one `CredentialVault` account file, whose whole body is a record and whose
  * single `data` field holds the envelope.
+ * `yaml-document` is `llm/.credentials.yaml`, where `LocalCredentialProvider` keeps
+ * `refs`/`records` entries whose values are `tzs-sealed:<base64 envelope>`.
  */
-export type CredentialStoreKind = 'envelope-store' | 'vault-record'
+export type CredentialStoreKind = 'envelope-store' | 'vault-record' | 'yaml-document'
 
 /** Credentials unwrapped on the source machine, carried in the encrypted header. */
 export interface ArchivedCredentials {
@@ -143,7 +145,8 @@ function readCredentialStore(value: unknown): ArchivedCredentials | null {
   })
   if (entries.length === 0) return null
   // Absent flags mean the writer predates them, and it only ever wrote the flat envelope store.
-  const kind: CredentialStoreKind = record.kind === 'vault-record' ? 'vault-record' : 'envelope-store'
+  const kind: CredentialStoreKind =
+    record.kind === 'vault-record' || record.kind === 'yaml-document' ? record.kind : 'envelope-store'
   return { fileName, entries, wrapped: record.wrapped === true, kind }
 }
 

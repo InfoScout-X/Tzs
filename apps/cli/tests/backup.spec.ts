@@ -303,4 +303,133 @@ describe('tzs backup covers the desktop credential vault', () => {
     // The vault was not named, so it must not have been carried.
     expect(existsSync(join(restoreDir, 'llm', 'our-free-model', 'vault', 'acct-s31.json'))).toBe(false)
   })
+
+  it('carries llm/.credentials.yaml the way LocalCredentialProvider writes it', async () => {
+    const backend = await resolveOsSealBackend()
+    if (!(await backend.isAvailable())) return
+    const scalar = async (plaintext: string): Promise<string> =>
+      `tzs-sealed:${Buffer.from(await backend.seal(plaintext), 'utf8').toString('base64')}`
+    const document = [
+      'version: 1',
+      'refs:',
+      `  OPENAI_API_KEY: ${await scalar('sk-s31-yaml-cli-ref')}`,
+      'records:',
+      `  desktop/s31: ${await scalar(JSON.stringify({ kind: 'api-key', key: 'sk-s31-yaml-cli-record' }))}`,
+      '',
+    ].join('\n')
+    await mkdir(join(stateDir, 'llm'), { recursive: true })
+    const documentPath = join(stateDir, 'llm', '.credentials.yaml')
+    await writeFile(documentPath, document, 'utf8')
+
+    const backedUp = await runMain(['backup', '--out', archive, '--state-dir', stateDir, '--json'])
+    expect(backedUp.code, backedUp.stderr).toBe(0)
+    expect(jsonOf(backedUp)['sealedCredentialCount']).toBe(2)
+    const text = await readFile(archive, 'utf8')
+    expect(text).not.toContain('sk-s31-yaml-cli-ref')
+    expect(text).not.toContain('sk-s31-yaml-cli-record')
+
+    const restored = await runMain(['restore', archive, '--target', restoreDir, '--json'])
+    expect(restored.code, restored.stderr).toBe(0)
+    const out = await readFile(join(restoreDir, 'llm', '.credentials.yaml'), 'utf8')
+    expect(out.startsWith('version: 1\nrefs:\n')).toBe(true)
+    expect(out).toContain('  desktop/s31: tzs-sealed:')
+    const scalars = out
+      .split('\n')
+      .filter((line) => line.includes('tzs-sealed:'))
+      .map((line) => line.slice(line.indexOf('tzs-sealed:') + 'tzs-sealed:'.length))
+    const plaintexts = await Promise.all(
+      scalars.map((value) => backend.unseal(Buffer.from(value, 'base64').toString('utf8'))),
+    )
+    expect(plaintexts).toStrictEqual([
+      'sk-s31-yaml-cli-ref',
+      JSON.stringify({ kind: 'api-key', key: 'sk-s31-yaml-cli-record' }),
+    ])
+  })
+})
+
+describe('a credential path named on the command line is always validated', () => {
+  it('refuses a path that escapes the state directory, in text and in --json mode', async () => {
+    const escaping = ['backup', '--out', archive, '--state-dir', stateDir, '--credentials-file', '../escape.json']
+
+    const asText = await runMain(escaping)
+    expect(asText.code).toBe(1)
+    expect(asText.stderr).toContain('unsafe')
+    expect(existsSync(archive)).toBe(false)
+
+    const asJson = await runMain([...escaping, '--json'])
+    expect(asJson.code).toBe(1)
+    expect(jsonOf(asJson)).toMatchObject({ ok: false, code: V03_ERROR_CODES.E29 })
+    expect(existsSync(archive)).toBe(false)
+  })
+
+  it('leaves an existing archive untouched when the named path is refused', async () => {
+    await mkdir(join(stateDir, 'out'), { recursive: true })
+    await writeFile(archive, 'previous archive contents', 'utf8')
+
+    const result = await runMain([
+      'backup',
+      '--out',
+      archive,
+      '--state-dir',
+      stateDir,
+      '--credentials-file',
+      '../escape.json',
+    ])
+
+    expect(result.code).toBe(1)
+    expect(await readFile(archive, 'utf8')).toBe('previous archive contents')
+  })
+
+  it('refuses a named credentials file that is not in the state directory', async () => {
+    const result = await runMain([
+      'backup',
+      '--out',
+      archive,
+      '--state-dir',
+      stateDir,
+      '--credentials-file',
+      'pinned/missing.json',
+      '--json',
+    ])
+
+    expect(result.code).toBe(1)
+    expect(jsonOf(result)).toMatchObject({ ok: false, code: V03_ERROR_CODES.E29 })
+    expect(existsSync(archive)).toBe(false)
+  })
+
+  it('tells the caller a valid named file was skipped when this machine cannot seal', async () => {
+    const backend = await resolveOsSealBackend()
+    // With a real OS seal available the CLI does carry the file, so the gap this guards
+    // against only exists where sealing is unavailable — the Linux runners.
+    if (await backend.isAvailable()) return
+    // Written by hand: an envelope shape, without any sealing backend to seal it with.
+    await writeFile(
+      join(stateDir, 'named.json'),
+      JSON.stringify({
+        api: {
+          format: 'tzs-os-sealed/v1',
+          backend: 'win32-dpapi',
+          keyScope: 'current-user',
+          payloadBase64: 'AA==',
+          sealedAt: '2026-01-01T00:00:00.000Z',
+        },
+      }),
+      'utf8',
+    )
+
+    const result = await runMain([
+      'backup',
+      '--out',
+      archive,
+      '--state-dir',
+      stateDir,
+      '--credentials-file',
+      'named.json',
+      '--json',
+    ])
+
+    expect(result.code).toBe(1)
+    expect(jsonOf(result)).toMatchObject({ ok: false, code: V03_ERROR_CODES.E18 })
+    expect(existsSync(archive)).toBe(false)
+  })
 })

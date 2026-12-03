@@ -16,13 +16,13 @@
 
 import type { OsSealBackend, SealedCredentialEnvelope } from '@tzs/contracts'
 import { V03_ERROR_CODES } from '@tzs/contracts'
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
 import { sha256Hex } from '../src/hash.ts'
-import { createStateBackup, restoreStateBackup, StateBackupError } from '../src/index.ts'
+import { createStateBackup, restoreStateBackup, StateBackupError, StateSealUnavailableError } from '../src/index.ts'
 
 const PASSPHRASE = 's31 fix passphrase'
 const scratch: string[] = []
@@ -140,6 +140,30 @@ async function writeVaultRecord(
   await mkdir(dir, { recursive: true })
   const path = join(dir, `${accountId}.json`)
   await writeFile(path, `${JSON.stringify(record, null, 2)}\n`)
+  return path
+}
+
+/**
+ * Write `llm/.credentials.yaml` the way `LocalCredentialProvider` does: a `version: 1` document
+ * whose `refs` and `records` values are `tzs-sealed:<base64 envelope>` scalars.
+ */
+async function writeCredentialsDocument(
+  stateDir: string,
+  refs: Record<string, string>,
+  records: Record<string, string>,
+  backend: OsSealBackend,
+): Promise<string> {
+  const scalar = async (plaintext: string): Promise<string> => {
+    const envelope = await backend.seal(plaintext)
+    return `tzs-sealed:${Buffer.from(envelope, 'utf8').toString('base64')}`
+  }
+  const lines = ['version: 1', 'refs:']
+  for (const [name, value] of Object.entries(refs)) lines.push(`  ${name}: ${await scalar(value)}`)
+  lines.push('records:')
+  for (const [name, value] of Object.entries(records)) lines.push(`  ${name}: ${await scalar(value)}`)
+  const path = join(stateDir, 'llm', '.credentials.yaml')
+  await mkdir(join(stateDir, 'llm'), { recursive: true })
+  await writeFile(path, `${lines.join('\n')}\n`)
   return path
 }
 
@@ -514,5 +538,245 @@ describe('the default export carries the desktop vault', () => {
       const envelope = record['data'] as SealedCredentialEnvelope
       expect(JSON.parse(await targetBackend.unseal(JSON.stringify(envelope)))).toEqual({ apiKey: expected })
     }
+  })
+})
+
+describe('an explicitly named credential file is checked before anything is written', () => {
+  it('refuses a credentials path outside the state directory even with no seal backend', async () => {
+    const root = await scratchDir('named-outside')
+    const source = join(root, 'source')
+    await seedOrchestrator(source, 11, 1)
+
+    const archive = join(root, 'state.tzs-backup')
+    await expect(
+      createStateBackup({
+        stateDir: source,
+        outputPath: archive,
+        passphrase: PASSPHRASE,
+        credentialsFileName: '../missing-credential.json',
+      }),
+    ).rejects.toThrow(/unsafe/)
+    // The refusal happens before the archive is opened, so no output exists at all.
+    await expect(stat(archive)).rejects.toThrow(/ENOENT/)
+  })
+
+  it('refuses a named credentials file that is not in the state directory', async () => {
+    const root = await scratchDir('named-absent')
+    const source = join(root, 'source')
+    await seedOrchestrator(source, 11, 1)
+
+    const archive = join(root, 'state.tzs-backup')
+    const error = await createStateBackup({
+      stateDir: source,
+      outputPath: archive,
+      passphrase: PASSPHRASE,
+      credentialsFileName: 'pinned/store.json',
+    }).catch((thrown: unknown) => thrown)
+    expect(error).toBeInstanceOf(StateBackupError)
+    expect((error as StateBackupError).code).toBe(V03_ERROR_CODES.E29)
+    expect((error as Error).message).toContain('is not in the state directory')
+    await expect(stat(archive)).rejects.toThrow(/ENOENT/)
+  })
+
+  it('leaves an existing output file untouched when a named credentials path is refused', async () => {
+    const root = await scratchDir('named-existing')
+    const source = join(root, 'source')
+    await seedOrchestrator(source, 11, 1)
+
+    const archive = join(root, 'state.tzs-backup')
+    await writeFile(archive, 'previous archive contents')
+    await expect(
+      createStateBackup({
+        stateDir: source,
+        outputPath: archive,
+        passphrase: PASSPHRASE,
+        credentialsFileName: '../missing-credential.json',
+      }),
+    ).rejects.toThrow(/unsafe/)
+    expect(await readFile(archive, 'utf8')).toBe('previous archive contents')
+  })
+
+  it('refuses a named credentials file that is a symbolic link', async () => {
+    const root = await scratchDir('named-link')
+    const source = join(root, 'source')
+    await seedOrchestrator(source, 11, 1)
+    if (process.platform === 'win32') return // symlink creation needs a privilege the CI user lacks
+
+    const outside = join(root, 'outside.json')
+    await writeFile(outside, '{}')
+    await symlink(outside, join(source, 'linked-credentials.json'))
+
+    await expect(
+      createStateBackup({
+        stateDir: source,
+        outputPath: join(root, 'state.tzs-backup'),
+        passphrase: PASSPHRASE,
+        credentialsFileName: 'linked-credentials.json',
+      }),
+    ).rejects.toThrow(/symbolic link/)
+  })
+
+  it('reports that a valid named credentials file was left out when no seal backend exists', async () => {
+    const root = await scratchDir('named-no-backend')
+    const source = join(root, 'source')
+    await seedOrchestrator(source, 11, 1)
+    await writeFile(join(source, 'pinned.json'), JSON.stringify({ api: { format: 'tzs-os-sealed/v1' } }))
+
+    const archive = join(root, 'state.tzs-backup')
+    const error = await createStateBackup({
+      stateDir: source,
+      outputPath: archive,
+      passphrase: PASSPHRASE,
+      credentialsFileName: 'pinned.json',
+    }).catch((thrown: unknown) => thrown)
+    expect(error).toBeInstanceOf(StateSealUnavailableError)
+    expect((error as StateSealUnavailableError).code).toBe(V03_ERROR_CODES.E18)
+    expect((error as Error).message).toContain('no OS seal backend')
+    await expect(stat(archive)).rejects.toThrow(/ENOENT/)
+  })
+
+  it('still backs up state when no credentials file is named and no backend exists', async () => {
+    const root = await scratchDir('unnamed-no-backend')
+    const source = join(root, 'source')
+    await seedOrchestrator(source, 11, 1)
+
+    // The default inventory is best-effort: without a backend nothing can be unsealed, and the
+    // archive still has to be produced for the rest of the state.
+    const result = await createStateBackup({
+      stateDir: source,
+      outputPath: join(root, 'state.tzs-backup'),
+      passphrase: PASSPHRASE,
+    })
+    expect(result.sealedCredentialCount).toBe(0)
+  })
+})
+
+describe('the default export carries the desktop credentials document', () => {
+  it('backing up and restoring llm/.credentials.yaml re-seals every ref and record', async () => {
+    const root = await scratchDir('yaml-document')
+    const source = join(root, 'source')
+    const target = join(root, 'target')
+    await seedOrchestrator(source, 11, 1)
+
+    const sourceBackend = fakeBackend('MACHINE-A')
+    await writeCredentialsDocument(
+      source,
+      { OPENAI_API_KEY: 'sk-s31-yaml-ref' },
+      { 'desktop/s31': JSON.stringify({ kind: 'api-key', key: 'sk-s31-yaml-record' }) },
+      sourceBackend,
+    )
+    await writeVaultRecord(source, 'acct-both', { apiKey: 'sk-s31-vault-second' }, sourceBackend)
+
+    const archive = join(root, 'state.tzs-backup')
+    const result = await createStateBackup({
+      stateDir: source,
+      outputPath: archive,
+      passphrase: PASSPHRASE,
+      sourceSealBackend: sourceBackend,
+    })
+    // One ref, one record and one vault account.
+    expect(result.sealedCredentialCount).toBe(3)
+    const container = await readFile(archive)
+    expect(container.includes(Buffer.from('sk-s31-yaml-ref', 'utf8'))).toBe(false)
+    expect(container.includes(Buffer.from('sk-s31-yaml-record', 'utf8'))).toBe(false)
+    // The document itself is carried, not listed as a state file.
+    expect(result.manifest.files.map((file) => file.path)).not.toContain('llm/.credentials.yaml')
+
+    const targetBackend = fakeBackend('MACHINE-B', 'electron-safe-storage')
+    await restoreStateBackup(archive, {
+      targetStateDir: target,
+      passphrase: PASSPHRASE,
+      targetSealBackend: targetBackend,
+    })
+
+    const restored = await readFile(join(target, 'llm', '.credentials.yaml'), 'utf8')
+    expect(restored.startsWith('version: 1\nrefs:\n')).toBe(true)
+    expect(restored).toContain('  OPENAI_API_KEY: tzs-sealed:')
+    expect(restored).toContain('  desktop/s31: tzs-sealed:')
+    const scalars = restored
+      .split('\n')
+      .filter((line) => line.includes('tzs-sealed:'))
+      .map((line) => line.slice(line.indexOf('tzs-sealed:')))
+    expect(scalars).toHaveLength(2)
+    const plaintexts = await Promise.all(
+      scalars.map(async (scalar) => {
+        const envelope = Buffer.from(scalar.slice('tzs-sealed:'.length), 'base64').toString('utf8')
+        return targetBackend.unseal(envelope)
+      }),
+    )
+    expect(plaintexts).toStrictEqual([
+      'sk-s31-yaml-ref',
+      JSON.stringify({ kind: 'api-key', key: 'sk-s31-yaml-record' }),
+    ])
+    // The source machine cannot read the re-sealed scalars.
+    for (const scalar of scalars) {
+      const envelope = Buffer.from(scalar.slice('tzs-sealed:'.length), 'base64').toString('utf8')
+      await expect(sourceBackend.unseal(envelope)).rejects.toThrow(/another machine/)
+    }
+  })
+
+  it('fails loudly when the document is present but a scalar cannot be unsealed', async () => {
+    const root = await scratchDir('yaml-foreign')
+    const source = join(root, 'source')
+    await seedOrchestrator(source, 11, 1)
+
+    const foreign = fakeBackend('MACHINE-Z')
+    await writeCredentialsDocument(source, { OPENAI_API_KEY: 'sk-s31-yaml-foreign' }, {}, foreign)
+
+    const archive = join(root, 'state.tzs-backup')
+    const error = await createStateBackup({
+      stateDir: source,
+      outputPath: archive,
+      passphrase: PASSPHRASE,
+      sourceSealBackend: fakeBackend('MACHINE-A'),
+    }).catch((thrown: unknown) => thrown)
+    // No silent omission: the archive is not written at all.
+    expect((error as Error).message).toContain('could not be unsealed')
+    await expect(stat(archive)).rejects.toThrow(/ENOENT/)
+  })
+
+  it('fails loudly when the document is not the layout this build can carry', async () => {
+    const root = await scratchDir('yaml-broken')
+    const source = join(root, 'source')
+    await seedOrchestrator(source, 11, 1)
+    await mkdir(join(source, 'llm'), { recursive: true })
+
+    const backup = (): Promise<unknown> =>
+      createStateBackup({
+        stateDir: source,
+        outputPath: join(root, 'state.tzs-backup'),
+        passphrase: PASSPHRASE,
+        sourceSealBackend: fakeBackend('MACHINE-A'),
+      }).catch((thrown: unknown) => thrown)
+
+    // The pre-release flat layout: no `version` key, credentials at the top level.
+    await writeFile(join(source, 'llm', '.credentials.yaml'), 'OPENAI_API_KEY: sk-s31-flat-layout\n')
+    expect(((await backup()) as Error).message).toContain('unsupported top-level key')
+
+    // A document that declares a version this build does not write.
+    await writeFile(join(source, 'llm', '.credentials.yaml'), 'version: 2\nrefs:\n  OPENAI_API_KEY: tzs-sealed:AA==\n')
+    expect(((await backup()) as Error).message).toContain('no supported version')
+
+    await expect(stat(join(root, 'state.tzs-backup'))).rejects.toThrow(/ENOENT/)
+  })
+
+  it('carries a credentials document named by --credentials-file on its own', async () => {
+    const root = await scratchDir('yaml-named')
+    const source = join(root, 'source')
+    await seedOrchestrator(source, 11, 1)
+
+    const sourceBackend = fakeBackend('MACHINE-A')
+    await writeCredentialsDocument(source, { OPENAI_API_KEY: 'sk-s31-yaml-named' }, {}, sourceBackend)
+    await writeVaultRecord(source, 'acct-excluded', { apiKey: 'sk-s31-vault-excluded' }, sourceBackend)
+
+    const result = await createStateBackup({
+      stateDir: source,
+      outputPath: join(root, 'state.tzs-backup'),
+      passphrase: PASSPHRASE,
+      sourceSealBackend: sourceBackend,
+      credentialsFileName: 'llm/.credentials.yaml',
+    })
+    // Naming the document narrows the export to it; the vault account stays out.
+    expect(result.sealedCredentialCount).toBe(1)
   })
 })

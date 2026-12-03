@@ -10,6 +10,8 @@
 | 关联 PR | #34（缺口来源，不合并同一分支） |
 | 主机 | Windows，单机；node v24.22.3，pnpm 11.28.5 |
 
+§1–§9 记录第一轮（三项缺口）。§10 记录第二轮（S31 复验提出的两个阻塞），其验收基线是 `67f4be8`。
+
 ## 1. 环境：两个真实 Windows 用户（与 PR #34 同一对账号）
 
 | 角色 | 账户 | SID | 状态目录 |
@@ -237,3 +239,157 @@ state-backup.spec.ts(229,62): TS2322: 同上
 - **残留窗口**：预检保态是「捕获—探测—回填」，若进程恰在探测与回填之间被杀，目标库的侧车可能已被 checkpoint。窗口是一次读查询之内，数据不丢（WAL 内容并入主库），但该窗口内 R20 的「不改目标字节」不成立。swap 锁内二次探测缩小的是另一个窗口（预检到置換），两者不重叠。
 - **供应商真实端点**：以本地 stub 验证鉴权与流式消费，未向外网供应商发请求。
 - **跨用户测试材料**：源/目标状态目录、归档、报告保留在 `D:\s31-qa\`，只含本次测试凭据。主机上遗留弱口令测试账户 `qa_s31_probe2`，需手动回收。
+
+## 10. 第二轮：S31 复验提出的两个阻塞
+
+验收基线 `67f4be8`（§1–§9 的交付头）。本轮只动 §10 涉及的四份源码、两份测试与本文件。
+
+### 10.1 阻塞一：显式凭据路径被跳过校验
+
+**现象**：`snapshot.ts` 的 `collectCredentials` 首行是 `if (backend === undefined) return []`，位置在一切路径校验之前。没有密封后端的机器（CI 的 Ubuntu runner、无 DPAPI 的容器）上传 `--credentials-file ../missing-credential.json` 会**成功写出**一个 0 条凭据的归档，调用者无从得知凭据没进去。
+
+**修复**（`packages/platform/state-backup/src/snapshot.ts`）：新增 `collectNamedCredentials()`，`collectCredentials` 在可用性短路**之前**先分派给它。它按顺序做三件事：
+
+1. `lstatInside(stateDir, relativePath)` 逐段 lstat——绝对路径、`..`、反斜杠、Windows 保留设备名由既有的 `assertSafeRelativePath` 拒绝；符号链接/junction 由 `lstatInside` 拒绝；不存在返回 `undefined`；
+2. 存在但不是普通文件（目录、设备、管道）报错；
+3. 通过前两步后才看后端：没有后端抛 `StateSealUnavailableError`（`E18`）。
+
+三类失败都发生在 `createStateBackup` 的 `writeArchive` 之前，所以「新输出路径不产生归档、已有输出文件保持原样」不需要额外代码——`mkdtemp` 的 staging 在 `finally` 里删除，目标文件从未被打开。
+
+| 输入 | 结果 | 归档 |
+| --- | --- | --- |
+| `--credentials-file ../missing-credential.json` | `E29`，`backup entry "../missing-credential.json" is unsafe: …` | 不产生；已有输出逐字节不变 |
+| `--credentials-file pinned/store.json`（不存在） | `E29`，`credentials file "pinned/store.json" is not in the state directory` | 不产生 |
+| 显式合法文件、后端不可用 | `E18`，`cannot back up "…": no OS seal backend on this machine` | 不产生 |
+| 不指定 `--credentials-file`、后端不可用 | 不报错 | 产生，`sealedCredentialCount: 0`，stderr 提示凭据未进归档 |
+
+文本与 `--json` 两种输出走同一函数、同一错误码，`--json` 时 `{ok:false, code, error}` 的 `code` 为 `E29`/`E18`。
+
+`E18` 是仓库既有的密封错误码（`OS_SEAL_UNAVAILABLE`，与 `credentials-local` 的 `SEAL_UNAVAILABLE` 同值），调用者据此能区分「这台机器不能密封」与「归档坏了」。
+
+### 10.2 阻塞二：默认备份与恢复不覆盖 `llm/.credentials.yaml`
+
+**现象**：桌面 Host 在 `apps/desktop-host/src/llm-runtime.ts` 把 `llm/.credentials.yaml` 交给 `LocalCredentialProvider`；上一轮只覆盖了 `llm/our-free-model/vault/*.json`。用户在 Host 里手填的模型密钥在换机后丢失。
+
+**格式**（用真实 `LocalCredentialProvider` 铸出，非手写）：
+
+```
+version: 1
+refs:
+  OPENAI_API_KEY: tzs-sealed:<base64 of the sealed envelope JSON>
+records:
+  desktop/s31: tzs-sealed:<base64 of the sealed envelope JSON>
+```
+
+两个 `tzs-sealed:` 标量各 390 字符、不折行；缩进两空格。这既不是 `credentials.json` 的「name → envelope」平面映射，也不是 vault 的「整条记录、信封在 `data` 里」——是第三种形状。
+
+**修复**：
+
+- `paths.ts` 新增 `STATE_CREDENTIAL_DOCUMENTS = ['llm/.credentials.yaml']`，`collectCredentialInventory()` 把它并入默认清单。
+- `archive.ts` 的 `CredentialStoreKind` 增加 `'yaml-document'`；缺省仍解析为 `envelope-store`，旧归档零改动可读。
+- `seal.ts` 新增第三种形状的处理：`parseYamlDocument()`（拒绝非 `version: 1` 布局、未知顶层键、无 section 的缩进行；折行的标量按上一行续接）→ 每个 `tzs-sealed:` 值剥前缀、base64 解码、`backend.unseal` 得到明文；重密封时 `backend.seal` 生成新信封、base64 后加回前缀，`renderYamlDocument()` 按 `refs`/`records` 两段重建文档。
+
+  不引入 `@tzs/credentials-local`：该包的依赖是 `yaml` + `chokidar`，而 `state-backup` 只依赖 `@tzs/atomic-write`/`@tzs/contracts`/`@tzs/error`，加进来会把一个 YAML 解析器与一个文件监视器塞进备份的依赖树。这里需要的能力只有「单行 `key: value`、两空格缩进、两个固定 section」，三十行文本处理即可，故就地实现。`shortcut: 只支持 version: 1 布局，出现旧 flat 布局的 state 目录时必须改用 credentials-local 的迁移逻辑`。
+
+  语义取舍：文件缺失 → 沿用可选状态文件语义（跳过，不报错）；文件存在但标量解不开、或布局不是 `version: 1` → **报错**，绝不在成功归档里悄悄漏凭据。`--credentials-file llm/.credentials.yaml` 仍可把它单独收窄。
+
+### 10.3 本轮复测（第二用户 = `qa_s31_probe2`，SID …-1003）
+
+源端 `D:\s31-qa\src-yaml` 由真实模块铸出：`Store`（`kv` 记 schema 11）、`AgentRunStore`（workspace `C:/previous-machine/workspace`）、`AmeMemoryStore`、`autoloop.sqlite`、`sessions.sqlite`、`sessions/conversation.jsonl`、`config.json`，外加**真实** `CredentialVault`（`llm/our-free-model/vault/s31-desktop.json`）与**真实** `LocalCredentialProvider`（`llm/.credentials.yaml`，1 个 ref + 1 个 record）。
+
+源端文件哈希：
+
+| 文件 | 字节 | SHA-256 |
+| --- | --- | --- |
+| `orchestrator.sqlite` | 262144 | `8d128d64d4816fee33f0276edceddbfa7fe4a0a1319846c3b8fb01a7b4a3a8aa` |
+| `agent-runs.sqlite` | 40960 | `bfb3c7aadb2ab1b54dabf5ebad14ecddbb29fd58ef67d351d54252b1a3975253` |
+| `sessions.sqlite` | 12288 | `d638bea6c793404d13e8bb9d9b8c2f0eb7bf16970804de86cdeb892fcdc1e437` |
+| `memory/ame.sqlite` | 102400 | `0eb5ae22ea0ac0c427e226a336585a75cfbc01722049f1083dad2c663debb74d` |
+| `autoloop.sqlite` | 8192 | `55bc32b64c17cffe10dd9ddb6c73c55fe3fc0420a29af08da50579b974171a8c` |
+| `config.json` | 74 | `7bddd5ce77c29862e3c94f2003201fa0a97919f6a4b6cbac932d8cde3dbf6a63` |
+| `sessions/conversation.jsonl` | 43 | `9e3e03385cbbd6c09ff22bdbc95f6617cb48d509e4df69c20ea09bd8a9c18017` |
+| `llm/.credentials.yaml` | 1327 | `24139e1253c429907b66f6e419f7ff3ed72b7be7b571111c8753fc3c838d37d2` |
+| `llm/our-free-model/vault/s31-desktop.json` | 763 | `f3beb4c3b3fcf1262fe14e7d1cd716708ab421f1560ba6f3bc97cc301245f2ca` |
+
+备份（无 `--credentials-file`，`BACKUP_EXIT=0`）：归档 `D:\s31-qa\out4\state-yaml.tzs-backup` 428,112 B，**SHA-256 `6aee16d1fe3d9ca9afe6b0137ffad477fef58174a1e99e4e746c90d0d725f6b9`**；`sealedCredentialCount: 3`（1 ref + 1 record + 1 vault 账户）；`files` 7 项，`manifest.files` 不含 `llm/` 下任何路径（凭据只进容器）；`schemaVersions` 为 `orchestrator 11 / agent-runs 1 / sessions 0 / ame 2 / autoloop 0`。
+
+明文泄漏扫描（逐字节搜归档）全部 `false`：口令、`sk-s31-yaml-ref`、`sk-s31-yaml-record`、`sk-s31-vault-key`、`C:/previous-machine`、`src-yaml`、DPAPI 密文前缀 `AQAAANCMnd8BFdERjHoAwE`。
+
+篡改件（翻转末字节）428,112 B，SHA-256 `ff864973e09a656b2a3430d602440cb33459ddc56db19e097247b120e3b77ffa`。
+
+目标端 `tzs restore --target D:\s31-qa\dst-yaml --map-workspace C:/previous-machine/workspace=D:\s31-qa\workspace --passphrase-file <file> --json`：`ok: true`，9 个文件落位（含 `llm/.credentials.yaml` 与 `llm/our-free-model/vault/s31-desktop.json`），`safetyDir` = `restore-before-2026-12-03T13-49-10-226Z-4849300f`，`missingWorkspaces: []`。
+
+新进程内验证（B 的 DPAPI）：
+
+| 检查 | 结果 |
+| --- | --- |
+| 独立 `LocalCredentialProvider` 读 YAML | `version: 1`、2 个标量、`resolve('OPENAI_API_KEY')` 命中、`recordKind: 'api-key'` |
+| 独立 `CredentialVault` 读 vault | `accountId: 's31-desktop'`，`data` 解出与源端一致的明文 |
+| 源机信封在 B 下 | `opened: false`，`code: 'OS_SEAL_DECRYPT_FAILED'` |
+| 受控鉴权调用 | `authHeaderMatches: true`，`streamedText: 's31-yaml-ok'` |
+| 五库 `quick_check` | 全 `ok`；表数/版本 16/0(kv 11)、5/1、1/0、10/2、1/0 |
+| 路径重映射 | `config.workspace` = `D:\s31-qa\workspace` |
+
+同一脚本对 A 的源目录跑一遍作对照：`foreignEnvelope.opened: true`。即 `opened: false` 是跨 SID 造成的，不是脚本噪声。
+
+受控鉴权调用仍是本地 stub HTTP（校验 `Authorization: Bearer <恢复出的 key>` 后回 SSE），不访问外网供应商、不消耗真实密钥；报告里的 `Bearer <redacted>` 是脱敏记录。
+
+### 10.4 旧归档兼容
+
+用 `origin/main` @ `260ecb1` 构建的 CLI（`D:\s31-qa\bin\tzs-origin-main.mjs`）对只含 `credentials.json` 的源目录备份：`BACKUP_EXIT=0`，`sealedCredentialCount: 1`，`schemaVersions.orchestrator.sqlite: 0`（历史归档就是这样记的），归档 427,556 B，SHA-256 `a1772e08e7628cdcf892844f7586f0dee03254fc826038f985e488d6ef9c6dd4`。
+
+用本轮修复后的 CLI 以 B 身份恢复该归档：`ok: true`，8 个文件（含 `credentials.json`）。B 侧 `unseal` 该信封得到与源端一致的明文。**旧格式归档仍可恢复，且顺带覆盖了 `LEGACY_UNRECORDED_SCHEMA` 那条兼容路径。**
+
+### 10.5 拒绝与回滚矩阵（B 身份，7 例，全部 `differing: []`）
+
+前态由子进程以 WAL + `wal_autocheckpoint=0` 写入后 `process.exit(0)` 崩溃退出，真实留下 10 个侧车；快照在持有者仍持锁时取。
+
+| 场景 | 消息 / 码 | 差异 | 残留 |
+| --- | --- | --- | --- |
+| 任何文件落位前失败 | `restore failed and the previous state was rolled back` / E29 | `[]`，10 个侧车全在 | 无 |
+| 部分文件落位后失败 | 同上 | `[]`，10 个侧车全在 | 无 |
+| 错误口令 | `backup container cannot be opened: …` / E29 | `[]` | 无 |
+| 篡改归档 | 同上 | `[]` | 无 |
+| 编排库 schema 更新（目标 `kv`=12） | `refusing to restore orchestrator.sqlite: … already runs 12` / E29 | `[]` | 无 |
+| 目标库被占用（`BEGIN IMMEDIATE`） | `cannot restore: agent-runs.sqlite is in use by another process; close it and retry` / E29 | `[]` | 无 |
+| 正常恢复 | 9 文件落位，`orchestratorKvSchema: 11`，`credentialsDocumentPresent: true`、`credentialsDocumentScalars: 2` | — | safety 13 项 |
+
+「差异」= 恢复前后每个主库、`-wal`、`-shm` 的存在性与 SHA-256 一致。被 `BEGIN IMMEDIATE` 持有的库在 Windows 上是强制锁，`readFileSync` 直接 `EBUSY`，两份快照对它是 `sha256: null` + 同 size；其余逐字节比对。这是平台上限。
+
+### 10.6 门禁
+
+| 命令 | 结果 |
+| --- | --- |
+| `vitest run packages/platform/state-backup/tests --pool=threads --maxWorkers=1` | **4 文件 / 36 例 全绿**，2.36 s（`state-backup-s31.spec.ts` 21 例） |
+| `vitest run apps/cli/tests --pool=threads --maxWorkers=2` | **8 文件 / 82 例 全绿**，13.51 s（`backup.spec.ts` 20 例） |
+| `vitest run packages/credentials/credentials-os-seal/tests --pool=threads --maxWorkers=1` | **2 文件 / 8 例 全绿**，2.13 s |
+| `vitest run --config vitest.e2e.config.ts apps/cli/tests/v03-maintenance.e2e.spec.ts --maxWorkers=1` | **1 文件 / 3 例 全绿**，8.03 s |
+| `tsc -p packages/platform/state-backup/tsconfig.json --noEmit` | 0 错 |
+| `tsc -b tsconfig.host.json`（过滤本包与 `apps/cli`） | 0 条相关错误（余 4 条为 `vendor/hmr` 缺 `@babel/code-frame`/`picomatch` 声明与 `packages/util/tzs-base` 的 junction 重复声明，均与本次改动无关） |
+| `oxlint packages/platform/state-backup apps/cli/src/commands/backup.ts apps/cli/tests/backup.spec.ts` | 0 warning / 0 error |
+
+E2E 用的是**当前提交构建**的 CLI：`esbuild apps/cli/src/bin.ts --bundle --platform=node --format=esm --target=node24 --outfile=apps/cli/lib/bin.js`，产出 1.6 MB，`Done in 165ms`。
+
+跨 SID 复验用的 CLI 是同一份源码另打的单文件 `D:\s31-qa\bin\tzs-fix2.mjs`，1,639,296 B，SHA-256 `313815e8c2931798a2c4aeb72e4e3a986e3d564ea9f7ffd2c754aadf250ea716`。
+
+新增用例（相对 §7 的 11 + 15 例）：
+
+- `state-backup-s31.spec.ts` 增 10 例：「显式命名凭据文件先校验」6 例（越界 / 缺失 / 已有输出保持原样 / 链接（Windows 需特权，跳过）/ 无后端 + 合法文件 → `E18` / 无后端 + 未指定 → 0 条仍产出）；「默认导出携带桌面凭据文档」4 例（vault + YAML 同时带且 `sealedCredentialCount: 3`、文档标量解不开时报错且不写归档、非 `version: 1` 布局报错、`--credentials-file llm/.credentials.yaml` 收窄为 1 条）。
+- `apps/cli/tests/backup.spec.ts` 增 5 例：真实 DPAPI 写出的 YAML 文档默认被带走并可在恢复后解出、归档不含明文；`--credentials-file` 指名的路径在 text 与 `--json` 两种模式下都校验（越界 / 已有输出保持 / 缺失 / 无后端 → `E18`，无后端那例在 Windows 上 `return` 跳过、**Ubuntu CI 会实际执行**）。
+
+### 10.7 结论
+
+| 阻塞 | 状态 | 证据 |
+| --- | --- | --- |
+| 显式凭据路径被跳过校验 | 已修复 | §10.1 四类输入的行为表 + 6 例备份库测试 + 4 例 CLI 测试（Ubuntu 执行无后端负例） |
+| 默认备份/恢复不覆盖 `llm/.credentials.yaml` | 已修复 | §10.2 真实 `LocalCredentialProvider` 写出的文档、§10.3 端到端往返与跨 SID 证否、§10.4 旧归档兼容、4 例备份库 + 1 例 CLI 测试 |
+
+R20、M19 / 黄金样例 S 的前一轮结论（§8）在本轮复测中依然成立：预检不碰目标字节、占用拒绝 `E29`、中途失败原库与 10 个侧车逐字节回滚、路径重映射与跨 SID 重密封均通过，且侧车回滚在**新增第三种凭据形状参与 staging 与 swap** 之后仍然成立。
+
+### 10.8 本轮未做与残留
+
+- **独立第二台物理设备**：仍是**阻塞**。跨 SID 与跨机在 DPAPI 上同源（密钥绑 SID），但磁盘、时钟、卷标、机器名差异未覆盖。
+- **预检保态窗口**：§9 的残留窗口不变（探测那一次读查询之内被杀，侧车可能已被 checkpoint）。
+- **YAML 解析面**：只支持 `version: 1` 的 `refs`/`records` 布局，与桌面 Host 现在写出的一致；`credentials-local` 的旧 flat 布局走的是迁移路径，本包不实现。上面已用 `shortcut:` 注释标注。
+- **desktop / updater 系 e2e**：需要全量 `pnpm run build`，本工作树未做，本地未跑；CI 会跑。
+- **测试材料**：`D:\s31-qa\{src-yaml,dst-yaml,src-legacy,dst-legacy,out4}` 与 `bin\tzs-fix2.mjs`、`bin\tzs-origin-main.mjs` 保留为证据，只含合成凭据。主机上遗留弱口令测试账户 `qa_s31_probe2` 需手动回收。

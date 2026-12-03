@@ -46,6 +46,15 @@ export const STATE_CREDENTIAL_FILES = ['credentials.json'] as const
  */
 export const STATE_CREDENTIAL_DIRS = ['llm/our-free-model/vault'] as const
 
+/**
+ * YAML credential documents, relative to the state directory.
+ *
+ * The desktop Host hands `LocalCredentialProvider` `llm/.credentials.yaml`
+ * (`apps/desktop-host/src/llm-runtime.ts`), which is where model keys the user typed into the
+ * Host live. A backup that stops at the vault records loses exactly those.
+ */
+export const STATE_CREDENTIAL_DOCUMENTS = ['llm/.credentials.yaml'] as const
+
 /** Subdirectory holding session transcripts; `spill/` under it is a cache and is not carried. */
 const SESSION_DIR = 'sessions'
 const SESSION_SUFFIX = '.jsonl'
@@ -236,6 +245,9 @@ export async function assertNoLinksBelow(root: string, relativePath: string): Pr
 export async function collectCredentialInventory(stateDir: string): Promise<string[]> {
   const relativePaths: string[] = []
   for (const name of STATE_CREDENTIAL_FILES) {
+    if (await isRegularFile(stateDir, name)) relativePaths.push(name)
+  }
+  for (const name of STATE_CREDENTIAL_DOCUMENTS) {
     if (await isRegularFile(stateDir, name)) relativePaths.push(name)
   }
   for (const dir of STATE_CREDENTIAL_DIRS) {
