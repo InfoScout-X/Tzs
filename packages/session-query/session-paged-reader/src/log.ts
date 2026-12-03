@@ -8,6 +8,8 @@ import { asRecord } from './values.ts'
 
 const MiB = 1024 * 1024
 const chunkBytes = 64 * 1024
+// Amortize zlib/JS handoffs without increasing any frame, line, or total limit.
+const zstdChunkBytes = 256 * 1024
 // Retain enough bytes for a 280-unit preview even when every character is escaped.
 const indexStringBytes = 2048
 const jsonEscapes = [34, 47, 92, 98, 102, 110, 114, 116]
@@ -84,7 +86,7 @@ function* zstdFrames(data: Buffer): Generator<Buffer> {
 }
 
 async function scanDecodedFrames(data: Buffer, consume: (chunk: Buffer) => void): Promise<void> {
-  const stream = createZstdDecompress({ chunkSize: chunkBytes, params: { [constants.ZSTD_d_windowLogMax]: 23 } })
+  const stream = createZstdDecompress({ chunkSize: zstdChunkBytes, params: { [constants.ZSTD_d_windowLogMax]: 23 } })
   let rejectWrite: ((cause: Error) => void) | undefined
   let frameBytes = 0
   // The same decoder serves each frame. Consume output directly to avoid an iterator's

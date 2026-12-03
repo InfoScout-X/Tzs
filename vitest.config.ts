@@ -11,7 +11,7 @@ import { defaultParallelism, LOCAL_TEST_PARALLELISM_CAP } from './scripts/parall
 import { standardDecoratorPlugin } from './vitest.shared.ts'
 
 /**
- * The one spec that still gets the machine to itself.
+ * The browser integration spec that gets the machine to itself.
  *
  * The desktop-host and orchestration suites used to be parked here too, in a single-worker
  * group. Vitest runs groups strictly one after another, so those nine files cost their full
@@ -21,6 +21,8 @@ import { standardDecoratorPlugin } from './vitest.shared.ts'
  * the unit pool. This one launches a real Chromium and keeps its own group.
  */
 const browserIo = ['packages/agent/agent-loop/tests/s7-browser-use-and-lsp.spec.ts']
+// Keep the actual wall-clock/RSS budget assertions, without unrelated worker contention.
+const archivePerformance = ['packages/session-query/session-paged-reader/tests/paged-reader.spec.ts']
 
 // Contract, conformance and e2e run under their own configs.
 const exclude = ['**/node_modules/**', '**/lib/**', '**/*.contract.spec.ts', '**/*.conformance.spec.ts', '**/*.e2e.spec.ts']
@@ -43,7 +45,7 @@ export default defineConfig({
             'scripts/**/*.spec.ts',
             'mods/tzs-ponytail/tests/mode.spec.ts',
           ],
-          exclude: [...exclude, ...browserIo],
+          exclude: [...exclude, ...browserIo, ...archivePerformance],
         },
       },
       {
@@ -53,6 +55,16 @@ export default defineConfig({
           include: browserIo,
           exclude,
           sequence: { groupOrder: 1 },
+          fileParallelism: false,
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'archive-performance',
+          include: archivePerformance,
+          exclude,
+          sequence: { groupOrder: 2 },
           fileParallelism: false,
         },
       },

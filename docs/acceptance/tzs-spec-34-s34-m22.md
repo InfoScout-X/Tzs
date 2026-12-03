@@ -118,3 +118,15 @@ node --max-old-space-size=2048 node_modules/vitest/vitest.mjs run --config vites
 ```
 
 模型需提前在本地 Ollama 注册。验的是 UI 操作前后真实模型进程内、等长合成前缀的 KV 复用，不是把 52 MiB 历史传入 4K 模型，也不推论其他模型、远端提供方或超过缓存 TTL 的命中行为。本节补齐前文所列真实 KV 缺项；最终签收以包含本证据的 PR 提交双平台 CI 通过为准。
+
+### Windows CI 性能门槛修复
+
+提交 `9b47f70` 的 [Windows 并行测试](https://github.com/InfoScout-X/Tzs/actions/runs/47080915353/job/144164296527) 中，归档索引为 553.8 ms，未通过 <500 ms。该提交在本机单独复测同样本为 127.2 ms、RSS 18,001,920 B。两次运行机器、负载均不同，不能单凭这个差异断定具体争用来源。
+
+整改：Zstd 输出缓冲从 64 KiB 增至 256 KiB，减少线程池和 JS 交接；不变更输入、窗口、帧、累计解码、单行和任何响应上限。在 CI 里将分页读取器测试放到顺序独立组，避免和其他 Vitest 项目同一轮争用；保留 <500 ms、<40 MiB 和响应预算的硬断言，不重试取最优结果。
+
+```powershell
+node --max-old-space-size=2048 node_modules/vitest/vitest.mjs run packages/session-query/session-paged-reader/tests/paged-reader.spec.ts --pool=threads --maxWorkers=1 --disableConsoleIntercept
+```
+
+Windows 本机复测退出 0，15/15、0 跳过。同一个 50 MiB 样本：索引 99.8 ms，采样峰值 RSS 增量 19,488,768 B（18.59 MiB），最大响应 461,469 B；49 条、7 页；损坏、超限和分页回归保持通过。M22 签收须以含本修复的同一 PR head 双平台通过为准。
