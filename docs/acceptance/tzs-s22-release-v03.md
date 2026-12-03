@@ -177,6 +177,9 @@
 **D3｜`sessions.active` 未接线，桌面版恒为 0** —— 影响 §12.3 第 7 步的驻留托盘分支。
 `packages/orchestration/core/src/queries.ts:381` `sessions: { active: this.options.activeSessions?.() ?? 0 }`，`QueryOptions.activeSessions?: () => number` 在 `:130` 是可选回调；唯一构造点 `packages/orchestration/api/src/host.ts:256-262` 的 `new Queries(store, {...})` 没有传它，`apps/desktop-host/src/index.ts:776` 的 `startHost({...})` 也没有。`apps/desktop/electron/main.ts:644-664` 的 `queryActiveAssignmentsCount()` 因此只能拿到 `max(0, tickets.byStage.working)`。判据本身正确（`apps/desktop/src/windows.ts:127-138 decideCloseAction`），缺的是数据源。
 
+D1–D3 涉及的 `apps/desktop-host/**` 与 `packages/orchestration/api/**` 都不在本轮白名单内，**因此未在本分支施工**。D3 的最小修法已经写成候选补丁留在 `work/v03-qa-s22-evidence/d3-active-sessions-draft.patch`（新增 `DirectChatService.countActiveSessions()`、给 `HostOptions` 加 `activeSessions?` 并透传进 `Queries`、`main.ts` 的 `queryActiveAssignmentsCount()` 兼容 `queueDepth`，附一个 `s10-direct-chat-fullstack.spec.ts` 断言），交由 S22 之后负责该目录的组落地并需新开候选。
+
+
 ## 9. `/compact` 为何记阻塞（含根因）
 
 - **命令链路是通的。** `POST /api/v1/sessions/:id/messages {text:'/compact'}` → `routes.ts:1350` → `direct-chat.ts:2032 sendMessage` → `:2041 input.text.startsWith('/')` → `handleSlashCommand :2554` → `:2587` → `compactSession :2631` → `executeCompaction :2661`。事件流实测出现 `command/run {"name":"compact"}`、`compaction/start {compactionId, sourceCommandId}`、`compaction/end`。
