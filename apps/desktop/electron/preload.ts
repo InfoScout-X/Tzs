@@ -115,5 +115,23 @@ const shortcuts: DesktopShortcutsApi = {
   recording: (active: boolean) => ipcRenderer.invoke('tzs:shortcuts-recording', active) as Promise<void>,
 }
 
-contextBridge.exposeInMainWorld('tzsShell', bridge)
-contextBridge.exposeInMainWorld('dshDesktop', { protocolVersion: 1, keyboard, shortcuts })
+if (window.location.protocol === 'data:') {
+  document.addEventListener('click', (event) => {
+    if (!(event.target instanceof HTMLButtonElement)) return
+    const button = event.target
+    const action = button.dataset['recoveryAction']
+    if (action === undefined || button.disabled) return
+    const status = document.getElementById('recovery-status')
+    button.disabled = true
+    if (status !== null) status.textContent = action === 'retry-host' ? '正在启动 Host / Starting Host…' : ''
+    void ipcRenderer.invoke('tzs:recovery-action', action).then(() => {
+      if (action !== 'retry-host') button.disabled = false
+    }, () => {
+      button.disabled = false
+      if (status !== null) status.textContent = '操作未完成 / Recovery action failed'
+    })
+  })
+} else {
+  contextBridge.exposeInMainWorld('tzsShell', bridge)
+  contextBridge.exposeInMainWorld('dshDesktop', { protocolVersion: 1, keyboard, shortcuts })
+}
