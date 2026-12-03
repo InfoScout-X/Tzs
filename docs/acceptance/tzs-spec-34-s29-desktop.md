@@ -230,6 +230,19 @@ typecheck 修复说明：新增桌面用例初版放在 apps/desktop/tests/，�
   "apps/desktop/**/*.ts" 吸入 client 程序并拖入 Host 面源码，触发 14 条 TS6307；
   移到 apps/desktop-host/tests/（tsconfig.host.json 已 include）后两端 tsc 均为 0 错误。未改任何 tsconfig。
 
+[双平台 CI]
+被验收 commit：a187d61b6ab78cadf031deaf767f32731f10634d（本分支 tip 之前的修复提交；本文件的 CI 记录即针对它）
+  运行：https://github.com/InfoScout-X/Tzs/actions/runs/47093691780（pull_request，workflow "ci"，job "gates"）
+  gates (ubuntu-latest, 24)  pass  4m14s  job 144208951416
+  gates (windows-latest, 24) pass  7m23s  job 144208951890
+  对照：上一轮 20117a9 的 run 47085297615 两端均 fail，唯一失败用例是缺 Electron 的实机用例。
+  本轮日志中可核对的片段（两个平台相同结论）：
+    ✓ apps/desktop-host/tests/s29-memory-retrieval.e2e.spec.ts (1 test)   ubuntu 2325ms / windows 3575ms
+    ✓ apps/web/tests/s29-memory-inspector-filter.spec.tsx (6 tests)       ubuntu 209ms  / windows 299ms
+    Run pnpm run test:e2e → Test Files 11 passed (11)                     （两端；不含 *.desktop.spec.ts）
+    Run pnpm vitest run   → Test Files 324 passed | 2 skipped (326)        （两端）
+  即：跨页检索回归在 Windows 与 Ubuntu 上都被真实执行并通过；依赖本机 Electron 的实机用例不再进入任何默认车道。
+
 [未验证 / 遗留]
 - 安装包未重打：本次未跑 pnpm run package:win，故没有 NSIS/win-unpacked 新哈希；桌面证据来自
   dist-electron + dist-runtime + web/dist 的开发态产物（与本仓既有 W3B 证据同路径）。
