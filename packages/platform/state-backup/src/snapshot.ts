@@ -21,13 +21,10 @@ import { packArchive, type ArchivedCredentials } from './archive.ts'
 import { BACKUP_FORMAT, encryptContainer } from './crypto.ts'
 import { StateBackupError } from './errors.ts'
 import { sha256File } from './hash.ts'
-import { assertArchivePaths, collectStateInventory, lstatInside, resolveInside } from './paths.ts'
+import { assertArchivePaths, collectCredentialInventory, collectStateInventory, lstatInside, resolveInside } from './paths.ts'
 import { unsealCredentials } from './seal.ts'
 import { copyDatabaseOnline, readDatabaseHealth, STATE_FILE_MODE } from './sqlite.ts'
 import type { StateBackupExportOptions, StateBackupExportResult } from './types.ts'
-
-/** Default file inside the state directory that holds OS-sealed credentials. */
-const DEFAULT_CREDENTIALS_FILE = 'credentials.json'
 
 /**
  * Read a literal state file without following a link at any component.
@@ -46,18 +43,28 @@ async function readStateFile(stateDir: string, relativePath: string): Promise<Bu
 
 /**
  * Unwrap this machine's sealed credentials for the archive.
- * @returns the plaintext entries, or null when the export was not given a seal backend or the
- * store does not exist yet.
+ *
+ * Every credential store the state directory holds travels as plaintext inside the encrypted
+ * container, because the envelopes themselves are bound to this machine. A store that holds no
+ * envelope — a vault record written before sealing, say — contributes nothing and is skipped.
+ * @returns one entry per store, or an empty list when the export had no seal backend.
  */
 async function collectCredentials(
   stateDir: string,
   options: StateBackupExportOptions,
-): Promise<ArchivedCredentials | null> {
+): Promise<ArchivedCredentials[]> {
   const backend = options.sourceSealBackend
-  if (backend === undefined) return null
-  const fileName = options.credentialsFileName ?? DEFAULT_CREDENTIALS_FILE
-  if ((await lstatInside(stateDir, fileName))?.isFile() !== true) return null
-  return unsealCredentials(fileName, (await readStateFile(stateDir, fileName)).toString('utf8'), backend)
+  if (backend === undefined) return []
+  const relativePaths = options.credentialsFileName === undefined
+    ? await collectCredentialInventory(stateDir)
+    : [options.credentialsFileName]
+  const stores: ArchivedCredentials[] = []
+  for (const relativePath of relativePaths) {
+    if ((await lstatInside(stateDir, relativePath))?.isFile() !== true) continue
+    const store = await unsealCredentials(relativePath, (await readStateFile(stateDir, relativePath)).toString('utf8'), backend)
+    if (store !== null) stores.push(store)
+  }
+  return stores
 }
 
 /**
@@ -116,7 +123,7 @@ export async function createStateBackup(options: StateBackupExportOptions): Prom
     const credentials = await collectCredentials(stateDir, options)
     assertArchivePaths(
       files.map((file) => file.path),
-      credentials === null ? [] : [credentials.fileName],
+      credentials.map((store) => store.fileName),
     )
     const manifest: StateBackupManifest = {
       format: BACKUP_FORMAT,
@@ -129,7 +136,11 @@ export async function createStateBackup(options: StateBackupExportOptions): Prom
     for (const file of manifest.files) bodies.push(await readFile(resolveInside(staging, file.path)))
 
     await writeArchive(outputPath, encryptContainer(packArchive({ manifest, credentials, bodies }), options.passphrase))
-    return { outputPath, manifest, sealedCredentialCount: credentials?.entries.length ?? 0 }
+    return {
+      outputPath,
+      manifest,
+      sealedCredentialCount: credentials.reduce((total, store) => total + store.entries.length, 0),
+    }
   } finally {
     // Whether the export succeeded or threw, no plaintext state or credential stays on disk.
     await rm(staging, { recursive: true, force: true })

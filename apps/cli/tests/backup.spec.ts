@@ -9,6 +9,8 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { V03_ERROR_CODES } from '@tzs/contracts'
+import { resolveOsSealBackend } from '@tzs/credentials-os-seal'
+import type { OsSealBackend } from '@tzs/contracts'
 import { jsonOf, runMain, scratchDirs } from './helpers/run.ts'
 
 const PASSPHRASE_ENV = 'TZS_BACKUP_PASSPHRASE'
@@ -225,5 +227,80 @@ describe('tzs restore', () => {
     const noArchive = await runMain(['restore', '--target', restoreDir])
     expect(noArchive.code).toBe(2)
     expect(noArchive.stderr).toContain('an archive path is required')
+  })
+})
+
+describe('tzs backup covers the desktop credential vault', () => {
+  /** Write the account file `CredentialVault` writes, sealing `data` with the real OS backend. */
+  async function writeVaultRecord(backend: OsSealBackend, accountId: string): Promise<string> {
+    const secret = { apiKey: 'sk-s31-cli-fixture', baseUrl: 'http://127.0.0.1:1/v1' }
+    const record = {
+      schemaVersion: 1,
+      accountId,
+      provider: 'openai-compatible',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      data: JSON.parse(await backend.seal(JSON.stringify(secret))) as unknown,
+    }
+    const dir = join(stateDir, 'llm', 'our-free-model', 'vault')
+    await mkdir(dir, { recursive: true })
+    const path = join(dir, `${accountId}.json`)
+    await writeFile(path, `${JSON.stringify(record, null, 2)}\n`, 'utf8')
+    return JSON.stringify(secret)
+  }
+
+  it('seals a vault account without --credentials-file, and restores it for this machine', async () => {
+    // The desktop Host keeps credentials in CredentialVault records, not in credentials.json:
+    // a backup that only knows that one file silently loses every API key.
+    const backend = await resolveOsSealBackend()
+    if (!(await backend.isAvailable())) return
+    const secret = await writeVaultRecord(backend, 'acct-s31')
+
+    const backedUp = await runMain(['backup', '--out', archive, '--state-dir', stateDir, '--json'])
+    expect(backedUp.code, backedUp.stderr).toBe(0)
+    expect(jsonOf(backedUp)['sealedCredentialCount']).toBe(1)
+    const files = (jsonOf(backedUp)['manifest'] as { files: { path: string }[] }).files
+    expect(files.map((file) => file.path)).not.toContain('llm/our-free-model/vault/acct-s31.json')
+    // The record travels inside the encrypted container, never as a loose file.
+    expect(await readFile(archive, 'utf8')).not.toContain('sk-s31-cli-fixture')
+
+    const restored = await runMain(['restore', archive, '--target', restoreDir, '--json'])
+    expect(restored.code, restored.stderr).toBe(0)
+    const store = join(restoreDir, 'llm', 'our-free-model', 'vault', 'acct-s31.json')
+    const record = JSON.parse(await readFile(store, 'utf8')) as { accountId: string; data: unknown }
+    expect(record.accountId).toBe('acct-s31')
+    expect(await backend.unseal(JSON.stringify(record.data))).toBe(secret)
+  })
+
+  it('backs up only the file named by --credentials-file', async () => {
+    const backend = await resolveOsSealBackend()
+    if (!(await backend.isAvailable())) return
+    await writeVaultRecord(backend, 'acct-s31')
+    const pinned = join(stateDir, 'pinned', 'store.json')
+    await mkdir(join(stateDir, 'pinned'), { recursive: true })
+    await writeFile(
+      pinned,
+      JSON.stringify({ pinned: JSON.parse(await backend.seal(JSON.stringify({ apiKey: 'pinned-key' }))) }, null, 2),
+      'utf8',
+    )
+
+    const backedUp = await runMain([
+      'backup',
+      '--out',
+      archive,
+      '--state-dir',
+      stateDir,
+      '--credentials-file',
+      'pinned/store.json',
+      '--json',
+    ])
+
+    expect(backedUp.code, backedUp.stderr).toBe(0)
+    expect(jsonOf(backedUp)['sealedCredentialCount']).toBe(1)
+    const restored = await runMain(['restore', archive, '--target', restoreDir, '--json'])
+    expect(restored.code, restored.stderr).toBe(0)
+    expect(existsSync(join(restoreDir, 'pinned', 'store.json'))).toBe(true)
+    // The vault was not named, so it must not have been carried.
+    expect(existsSync(join(restoreDir, 'llm', 'our-free-model', 'vault', 'acct-s31.json'))).toBe(false)
   })
 })

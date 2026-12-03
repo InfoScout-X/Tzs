@@ -17,11 +17,19 @@ import { StateBackupError } from './errors.ts'
 /** Private file mode for anything that holds user state. */
 export const STATE_FILE_MODE = 0o600
 
+/**
+ * `kv` row the orchestration store writes its schema generation to.
+ *
+ * Mirrors `KV.schema` in `@tzs/orchestration-store`; duplicated so this package keeps its
+ * three-dependency surface instead of importing the store it snapshots.
+ */
+const STORE_SCHEMA_KEY = 'store.schema'
+
 /** What an integrity snapshot reports about one database. */
 export interface DatabaseHealth {
   /** `'ok'` when `PRAGMA quick_check` found nothing to report. */
   readonly quickCheck: string
-  /** `PRAGMA user_version`, the schema generation the manifest records. */
+  /** The schema generation the database declares, from `kv` or `PRAGMA user_version`. */
   readonly schemaVersion: number
   /** Number of objects in `sqlite_master`; 0 means the file holds no schema at all. */
   readonly tableCount: number
@@ -59,12 +67,12 @@ export async function copyDatabaseOnline(sourcePath: string, targetPath: string)
 export function readDatabaseHealth(path: string): DatabaseHealth {
   let database: DatabaseSync | undefined
   let quickCheck: unknown
-  let schemaVersion: unknown
+  let schemaVersion = 0
   let tableCount: unknown
   try {
     database = new DatabaseSync(path)
     quickCheck = firstValue(database.prepare('PRAGMA quick_check').get())
-    schemaVersion = firstValue(database.prepare('PRAGMA user_version').get())
+    schemaVersion = declaredSchemaVersion(database, firstValue(database.prepare('PRAGMA user_version').get()))
     tableCount = firstValue(database.prepare("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'").get())
   } catch (error) {
     throw new StateBackupError(`could not read ${path}`, { cause: error })
@@ -79,26 +87,25 @@ export function readDatabaseHealth(path: string): DatabaseHealth {
   if (tableCount === undefined || Number(tableCount) === 0) {
     throw new StateBackupError(`integrity check failed for ${path}: the database holds no tables`)
   }
-  return {
-    quickCheck,
-    schemaVersion: typeof schemaVersion === 'number' ? schemaVersion : 0,
-    tableCount: Number(tableCount),
-  }
+  return { quickCheck, schemaVersion, tableCount: Number(tableCount) }
 }
 
 /**
- * Read just `PRAGMA user_version`, without the table-count check {@link readDatabaseHealth}
- * runs: the restore compares the archive's version against a host database that may be
- * older, empty, or damaged, and every one of those outcomes is a comparison, not a failure.
+ * Read a database's declared schema version without the table-count check
+ * {@link readDatabaseHealth} runs: the restore compares the archive's version against a host
+ * database that may be older, empty, or damaged, and every one of those outcomes is a
+ * comparison, not a failure.
  * @param path - database file that may or may not exist.
- * @returns the stored version, or undefined when the file cannot be read at all.
+ * @returns the declared version, or undefined when the file cannot be read at all.
  */
 export function readSchemaVersion(path: string): number | undefined {
   let database: DatabaseSync | undefined
   try {
+    // Deliberately not {@link isDatabaseInUse}'s exclusive lock: the host may legitimately be
+    // mid-write, and a busy verdict here would silently skip the schema guard. A plain read
+    // in WAL mode leaves `-wal` and the main file untouched.
     database = new DatabaseSync(path)
-    const version = firstValue(database.prepare('PRAGMA user_version').get())
-    return typeof version === 'number' ? version : 0
+    return declaredSchemaVersion(database, firstValue(database.prepare('PRAGMA user_version').get()))
   } catch {
     return undefined
   } finally {
@@ -107,13 +114,42 @@ export function readSchemaVersion(path: string): number | undefined {
 }
 
 /**
+ * The schema generation a database actually declares, from whichever source owns it.
+ *
+ * The orchestration store keeps its version in `kv` under `store.schema` and leaves
+ * `PRAGMA user_version` at 0, so the pragma alone reports 0 for a database that is really
+ * at {@link storeSchemaVersion}. Any database without that row keeps the pragma value.
+ * @param database - open connection to the database being read.
+ * @param pragmaVersion - value already read from `PRAGMA user_version`.
+ * @returns the declared generation, never negative.
+ */
+function declaredSchemaVersion(database: DatabaseSync, pragmaVersion: unknown): number {
+  try {
+    const hasKv = database.prepare("SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = 'kv'").get()
+    if (hasKv !== undefined) {
+      const row = database.prepare('SELECT value FROM kv WHERE key = ?').get(STORE_SCHEMA_KEY)
+      const stored: unknown = row === undefined ? undefined : JSON.parse(String((row as Record<string, unknown>)['value']))
+      if (typeof stored === 'number' && Number.isSafeInteger(stored) && stored >= 0) return stored
+    }
+  } catch {
+    // A kv table this probe cannot read is not a version claim; fall through to the pragma.
+  }
+  return typeof pragmaVersion === 'number' ? pragmaVersion : 0
+}
+
+/**
  * Probe whether anything else holds the database: an open Host, or a second connection.
  *
- * `BEGIN EXCLUSIVE` is the only portable answer, because a WAL reader still permits writes
- * and a shared lock proves nothing. The probe ends with `ROLLBACK` rather than `COMMIT`:
- * committing an empty transaction is what makes SQLite checkpoint and delete `-wal`, which
- * would drop committed rows a caller had not written yet on a database this probe is only
- * supposed to look at.
+ * The probe takes `locking_mode = EXCLUSIVE` and then *reads*. That mode is what makes a
+ * plain read acquire the write lock, so a concurrent writer surfaces as `SQLITE_BUSY`, and
+ * no `BEGIN` means SQLite never runs the commit/rollback that checkpoints and deletes
+ * `-wal`. Replacing the transaction with a read is the whole reason the restore preflight
+ * leaves the target byte-identical; the earlier `BEGIN EXCLUSIVE`/`ROLLBACK` pair either
+ * way checkpointed (measured: `-wal` gone, main file 4096 → 8192 bytes).
+ *
+ * The lock is held only for the duration of one statement, so it narrows but cannot close
+ * the window between this probe and the swap — {@link restoreStateBackup} re-probes inside
+ * its own file lock for that.
  * @param path - database path that may or may not exist.
  * @returns true when another connection holds a write lock.
  */
@@ -121,14 +157,15 @@ export function isDatabaseInUse(path: string): boolean {
   let database: DatabaseSync | undefined
   try {
     database = new DatabaseSync(path)
-    database.exec('PRAGMA busy_timeout=0; PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; ROLLBACK;')
+    database.exec('PRAGMA busy_timeout = 0; PRAGMA locking_mode = EXCLUSIVE;')
+    // Any read takes the exclusive lock; sqlite_master exists in every database.
+    database.prepare('SELECT COUNT(*) FROM sqlite_master').get()
     return false
   } catch (error) {
     // A database SQLite cannot read at all is not "in use"; the restore may be exactly the
     // repair it needs, so only a lock verdict refuses.
     return /locked|busy/i.test(String(error))
   } finally {
-    // A failed ROLLBACK leaves the transaction open; closing releases the lock either way.
     database?.close()
   }
 }

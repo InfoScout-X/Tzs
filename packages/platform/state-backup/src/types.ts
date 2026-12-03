@@ -28,7 +28,13 @@ export interface StateBackupExportOptions {
    * because an OS-sealed envelope is bound to the machine that produced it.
    */
   readonly sourceSealBackend?: OsSealBackend
-  /** Sealed credential store file name inside the state directory; defaults to `credentials.json`. */
+  /**
+   * Sealed credential store file name inside the state directory.
+   *
+   * Omitted — the default — exports every store {@link STATE_CREDENTIAL_DIRS} and
+   * {@link STATE_CREDENTIAL_FILES} describe, so a desktop Host's `CredentialVault` records and
+   * a legacy `credentials.json` both travel. A caller that names one file gets only that file.
+   */
   readonly credentialsFileName?: string
 }
 
