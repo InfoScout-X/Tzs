@@ -7,6 +7,7 @@
  * aggregate program without bundling. The default runs the artifact graph and
  * both aggregate checks as one dependency graph.
  */
+import { globSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { resolve } from 'node:path'
 import {
@@ -17,8 +18,10 @@ import {
 } from './compile-referenced-projects.ts'
 import type { CompilerFace } from './compile-referenced-projects.ts'
 import { defaultParallelism, describeDefaultParallelism } from './parallelism.ts'
+import { pruneOrphanBuildOutputs } from './prune-orphan-build-outputs.ts'
 import { runAggregate } from './run-gates.ts'
 import type { Gate } from './run-gates.ts'
+import { workspacePackageGlobs } from './workspace-package-globs.ts'
 
 /** Steps one build invocation runs. */
 export type BuildScope = 'complete' | 'artifacts' | 'check' | 'typecheck'
@@ -147,6 +150,15 @@ async function main(): Promise<number> {
   const { scope, serial } = parseBuildArguments(process.argv.slice(2))
   const root = resolve(import.meta.dirname, '..')
   const name = scope === 'complete' ? 'build' : scope === 'typecheck' ? 'typecheck' : `build:${scope}`
+  // A restored `lib/types` cache makes `tsc -b` skip projects by signature, so an output whose
+  // source was deleted since the cache was written would still import. Prune first, then compile.
+  if (scope !== 'check') {
+    const packages = workspacePackageGlobs(globSync(['vendor/*/package.json', 'packages/*/*/package.json']))
+    const pruned = pruneOrphanBuildOutputs(root, [...packages, 'apps/cli', 'apps/desktop', 'apps/desktop-host'])
+    if (pruned.orphans.length > 0) {
+      console.log(`build: pruned ${String(pruned.orphans.length)} orphan output(s) and ${String(pruned.stateFiles.length)} stale tsbuildinfo in ${String(pruned.packages.length)} package(s)`)
+    }
+  }
   const gates = buildGates(root, scope, serial)
   const workers = serial ? 1 : Math.min(gates.length, defaultParallelism())
   console.log(`build: ${scope} with ${String(workers)} worker(s) (${serial ? '--serial' : describeDefaultParallelism()})`)

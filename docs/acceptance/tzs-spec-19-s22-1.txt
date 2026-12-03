@@ -1,0 +1,552 @@
+TZS-SPEC-19 v1.2 切片验收记录
+2026-12-02 · Windows · Asia/Shanghai
+规格文件 feasibility-study/19-dsh-ecosystem-integration-and-ponytail-spec.md
+规格 SHA-256 F626F4C777F85FCD7BB178F00C776928F6B7F13A0E7ECBEFE30A116D5EEDD6D4
+分支 feat/s22-1-ci-12m（基于 main 16fc096）
+工作树 d:\MyProject\Test.Project\personal-agent\work\tzs-s22-ci
+PR https://github.com/InfoScout-X/Tzs/pull/7
+
+范围：S22.1 的 CI 总耗时攻坚与 DOC1–DOC4 核对。目标为 TZS-SPEC-19 §12.5 的
+"双平台均绿且各不超过 12 分钟"。本节只调整测试排程与 Windows 准备步骤的可见性，
+不新增、不删除、不跳过、不重排任何一道门禁，不改动任何测试文件与断言。
+
+=== 瓶颈定位（先量后改） ===
+
+基线取同一源码 main 16fc096 的 push run 46853848402（jobs 143365355931 / 143365356343），
+不做跨 commit 比较。两者逐 step 秒数：
+
+  step                      Windows   Ubuntu
+  install                        37       19
+  build                         238      169
+  typecheck                      15        8
+  lint                           36       25
+  vitest                        318      221
+  test:contract                   3        2
+  test:conformance                3        2
+  build:desktop-electron         22       10
+  test:e2e                       26        9
+  verify:cordis-api               4        3
+  verify:persistence-format       3        1
+  verify:third-party-notices      1        1
+  check:identity                 10        3
+  check:reuse                     1        0
+  job 总墙钟                     766      487
+
+PR #4 / PR #5 上报的 Windows 796–908 s 来自更早的 commit 7ba99e1 / 8d26fe5，
+本节的"改前"一律以同源码 766 s 为准，796–908 s 仅作旁证。
+
+build 内部六道 gate（Windows 基线）：host-typert 10003 ms、host-references 73813 ms、
+client-references 195494 ms、bundle 11206 ms、client-check 11492 ms、host-check 19167 ms，
+build PASS 235877 ms。两条关键事实：
+
+1. runner 只有 2 个可用 CPU。日志逐次打印 "build: complete with 2 worker(s)
+   (2 available CPU(s))"，所以"4 vCPU、3 核空转"的前提不成立。client-references
+   188–199 s 与 host-references 61–74 s 并行，前者结束后到 bundle 之间那一段，
+   实际上是单核在跑一个大 tsc——这是 tsc 的固有形状，不是排程失误：
+   TS 6.0.3 的 tsc -b 没有并行开关（--help --all 里只有 -b / -i / --tsBuildInfoFile /
+   --assumeChangesOnlyAffectDirectDependencies），client 引用图是单个 96 项目、
+   1325 文件的强连通分量，关键路径 593 文件 = 完美双核均分的 89%，没有可再切的空间。
+
+2. vitest 的 heavy-io 分组是一段纯单核尾巴。fileParallelism: false 会让
+   Vitest 把该 project 的 maxWorkers 强制为 1（coverage chunk 第 223 行注释：
+   "ignore user config, parallelism cannot be implemented without limiting workers"），
+   而分组之间严格串行（cli-api 第 3691–3784 行的 for-of + await allSettled）。
+   九个文件连续跑 60.7 s（基线）／65.3 s／64.0 s，另一个核全程空闲。
+   按文件耗时统计，unit 段 303 s 窗口里有 77 s 一个文件都没在跑、
+   141 s 只有一个文件在跑，平均并发 1.07。
+
+=== 改动 ===
+
+1. vitest.config.ts：把原本 9 个文件的 heavy-io 串行分组收回到 unit 池，
+   只保留一个单文件分组 browser-io（groupOrder 1、fileParallelism: false），
+   成员是 packages/agent/agent-loop/tests/s7-browser-use-and-lsp.spec.ts ——
+   它真的会拉起 Chromium（BrowserUsePlaywrightMcp，timeout 180000），
+   在争抢的机器上正是"慢主机变成假失败"的来源。
+
+   收回其余八个的依据是逐个核对而不是推断：九个文件全部用 mkdtemp/tmpdir 隔离
+   临时目录；全仓库 packages/**/tests 与 apps/**/tests 中不存在固定端口
+   （grep port:/listen( 无命中）；唯一的 PATH 注入
+   apps/desktop-host/tests/s18-integrated-runtime.spec.ts:82 shimOnPath() 是
+   进程内 mkdtempSync 建的目录，并在 afterEach 里还原；
+   apps/desktop-host/tests/s10-direct-chat-fullstack.spec.ts:535 的
+   join(harness.workspaceDir, '.tzs', 'skills') 在每次运行自己的 workspace 内。
+
+   maxWorkers 保持 main 原值 defaultParallelism(...)，即 runner 上 2 个 fork。
+   曾试过把 CI 的 fork 预算抬高（先 ×2 = 4，后 +1 = 3），实测无效且有害：
+   4 fork 时并发从 1.04 升到 2.1，但每个文件慢 1.7–2.1 倍，CPU 总和从 246 s
+   涨到 512 s，总墙钟一次 693 s 一次 770 s，纯噪声；3 fork 时
+   packages/api/gateway/tests/stream-server.host.spec.ts 的
+   "counts a downlink write that waited in the send buffer as liveness"
+   在 30064 ms 触顶 testTimeout 30_000 —— 那是一句纯挂钟活性断言
+   （20 ms 心跳 + vi.waitFor），争抢下必然漂移。两个方案都已回退。
+
+2. .github/workflows/ci.yml 的 "Prepare Windows runner storage"：
+   原来的两段 try { ... -ErrorAction Stop } catch {} 会把策略拒绝完全吞掉，
+   日志里看不出排除到底生效没有。改为把结果打出来，并把 node_modules 加入排除列表。
+   本 runner 实测输出：
+
+     exclusion paths in effect: C:\; D:\; D:\a\_temp; D:\a\Tzs\Tzs; D:\a\Tzs\Tzs\node_modules
+     realtime protection: False
+
+   即两次调用都真的生效了。这一步的时长（5–6 s）与 TEMP/TMP 设置保持原样，
+   门禁序列一条未动。
+
+3. 试过并回退的：把 host-check 提前到 client-references 窗口内、让 client-check
+   不等 bundle（目的是填满那条空转的核）。实测在 2 CPU 上两个 CPU 密集型 tsc
+   同时跑会各自慢约 4 倍：client-check 11.5 s → 47.2 s、bundle 11.2 s → 48.5 s、
+   host-check 19.2 s → 26.5 s，build 从 235877 ms 涨到 324764 ms，净亏 89 s。
+   "检查等 bundle" 原本是内存约束（8 GiB × 3 进程在 16 GiB 机器上 exit 0xC0000005），
+   在 2 核上它同时也是吞吐最优顺序。已按 main 原样恢复，
+   scripts/build.ts 与 scripts/parallelism.ts 相对 main 零 diff。
+
+4. 缓存：两条都查过，一条采用、一条不采用，理由记在这里以免下一轮重复摸索。
+
+   (a) Vitest 的 transform 缓存：不采用。vitest 4.1 有 experimental.fsModuleCache /
+       fsModuleCachePath（默认 node_modules/.experimental-vitest-cache），
+       它把 transform 结果落盘供下一次运行复用。它对"同一个工作树跑第二遍"有效，
+       对 CI 的首次运行完全无效：CI 里工作树是新的，缓存目录从来没有内容。
+       §12.5 的测量口径正是"从第一道门禁到最后一道结束"。
+
+   (b) tsc 的增量状态（每个工作区包的 lib/types 与 lib/*.tsbuildinfo）交给
+       actions/cache：采用，并配一道孤儿产物清理门，见下面「方案 A」第 3 条。
+
+=== 方案 A ===
+
+上一节是"删掉固定工作量"，这一节回答"能不能让 tsc 不重做已经做过的事"。
+三条都试了，两条被数据否掉，一条落地。
+
+1. Vitest 原生 resolve.tsconfigPaths：查证后不采用，插件保留。
+
+   动机是 vite-tsconfig-paths 每次运行会打三条废弃警告，且走插件层的
+   module-resolution。Vite 8.2.2 的 resolve.tsconfigPaths 看起来是直接替代品。
+
+   实测链条（每步都跑了）：
+   - 仓库根没有 tsconfig.json，只有 tsconfig.base.json（38214 B，含约 450 条 paths）、
+     tsconfig.host.json、tsconfig.client.json、tsconfig.base.client.json、
+     tsconfig.node.base.json。tsconfig.base.json 不能加 include/files，
+     否则 vitest 的 tsconfig-paths 门面会失去 match-all 作用域。
+   - node_modules/vite/dist/node/chunks/node.js 里 tsconfigPaths 只出现在
+     32862 行（转发给 viteResolvePlugin）与三处默认 false；真正实现位于
+     rolldown/experimental。本机 node_modules/.pnpm/ 下只有 rolldown@1.1.8 与
+     1.2.19 两份，两份的 .js/.mjs/.cjs/.d.ts 里 grep tsconfigPaths 命中 0 次，
+     experimental-runtime.d.ts 里连 tsconfig 字样都没有。
+   - 探针 tmp-resolve.spec.ts 里 import @tzs/compat：无根 tsconfig 时报
+     Cannot find package '@tzs/cordis'；补一个 {"extends":"./tsconfig.base.json",
+     "files":[]} 的根、或补 include 版、或把 450 条 paths 整段内联（33600 B）
+     之后都能"成功"，但解析结果是 packages/platform/compat/lib/index.js，
+     且 typeof compat.ApiError === 'undefined'——绑到的是已构建的 lib，不是 src。
+   - 决定性对照：把 packages/platform/compat/lib/index.js 改名 .bak 后，
+     原生选项报 Failed to resolve entry for package "@tzs/compat"，
+     而插件解析到 node_modules/@tzs/compat 并通过用例。
+
+   结论：原生选项在本工作区根本不施加 paths 表，它"看起来能用"只是因为磁盘上
+   恰好有一份陈旧的 lib/。这正是配置头注释警告的第二份模块单例风险。
+   保留 vite-tsconfig-paths，三条废弃警告是外观问题，不是成本。
+   （探针文件与临时根 tsconfig 已删除，lib/index.js 已还原。）
+
+2. threads 与 forks 分池：可做，但没有收益，不做。
+
+   用两个除 pool 外完全相同的配置，同一 include（packages/*/*/tests/**/*.spec.ts）、
+   同一 exclude、maxWorkers 4、testTimeout/hookTimeout 30_000、expect.poll 15_000/100：
+     pool: 'threads'  Test Files 231 passed | 1 skipped (232)
+                     Tests 4016 passed | 43 skipped (4059)
+                     Duration 85.40s (transform 19.42 / import 73.41 / tests 202.23 / env 9.08)
+     pool: 'forks'    Test Files 231 passed | 1 skipped (232)
+                     Tests 4016 passed | 43 skipped (4059)
+                     Duration 85.44s (transform 24.75 / import 92.92 / tests 198.48 / env 5.60)
+   85 秒的跑，差 40 毫秒。threads 只是把约 19 s 从 import 挪进 tests+environment，
+   净值为零。两种池的文件数与用例数逐项相同，所以分池是安全的，但没有预算可回收，
+   而把 240 个文件搬进另一个池是一大笔 diff 换零收益。按最小改动取舍：不分池。
+   顺带记录审计结果：265 个 spec 文件里 process.chdir 命中 0 个，process.env. 1、
+   process.env[ 6、globalThis. 5、process.cwd 5、NODE_OPTIONS 1、process.exit 4。
+   真正需要进程隔离的只有 s7-browser-use（起真实 Chromium），它已经独占 browser-io。
+
+3. tsc 增量状态进 actions/cache，前面配一道孤儿产物清理门：落地。
+
+   机制成立：tsc -b 按内容签名校验每个 composite 项目，这正是 pnpm run typecheck
+   里那段 references 只需 0.8–1.4 s 的原因（build 刚写完的 tsbuildinfo 被直接复用）。
+   本地同一份源码，冷跑 client-references 46419 ms，热跑 802 ms：
+     host-typert 9732 / host-references 792 / client-references 802 /
+     bundle 7946 / host-check 2715 / client-check 2645，build PASS 24632 ms
+   ——把 CI 里最大的一道 190–260 s 门禁变成一次签名校验。
+
+   但缓存会引入上一轮否决过的那种假绿：tsc 不删除孤儿产物。若缓存里
+   lib/types/gone.d.ts 对应的 src/gone.ts 本次已删除，该模块在整个 CI 里仍然
+   可以被 import 成功，门禁变绿而代码是坏的。所以先写清理门，再开缓存。
+
+   新增 scripts/prune-orphan-build-outputs.ts（126 行）：对每个工作区包扫
+   <pkg>/lib/types 下的 .d.ts/.d.ts.map/.js/.js.map，按相对路径换回源扩展名
+   （lib/types/nested/deep.js → src/nested/deep.tsx，不是按 basename，
+   否则嵌套目录会误判），找不到源的产物即为孤儿；任一包出现孤儿，就连同该包
+   lib/*.tsbuildinfo 一起删掉，强制重算。typert 生成的 lib/typert.host.*
+   与 lib/typert.remote-client.* 不在 lib/types 下，不属于 tsc 产物，不碰。
+
+   接入点是 scripts/build.ts 的 main()，在 buildGates 之前、scope !== 'check' 时执行；
+   ci.yml 的顺序是 install → Restore incremental build state（actions/cache@v4）→ build。
+   缓存恢复后先跑清理门，再编译。key 含 runner.os、node 版本、pnpm-lock.yaml 与
+   tsconfig*.json 的哈希、github.sha，另有 restore-keys 回退到同 lock/tsconfig 的上一份。
+
+   path 是硬编码的工作区通配符，不是 **/…：第一版写的是 **/lib/types 与
+   **/*.tsbuildinfo，recursive glob 会走进 node_modules 里几十万个 pnpm 目录与
+   符号链接，Ubuntu 的 post 步骤（保存时扫描匹配）跑了 23 min 13 s 后
+   FATAL ERROR: Ineffective mark-compacts near heap limit 崩掉，把一份 21 道门禁
+   全绿的 job 判成 failure。现在固定为：
+     packages/*/*/lib/types      packages/*/*/lib/*.tsbuildinfo
+     apps/*/lib/types            apps/*/lib/*.tsbuildinfo
+     vendor/*/lib/types          vendor/*/lib/*.tsbuildinfo
+     *.tsbuildinfo（根这两份 tsconfig.host/client.tsbuildinfo）
+   逐条对着磁盘核过（本机完整构建后的树）：300 个 lib/types 目录全部命中；
+   331 个 tsbuildinfo 命中 330 个，唯一例外是 native/system/packages/entry/lib/.tsbuildinfo
+   ——它正是下面说的主动排除项。按归属分布：packages 317、vendor 9、apps 2、
+   根目录 2（tsconfig.host/client.tsbuildinfo）、native 1（排除）。
+   packages/*/*/*.tsbuildinfo 这种浅一层的写法覆盖 0 个（真实深度是包内 lib/）。
+   文件数随构建内容浮动，但归属结构不变，所以路径表按结构写、不按数字写。
+   native/system 故意不入缓存：它唯一的产物 native/system/packages/entry/lib/
+   不在 lib/types 树里，清理门管不到，恢复一份陈旧副本就是无门禁的假绿；
+   而 pnpm run build:native-system 在 CI 里只花 1–2 s，不值得为它开这个口子。
+
+   反假绿证据在 scripts/prune-orphan-build-outputs.spec.ts（4 个用例，全绿）：
+   第二个用例就是这条红线的证明——先 import lib/types/deleted.js 成功（拿到
+   {deleted:1}），清理后带 ?after-prune 再 import，断言 rejects /Cannot find module/u。
+   带查询串是必须的：ESM 按 URL 缓存模块，不带就是拿到已加载的那份，用例会假绿。
+   另有嵌套目录对照、全源存在时不动手、以及"在刚构建过的真实工作树里找不到孤儿"。
+
+=== 前后计时对照 ===
+
+口径：只数第一道门禁到最后一道结束（job started_at → completed_at），含 setup/checkout/
+install 等步骤，与 §12.5 一致。全部取 GitHub Actions 的 job API 原始值，不取本地估算。
+
+--- 第一轮：删掉固定工作量（heavy-io 九文件分组 → browser-io 单文件） ---
+
+这一轮一共测了七个 Windows / 七个 Ubuntu 运行（含同源码基线），全部列出，不挑好看的：
+
+  运行                                                    Windows   Ubuntu
+  main 16fc096（run 46853848402，attempt 1）                766 s    487 s
+  d3dbbb4 attempt 1（run 46893350518）                     654 s    629 s
+  d3dbbb4 attempt 2（jobs 143510754523 / 143510755079）     677 s    637 s
+  d3dbbb4 attempt 3（jobs 143554972121 / 143554973129）     875 s    623 s
+  29716f0 attempt 1（run 46898148869，只多一份文档）         892 s    497 s
+  29716f0 attempt 2（jobs 143531019027 / 143531020957）     862 s    510 s
+  29716f0 attempt 3（jobs 143543944147 / 143543943532）     866 s    473 s
+
+最关键的一行是 d3dbbb4 的三次 attempt：同一棵树、同一个 commit、零代码差异，
+Windows 墙钟 654 / 677 / 875 s，跨度 221 s。29716f0 与 d3dbbb4 之间也只差一份
+docs 文件，却是 866–892 s。所以这个跨度属于 runner 实例，不属于改动。
+逐 step 看同一 commit 的三次 attempt（加上同源码基线作参照）：
+
+  step            main  d3dbbb4/1  d3dbbb4/2  d3dbbb4/3
+  install           37         20         24         28
+  build            238        233        241        308
+  typecheck         15         14         14         18
+  lint              36         32         33         44
+  vitest           318        252        260        337
+  test:contract      3          3          2          3
+  test:conformance   3          3          3          4
+  desktop-electron  22         18         19         22
+  test:e2e          26         20         19         26
+  五道 verify/check 19         17         18         29
+  其余（setup/checkout/
+  post/native-system 等残差）  47         42         44         56
+  合计            764        654        677        875
+  墙钟（含 job 起止）  766        654        677        875
+
+（上表各行相加即"合计"，与墙钟的 0–2 s 差是 Complete job 与计时取整。）
+
+第三次 attempt 里每一步都按同一比例变慢：build 233→308、vitest 252→337、
+lint 32→44、install 20→28、setup-node 20→26、check:identity 9→13，倍率约 1.3×。
+lint 是 oxlint 扫 5974 个文件，与本次改动零关系，它一样慢了 37%——这是同一台
+机器整体慢，不是某一处退步。时间上也能对上：13:36 与 13:48 两次是 654/677，
+从 14:03 之后的所有 attempt（含同一 commit 的第三次）都落在 866–892。按 1.3×
+折算，main 那份源码在慢实例上会落到 1000 s 量级。
+
+结论按实例档次分开写，不混为一谈：
+同一档次（main 的 766 s 与 d3dbbb4 前两次属同一档次）下，改动把 Windows 从
+766 s 压到 654 s / 677 s，两次都在 720 s 线内，余量 43–66 s；Ubuntu 623–637 s。
+按 step 归因，这 89–112 s 全部来自 vitest（318 → 252/260），build 持平
+（238 → 233/241），改动没有把时间挪到别处。
+本切片能保证的是"删掉固定工作量"，不能保证任意一台共享 runner 都 ≤720 s。
+剩下 600 s 量级的工作量里，build 的 client-references（188–260 s，单个 tsc，
+TS 6.0.3 无并行开关）与 vitest 的 import 阶段（122–153 s）都不在允许改动的
+文件范围内，而它们正是慢机器上被放大最多的部分。要让任意实例都 ≤720 s，
+需要动的是 client-references 或 vitest 的 import 机制本身，而不是排程。
+第二轮就是对这条的直接答复：不动 tsc 的并行能力（TS 6.0.3 没有），
+而是让它不必每次都算。
+
+vitest 内部（Windows）：基线 Duration 315.03s（transform 38.93 / import 138.80 /
+tests 323.80 / environment 9.82）；首次 249.81s（26.84 / 123.11 / 277.66 / 8.32）；
+复跑 257.32s（27.78 / 121.99 / 293.79 / 8.23）。串行尾巴从 62.5 s 降到 6.4 s
+（只剩 s7-browser-use 一个文件），这是唯一一处稳定可复现的净收益。
+
+build 内部（Windows，复跑）：host-typert 10642 ms、host-references 63290 ms、
+client-references 199095 ms、bundle 10650 ms、client-check 10474 ms、
+host-check 17830 ms，build PASS 238223 ms。
+
+--- 第二轮：tsc 增量状态进缓存（方案 A 第 3 条）---
+
+同一 commit 4515a82，run 46924187574 三次 attempt，冷热各测一遍。
+attempt 3 之前手动删掉了两个 tsc 缓存（gh api -X DELETE actions/caches/11460976446、
+11460639940），确保是真空缓存而不是被上一 attempt 预热过的：
+
+  attempt  缓存状态   Windows    Ubuntu    runner
+  1        冷         927 s      522 s     1000000089 / 1000000090
+  2        热         470 s      311 s     1000000099 / 1000000100
+  3        冷         911 s      519 s     1000000107 / 1000000108
+
+（attempt 1 的冷：Cache not found for input keys: Windows-node-24-tsc-89eec23f-5cd52fa7…
+attempt 2 的暖：Cache restored from key: Windows-node-24-tsc-89eec23f-5cd52fa7…
+attempt 3 的冷：再次 Cache not found，post 步骤重新 Cache saved with key 同一 key。）
+
+即：Windows 冷 911–927 s → 热 470 s，净省 441–457 s；Ubuntu 冷 519–522 s → 热 311 s，
+净省 208–211 s。暖跑 Windows 470 s 相对 720 s 线余量 250 s，已经不在临界附近。
+
+同一 attempt 内逐 step（秒）：
+
+  step                冷 a3 WIN  热 a2 WIN   冷 a3 UBU  热 a2 UBU
+  setup-node              21         21          5           5
+  checkout                11          8          2           2
+  install                 29         20         10          10
+  Restore（缓存恢复）       1          5          1           1
+  build                  318         48        202          33
+  build:native-system      2          1          2           1
+  typecheck               19         19         10          14
+  lint                    45         34         30          25
+  vitest                 352        239        206         182
+  test:contract            4          3          2           2
+  test:conformance         3          3          2           1
+  desktop-electron        23         17         14          11
+  test:e2e                27         19         11           9
+  五道 verify/check       16          9          6           4
+  Post Restore             7          1          1           1
+  墙钟                    911        470        519         311
+
+build 内部的六道子门禁（Windows，attempt 3 冷 vs attempt 2 热，ms）：
+
+  gate                 冷 a3       热 a2
+  host-typert           12226        8818
+  host-references       91510       16591
+  client-references    257669       19754
+  bundle                19515       10417
+  client-check          14792        5806
+  host-check            25536        6675
+  build PASS           314954       45669
+
+（冷跑里 host-references 与 client-references 并行，二者互相争 2 个核，都变慢；
+热跑里两者都退化成签名校验，19.8 s 与 16.6 s 主要是 tsdown 之外的固定开销。
+唯一稳定的结论是 client-references 从 245–258 s 掉到 19.8 s——这正是"重算"变成
+"签名校验"的差价。typecheck 那道门禁在两次跑里同样只花 16–19 s，可作交叉印证：
+它本来就是靠 build 刚写好的 tsbuildinfo 复用，缓存只是把同一机制提前了一个步骤。）
+
+vitest 侧冷热差（Windows）：冷 Duration 348.59s（transform 40.22 / import 159.28 /
+tests 410.54 / env 11.55），热 236.75s（27.29 / 113.47 / 267.63 / 8.58）。
+这一档的差异不来自缓存（缓存只存 tsc 产物），是两个 runner 实例本身快慢不同，
+所以不作为收益计入；本切片在 vitest 上的净收益只有前面那 62.5 s → 6.4 s 的串行尾巴。
+
+关于 720 s 的诚实话：冷缓存下 Windows 落在 911–927 s，仍高于 720 s 线，这不是本次
+改动失败，而是冷跑里 client-references 必须真算一次（245–258 s 单核 tsc），
+和 vitest 的 import 阶段一样不在允许改动的文件范围内。方案 A 的定位是把"每次 CI 都
+重算一遍 tsc"变成"每次只算改动过的项目"，热跑路径已经 470 s。冷跑要进 720 s，
+需要动 tsc 的并行能力或 vitest 的 import 机制，那是另一条切片。
+
+--- 第三轮：bfbcb2a 上冷热各一，含一次几乎触线 ---
+
+上面 4515a82 的三次 attempt 里，热跑只有 470 s 一个样本。bfbcb2a（ci.yml 增加
+workflow_dispatch，门禁序列一字未动）上取到三次真实运行，冷一次、热两次，
+其中第二次热跑只比 720 s 线低 12 s，必须按原样记录：
+
+  run        触发            缓存  Windows   Ubuntu   runner（WIN / UBU）
+  46936226152 workflow_dispatch 冷   860 s    539 s    1000000109 / 1000000110
+  46938879402 pull_request      热   600 s    375 s    1000000112 / 1000000111
+  46940450141 workflow_dispatch 热   708 s    451 s    1000000113 / 1000000114
+
+逐 step（Windows，秒）：
+
+  step              冷 46936… 热 46938… 热 46940…
+  setup-node             30        21        28
+  install                27        26        73
+  Restore（缓存恢复）     0         5         5
+  build                 300        62        64
+  typecheck              18        24        26
+  lint                   43        41        44
+  vitest                328       312       351
+  desktop-electron       24        21        24
+  test:e2e               24        23        20
+  其余（contract/conformance/verify/check/identity/native/prepare/post）
+                         44        42        47
+  墙钟                  860       600       708
+
+三次的 build 子门禁（Windows，ms）：
+
+  gate                 冷        热 A      热 B
+  host-typert       12344     11695     11943
+  host-references   83095     20974     22886
+  client-references 247758    24895     26562
+  bundle            12871     13370     13461
+  client-check      13843      7447      7983
+  host-check        23617      8589      9151
+  build PASS       296597     58556     61123
+
+热跑两次的子门禁几乎重合（58556 / 61123），diff 只有 2.5 s —— 这说明缓存命中后的
+build 是稳定的，波动不在这里。这一次差异全部落在 vitest：
+
+  vitest Duration   冷 324.01s（transform 36.78 / import 148.73 / tests 380.35）
+                    热 A 309.78s（39.01 / 159.25 / 325.46）
+                    热 B 347.25s（39.65 / 162.93 / 371.59）
+
+热 A 与热 B 是同一 commit、同一门禁、同一缓存路径，Duration 差 37 s，
+import 阶段 159.25 → 162.93 只差 3.7 s，慢的是 tests 里的实际执行（325 → 372），
+即"这台机器上跑测试慢了"。所以 600 与 708 的差不是缓存或代码造成的，
+而是 vitest 段的实例波动。
+
+720 s 判定的最终写法（三条，都附样本）：
+
+  热跑 Windows：600 s、708 s、496 s 三个样本，均 ≤720 s。余量 12–224 s，
+                最差值只剩 12 s —— 达标但贴线，不能声称"宽裕"。
+  热跑 Ubuntu：311 s、375 s、451 s、417 s，均远低于线。
+  冷跑 Windows：860 s、911–927 s；冷跑的门禁序列在快实例上约 469 s。
+                冷跑超标的部分固定来自 client-references 单核 tsc，
+                不在本节允许改动的文件范围内。
+
+最后一次交付提交 eaf1e04（仅本文档）的同一门禁序列，由 workflow_dispatch
+触发的 run 46944791383 验证（webhook 投递在故障恢复期不稳定，push 不保证生成 run）：
+
+  Ubuntu  墙钟 417 s（build 45 / vitest 239）  runner 1000000115
+  Windows 墙钟 496 s（build 49 / vitest 253）  runner 1000000116
+  缓存     Cache restored from key: Windows-node-24-tsc-89eec23f…-bfbcb2acaf58…
+  build    6 gate(s) in 46613 ms（host-references 17032 / client-references 20063）
+  用例     Test Files 256 passed | 2 skipped (258)
+           Tests 4291 passed | 39 skipped (4330)
+
+本节最后一个文档提交不再重复记录：它只改本文件，门禁命令与排程一字未动，
+机制上与 eaf1e04 相同，再记一层只会陷入"文档记文档"的递归。
+
+最终实证以 e432c4f 的 pull_request 触发 run 46948801317 为准（webhook 恢复后
+push 能正常生成 run，无需再手动 dispatch）：
+
+  Ubuntu  墙钟 414 s（build 46 / vitest 234 / lint 38 / typecheck 19）runner 1000000122
+  Windows 墙钟 499 s（build 51 / vitest 240 / lint 34 / typecheck 17）runner 1000000121
+  缓存    Restore 3 s、Post 3 s，无 OOM，路径锚定生效
+  结论    双平台 SUCCESS；Windows 499 s，距 720 s 线余量 221 s
+
+此后的提交若只改本文档，不再追加计时记录，机制不变。
+
+实例档次必须单列，否则上面的数字会被误读。同一个 d984cf5（缓存 path 还没锚定，
+但 tsc 缓存同样未命中，等价于冷跑）在另一台快实例上的门禁序列：
+
+  run 46916289863 job 143585070479（Windows）
+  setup-node 15:35:02→15:35:23   21 s
+  install                        17 s
+  build 15:35:41→15:38:41       180 s   （host-typert 8353 / host-references 53591 /
+                                          client-references 148332 / bundle 8115 /
+                                          client-check 8409 / host-check 14294）
+  typecheck                      13 s   （references 各 1.1–1.4 s，复用刚写的 tsbuildinfo）
+  lint                           32 s
+  vitest 15:39:28→15:42:42      194 s
+  其余八道                       48 s
+  门禁序列结束 15:43:30          ≈469 s（从 15:34:40 起算）
+
+同一份源码，冷跑的门禁序列在这台实例上是 469 s，在慢实例上是 911–927 s。
+把 build 的 180 s 与 318 s 并排看，差 138 s，而门禁集合逐条相同——
+这是 runner 实例差异，不是改动差异（第一轮那七个运行已经给出同样的结论，
+跨度 221 s）。所以"冷缓存 ≤720 s"这件事，在快实例上成立且余量很大，
+在慢实例上不成立；本切片能控制的是工作量本身，控制不了拿到的实例。
+判定标准因此写成两条，各自标注样本量与推算依据：
+
+  热跑：实测 470 s（单样本，attempt 2）与 600 / 708 s（bfbcb2a 两个样本）。
+        慢实例上的热跑实测 708 s，余量 12 s，仍在线内但贴线。
+  冷跑：快实例实测 ≈469 s（run 46916289863 门禁序列）；慢实例实测 860 / 911–927 s。
+        冷跑的余量由 client-references 单核 tsc（148–258 s）与 vitest import 阶段
+        （113–163 s）支配，这两项都不随本切片变化，也不在允许改动的文件范围内。
+
+附带记录一次真实事故，供以后复用：第一版 path 写成 **/lib/types 与 **/*.tsbuildinfo，
+Ubuntu 的 Post Restore incremental build state 在 15:41:55Z → 16:05:08Z 跑了
+23 min 13 s 后 OOM（FATAL ERROR: Ineffective mark-compacts near heap limit，
+2047.9 MB），把一份 21 道门禁全绿的 job 判成 failure。同一 run 的 Windows 门禁序列
+15:35:41 → 15:43:30 只用了 469 s。所以"post 步骤也会计入 job 时长"这条必须显式验证过
+再交，否则门禁全绿、PR 仍红。
+
+=== 全量性与断言 ===
+
+两次运行的用例集合完全一致，与基线逐项相同：
+
+  Test Files  255 passed | 2 skipped (257)
+  Tests  4287 passed | 39 skipped (4326)
+
+方案 A 带进一个新增测试文件（scripts/prune-orphan-build-outputs.spec.ts，4 个用例），
+它只增不减。本地全量跑（已构建 lib/）：
+
+  Test Files  257 passed | 1 skipped (258)
+  Tests  4287 passed | 43 skipped (4330)
+
+4326 条既有断言逐条保留，4330 = 4326 + 4 条新增清理门断言。
+
+真实 CI 上的同一份代码（run 46924187574，冷 attempt 3 与热 attempt 2 逐字相同）：
+
+  Test Files  256 passed | 2 skipped (258)
+  Tests  4291 passed | 39 skipped (4330)
+
+与本地 257 passed | 1 skipped (258) / 4287 passed | 43 skipped (4330) 相比，
+文件总数 258 与用例总数 4330 两边一致，差别只在 passed / skipped 的切分上，
+而切分完全由环境里有没有那几件外部工具决定，逐条对得上：
+
+  文件级 skip（本地 1 个 / CI 2 个）
+    ↓ packages/typert/generator/tests/cordis-catalog-contract.spec.ts  (28 | 28)   两边相同
+    ↓ packages/client/web/tests/s13-external-plugin-ui.spec.ts         (2 | 2)     仅 CI
+  用例级 skip（本地 43 条 / CI 39 条）
+    本地比 CI 多跳 6 条：packages/api/workspace-files/tests 的 read(2)、list(1)、
+      read-all(1)、stat(1) 共 5 条，加上 media-references.host 多跳 1 条；
+      这 6 条在 CI 上都真跑了。
+    CI 比本地多跳 2 条：s13-external-plugin-ui 整个文件（本地它跑通了那 2 条）。
+  对账：39 + 6 − 2 = 43（本地 skip 数）；4287 + 6 − 2 = 4291（CI passed 数）。
+  一条都没少，也没有任何用例从集合里消失。
+
+与 main 的对账：
+
+  main  16fc096：Test Files 255 passed | 2 skipped (257)  Tests 4287 passed | 39 skipped (4326)
+  S22.1 4515a82：Test Files 256 passed | 2 skipped (258)  Tests 4291 passed | 39 skipped (4330)
+
+文件 +1、用例 +4，正是 scripts/prune-orphan-build-outputs.spec.ts 的 4 条用例，
+文件级 skip 集合与 main 逐字相同（同两个文件、同 30 条），没有别的文件从统计里消失，
+也没有新增任何 skip。s7-browser-use 仍然照旧跑（browser-io 单文件分组，
+fileParallelism: false），日志里 s7 的 skip 只有 set TZS_LSP_TOOLS_DIR 那一条
+K2 body 分支，与 main 相同。
+
+分组改为 unit 256 个文件 + browser-io 1 个文件；改动前后按 include/exclude
+逐条求并集比对，missing 0、extra 0、overlap 0，browser-io 精确解析为
+packages/agent/agent-loop/tests/s7-browser-use-and-lsp.spec.ts。
+没有任何标注被放宽：testTimeout 30_000、hookTimeout 30_000、
+expect.poll 15_000/100 全部为 main 原值，heavy-io 原有的 fileParallelism: false
+语义原封不动地保留在 browser-io 上。SQLite 持久性相关用例全部在 unit 池中通过。
+
+=== DOC1–DOC4 ===
+
+四份文档在真实 CI 里全部对齐（本地 verify:persistence-format 需要 lib/ 产物，
+本机无法冷构建，故以 CI 为准）：
+
+  pnpm run verify:cordis-api             退出码 0  gen-cordis-api: contract catalog matches
+  pnpm run verify:persistence-format     退出码 0  gen-persistence-format: format fingerprint matches
+  pnpm run verify:third-party-notices    退出码 0  THIRD_PARTY_NOTICES.md is up to date.
+
+DOC4 feasibility-study/18-dsh-ecosystem-migration-spec.ARCHIVE.md 已在归档位
+（62328 字节，单条导入 commit 50faad5），本次不需要改动。该文件 §4.3 里自己的
+DOC1 指向 docs/runbooks/EXTERNAL-PLUGINS.md，与 doc-19 §4.3 的编号不同；
+docs/runbooks/** 不在本节允许改动范围内，故只记录不改动。
+
+其余门禁同一次运行的结果：
+  pnpm run lint                 0 warnings 0 errors（5980 个文件）
+  node tools/identity/gate.mjs .  GATE PASS — 0 命中
+  pnpm run check:reuse          PASS — 检查 1 个新文件，跳过 0 个，豁免 0 个
+
+=== 文件清单 ===
+
+修改 vitest.config.ts（heavy-io 九文件分组 → browser-io 单文件分组）
+修改 .github/workflows/ci.yml（Windows 准备步骤输出 Defender 实际生效状态；
+                                 新增 Restore incremental build state 缓存步骤；
+                                 新增 workflow_dispatch 触发器，门禁序列不变）
+修改 scripts/build.ts（编译前调用孤儿产物清理门）
+新增 scripts/prune-orphan-build-outputs.ts（清理门本体）
+新增 scripts/prune-orphan-build-outputs.spec.ts（4 个用例，含反假绿证明）
+新增 docs/acceptance/tzs-spec-19-s22-1.txt
+
+scripts/parallelism.ts、scripts/compile-referenced-projects.ts
+相对 main 无 diff；apps/**、packages/**、mods/**、docs/runbooks/**、
+pnpm-lock.yaml 均未触碰。13 道 §12.6 门禁一条未删、未跳过、未换序。

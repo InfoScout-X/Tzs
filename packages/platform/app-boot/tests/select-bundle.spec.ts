@@ -8,11 +8,11 @@
  * either the read or the write honours the wrong key.
  */
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { readProfileBundlesOf, writeProfileBundles } from '../src/profile.ts'
+import { readProfileBundlesOf, seedDefaultBundles, writeProfileBundles } from '../src/profile.ts'
 
 const cleanups: Array<() => void> = []
 
@@ -115,5 +115,70 @@ describe('§5.3 bundle selection writes', () => {
     writeFileSync(join(dir, 'package.json'), '{"name":"p","version":"0.0.0"}\n', 'utf8')
     writeProfileBundles(dir, ['solo'])
     expect(readProfileBundlesOf('tzs', dir)).toEqual(['solo'])
+  })
+})
+
+/**
+ * S21.2 `§5.8` — the first launch seeds the shipped base bundle, and nothing after that does.
+ *
+ * Every case here is about the same question: has this profile ever had a selection decision made
+ * for it? A profile that never did gets the default; one whose owner deleted the bundle must not
+ * see it come back on the next start.
+ */
+describe('S21.2 first-launch bundle seeding', () => {
+  /**
+   * Write the installer's operations log, with or without a recorded operation.
+   * @param dir - profile directory.
+   * @param operations - the operations to record; empty is what a bare launch leaves behind.
+   */
+  function withOperationLog(dir: string, operations: unknown[] = []): void {
+    mkdirSync(join(dir, '.plugin-manager'), { recursive: true })
+    writeFileSync(
+      join(dir, '.plugin-manager', 'operations.json'),
+      `${JSON.stringify({ schemaVersion: 1, revision: 2, operations })}\n`,
+    )
+  }
+
+  it('seeds the default into an untouched profile and persists it', () => {
+    const dir = profileWith({ name: 'p', version: '0.0.0' })
+    expect(seedDefaultBundles(dir, ['tzs-base'])).toBe(true)
+    expect(readProfileBundlesOf('tzs', dir)).toEqual(['tzs-base'])
+  })
+
+  it('leaves a selection the owner already made alone', () => {
+    const dir = profileWith({ name: 'p', version: '0.0.0', tzs: { profile: { bundles: ['mine'] } } })
+    const before = readFileSync(join(dir, 'package.json'), 'utf8')
+    expect(seedDefaultBundles(dir, ['tzs-base'])).toBe(false)
+    expect(readFileSync(join(dir, 'package.json'), 'utf8')).toBe(before)
+  })
+
+  it('seeds a cold profile even though the installer already wrote its empty log', () => {
+    const dir = profileWith({ name: 'p', version: '0.0.0' })
+    // The installer creates the log on every launch to hold `revision`; an empty operation list
+    // is what a profile whose owner never installed or removed anything looks like.
+    withOperationLog(dir)
+    expect(seedDefaultBundles(dir, ['tzs-base'])).toBe(true)
+    expect(readProfileBundlesOf('tzs', dir)).toEqual(['tzs-base'])
+  })
+
+  it('never resurrects a bundle the installer removed, even though the list is empty', () => {
+    const dir = profileWith({ name: 'p', version: '0.0.0' })
+    withOperationLog(dir, [{ installId: 'previous', phase: 'committed' }])
+    // Empty selection plus a recorded removal is exactly what DELETE leaves behind (§6.1).
+    expect(seedDefaultBundles(dir, ['tzs-base'])).toBe(false)
+    expect(readProfileBundlesOf('tzs', dir)).toEqual([])
+  })
+
+  it('does nothing when the profile has no manifest to seed into', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tzs-select-absent-'))
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+    expect(seedDefaultBundles(dir, ['tzs-base'])).toBe(false)
+    expect(existsSync(join(dir, 'package.json'))).toBe(false)
+  })
+
+  it('does nothing for an empty default list', () => {
+    const dir = profileWith({ name: 'p', version: '0.0.0' })
+    expect(seedDefaultBundles(dir, [])).toBe(false)
+    expect(readProfileBundlesOf('tzs', dir)).toEqual([])
   })
 })

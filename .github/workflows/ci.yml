@@ -8,6 +8,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Same gate set, same order. Only the trigger is manual, so a run whose
+  # delivery event was lost can be re-requested without an empty commit.
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -34,9 +37,14 @@ jobs:
           "TEMP=$testTemp" >> $env:GITHUB_ENV
           "TMP=$testTemp" >> $env:GITHUB_ENV
           Write-Host "Windows runner temp directory: $testTemp"
-          # GitHub-hosted VM. Defender policy may block either setting independently.
-          try { Add-MpPreference -ExclusionPath @($env:WORKSPACE_PATH, $testTemp) -ErrorAction Stop } catch {}
-          try { Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction Stop } catch {}
+          # GitHub-hosted VM. Defender policy may block either setting independently, so record
+          # what actually took effect: a silent refusal here is indistinguishable from a working
+          # exclusion, and this step is the only Windows-only lever on file-system cost.
+          $paths = @($env:WORKSPACE_PATH, $testTemp, (Join-Path $env:WORKSPACE_PATH 'node_modules'))
+          try { Add-MpPreference -ExclusionPath $paths -ErrorAction Stop } catch { Write-Host "exclusion refused: $($_.Exception.Message)" }
+          try { Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction Stop } catch { Write-Host "realtime toggle refused: $($_.Exception.Message)" }
+          try { Write-Host "exclusion paths in effect: $((Get-MpPreference).ExclusionPath -join '; ')" } catch { Write-Host "exclusion state unreadable: $($_.Exception.Message)" }
+          try { Write-Host "realtime protection: $((Get-MpComputerStatus).RealTimeProtectionEnabled)" } catch { Write-Host "realtime state unreadable: $($_.Exception.Message)" }
       - uses: pnpm/action-setup@v4
         with:
           version: 11.28.5
@@ -45,6 +53,29 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # `tsc -b` skips a project when its signature is unchanged, so a restored emit tree turns
+      # the 190–260 s Client reference build into a signature check. The cache is only re-usable
+      # because `pnpm run build` prunes outputs whose source is gone before compiling — see
+      # scripts/prune-orphan-build-outputs.ts. Nothing here relaxes a gate: the compile and both
+      # aggregate checks still run on every job, they just have less to re-derive.
+      - name: Restore incremental build state
+        uses: actions/cache@v4
+        with:
+          # Anchored to the workspace roots on purpose. `**/lib/types` also recurses into
+          # node_modules, whose pnpm tree is deep enough that the post step OOMs after
+          # ~23 min. `native/system` is left out: its output is not under lib/types, so the
+          # pruner cannot vouch for it, and the gate costs 2 s.
+          path: |
+            packages/*/*/lib/types
+            packages/*/*/lib/*.tsbuildinfo
+            apps/*/lib/types
+            apps/*/lib/*.tsbuildinfo
+            vendor/*/lib/types
+            vendor/*/lib/*.tsbuildinfo
+            *.tsbuildinfo
+          key: ${{ runner.os }}-node-${{ matrix.node }}-tsc-${{ hashFiles('pnpm-lock.yaml', 'tsconfig*.json') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-node-${{ matrix.node }}-tsc-${{ hashFiles('pnpm-lock.yaml', 'tsconfig*.json') }}-
       - run: pnpm run build
       # Source tests import `native/system` directly, and its addon is gitignored, so the
       # host binding has to exist before vitest runs. No-op on hosts with no native target.

@@ -10,17 +10,17 @@ import tsconfigPaths from 'vite-tsconfig-paths'
 import { defaultParallelism, LOCAL_TEST_PARALLELISM_CAP } from './scripts/parallelism.ts'
 import { standardDecoratorPlugin } from './vitest.shared.ts'
 
-const heavyIo = [
-  'packages/orchestration/api/tests/full-acceptance.spec.ts',
-  'packages/agent/agent-loop/tests/s7-browser-use-and-lsp.spec.ts',
-  'packages/agent/agent-loop/tests/s5-security-and-sandbox.spec.ts',
-  'packages/orchestration/worker-runtime/tests/coding-agent.spec.ts',
-  'apps/desktop-host/tests/s13-compaction-wired.spec.ts',
-  'apps/desktop-host/tests/s10-direct-chat-fullstack.spec.ts',
-  'apps/desktop-host/tests/s18-integrated-runtime.spec.ts',
-  'packages/platform/compat/tests/bundle-installer.spec.ts',
-  'packages/orchestration/api/tests/bundles-api.spec.ts',
-]
+/**
+ * The one spec that still gets the machine to itself.
+ *
+ * The desktop-host and orchestration suites used to be parked here too, in a single-worker
+ * group. Vitest runs groups strictly one after another, so those nine files cost their full
+ * duration in single-core time at the tail of every run — 62 s measured on the 2-core CI
+ * runner, one core idle throughout. They isolate scratch space with `mkdtemp`/`tmpdir`, none
+ * binds a fixed port, and the one `PATH` shim is per-process and restored, so they can share
+ * the unit pool. This one launches a real Chromium and keeps its own group.
+ */
+const browserIo = ['packages/agent/agent-loop/tests/s7-browser-use-and-lsp.spec.ts']
 
 // Contract, conformance and e2e run under their own configs.
 const exclude = ['**/node_modules/**', '**/lib/**', '**/*.contract.spec.ts', '**/*.conformance.spec.ts', '**/*.e2e.spec.ts']
@@ -43,16 +43,15 @@ export default defineConfig({
             'scripts/**/*.spec.ts',
             'mods/tzs-ponytail/tests/mode.spec.ts',
           ],
-          exclude: [...exclude, ...heavyIo],
+          exclude: [...exclude, ...browserIo],
         },
       },
       {
         extends: true,
         test: {
-          name: 'heavy-io',
-          include: heavyIo,
+          name: 'browser-io',
+          include: browserIo,
           exclude,
-          // Isolate durable writes and child processes from the unit pool and from each other.
           sequence: { groupOrder: 1 },
           fileParallelism: false,
         },
