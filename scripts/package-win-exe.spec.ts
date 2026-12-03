@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   assembleWinUnpacked,
   ensureLocalToolchain,
+  exceedsMaxPayloadPath,
   renderNsisScript,
   resolveAppVersion,
   resolveLocalToolchain,
@@ -56,6 +57,16 @@ it('uses the desktop manifest version in the installer filename and registry', (
   expect(script).toContain('"DisplayVersion" "0.2.0"')
   expect(script).toMatch(/OutFile ".*Tzs-Setup-0\.2\.0-x64\.exe"/)
   expect(script).toMatch(/File \/r ".*win-unpacked\\\*\.\*"/)
+})
+
+it('walks the payload root it is given so a short root can be substituted', () => {
+  const script = renderNsisScript('0.2.0', join(tempDir(), 'payload'))
+  expect(script).toContain('File /r "')
+  expect(script).toMatch(/File \/r ".*payload\\\*\.\*"/)
+})
+
+it('only reports a too-deep payload when a path really is too long', () => {
+  expect(exceedsMaxPayloadPath(tempDir())).toBe(false)
 })
 
 const requiredPayload = [
