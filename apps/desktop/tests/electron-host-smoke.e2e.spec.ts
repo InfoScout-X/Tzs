@@ -143,8 +143,9 @@ describe('Packaged Electron Host standalone smoke', () => {
       expect(response.status).toBe(200)
       expect(response.headers.get('content-type')).toContain('javascript')
       const body = await response.text()
-      const registrations = [...body.matchAll(/window\.__ModuleLoader__\.load\(\{\s*id:\s*("[^"]+")/gu)]
-        .map(match => JSON.parse(match[1]!) as string)
+      // Minified bundles carry a template literal id, so the quote is a capture, not a literal.
+      const registrations = [...body.matchAll(/window\.__ModuleLoader__\.load\(\{\s*id:\s*(["'`])([^"'`]+)\1/gu)]
+        .map(match => match[2]!)
       expect(registrations).toEqual(batch.entries)
     }
 
