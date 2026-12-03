@@ -13,6 +13,15 @@
     { "path": "../../packages/platform/app-boot" },
     { "path": "../../packages/platform/home-paths" },
     { "path": "../../packages/platform/launch-environment" },
-    { "path": "../../packages/orchestration/store" }
+    { "path": "../../packages/orchestration/store" },
+    { "path": "../../packages/orchestration/contracts" },
+    { "path": "../../packages/orchestration/autoloop-kernel" },
+    { "path": "../../packages/orchestration/sources" },
+    { "path": "../../packages/platform/error" },
+    { "path": "../../packages/platform/doctor" },
+    { "path": "../../packages/platform/state-backup" },
+    { "path": "../../packages/deliverables/turn-checkpoint" },
+    { "path": "../../packages/credentials/credentials-os-seal" },
+    { "path": "../../packages/eval/eval-harness" }
   ]
 }

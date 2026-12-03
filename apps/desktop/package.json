@@ -20,7 +20,13 @@
   "dependencies": {
     "@tzs/client-shortcuts": "workspace:*",
     "@tzs/contracts": "workspace:*",
+    "@tzs/credentials-os-seal": "workspace:*",
+    "@tzs/desktop-cua": "workspace:*",
+    "@tzs/desktop-ipc": "workspace:*",
+    "@tzs/error": "workspace:*",
+    "@tzs/orchestration-store": "workspace:*",
     "@tzs/panel": "workspace:*",
+    "@tzs/updater": "workspace:*",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   }

@@ -270,6 +270,12 @@ importers:
       '@tzs/app-boot':
         specifier: workspace:*
         version: link:../../packages/platform/app-boot
+      '@tzs/autoloop-kernel':
+        specifier: workspace:*
+        version: link:../../packages/orchestration/autoloop-kernel
+      '@tzs/contracts':
+        specifier: workspace:*
+        version: link:../../packages/orchestration/contracts
       '@tzs/cordis':
         specifier: workspace:*
         version: link:../../vendor/cordis
@@ -282,12 +288,36 @@ importers:
       '@tzs/cordis-plugin-loader':
         specifier: workspace:*
         version: link:../../vendor/loader
+      '@tzs/credentials-os-seal':
+        specifier: workspace:*
+        version: link:../../packages/credentials/credentials-os-seal
+      '@tzs/doctor':
+        specifier: workspace:*
+        version: link:../../packages/platform/doctor
+      '@tzs/error':
+        specifier: workspace:*
+        version: link:../../packages/platform/error
+      '@tzs/eval-harness':
+        specifier: workspace:*
+        version: link:../../packages/eval/eval-harness
       '@tzs/home-paths':
         specifier: workspace:*
         version: link:../../packages/platform/home-paths
       '@tzs/launch-environment':
         specifier: workspace:*
         version: link:../../packages/platform/launch-environment
+      '@tzs/orchestration-store':
+        specifier: workspace:*
+        version: link:../../packages/orchestration/store
+      '@tzs/sources':
+        specifier: workspace:*
+        version: link:../../packages/orchestration/sources
+      '@tzs/state-backup':
+        specifier: workspace:*
+        version: link:../../packages/platform/state-backup
+      '@tzs/turn-checkpoint':
+        specifier: workspace:*
+        version: link:../../packages/deliverables/turn-checkpoint
 
   apps/desktop:
     dependencies:
@@ -297,9 +327,27 @@ importers:
       '@tzs/contracts':
         specifier: workspace:*
         version: link:../../packages/orchestration/contracts
+      '@tzs/credentials-os-seal':
+        specifier: workspace:*
+        version: link:../../packages/credentials/credentials-os-seal
+      '@tzs/desktop-cua':
+        specifier: workspace:*
+        version: link:../../packages/execution/desktop-cua
+      '@tzs/desktop-ipc':
+        specifier: workspace:*
+        version: link:../../packages/platform/desktop-ipc
+      '@tzs/error':
+        specifier: workspace:*
+        version: link:../../packages/platform/error
+      '@tzs/orchestration-store':
+        specifier: workspace:*
+        version: link:../../packages/orchestration/store
       '@tzs/panel':
         specifier: workspace:*
         version: link:../../packages/client/panel
+      '@tzs/updater':
+        specifier: workspace:*
+        version: link:../../packages/platform/updater
       react:
         specifier: ^18.3.1
         version: 18.3.1
@@ -342,9 +390,15 @@ importers:
       '@tzs/app-boot':
         specifier: workspace:*
         version: link:../../packages/platform/app-boot
+      '@tzs/atomic-write':
+        specifier: workspace:*
+        version: link:../../packages/platform/atomic-write
       '@tzs/attachment-local':
         specifier: workspace:*
         version: link:../../packages/execution/attachment-local
+      '@tzs/autoloop-kernel':
+        specifier: workspace:*
+        version: link:../../packages/orchestration/autoloop-kernel
       '@tzs/browser-use':
         specifier: workspace:*
         version: link:../../packages/browser-use/browser-use
@@ -390,9 +444,24 @@ importers:
       '@tzs/core':
         specifier: workspace:*
         version: link:../../packages/orchestration/core
+      '@tzs/credentials':
+        specifier: workspace:*
+        version: link:../../packages/credentials/credentials
+      '@tzs/credentials-local':
+        specifier: workspace:*
+        version: link:../../packages/credentials/credentials-local
+      '@tzs/credentials-os-seal':
+        specifier: workspace:*
+        version: link:../../packages/credentials/credentials-os-seal
+      '@tzs/desktop-cua':
+        specifier: workspace:*
+        version: link:../../packages/execution/desktop-cua
       '@tzs/desktop-ipc':
         specifier: workspace:*
         version: link:../../packages/platform/desktop-ipc
+      '@tzs/doctor':
+        specifier: workspace:*
+        version: link:../../packages/platform/doctor
       '@tzs/error':
         specifier: workspace:*
         version: link:../../packages/platform/error
@@ -408,9 +477,15 @@ importers:
       '@tzs/llm':
         specifier: workspace:*
         version: link:../../packages/agent/llm
+      '@tzs/llm-failover':
+        specifier: workspace:*
+        version: link:../../packages/agent/llm-failover
       '@tzs/llm-our-free-model':
         specifier: workspace:*
         version: link:../../packages/agent/llm-our-free-model
+      '@tzs/llm-providers':
+        specifier: workspace:*
+        version: link:../../packages/agent/llm-providers
       '@tzs/llm-retry':
         specifier: workspace:*
         version: link:../../packages/agent/llm-retry
@@ -432,6 +507,9 @@ importers:
       '@tzs/session':
         specifier: workspace:*
         version: link:../../packages/session/session
+      '@tzs/session-paged-reader':
+        specifier: workspace:*
+        version: link:../../packages/session-query/session-paged-reader
       '@tzs/session-persistence-sqlite':
         specifier: workspace:*
         version: link:../../packages/session/session-persistence-sqlite
@@ -453,6 +531,9 @@ importers:
       '@tzs/skills':
         specifier: workspace:*
         version: link:../../packages/context/skills
+      '@tzs/sources':
+        specifier: workspace:*
+        version: link:../../packages/orchestration/sources
       '@tzs/spill-local':
         specifier: workspace:*
         version: link:../../packages/spill/spill-local
@@ -462,6 +543,9 @@ importers:
       '@tzs/system-prompt':
         specifier: workspace:*
         version: link:../../packages/agent/system-prompt
+      '@tzs/taint-guard':
+        specifier: workspace:*
+        version: link:../../packages/security/taint-guard
       '@tzs/token-meter':
         specifier: workspace:*
         version: link:../../packages/agent/token-meter
@@ -471,6 +555,9 @@ importers:
       '@tzs/tools':
         specifier: workspace:*
         version: link:../../packages/agent/tools
+      '@tzs/turn-checkpoint':
+        specifier: workspace:*
+        version: link:../../packages/deliverables/turn-checkpoint
       '@tzs/typert-loader':
         specifier: workspace:*
         version: link:../../packages/typert/loader
@@ -499,6 +586,9 @@ importers:
       '@tanstack/react-virtual':
         specifier: ^3.14.10
         version: 3.14.10(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+      '@tzs/bundle-session-map':
+        specifier: workspace:*
+        version: link:../../packages/bundle/session-map
       '@tzs/client-store':
         specifier: workspace:*
         version: link:../../packages/client/store
@@ -523,6 +613,9 @@ importers:
       '@tzs/cordis':
         specifier: workspace:*
         version: link:../../vendor/cordis
+      '@tzs/error':
+        specifier: workspace:*
+        version: link:../../packages/platform/error
       '@tzs/panel':
         specifier: workspace:*
         version: link:../../packages/client/panel

@@ -500,7 +500,20 @@
       "@tzs/session-stats/client": ["./packages/session/session-stats/src/client.ts"],
       "@tzs/session-turn-outline/client": ["./packages/session/session-turn-outline/src/client.ts"],
       "@tzs/tool-executor-ptc/client": ["./packages/agent/tool-executor-ptc/src/client.ts"],
-      "@tzs/client-web": ["./packages/client/web/src"]
+      "@tzs/client-web": ["./packages/client/web/src"],
+      "@tzs/turn-checkpoint": ["./packages/deliverables/turn-checkpoint/src"],
+      "@tzs/credentials-os-seal": ["./packages/credentials/credentials-os-seal/src"],
+      "@tzs/llm-providers": ["./packages/agent/llm-providers/src"],
+      "@tzs/llm-failover": ["./packages/agent/llm-failover/src"],
+      "@tzs/updater": ["./packages/platform/updater/src"],
+      "@tzs/autoloop-kernel": ["./packages/orchestration/autoloop-kernel/src"],
+      "@tzs/taint-guard": ["./packages/security/taint-guard/src"],
+      "@tzs/doctor": ["./packages/platform/doctor/src"],
+      "@tzs/state-backup": ["./packages/platform/state-backup/src"],
+      "@tzs/eval-harness": ["./packages/eval/eval-harness/src"],
+      "@tzs/desktop-cua": ["./packages/execution/desktop-cua/src"],
+      "@tzs/session-paged-reader": ["./packages/session-query/session-paged-reader/src"],
+      "@tzs/bundle-session-map": ["./packages/bundle/session-map/src"]
     }
   }
 }

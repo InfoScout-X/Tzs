@@ -32,7 +32,17 @@
     "@tzs/cordis-plugin-include": "workspace:*",
     "@tzs/cordis-plugin-loader": "workspace:*",
     "@tzs/app-boot": "workspace:*",
+    "@tzs/autoloop-kernel": "workspace:*",
+    "@tzs/contracts": "workspace:*",
+    "@tzs/credentials-os-seal": "workspace:*",
+    "@tzs/doctor": "workspace:*",
+    "@tzs/error": "workspace:*",
+    "@tzs/eval-harness": "workspace:*",
     "@tzs/home-paths": "workspace:*",
-    "@tzs/launch-environment": "workspace:*"
+    "@tzs/launch-environment": "workspace:*",
+    "@tzs/orchestration-store": "workspace:*",
+    "@tzs/sources": "workspace:*",
+    "@tzs/state-backup": "workspace:*",
+    "@tzs/turn-checkpoint": "workspace:*"
   }
 }
