@@ -12,6 +12,7 @@
 import { randomUUID } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { join, resolve } from 'node:path'
 import type { Duplex } from 'node:stream'
 import { Context, symbols } from '@tzs/cordis'
@@ -26,7 +27,16 @@ import { TYPERT as settingsDescriptors } from '@tzs/api-settings-controller/type
 import SessionStatusService from '@tzs/client-ui-session-status'
 import { TYPERT as sessionStatusDescriptors } from '@tzs/client-ui-session-status/typert'
 import { MAX_BODY_BYTES, requireToken, writeFailure, writeTimeout, type Principal } from '@tzs/api'
-import { boot, initProfile, PROFILE_PATCH_FILENAME, readProfilePatches, type ProfileContext } from '@tzs/app-boot'
+import {
+  boot,
+  initProfile,
+  loadProfileDirectory,
+  PROFILE_PATCH_FILENAME,
+  readProfilePatches,
+  reportSkippedBundles,
+  seedDefaultBundles,
+  type ProfileContext,
+} from '@tzs/app-boot'
 import { bridge, DEFAULT_MAX_REQUEST_BODY_BYTES, isTrustedApiRequest, Peer } from '@tzs/client-connection'
 import { FILE_UPLOAD_PATH } from '@tzs/client-file-upload'
 import CommandRuntime from '@tzs/commands'
@@ -72,6 +82,37 @@ function unwrapTraceable<T extends object>(service: T): T {
   return (typeof original === 'object' && original !== null) || typeof original === 'function'
     ? original as T
     : service
+}
+
+/**
+ * Bundle that owns the desktop service stack (§5.8, M2).
+ *
+ * Literal on purpose: `apps/desktop-host` cannot depend on `@tzs/official-bundles` (that
+ * package only ships `@tzs/base`, a name no workspace project publishes), and the installer
+ * writes whatever the loader can resolve. `packages/util/tzs-base` is that project.
+ */
+const DESKTOP_BUNDLE = 'tzs-base'
+
+/** What a cold desktop profile starts with — the base bundle and nothing else. */
+const DESKTOP_PROFILE_BUNDLES = [DESKTOP_BUNDLE] as const
+
+/** Row inside `tzs-base/cordis.patch.yml` that owns session persistence. */
+const DESKTOP_SESSION_PERSISTENCE_ROW = 'tzs-base:session-persistence'
+
+/** The bundle project `tzs-base` names, as it sits in this checkout. */
+const BUNDLE_CHECKOUT_DIR = fileURLToPath(new URL('../../../packages/util/tzs-base', import.meta.url))
+
+/**
+ * Answer for the bundle this host ships itself (§5.8).
+ *
+ * A desktop install has no registry dependency on `tzs-base` — it ships the project next to the
+ * app — so the profile's ordinary dependency walk would report it missing and E11 would skip the
+ * base layer. Both the loader and the installer ask this first.
+ * @param packageName - bundle name exactly as the profile manifest spells it.
+ * @returns the shipped package directory, or `undefined` to fall through to normal resolution.
+ */
+export function resolveDesktopBundle(packageName: string): string | undefined {
+  return packageName === DESKTOP_BUNDLE ? BUNDLE_CHECKOUT_DIR : undefined
 }
 
 /**
@@ -271,30 +312,59 @@ export class DesktopPluginHost {
       const home = join(this.stateDir, 'profiles')
       const dir = join(home, 'desktop')
       initProfile(dir, [])
+      // §5.8: a profile nobody has touched yet gets the installation's base bundle. A profile
+      // that already carries a selection, or any selection history at all, keeps exactly what
+      // it has — the seeding helper refuses to write in both cases.
+      // A source checkout has two module graphs: this file imports `src`, while a bundle row
+      // resolving through the install anchor imports `lib`. Cordis identity is object identity
+      // (`vitest.config.ts`), so a bundle-authored stack and the host's own would each provide
+      // `sessions` and abort the boot. Only a built host composes the desktop from the bundle;
+      // from source the bundle stays unselected and the imperative stack below owns it (§R1).
+      // shortcut: an operator profile created by a built host, then booted from source, still
+      // selects the bundle and its rows collide on the first settings write; upgrade when the
+      // embedding path can share one module graph with the bundle.
+      const builtHost = !import.meta.url.endsWith('.ts')
+      seedDefaultBundles(dir, builtHost ? DESKTOP_PROFILE_BUNDLES : [])
       const configPath = join(dir, 'cordis.yml')
       try {
         await writeFile(configPath, '[]\n', { flag: 'wx' })
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
       }
+      const installAnchor = fileURLToPath(new URL('../package.json', import.meta.url))
+      // Loaded before the context exists: the layer roster decides who owns the desktop
+      // services below, and `readProfilePatches` reuses this load instead of doing it twice.
+      const discoverable = loadProfileDirectory('tzs', dir, installAnchor, { resolveBundle: resolveDesktopBundle })
+      // E11: an unreadable bundle is skipped, never fatal, and said out loud once per start.
+      reportSkippedBundles('tzs', discoverable)
+      const loaded = builtHost ? discoverable : { ...discoverable, layers: [] }
+      const bundleOwnsDesktop = builtHost && loaded.layers.some(layer => layer.packageName === DESKTOP_BUNDLE)
       const profile: ProfileContext = {
         name: 'desktop',
         dir,
         home,
         patchPath: join(dir, PROFILE_PATCH_FILENAME),
-        installAnchor: join(dir, 'package.json'),
+        installAnchor,
         cwd: this.stateDir,
-        startedBundles: [],
+        startedBundles: loaded.layers.map(layer => layer.packageName),
         overlayPaths: [],
         telemetryDisabledEnv: process.env.TZS_TELEMETRY_DISABLED,
         // `tzs.plugins` (§5.5) is a Loader entry of this profile, not a host-only plugin: a
         // settings namespace is only visible to `SettingsForms` when its entry sits in the root
         // Include tree. It stays in memory, so it never lands in the operator's patch file, but it
         // must be part of every composition — a reload that dropped it would take the namespace down.
-        launcherPatches: [{ insert: [{ id: PLUGINS_NAMESPACE, name: 'cordis:plugins' }] }],
+        launcherPatches: [
+          { insert: [{ id: PLUGINS_NAMESPACE, name: 'cordis:plugins' }] },
+          // The bundle resolves its state root from `$TZS_HOME`, which is not where a desktop
+          // install keeps sessions (`--state-dir` wins). Pin it here, in memory only, so both
+          // owners of a profile write session data to the same place.
+          ...bundleOwnsDesktop
+            ? [{ id: DESKTOP_SESSION_PERSISTENCE_ROW, config: { root: join(resolve(this.stateDir), 'sessions') } }]
+            : [],
+        ],
       }
       const sharedLlm = this.sharedLlm
-      const hostCtx = await boot('tzs', configPath, readProfilePatches('tzs', profile),
+      const hostCtx = await boot('tzs', configPath, readProfilePatches('tzs', profile, loaded),
         (ctx) => {
           ctx.provide('profileContext', profile)
           ctx.loader.builtins.plugins = PluginsNamespace
@@ -302,52 +372,65 @@ export class DesktopPluginHost {
           // isolates service tables per root, so publishing the desktop runtime's instance
           // here is the only way to keep one catalog across both trees.
           if (sharedLlm !== undefined) ctx.reflect.provide('llm', unwrapTraceable(sharedLlm))
-        })
+        },
+        // Bare `@tzs/*` rows in a bundle patch belong to this installation, not to the profile
+        // project: without the anchor they would resolve against the profile, which has no
+        // node_modules until something is installed into it.
+        pathToFileURL(installAnchor).href)
       this.ctx = hostCtx
       let capturedWebServer: PluginWebServerService | undefined
 
-      await hostCtx.plugin(SessionStore)
-      await hostCtx.plugin(SessionProjectionRegistry)
-      // shortcut: hosts that embed DesktopPluginHost without a shared runtime still boot a
-      // private LlmService, which the management API cannot see; the desktop entry point
-      // always passes one, so only embedding code can hit that split.
-      if (sharedLlm === undefined) await hostCtx.plugin(LlmService)
-      await hostCtx.plugin(SystemPrompt)
-      await hostCtx.plugin(ToolsService)
-      await hostCtx.plugin(nativeToolExecutor)
-      await hostCtx.plugin(TokenMeter)
-      await hostCtx.plugin(CommandRuntime)
-      await hostCtx.plugin(AgentRegistry)
-      await hostCtx.plugin(AgentLoop)
-      await hostCtx.plugin(TypertRegistry)
-      await hostCtx.plugin(RemoteAccessService)
-      // `SessionStatusService` is a Remote service the Web client treats as a required
-      // entry (`packages/client/web/src/boot-client.ts` `requiredClientEntryNames`): its
-      // `sessionStatus/follow` stream is what the page opens first. Without it every
-      // generation fails with `no active Remote method exports this endpoint` and the
-      // connection controller retries forever. It injects `sessions` and
-      // `sessionPersistence`, so both mounts must precede it; `TypertGatewayService`
-      // resolves receivers per call and only needs them to exist by then.
-      await hostCtx.plugin(sessionPersistenceSqlite, {
-        root: join(resolve(this.stateDir), 'sessions'),
-        compression: 'none',
-        listConcurrency: 2,
-        frameEvents: 64,
-      })
-      await hostCtx.plugin(SessionStatusService)
-      await hostCtx.plugin(TypertGatewayService)
-      // `@tzs/api-remotes` is the sole caller of `typertGateway.registerRemoteEvents`, i.e. the
-      // only supply for the `$events` stream the page opens in every generation. Without it the
-      // Gateway answers `gateway/service-unavailable` and the connection controller retries
-      // forever (`packages/api/gateway/src/index.ts:535-563`). It injects `typertGateway`, so it
-      // mounts after the Gateway, and it reads no other service.
-      await hostCtx.plugin(apiRemotes)
-      await hostCtx.plugin(ConfigEditor)
-      await hostCtx.plugin(SettingsForms)
-      await hostCtx.plugin(SettingsController)
+      if (!bundleOwnsDesktop) {
+        // The host's own composition, used whenever the profile carries no desktop bundle: a
+        // fresh checkout before `tzs-base` is installed, a profile whose bundle was removed,
+        // and every embedding test. A selected, loadable `tzs-base` replaces all of it (§R1).
+        await hostCtx.plugin(SessionStore)
+        await hostCtx.plugin(SessionProjectionRegistry)
+        // shortcut: hosts that embed DesktopPluginHost without a shared runtime still boot a
+        // private LlmService, which the management API cannot see; the desktop entry point
+        // always passes one, so only embedding code can hit that split.
+        if (sharedLlm === undefined) await hostCtx.plugin(LlmService)
+        await hostCtx.plugin(SystemPrompt)
+        await hostCtx.plugin(ToolsService)
+        await hostCtx.plugin(nativeToolExecutor)
+        await hostCtx.plugin(TokenMeter)
+        await hostCtx.plugin(CommandRuntime)
+        await hostCtx.plugin(AgentRegistry)
+        await hostCtx.plugin(AgentLoop)
+        await hostCtx.plugin(TypertRegistry)
+        await hostCtx.plugin(RemoteAccessService)
+        // `SessionStatusService` is a Remote service the Web client treats as a required
+        // entry (`packages/client/web/src/boot-client.ts` `requiredClientEntryNames`): its
+        // `sessionStatus/follow` stream is what the page opens first. Without it every
+        // generation fails with `no active Remote method exports this endpoint` and the
+        // connection controller retries forever. It injects `sessions` and
+        // `sessionPersistence`, so both mounts must precede it; `TypertGatewayService`
+        // resolves receivers per call and only needs them to exist by then.
+        await hostCtx.plugin(sessionPersistenceSqlite, {
+          root: join(resolve(this.stateDir), 'sessions'),
+          compression: 'none',
+          listConcurrency: 2,
+          frameEvents: 64,
+        })
+        await hostCtx.plugin(SessionStatusService)
+        await hostCtx.plugin(TypertGatewayService)
+        // `@tzs/api-remotes` is the sole caller of `typertGateway.registerRemoteEvents`, i.e. the
+        // only supply for the `$events` stream the page opens in every generation. Without it the
+        // Gateway answers `gateway/service-unavailable` and the connection controller retries
+        // forever (`packages/api/gateway/src/index.ts:535-563`). It injects `typertGateway`, so it
+        // mounts after the Gateway, and it reads no other service.
+        await hostCtx.plugin(apiRemotes)
+        await hostCtx.plugin(ConfigEditor)
+        await hostCtx.plugin(SettingsForms)
+        await hostCtx.plugin(SettingsController)
+      }
       const gateway = hostCtx.get('typertGateway')
+      // Presence, not identity: when the profile's `tzs-base` supplies the gateway it arrives
+      // through the Loader's bare-specifier resolution, which can be a second module instance of
+      // `@tzs/api-gateway` than the one this file imports — `instanceof` would reject a healthy
+      // tree there. Everything downstream (`typert.register`, `Peer`) fails loudly on a wrong shape.
       if (hostCtx.get('typert') === undefined || hostCtx.get('remoteAccess') === undefined
-        || !(gateway instanceof TypertGatewayService) || hostCtx.get('settings') === undefined
+        || gateway === undefined || hostCtx.get('settings') === undefined
         || hostCtx.get('settingsController') === undefined || hostCtx.get('sessionStatus') === undefined
         || hostCtx.get('sessionPersistence') === undefined) {
         await hostCtx.fiber.dispose()
@@ -356,7 +439,7 @@ export class DesktopPluginHost {
       hostCtx.typert.register(validateTypertManifest('@tzs/api-remote-access', remoteAccessDescriptors))
       hostCtx.typert.register(validateTypertManifest('@tzs/api-settings-controller', settingsDescriptors))
       hostCtx.typert.register(validateTypertManifest('@tzs/client-ui-session-status', sessionStatusDescriptors))
-      this.rpcGateway = gateway
+      this.rpcGateway = gateway as TypertGatewayService
       this.rpcPeer = new Peer(hostCtx, { principal: { kind: 'owner' } })
       await hostCtx.plugin({
         name: 'desktop-plugin-webserver',

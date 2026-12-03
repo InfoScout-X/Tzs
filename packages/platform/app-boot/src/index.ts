@@ -58,6 +58,7 @@ export {
   reportSkippedBundles,
   resolveBundleDir,
   resolveProfileDir,
+  seedDefaultBundles,
   writeProfileBundles,
   writeProfileManifest,
   type Profile,
@@ -247,7 +248,20 @@ export function loadLayeredEnv(
   ])
 }
 
-const bootstrapIncludes = new WeakMap<Context, Entry>()
+// Keyed on the context itself through a global symbol, not a module-level WeakMap: a checkout can
+// hold two `app-boot` module instances (host imports `src`, a bundle row resolving through the
+// install anchor imports `lib`), and a WeakMap in one is invisible to the other. The context is
+// the same object in both, so the root Include must live there — otherwise `config-editor` asks
+// the other copy to reload a profile it has never mounted.
+const BOOTSTRAP_INCLUDE = Symbol.for('tzs.app-boot.bootstrap-include')
+
+function rememberRootInclude(ctx: Context, entry: Entry): void {
+  ;(ctx as unknown as Record<symbol, Entry>)[BOOTSTRAP_INCLUDE] = entry
+}
+
+function rootIncludeOf(ctx: Context): Entry | undefined {
+  return (ctx as unknown as Record<symbol, Entry | undefined>)[BOOTSTRAP_INCLUDE]
+}
 
 /**
  * Load an optional patch-list file: a top-level YAML array of loader patch
@@ -495,7 +509,7 @@ export async function mountRootInclude(
   const loader = ctx.get('loader')
   if (loader === undefined) return undefined
   const entry = loader.resolve(includeId)
-  bootstrapIncludes.set(ctx, entry)
+  rememberRootInclude(ctx, entry)
   return entry
 }
 
@@ -889,7 +903,7 @@ export async function auditStartupEntries(
   warn: (line: string) => void = line => void process.stderr.write(line),
 ): Promise<void> {
   const failures = await inactiveEntries(ctx)
-  const required = new Set(failures.filter(failure => (failure.entry !== undefined && failure.entry === bootstrapIncludes.get(ctx))
+  const required = new Set(failures.filter(failure => (failure.entry !== undefined && failure.entry === rootIncludeOf(ctx))
     || requiredStartupEntryIds.has(failure.id)))
   if (required.size > 0) {
     throw new StartupError(startupDiagnostic(binName, failures, required), failures.map(failure => ({
@@ -924,7 +938,7 @@ export async function recomposeProfile(
   options: ProfileRecompositionOptions = {},
 ): Promise<ProfileRecomposition> {
   const { requiredIds = [], running = [] } = options
-  const entry = bootstrapIncludes.get(ctx)
+  const entry = rootIncludeOf(ctx)
   if (entry === undefined) throw new Error(`${binName}: profile reload requires the root Include entry`)
   const previousFailures = await inactiveEntries(ctx, false)
   const previousKeys = new Set(previousFailures.map(f => `${f.id}:${f.name}:${JSON.stringify(f.options)}`))

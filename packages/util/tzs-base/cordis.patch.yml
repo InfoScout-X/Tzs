@@ -12,12 +12,14 @@
 # Note that `@tzs/echo` is deliberately absent: it lives in the profile root config, and a
 # bundle that re-inserted it would make the echo boot state depend on this package.
 #
-# S21.2 boundary: this file only carries rows that resolve today. The seven governance
-# `mods/tzs-*` hook modules plus `mods/tzs-ponytail` are listed at the bottom as disabled
-# rows, because `ModHookBridge` (S19.2, in flight on a parallel branch) is the plugin that
-# turns a `.tzs-plugin` hook module into a Loader entry. A disabled row is never imported
-# (`vendor/loader/src/config/entry.ts:133`), so booting this bundle cannot fail on a symbol
-# that does not exist yet. S21.2 flips them to enabled once the bridge lands.
+# S21.2 boundary: this file only carries rows that resolve today. The eight governance
+# `mods/tzs-*` hook modules are listed at the bottom as disabled rows on purpose, and they stay
+# disabled: a `.tzs-plugin` hook module exposes `register(on, options)` against the mod API, not
+# a Cordis plugin, so a Loader row cannot mount one whatever the bridge does. They are mounted
+# by `DirectChatService` through `ModHookBridge` (`mods/…/hooks/register.ts` → `mountModHooks`),
+# which `apps/desktop-host/src/index.ts` wires at process start. A disabled row is never
+# imported (`vendor/loader/src/config/entry.ts:133`), so booting this bundle cannot fail on a
+# symbol that does not exist yet.
 
 - insert:
     # ---- sessions and projections -------------------------------------------------------
@@ -102,11 +104,11 @@
     - id: tzs-base:client-modules
       name: '@tzs/client-modules'
 
-    # ---- governance mods (owned by S21.2, gated on the S19.2 bridge) --------------------
-    # Each of these is a `.tzs-plugin` hook module exposing `register(on, options)`, not a
-    # Cordis plugin, so a Loader row cannot mount one on its own. They are listed here so the
-    # roster is complete and reviewable; `disabled: true` keeps the Loader from importing
-    # them, which is what lets this file ship before the bridge exists.
+    # ---- governance mods (owned by S21.2, mounted by the bridge) ------------------------
+    # Each of these is a `.tzs-plugin` hook module exposing `register(on, options)` against the
+    # mod API, not a Cordis plugin, so no Loader row can mount one. They are listed here so the
+    # roster is complete and reviewable; `DirectChatService` mounts them per session through
+    # `ModHookBridge` (`apps/desktop-host/src/index.ts` loads the hook module).
     - id: tzs-base:mod-agents-md
       name: '../../../mods/tzs-agents-md/hooks/register.ts'
       disabled: true

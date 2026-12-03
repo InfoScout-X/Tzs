@@ -247,7 +247,8 @@ describe('@tzs/desktop-host child-process E2E', () => {
       .find(entry => entry.ns === 'tzs.plugins')
     expect(pluginNamespace).toBeDefined()
     expect(Object.keys(pluginNamespace!.value).sort()).toEqual(['bundles', 'enabled', 'local', 'permissions'])
-    expect(pluginNamespace!.value.bundles).toEqual([])
+    // S21.2: a cold profile is seeded with the shipped `tzs-base`, so the projection is not empty.
+    expect(pluginNamespace!.value.bundles).toEqual(['tzs-base'])
     expect(existsSync(join(stateDir, 'profiles', 'desktop', 'cordis.patch.yml'))).toBe(true)
 
     const streamUrl = new URL('/api/remote.mux', url)

@@ -178,6 +178,49 @@ export function initProfile(dir: string, bundles: readonly string[]): void {
   if (!existsSync(workspacePath)) writeFileSync(workspacePath, PROFILE_PNPM_WORKSPACE)
 }
 
+/** Where the bundle installer records every mutation it applied to this profile. */
+const OPERATIONS_LOG_PATH = join('.plugin-manager', 'operations.json')
+
+/**
+ * Whether the installer ever wrote an operation into this profile.
+ *
+ * The log file itself is not the signal: the installer creates it on every launch to hold the
+ * `revision` counter, so an untouched profile still has one with an empty `operations` list.
+ * Only a recorded operation proves the operator installed or removed something.
+ * @param dir - the profile directory.
+ * @returns whether the operations log holds at least one operation.
+ */
+function hasRecordedOperations(dir: string): boolean {
+  const path = join(dir, OPERATIONS_LOG_PATH)
+  if (!existsSync(path)) return false
+  try {
+    const log = JSON.parse(readFileSync(path, 'utf8')) as { operations?: unknown }
+    return Array.isArray(log.operations) && log.operations.length > 0
+  } catch {
+    // An unreadable log may still describe an operator's choice; never seed over that.
+    return true
+  }
+}
+
+/**
+ * Hand a profile that has never carried a selection its installation default (§5.8).
+ *
+ * A profile an earlier release initialized with an empty `bundles` list keeps that list: the
+ * default is written only while nothing proves the operator had a say, i.e. the selection is
+ * still empty *and* the operations log records no install or removal. A recorded operation
+ * survives every restart, so a bundle the operator switched off never comes back.
+ * @param dir - the profile directory.
+ * @param bundles - the default layer list to write when the profile is untouched.
+ * @returns whether the manifest was written.
+ */
+export function seedDefaultBundles(dir: string, bundles: readonly string[]): boolean {
+  if (bundles.length === 0 || !existsSync(join(dir, 'package.json'))) return false
+  if (hasRecordedOperations(dir)) return false
+  if (readProfileBundlesOf('tzs', dir).length > 0) return false
+  writeProfileBundles(dir, bundles)
+  return true
+}
+
 /** Directory where the link backend of an early release projected bundle-carried packages into a profile. */
 const LINK_PROJECTION_DIR = '.tzs-module-fallback'
 
@@ -379,14 +422,16 @@ export function resolveBundleDir(
  * @param binName - the diagnostic prefix on thrown errors.
  * @param dir - absolute profile package directory.
  * @param installAnchor - absolute path of the owning tzs app's package.json.
- * @param options - `userLayer: false` skips reading `cordis.patch.yml`.
+ * @param options - `userLayer: false` skips reading `cordis.patch.yml`;
+ * `resolveBundle` answers for bundles the app itself ships, before the
+ * dependency walk would report them missing.
  * @returns the successfully loaded bundle layers and optional user patch layer.
  */
 export function loadProfileDirectory(
   binName: string,
   dir: string,
   installAnchor: string,
-  options: { userLayer?: boolean } = {},
+  options: { userLayer?: boolean; resolveBundle?: (packageName: string) => string | undefined } = {},
 ): Profile {
   const bundles = readProfileBundlesOf(binName, dir)
   const layers: ProfileLayer[] = []
@@ -394,7 +439,8 @@ export function loadProfileDirectory(
   const exemptions = bundles.length === 0 ? {} : readProfileVersionExemptions(dir)
   for (const packageName of bundles) {
     try {
-      const packageDir = resolveBundleDir(binName, packageName, installAnchor, dir)
+      const packageDir = options.resolveBundle?.(packageName)
+        ?? resolveBundleDir(binName, packageName, installAnchor, dir)
       const bundleManifest = readProfileManifest(binName, packageDir)
       const bundle = readPackageBundle(bundleManifest)
       if (bundle === undefined) {
