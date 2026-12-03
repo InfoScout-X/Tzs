@@ -284,7 +284,8 @@ describe('restore keeps the target untouched when it gives up', () => {
     expect((wrongPassphrase as Error).message).toContain('cannot be opened')
 
     const bytes = await readFile(archive)
-    bytes[bytes.length - 1] ^= 0xff
+    const last = bytes.length - 1
+    bytes.writeUInt8((bytes[last] ?? 0) ^ 0xff, last)
     const tampered = join(root, 'tampered.tzs-backup')
     await writeFile(tampered, bytes)
     const corrupted = await restoreStateBackup(tampered, {

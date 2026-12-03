@@ -226,7 +226,7 @@ describe('state backup', () => {
       files: [{ path: '../escape.txt', sha256: sha256Hex(body), sizeBytes: body.length }],
       schemaVersions: {},
     }
-    const crafted = encryptContainer(packArchive({ manifest, credentials: null, bodies: [body] }), PASSPHRASE)
+    const crafted = encryptContainer(packArchive({ manifest, credentials: [], bodies: [body] }), PASSPHRASE)
     const craftedPath = join(await scratchDir('crafted'), 'state.tzs-backup')
     await writeFile(craftedPath, crafted)
     const traversal = await expectE29(restoreStateBackup(craftedPath, { targetStateDir: target, passphrase: PASSPHRASE }))
