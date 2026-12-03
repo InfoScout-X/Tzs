@@ -218,10 +218,23 @@ export class Wave2HostApi {
     return page
   }
   async sessionFragment(sessionId: string, seq: PagedSessionIndexEntry['seq'], signal: AbortSignal): Promise<PagedSessionMessage | undefined> {
-    const query = new URLSearchParams({ seqs: String(seq), limit: '1' })
-    const page = await this.client.get<PagedSessionPage>(`${sessionPath(sessionId)}/pages?${query}`, signal)
-    if (page.kind !== 'full' || !Array.isArray(page.items)) throw new Error('Invalid session fragment')
-    return page.items.find(item => item.seq === seq)
+    return (await this.sessionFragments(sessionId, [seq], signal))[0]
+  }
+  async sessionFragments(sessionId: string, seqs: readonly number[], signal: AbortSignal): Promise<readonly PagedSessionMessage[]> {
+    if (seqs.length === 0) return []
+    if (seqs.length > 20) throw new RangeError('Expected up to 20 fragment sequences')
+    const query = new URLSearchParams({ seqs: seqs.join(','), limit: String(seqs.length) })
+    const items: PagedSessionMessage[] = []
+    const wanted = new Set(seqs)
+    do {
+      signal.throwIfAborted()
+      const page = await this.client.get<PagedSessionPage>(`${sessionPath(sessionId)}/pages?${query}`, signal)
+      if (page.kind !== 'full' || !Array.isArray(page.items)) throw new Error('Invalid session fragment')
+      for (const item of page.items) if (wanted.delete(item.seq)) items.push(item)
+      if (page.nextCursor === null || wanted.size === 0) return items
+      if (Number(page.nextCursor) <= Number(query.get('cursor') ?? -1) || page.items.length === 0) throw new Error('Invalid session fragment cursor')
+      query.set('cursor', page.nextCursor)
+    } while (true)
   }
   continueSession(sessionId: string, continuationAt: { readonly seq: number; readonly parentSeq?: number; readonly path: readonly number[] }): Promise<{ readonly sessionId: string }> {
     return this.client.rpc('session/fork', { request: { sessionId, atSeq: continuationAt.seq } })

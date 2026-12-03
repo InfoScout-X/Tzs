@@ -17,11 +17,12 @@ export function layoutSessionMap(graph: SessionMapGraph): ReadonlyMap<number, { 
   return placed
 }
 
-export function SessionMap({ api, sessionId, zh, onContinued }: {
+export function SessionMap({ api, sessionId, zh, onContinued, fork }: {
   readonly api: Wave2HostApi
   readonly sessionId: string
   readonly zh: boolean
   readonly onContinued: (sessionId: string) => void
+  readonly fork?: (seq: number) => Promise<string>
 }): React.ReactElement {
   const [rows, setRows] = useState<readonly PagedSessionIndexEntry[]>([])
   const [cursor, setCursor] = useState<string | null>()
@@ -91,7 +92,8 @@ export function SessionMap({ api, sessionId, zh, onContinued }: {
           const continuation = graph.continuationAt(node.seq)
           if (continuation === undefined) return
           setBusy(true); setError('')
-          void api.continueSession(sessionId, continuation).then(result => onContinued(result.sessionId), () => {
+          const request = fork?.(continuation.seq) ?? api.continueSession(sessionId, continuation).then(result => result.sessionId)
+          void request.then(onContinued).catch(() => {
             setError(zh ? '无法从此节点继续。' : 'Could not continue from this node.')
           }).finally(() => setBusy(false))
         }}>{zh ? '从此节点分叉继续' : 'Fork and continue here'}</button>

@@ -201,9 +201,10 @@ it('unmounts offscreen message bodies in a 1,000-row paged history', async () =>
       nextCursor: start + 100 < 1000 ? String(start + 99) : null,
     }
   })
-  const fragment = vi.spyOn(api, 'sessionFragment').mockImplementation(async (_id, seq) => ({
-    seq, kind: 'user/message', preview: '', parts: [{ kind: 'text', text: 'Message body ' + seq }], truncated: false,
-  }))
+  const message = (seq: number) => ({ seq, kind: 'user/message', preview: '',
+    parts: [{ kind: 'text' as const, text: 'Message body ' + seq }], truncated: false })
+  const fragment = vi.spyOn(api, 'sessionFragment').mockImplementation(async (_id, seq) => message(seq))
+  const batch = vi.spyOn(api, 'sessionFragments').mockImplementation(async (_id, seqs) => seqs.map(message))
   await render(<div className="tzs-conv-stream">
     <PagedHistory api={api} sessionId="s-1" labels={getPrimitiveLabels('en').markdown} zh={false} />
   </div>)
@@ -217,12 +218,14 @@ it('unmounts offscreen message bodies in a 1,000-row paged history', async () =>
     const row = rows[seq]!
     const observer = observers.get(row)
     expect(observer).toBeDefined()
-    await act(async () => observer?.([{ target: row, isIntersecting } as IntersectionObserverEntry], {} as IntersectionObserver))
+    await act(async () => { observer?.([{ target: row, isIntersecting } as IntersectionObserverEntry], {} as IntersectionObserver) })
     return row
   }
   for (const seq of [0, 500, 999]) {
     scroller.scrollTop = seq * 100
     const row = await visit(seq, true)
+    if (seq === 500) await visit(501, true)
+    await act(async () => new Promise(resolve => setTimeout(resolve, 75)))
     expect(row.textContent).toContain('Message body ' + seq)
     vi.spyOn(row, 'getBoundingClientRect').mockReturnValue({ height: 100 } as DOMRect)
     scroller.scrollTop += 100
@@ -230,5 +233,6 @@ it('unmounts offscreen message bodies in a 1,000-row paged history', async () =>
     expect(row.textContent).toBe('')
     expect(row.style.height).toBe('100px')
   }
-  expect(fragment.mock.calls.map(([, seq]) => seq)).toEqual([0, 500, 999])
+  expect(fragment.mock.calls.map(([, seq]) => seq)).toEqual([0, 999])
+  expect(batch).toHaveBeenCalledExactlyOnceWith('s-1', [500, 501], expect.any(AbortSignal))
 })

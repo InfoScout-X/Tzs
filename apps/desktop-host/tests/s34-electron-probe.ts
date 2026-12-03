@@ -101,6 +101,7 @@ export async function probeElectron({ state, root, id, env, firstSeq }: {
     expect(await clickButton(dialog, '^分页历史$|^Paged history$')).toBe(true)
     await evaluate('performance.setResourceTimingBufferSize(6000)')
     const history = '.tzs-wave2-row .tzs-viewport-message'
+    const mapSnapshot = async () => evaluate('({ dialog: document.querySelector("dialog.tzs-wave2-dialog[open]")?.innerText.slice(0, 600), resources: performance.getEntriesByType("resource").filter(r => /\\/index\\?|\\/fork/.test(r.name)).slice(-6).map(r => [new URL(r.name).pathname, r.responseStatus, r.duration]), map: document.querySelectorAll(".tzs-session-map-node").length })')
     for (let pageNumber = 1; pageNumber <= 11; pageNumber++) {
       await wait(async () => await evaluate<number>(`document.querySelectorAll(${JSON.stringify(history)}).length`) >= Math.min(100 * pageNumber, 1000) ? true : undefined, 'history page ' + pageNumber)
       if (!(await clickButton(dialog, '加载下一页|Load next page'))) break
@@ -110,8 +111,9 @@ export async function probeElectron({ state, root, id, env, firstSeq }: {
     const viewport = await evaluate<{ height: number; rows: number }>('({ height: document.querySelector("dialog.tzs-wave2-dialog[open]").clientHeight, rows: document.querySelectorAll(".tzs-wave2-row").length })')
     console.info('S34 Electron viewport ' + JSON.stringify(viewport))
     expect(viewport.height).toBeGreaterThan(0)
+    const required = 1000
     let visited = 0
-    for (let start = 0; start < 1000; start += 10) {
+    for (let start = 0; start < required; start += 10) {
       visited += await evaluate<number>(`(async () => {
         const rows = [...document.querySelectorAll(${JSON.stringify(history)})].slice(-1000)
         let observed = 0
@@ -142,21 +144,28 @@ export async function probeElectron({ state, root, id, env, firstSeq }: {
       throw error
     })
     console.info('S34 Electron scroll ' + JSON.stringify({ visited, ...reclaimed }))
-    expect(visited).toBe(1000)
+    expect(visited).toBe(required)
     expect(reclaimed.fragments).toBeGreaterThan(0)
     expect(await clickButton(dialog, '^会话地图$|^Map$')).toBe(true)
-    await wait(async () => await evaluate<boolean>('Boolean(document.querySelector(".tzs-session-map-node"))') ? true : undefined, 'map reloaded')
+    await wait(async () => await evaluate<boolean>('Boolean(document.querySelector(".tzs-session-map-node"))') ? true : undefined, 'map reloaded', 35_000).catch(async (error: unknown) => { console.info('S34 Electron map diagnostic', await mapSnapshot()); throw error })
     await evaluate(`[...document.querySelectorAll('.tzs-session-map-node')].find(b => b.textContent.startsWith('#${firstSeq + 1} ')).click()`)
     expect(await clickButton(dialog, '设为对比分支|Set comparison branch')).toBe(true)
     await evaluate(`[...document.querySelectorAll('.tzs-session-map-node')].find(b => b.textContent.startsWith('#${firstSeq + 2} ')).click()`)
     expect(await evaluate<number>('document.querySelectorAll("[data-branch=left], [data-branch=right]").length')).toBeGreaterThan(1)
+    await evaluate(`(() => { const original = fetch; window.__m22Fork = []; window.fetch = async (...args) => { const response = await original(...args); if (String(args[0]).includes('session/fork')) { const body = await response.clone().json(); window.__m22Fork.push({ status: response.status, result: body.result }); } return response; }; })()`)
     expect(await clickButton(dialog, '从此节点分叉|Fork and continue')).toBe(true)
-    const childSession = await wait(async () => evaluate<string | undefined>(`(() => {
-      if (document.querySelector(${JSON.stringify(dialog)})) return
-      const row = document.querySelector('[data-row-key^="session:"][aria-selected="true"]')
-      const key = row?.getAttribute('data-row-key')
-      return key && key !== ${JSON.stringify('session:' + id)} ? key : undefined
-    })()`), 'forked session selected')
+    type ForkResponse = { status: number; result?: { ok: boolean; value?: { sessionId: string }; error?: unknown } }
+    const fork = await wait(async () => evaluate<ForkResponse | undefined>('window.__m22Fork[0]'), 'fork RPC', 35_000)
+    if (fork.result?.ok !== true || fork.result.value === undefined) throw new Error('Fork failed: ' + JSON.stringify(fork))
+    const childSession = fork.result.value.sessionId
+    expect(childSession).not.toBe(id)
+    await wait(async () => {
+      const selected = await evaluate<string[]>('Array.from(document.querySelectorAll("[data-row-key][aria-selected=true]"), r => r.getAttribute("data-row-key"))')
+      return selected.includes('session:' + childSession) ? true : undefined
+    }, 'forked session selected', 35_000).catch(async (error: unknown) => {
+      console.info('S34 Electron fork diagnostic', await mapSnapshot(), JSON.stringify(fork))
+      throw error
+    })
     console.info('S34 Electron M22 ' + JSON.stringify({ visited, ...reclaimed, switchedMap: true, forked: childSession !== '' }))
 
   } finally {

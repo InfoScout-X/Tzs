@@ -74,3 +74,28 @@ node --max-old-space-size=2048 node_modules/vitest/vitest.mjs run --config vites
 ```
 
 整改后的边界见 [S34 手册补充](../runbooks/S34-SESSION-HISTORY.md)。M22 完整签收还需要明确记录 Electron 交互、真实模型缓存指标及 PR 双平台 CI；不从模拟提供者数据推断真实 KV 命中。
+
+### Windows Electron 最终复测（同一份 SQLite 会话）
+
+| 项目 | 实测 |
+| --- | --- |
+| SQLite 事件有效载荷 | 54,651,052 B（52.12 MiB；Host 配置不压缩） |
+| 真实 Host HTTP | 1,000 条索引及正文完整，首尾可读；索引遍历 325.7 ms；最大索引 32,757 B，最大正文 92,632 B |
+| 真实 Electron 浏览窗口 | 视口 685 px，1,002 行（含起始真实轮次的两条消息）；按顺序到达全部 1,000 条种子消息；998 行离屏后正文 DOM 卸载且保留高度 |
+| 正文请求 | 合批前一次记录 1,023 个片段资源并在切地图时遇到 HTTP 429；合批后 223 个正文资源，地图可切回 |
+| 地图与分支 | 从历史切回地图、选择并比较分支、从选定节点 fork；真实 RPC 返回独立子会话 ID，客户端选中该 ID |
+| 模型调用 | 起始轮次确实请求了回环模型；滚动、地图切换与 fork 的调用增量是 0。未测真实 provider 在后续推理中的 KV 命中或重建量 |
+
+真机复测修正了三个缺陷：把地图弹窗从悬停动作栏移到页面根节点；地图续接使用现有会话客户端服务登记子会话，再导航；把相邻可见正文请求合并，每批至多 20 条、需要时沿 Host 字节预算游标继续。取消仍按可见行/会话生命周期发生，未调整服务器限流阈值。
+
+复测命令（Windows、Electron 安装位置可替换）：
+
+```powershell
+pnpm run build:desktop-electron
+$env:TZS_M22_ELECTRON = 'D:\PATH\electron\electron.exe'
+node --max-old-space-size=2048 node_modules/vitest/vitest.mjs run --config vitest.e2e.config.ts apps/desktop-host/tests/v03-host-api.e2e.spec.ts --pool=threads --maxWorkers=1 --disableConsoleIntercept
+```
+
+构建退出 0，真实 HTTP 和 Electron 联合回归退出 0，4/4，0 跳过，Vitest 总耗时 66.24 s。最终分层回归退出 0，52/52，0 跳过，11.72 s；20 条以内的合批及字节预算续页纳入回归。该轮文件归档基准：6,795 B 压缩 / 52,428,800 B 解码，索引 128.0 ms，采样 RSS 增量 19,369,984 B（18.47 MiB），最大响应 461,469 B。Host 聚合、Client 聚合、lint、identity、reuse 和补丁格式均通过本地检查。
+
+真实 Electron 是 Windows 桌面构建，不是 jsdom；操作由本机调试接口驱动，未做手动滚轮帧率或浏览器长时堆测量。标准双平台 CI 跑 Host 回归；实际桌面窗口步骤是本地 opt-in。Ubuntu/Windows 最新提交结果由 PR #29 检查记录为准。真实模型 `cache_read_input_tokens` / `cache_creation_input_tokens` 或等价 KV 指标尚缺，M22 不作整项签收。
