@@ -41,11 +41,12 @@ import type {
   TzsHostClient,
   WorkspaceFileEntry,
 } from '../api/host-client.ts'
+import { SessionMap } from './SessionMap.tsx'
 import type { Locale } from '../shell/AppShell.tsx'
 import { parseGitDiffToHunks } from '../components/diff-parser.ts'
 import { getPrimitiveLabels } from '../components/primitive-labels.ts'
 
-export type WorkbenchTabKind = 'files' | 'diff' | 'terminal' | 'browser' | 'deliverables'
+export type WorkbenchTabKind = 'files' | 'diff' | 'terminal' | 'browser' | 'deliverables' | 'session-map'
 
 export interface RightWorkbenchProps {
   readonly client: TzsHostClient | null
@@ -53,6 +54,8 @@ export interface RightWorkbenchProps {
   readonly runLog: TicketRunLog | null
   readonly ticketArtifacts: readonly { readonly kind: string; readonly uri: string }[]
   readonly locale: Locale
+  readonly sessionId?: string | undefined
+  readonly onSessionContinued?: ((sessionId: string) => void) | undefined
   readonly requestedTab?: WorkbenchTabKind | undefined
   readonly requestedTabNonce?: number | undefined
   readonly onClose: () => void
@@ -115,6 +118,8 @@ export function RightWorkbench({
   runLog,
   ticketArtifacts,
   locale,
+  sessionId,
+  onSessionContinued,
   requestedTab,
   requestedTabNonce,
   onClose,
@@ -156,6 +161,9 @@ export function RightWorkbench({
   )
 
   const [activeSegment, setActiveSegment] = useState<WorkbenchTabKind>('files')
+  useEffect(() => {
+    if (sessionId === undefined && activeSegment === 'session-map') setActiveSegment('files')
+  }, [activeSegment, sessionId])
 
   useEffect(() => {
     const activePane = snapshot.state.nodes[snapshot.state.activePaneId]
@@ -166,7 +174,7 @@ export function RightWorkbench({
         tab?.kind === 'diff' ||
         tab?.kind === 'terminal' ||
         tab?.kind === 'browser' ||
-        tab?.kind === 'deliverables'
+        tab?.kind === 'deliverables' || tab?.kind === 'session-map'
       ) {
         setActiveSegment(tab.kind)
       }
@@ -181,6 +189,7 @@ export function RightWorkbench({
         terminal: zh ? '终端' : 'Terminal',
         browser: zh ? '浏览器' : 'Browser',
         deliverables: zh ? '产物' : 'Outputs',
+        'session-map': zh ? '会话地图' : 'Session map',
       }
       controller.openContent({
         contentId: kind,
@@ -973,6 +982,7 @@ export function RightWorkbench({
               { value: 'terminal', label: zh ? '终端' : 'Terminal', id: 'wb-tab-term', panelId: 'wb-panel' },
               { value: 'browser', label: zh ? '浏览器' : 'Browser', id: 'wb-tab-browser', panelId: 'wb-panel' },
               { value: 'deliverables', label: zh ? '产物' : 'Outputs', id: 'wb-tab-out', panelId: 'wb-panel' },
+              ...(sessionId === undefined ? [] : [{ value: 'session-map' as const, label: zh ? '会话地图' : 'Session map', id: 'wb-tab-map', panelId: 'wb-panel' }]),
             ]}
           />
         </div>
@@ -981,7 +991,10 @@ export function RightWorkbench({
         </Button>
       </div>
 
-      <div id="wb-panel" style={{ flex: 1, minHeight: 0, position: 'relative', overflow: 'hidden' }}>
+      {activeSegment === 'session-map' && client !== null && sessionId !== undefined && onSessionContinued !== undefined
+        ? <SessionMap key={sessionId} api={client.wave2} sessionId={sessionId} zh={zh} onContinued={onSessionContinued} />
+        : null}
+      <div id="wb-panel" hidden={activeSegment === 'session-map'} style={{ flex: 1, minHeight: 0, position: 'relative', overflow: 'hidden' }}>
         <DockSurface
           state={snapshot.state}
           canSplit={snapshot.canSplit}

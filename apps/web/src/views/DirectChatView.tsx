@@ -56,6 +56,10 @@ import type {
   TzsHostClient,
   WorkspaceFileEntry,
 } from '../api/host-client.ts'
+import { CheckpointControls, checkpointAnchors, useCheckpoints } from './CheckpointControls.tsx'
+import { ChatFailureBanner } from './ChatFailureBanner.tsx'
+import { PagedHistory, ViewportMessage } from './ViewportHistory.tsx'
+import { chatFailure, type ChatFailure, type ModelRoute } from '../api/wave2.ts'
 import type { Locale } from '../shell/AppShell.tsx'
 import type { WorkbenchTabKind } from './RightWorkbench.tsx'
 import { getPrimitiveLabels } from '../components/primitive-labels.ts'
@@ -264,7 +268,7 @@ type ChatTimelineItem =
   | { readonly kind: 'system'; readonly key: string; readonly command: string; readonly text: string }
   | { readonly kind: 'steer'; readonly key: string; readonly text: string }
   | { readonly kind: 'followup'; readonly key: string; readonly text: string }
-  | { readonly kind: 'error'; readonly key: string; readonly text: string }
+  | { readonly kind: 'error'; readonly key: string; readonly text: string; readonly failure: ChatFailure }
   | { readonly kind: 'cancelled'; readonly key: string; readonly text: string }
 
 function tryParseJson(raw: string): Record<string, unknown> | undefined {
@@ -632,6 +636,12 @@ export function DirectChatView({
   const labels = getPrimitiveLabels(locale)
 
   const [detail, setDetail] = useState<DirectSessionDetail | null>(initialDetail ?? null)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const checkpointRevision = detail?.events.findLast(event => event.kind === 'workspace/checkpoint_ready')?.seq ?? -1
+  const checkpoints = useCheckpoints(client.wave2, sessionId, checkpointRevision)
+  const checkpointByRow = useMemo(() => checkpointAnchors(detail?.events ?? [], checkpoints), [detail?.events, checkpoints])
+  const attachedCheckpoints = new Set([...checkpointByRow.values()].map(item => item.checkpointId))
+  const otherCheckpoints = checkpoints.filter(item => item.entries.length > 0 && !attachedCheckpoints.has(item.checkpointId))
   const [draft, setDraft] = useState('')
   const [caretIndex, setCaretIndex] = useState(0)
   const [deliveryMode, setDeliveryMode] = useState<DirectMessageDelivery>('steer')
@@ -719,7 +729,8 @@ export function DirectChatView({
           evt.kind === 'turn-finished' ||
           evt.kind === 'turn-cancelled' ||
           evt.kind === 'turn-error' ||
-          evt.kind === 'title-updated'
+          evt.kind === 'title-updated' ||
+          evt.kind === 'workspace/checkpoint_ready'
         ) {
           void loadSession()
           onSessionMutated?.()
@@ -896,6 +907,7 @@ export function DirectChatView({
           kind: 'error',
           key: `err-${String(ev.seq)}`,
           text: typeof ev.payload['error'] === 'string' ? ev.payload['error'] : 'Direct Chat turn failed',
+          failure: chatFailure(ev.payload),
         })
       } else if (ev.kind === 'turn-cancelled') {
         for (let i = 0; i < items.length; i += 1) {
@@ -1003,6 +1015,23 @@ export function DirectChatView({
     } finally {
       setBusy(false)
     }
+  }
+
+  const selectCandidate = async (route: ModelRoute): Promise<void> => {
+    const next = await client.wave2.selectSession(sessionId, route)
+    setDetail(next)
+    await client.wave2.selectDefault(route)
+    onSessionMutated?.()
+  }
+  const previousPrompt = timeline.findLast(item => item.kind === 'user')
+  const resend = async (): Promise<void> => {
+    if (previousPrompt === undefined) return
+    const attachments = previousPrompt.attachments.map(item => item.attachmentId)
+    await client.post('/api/v1/sessions/' + encodeURIComponent(sessionId) + '/messages', {
+      text: previousPrompt.text, delivery: 'prompt', attachments, fileReferences: previousPrompt.fileReferences,
+    })
+    await loadSession()
+    onSessionMutated?.()
   }
 
   const handleCancelTurn = async (): Promise<void> => {
@@ -1173,6 +1202,9 @@ export function DirectChatView({
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
           {onOpenWorkbenchTab !== undefined && (
             <>
+              <Button variant="ghost" size="sm" onClick={() => onOpenWorkbenchTab('session-map')}>
+                {zh ? '会话地图' : 'Session map'}
+              </Button>
               <Button variant="ghost" size="sm" onClick={() => onOpenWorkbenchTab('terminal')}>
                 <span>{zh ? '终端' : 'Terminal'}</span>
               </Button>
@@ -1203,6 +1235,15 @@ export function DirectChatView({
       {/* Main conversation timeline */}
       <div className="tzs-conv-stream">
         <div className="tzs-conv-inner">
+          {otherCheckpoints.length > 0 && <details>
+            <summary>{zh ? '其他工作区检查点' : 'Other workspace checkpoints'}</summary>
+            {otherCheckpoints.map(item => <CheckpointControls key={item.checkpointId} api={client.wave2}
+              checkpoint={item} zh={zh} disabled={isTurnBusy(detail?.turnState)} />)}
+          </details>}
+          <details onToggle={event => setHistoryOpen(event.currentTarget.open)}>
+            <summary>{zh ? '分页历史' : 'Paged history'}</summary>
+            {historyOpen && <PagedHistory key={sessionId} api={client.wave2} sessionId={sessionId} labels={labels.markdown} zh={zh} />}
+          </details>
           {timeline.length === 0 && (
             <div className="tzs-chat-empty-hint">
               {zh
@@ -1264,9 +1305,12 @@ export function DirectChatView({
               )
             }
             if (item.kind === 'assistant') {
+              const checkpoint = checkpointByRow.get(item.key)
               return (
                 <div key={item.key} style={{ padding: '2px 0' }}>
-                  <MarkdownText text={item.text} streaming={item.streaming} labels={labels.markdown} />
+                  {checkpoint && <CheckpointControls key={checkpoint.checkpointId} api={client.wave2}
+                    checkpoint={checkpoint} zh={zh} disabled={isTurnBusy(detail?.turnState)} />}
+                  <ViewportMessage text={item.text} streaming={item.streaming} labels={labels.markdown} />
                 </div>
               )
             }
@@ -1318,11 +1362,10 @@ export function DirectChatView({
                 </div>
               )
             }
-            return (
-              <div key={item.key} className="tzs-chat-error-banner">
-                {item.text}
-              </div>
-            )
+            const latest = timeline.at(-1) === item && !isTurnBusy(detail?.turnState)
+            return <ChatFailureBanner key={item.key} text={item.text} zh={zh}
+              failure={latest ? item.failure : { ...item.failure, manualCandidates: [] }}
+              onSwitch={selectCandidate} {...(latest && previousPrompt !== undefined ? { onRetry: resend } : {})} />
           })}
 
           {/* Pending Approvals */}

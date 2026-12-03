@@ -13,6 +13,7 @@ import { TzsLocaleService, TzsSlotService, prepareDesktopClientModules } from '@
 import { bootClient } from '@tzs/client-web/src/boot-client.ts'
 import { mountClient } from '@tzs/client-web/src/mount.ts'
 import { installHostTransport } from './api/host-transport.ts'
+import { mountWave2Seats } from './plugins/wave2-seats.tsx'
 import { mountHostClientPlugins } from './plugins/kernel-plugins.ts'
 import { mountIconSprite } from './brand/icon-sprite.ts'
 import { TzsBrandPlugin } from './brand/TzsBrand.tsx'
@@ -56,6 +57,7 @@ async function boot(container: HTMLElement): Promise<void> {
     if (prepared !== undefined) {
       await bootClient({ ctx, modules: prepared.modules, manifest: prepared.manifest })
       ctx.plugin(TzsBrandPlugin)
+      mountWave2Seats(ctx, connection)
       await mountClient(ctx, container)
       // Spec `:706`: external client plugins mount once their services are ready, then
       // report through `POST /api/v1/plugins/client-status`. AppShell does this for the

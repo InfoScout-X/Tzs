@@ -14,6 +14,7 @@
 import { memo, useMemo, useRef } from 'react'
 import type { ReactNode } from 'react'
 import clsx from 'clsx'
+import { ConversationLru, MARKDOWN_CACHE_LIMIT, MAX_CACHEABLE_MESSAGE_BYTES, utf8Bytes } from './conversation-cache.ts'
 import { copyKatexAsTex } from './copy-tex.ts'
 import { IncrementalMarkdownParser } from './incremental.ts'
 import { parseGfm, parseGfmWithMath } from './parse.ts'
@@ -27,6 +28,28 @@ import css from './MarkdownText.module.css'
 
 export type { MarkdownCodeLabels, MarkdownFileMentions, MarkdownLabels, MarkdownPathImages } from './render.tsx'
 
+interface CachedMarkdown {
+  readonly document: ReturnType<typeof parseGfmWithMath>
+  readonly renders: WeakMap<MarkdownLabels, { full?: WeakRef<ReactNode[]>; withoutHtml?: WeakRef<ReactNode[]> }>
+}
+
+const markdownCache = new ConversationLru<string, CachedMarkdown>(MARKDOWN_CACHE_LIMIT)
+
+function settledDocument(text: string): CachedMarkdown {
+  if (text.length <= MAX_CACHEABLE_MESSAGE_BYTES) {
+    const bytes = utf8Bytes(text)
+    if (bytes <= MAX_CACHEABLE_MESSAGE_BYTES) {
+      const cached = markdownCache.get(text)
+      if (cached !== undefined) return cached
+      const document = parseGfmWithMath(text)
+      const result: CachedMarkdown = { document, renders: new WeakMap() }
+      markdownCache.put(text, result, bytes + utf8Bytes(JSON.stringify(document)), bytes)
+      return result
+    }
+  }
+  return { document: parseGfmWithMath(text), renders: new WeakMap() }
+}
+
 /** One settled full render: parse with math, resolve references, append the footnote section. */
 function renderSettled(
   text: string,
@@ -35,7 +58,13 @@ function renderSettled(
   pathImages: MarkdownPathImages | undefined,
   omitHtml: boolean,
 ): ReactNode[] {
-  const root = parseGfmWithMath(text)
+  const cached = settledDocument(text)
+  const renderKey = omitHtml ? 'withoutHtml' : 'full'
+  const canReuse = fileMentions === undefined && pathImages === undefined
+  const renders = canReuse ? cached.renders.get(labels) ?? {} : undefined
+  const existing = renders?.[renderKey]?.deref()
+  if (existing !== undefined) return existing
+  const root = cached.document
   const targets = createReferenceTargets()
   collectReferenceTargets(root.children, targets)
   const context: MarkdownRenderContext = {
@@ -57,7 +86,13 @@ function renderSettled(
     false,
   )
   const section = renderFootnoteSection(context)
-  return section === null ? blocks : [...blocks, '\n', section]
+  const children = section === null ? blocks : [...blocks, '\n', section]
+  if (renders !== undefined) {
+    // React keeps an element's render owner. A weak value frees that owner when its message unmounts.
+    renders[renderKey] = new WeakRef(children)
+    cached.renders.set(labels, renders)
+  }
+  return children
 }
 
 /**

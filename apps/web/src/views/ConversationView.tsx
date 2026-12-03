@@ -18,7 +18,6 @@ import {
   IconStopFillRegular,
   IconThinkOutlineRegular,
   JsonTree,
-  MarkdownText,
   ReadBlock,
   RiskConfirmation,
   SearchBlock,
@@ -29,6 +28,8 @@ import {
   languageForPath,
 } from '@tzs/client-ui-primitives'
 import type { TicketDetail, TicketRunEvent, TicketRunLog, TzsHostClient } from '../api/host-client.ts'
+import { CheckpointControls, checkpointAnchors, useCheckpoints } from './CheckpointControls.tsx'
+import { ViewportMessage } from './ViewportHistory.tsx'
 import type { Locale } from '../shell/AppShell.tsx'
 import { getPrimitiveLabels } from '../components/primitive-labels.ts'
 import { parseGitDiffToHunks } from '../components/diff-parser.ts'
@@ -210,6 +211,10 @@ export function ConversationView({
   const [detail, setDetail] = useState<TicketDetail | null>(null)
   const [runLog, setRunLog] = useState<TicketRunLog | null>(null)
   const [events, setEvents] = useState<readonly TicketRunEvent[]>([])
+  const checkpointEvent = events.findLast(event => event.kind === 'workspace/checkpoint_ready')
+  const checkpointSession = checkpointEvent?.payload['sessionId']
+  const checkpoints = useCheckpoints(client.wave2, typeof checkpointSession === 'string' ? checkpointSession : undefined, checkpointEvent?.seq ?? -1)
+  const checkpointByRow = useMemo(() => checkpointAnchors(events, checkpoints), [events, checkpoints])
   const [replyText, setReplyText] = useState('')
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -547,9 +552,11 @@ export function ConversationView({
               )
             }
             if (item.kind === 'assistant') {
+              const checkpoint = checkpointByRow.get(item.key)
               return (
                 <div key={item.key} style={{ padding: '2px 0' }}>
-                  <MarkdownText text={item.text} streaming={item.streaming} labels={labels.markdown} />
+                  {checkpoint && <CheckpointControls key={checkpoint.checkpointId} api={client.wave2} checkpoint={checkpoint} zh={zh} />}
+                  <ViewportMessage text={item.text} streaming={item.streaming} labels={labels.markdown} />
                 </div>
               )
             }
