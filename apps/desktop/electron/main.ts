@@ -1074,6 +1074,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle(SEALED_CREDENTIAL_CHANNELS.unseal, (event, request: unknown) => sealed.unseal(sealedSender(event), request))
 
   ipcMain.handle(CUA_ACTIVITY_CHANNEL, (event, active: unknown) => {
+    if (!isTrustedSender(sealedSender(event)) || typeof active !== 'boolean') return
     if (active === true) cuaActiveWindows.add(event.sender.id)
     else cuaActiveWindows.delete(event.sender.id)
     syncCuaKillSwitch()

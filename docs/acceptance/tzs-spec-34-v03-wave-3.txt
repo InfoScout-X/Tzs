@@ -1,0 +1,71 @@
+Tzs v0.3.x W3B — 发布门禁证据记录
+日期：2026-12-03（Windows 本机，UTC+08:00）
+工作树：D:\MyProject\Test.Project\personal-agent\work\v03-w3b
+分支：feat/v03-w3b-release-gate
+验证基线：c60b8a1d5bc27db6d3b6847f0db876c308b8c28f（已合入 W3A PR #27）
+W3A 原功能分支头：41e9b7478ca313d067d96efdcfbf8c4d1c8113a0
+Wave 0 前 main：82cdd5045866742c94aa142bef28ff1efabec198
+基线 CI：run 47059432071；Ubuntu 144090895027 success（4m03s）；Windows 144090895460 success（7m41s）
+https://github.com/InfoScout-X/Tzs/actions/runs/47059432071
+本文件的基线 CI 不代替 W3B PR 确切提交的 CI。
+
+[基线、安装与源码边界]
+git fetch --no-tags origin main / git merge --ff-only origin/main / git worktree add -b feat/v03-w3b-release-gate <W3B> origin/main：exit 0；HEAD 为 c60b8a1…
+pnpm --version => 11.28.5；node --version => v24.22.3。
+pnpm install --frozen-lockfile --offline：INSTALL_OFFLINE_EXIT=0；698 个包，downloaded 0；平台不适用与既有 workspace 循环提示不等于 lint 警告。
+git diff --exit-code 82cdd5045866742c94aa142bef28ff1efabec198 HEAD -- packages/orchestration/store/：STORE_HISTORICAL_EXIT=0，空。
+Wave 0 前与 W3B 基线的 store 树哈希均为 59d2012d51d293950aab3843fe103cdb6bb1908a；SCHEMA_VERSION = 11。
+git diff --exit-code origin/main -- pnpm-lock.yaml packages/orchestration/store/：PROTECTED_EXIT=0，空。未用 pnpm exec。
+P2：仅在 Electron CUA_ACTIVITY_CHANNEL 加入现有 isTrustedSender 校验（受信任同源 Shell 主帧）和布尔参数判断。未修改桌面执行逻辑。
+
+[构建：初始失败与可复核的恢复]
+pnpm run build --serial：exit 1；host-typert 通过；host-references 子进程 exit 3221225477（0xC0000005），无 TypeScript 诊断。
+NODE_OPTIONS=--jitless pnpm run build --serial：exit 1；同一 host-references 原生异常。
+node --max-old-space-size=4096 node_modules/typescript/bin/tsc -b apps/desktop-host/tsconfig.json apps/cli/tsconfig.json --pretty false：exit -1073741819（同一 Windows 异常）。
+pnpm run build:desktop-electron（首次）：exit 1，ERR_MODULE_NOT_FOUND，缺 @tzs/compat/lib/index.js；未生成可用包。
+恢复：W3A 工作树干净；git diff --exit-code 41e9b7478ca313d067d96efdcfbf8c4d1c8113a0 c60b8a1d5bc27db6d3b6847f0db876c308b8c28f 为空。仅复制 314 个 Git 忽略的 lib 目录作为同源码下的构建输入；随后在 W3B 重新打包。COPY_EXIT=0；不将此称为冷构建成功。
+pnpm run build --scope check --serial：AGGREGATE_CHECK_EXIT=0；host-check 7415 ms、client-check 3226 ms，2 个聚合检查通过。
+pnpm run build:desktop-electron（复测）：ELECTRON_BUILD_EXIT=0；Host runtime 6438 KiB、main.cjs 970.7 KiB、preload.cjs 4.6 KiB，Renderer/Web dist 均生成。Vite 有弃用、浏览器外部化及分块体积提醒，不是 lint 错误。
+
+[静态与合规]
+pnpm run lint：LINT_EXIT=0；没有 lint 警告或错误。
+node tools/identity/gate.mjs .：exit 0；GATE PASS — 0 命中。
+pnpm run check:reuse：exit 0；check:reuse PASS。
+pnpm run verify:cordis-api：exit 0；contract catalog matches。
+pnpm run verify:persistence-format：初次 exit 1（store/lib/index.js 未生成）；准备同树产物后 exit 0；gen-persistence-format: format fingerprint matches。
+pnpm run verify:third-party-notices：exit 0；THIRD_PARTY_NOTICES.md is up to date. 已新增 packages/orchestration/autoloop-kernel/LICENSE 并在 scripts/gen-third-party-notices.ts 注册 agent-autoloop（Copyright (c) 2026 数字生命卡兹克）与 dsh-synapse（Copyright (c) 2026）完整 MIT 声明，scripts/gen-third-party-notices.spec.ts 4/4 PASS。
+许可证扫描：生成声明、受跟踪的许可、清单和锁文件中，严格 AGPL/SPDX 与 GNU Affero 查询无命中（git grep exit 1＝未找到匹配）。上述上游 MIT 版权行及包内 LICENSE 均已随仓分发就绪，未修改 R15 参考目录。
+
+[测试层与输出摘要]
+pnpm run test:contract --pool=threads --maxWorkers=1：CONTRACT_EXIT=0；2 文件、15/15、0 跳过，823 ms。
+pnpm run test:conformance --pool=threads --maxWorkers=1：CONFORMANCE_EXIT=0；2 文件、14/14、0 跳过，1.23 s；预期缺失模块夹具打印告警。
+node --max-old-space-size=2048 node_modules/vitest/vitest.mjs run --config vitest.e2e.config.ts <apps/*/tests/v03-*.e2e.spec.ts> --pool=threads --maxWorkers=1：W3A_E2E_EXIT=0；6 文件、18/18、0 跳过，31.07 s。
+普通 Vitest 配置（同样单 worker）：scripts/package-win-exe.spec.ts、apps/desktop/tests/boot-guard-probe.spec.ts、apps/desktop/tests/cua-kill-switch.spec.ts、packages/orchestration/autoloop-kernel/tests/sim.spec.ts：FOCUSED_UNIT_EXIT=0；4 文件、41/41、0 跳过，10.69 s。
+同一 E2E 配置下 apps/desktop/tests/electron-host-smoke.e2e.spec.ts：PACKAGED_HOST_SMOKE_EXIT=0；1/1、0 跳过，21.39 s；验证包内 Host，不安装 NSIS。
+普通 Vitest 配置（单 worker）：sealed-credential-bridge.spec.ts、doctor/redaction-and-bundle.spec.ts、session-paged-reader/paged-reader.spec.ts：EXTRA_DEFENSIVE_UNIT_EXIT=0；3 文件、37/37、0 跳过，2.39 s。
+
+[M11–M22 原始用例定位]
+M11/K：v03-host-api 三轮改动/20 个文件、SHA-256 对比、E16、强制回滚和 redo。
+M12/L：v03-byok 旧文件迁移、允许的后端策略和重启读回。仅声明测试覆盖，不冒充独立新账户/设备的实测结果。
+M13/M：v03-byok 几类本地传输和开关、429/空流、首字节、不兼容能力 E20/E21。
+M14/N：v03-update-recovery 的签名测试制品、E22、模拟 Host 连续两次退出触发 E23；boot-guard-probe 正常退出回归。
+M15/O：v03-autoloop 的离线 lark-cli 发卡、回调、更新及第九跳 E24；v03-host-api 的锁；sim.spec.ts 100,000 步。
+M16/P：v03-security-cua 的实际规则与四类无害来源夹具、E26/人工审批和可信工作区通行；未实测完整 20 组对抗。
+M17/Q：v03-host-api 的作用域隔离、100 条合并与全部撤销；基线 AME 迁移与查询回归。
+M18/R：v03-maintenance 的诊断 ZIP + E28；redaction-and-bundle.spec.ts 脱敏回归，使用合成数据。
+M19/S：v03-maintenance 的目录锁/数据库锁、损坏容器/错误口令、多种模式及可用时的重密封；未做真实第二用户或跨机跑测。
+M20/T：v03-maintenance 离线回放 5 条，退化回归 E30。
+M21/U：v03-security-cua、cua-kill-switch 使用模拟窗口/按键和真实 Host 子进程 kill 路由；不足以签收原生 Windows UIA 多屏或物理 Esc 时延。
+M22/V：v03-host-api 的 128 KiB 正文分页、游标与 E32；paged-reader 多帧与字节预算、32 MiB 受限预览及拒绝 50 MiB 解码输入；拒绝超限不是成功完成 50 MiB 分页压测。
+M/SYS 完整范围及是否具备签收证据见 docs/runbooks/DOD-REPORT-v03.md。
+
+[NSIS 产物]
+Electron 文件版本 44.7.0；TZS_ELECTRON_PATH=D:\PATH\electron；TZS_MAKENSIS_PATH=D:\PATH\NSIS\makensis.exe。
+pnpm run package:win：PACKAGE_WIN_EXIT=0；校验和清单 SHA256SUMS.txt 与 Get-FileHash 独立核验一致（CHECKSUMS_MATCH=True）。
+apps/desktop/dist/Tzs-Setup-0.2.0-x64.exe | 255696562 bytes | c4545bcfaa833eb49e969c73fc2c9e800dfa21a48c3b1e428cadc59bff2ccbc5 | Authenticode NotSigned
+apps/desktop/dist/win-unpacked/Tzs.exe | 246302208 bytes | 2529b494f4123f152bce346051f7bd855ef95006424a561953cf17c49a3d1ba8 | Authenticode NotSigned
+以上是本地未签名制品，版本取当前桌面清单 0.2.0，未安装、未上传，不等于正式 v0.3.x 发布件。
+
+[Post-document gates]
+node tools/identity/gate.mjs . => exit 0; GATE PASS, 0 hits.
+pnpm run check:reuse => exit 0; check:reuse PASS.
