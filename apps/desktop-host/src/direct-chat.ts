@@ -899,6 +899,15 @@ export class DirectChatService {
 
   // ---------------------------------------------------------------- sessions
 
+  /** Sessions holding live work, for the window-close decision (§12.3 step 7). */
+  countActiveSessions(): number {
+    let count = 0
+    for (const session of this.sessions.values()) {
+      if (session.running || session.followupQueue.length > 0) count += 1
+    }
+    return count
+  }
+
   listSessionMetadata(signal: AbortSignal): readonly SessionSummary[] {
     signal.throwIfAborted()
     const items = [...this.sessions.values()].map(({ record, handle, running }) => {

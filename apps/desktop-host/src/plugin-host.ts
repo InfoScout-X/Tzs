@@ -10,6 +10,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -100,20 +101,32 @@ const DESKTOP_PROFILE_BUNDLES = [DESKTOP_BUNDLE] as const
 /** Row inside `tzs-base/cordis.patch.yml` that owns session persistence. */
 const DESKTOP_SESSION_PERSISTENCE_ROW = 'tzs-base:session-persistence'
 
-/** The bundle project `tzs-base` names, as it sits in this checkout. */
-const BUNDLE_CHECKOUT_DIR = fileURLToPath(new URL('../../../packages/util/tzs-base', import.meta.url))
+/**
+ * The bundle project `tzs-base` names: staged beside the runtime bundle inside the installer's
+ * `resources/primary-runtime/packages/util/`, or at the checkout root for a source run.
+ */
+const BUNDLE_CHECKOUT_DIR = resolve(import.meta.dirname, '../../../packages/util/tzs-base')
 
 /**
- * Answer for the bundle this host ships itself (§5.8).
+ * Directory holding the shipped `tzs-base` bundle, resolved once at startup.
  *
  * A desktop install has no registry dependency on `tzs-base` — it ships the project next to the
  * app — so the profile's ordinary dependency walk would report it missing and E11 would skip the
  * base layer. Both the loader and the installer ask this first.
+ */
+const BUNDLE_DIR = [
+  resolve(import.meta.dirname, 'packages/util/tzs-base'),
+  resolve(import.meta.dirname, '../packages/util/tzs-base'),
+  BUNDLE_CHECKOUT_DIR,
+].find(dir => existsSync(join(dir, 'package.json'))) ?? BUNDLE_CHECKOUT_DIR
+
+/**
+ * Answer for the bundle this host ships itself (§5.8).
  * @param packageName - bundle name exactly as the profile manifest spells it.
  * @returns the shipped package directory, or `undefined` to fall through to normal resolution.
  */
 export function resolveDesktopBundle(packageName: string): string | undefined {
-  return packageName === DESKTOP_BUNDLE ? BUNDLE_CHECKOUT_DIR : undefined
+  return packageName === DESKTOP_BUNDLE ? BUNDLE_DIR : undefined
 }
 
 /**

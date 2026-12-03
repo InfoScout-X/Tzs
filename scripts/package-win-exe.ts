@@ -101,6 +101,9 @@ function sha256File(filePath: string): string {
   return hash.digest('hex')
 }
 
+/** Mods the Host mounts by id; nothing else under `mods/` is read at runtime. */
+const SHIPPED_MODS = ['tzs-ponytail', 'tzs-taint-guard']
+
 const requiredPackageFiles = [
   'apps/desktop/build/icon.ico',
   'apps/desktop/dist-electron/main.cjs',
@@ -114,6 +117,10 @@ const requiredPackageFiles = [
   ...['ponytail', 'ponytail-audit', 'ponytail-debt', 'ponytail-review'].map(
     (skill) => `presets/skills/ponytail/skills/${skill}/SKILL.md`,
   ),
+  ...SHIPPED_MODS.map((id) => `mods/${id}/hooks/register.ts`),
+  'mods/tzs-ponytail/hooks/rules.ts',
+  'packages/util/tzs-base/package.json',
+  'packages/util/tzs-base/cordis.patch.yml',
 ]
 
 export function assembleWinUnpacked(
@@ -184,6 +191,21 @@ export function assembleWinUnpacked(
   // primary Route A web SPA (`resources/web-dist/`), bundled presets, third-party notices, and official icons.
   cpSync(join(desktopDir, 'dist-runtime/primary-runtime'), join(resourcesDir, 'primary-runtime'), { recursive: true })
   cpSync(join(repoRoot, 'presets'), join(resourcesDir, 'presets'), { recursive: true })
+  // The Host mounts mods and the base bundle from paths relative to its own `index.mjs`, so they
+  // ride inside `primary-runtime/`: that also puts `@tzs/*` imports in reach of the runtime's
+  // `node_modules`. Tests are not part of the released surface.
+  const runtimeDir = join(resourcesDir, 'primary-runtime')
+  for (const id of SHIPPED_MODS) {
+    cpSync(join(repoRoot, 'mods', id), join(runtimeDir, 'mods', id), {
+      recursive: true,
+      filter: (source) => !source.split(/[\\/]/).includes('tests'),
+    })
+  }
+  const bundleDir = join(runtimeDir, 'packages/util/tzs-base')
+  mkdirSync(bundleDir, { recursive: true })
+  for (const file of ['package.json', 'cordis.patch.yml']) {
+    copyFileSync(join(repoRoot, 'packages/util/tzs-base', file), join(bundleDir, file))
+  }
   copyFileSync(join(repoRoot, 'THIRD_PARTY_NOTICES.md'), join(resourcesDir, 'THIRD_PARTY_NOTICES.md'))
   cpSync(join(repoRoot, 'apps/web/dist'), join(resourcesDir, 'web-dist'), { recursive: true })
   copyFileSync(join(desktopDir, 'build/icon.ico'), join(resourcesDir, 'icon.ico'))

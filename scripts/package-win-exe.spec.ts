@@ -83,6 +83,13 @@ const requiredPayload = [
     const path = `presets/skills/ponytail/skills/${skill}/SKILL.md`
     return [path, path] as const
   }),
+  ...['tzs-ponytail/hooks/register.ts', 'tzs-ponytail/hooks/rules.ts', 'tzs-taint-guard/hooks/register.ts'].map(
+    (path) => [`mods/${path}`, `primary-runtime/mods/${path}`] as const,
+  ),
+  ...['package.json', 'cordis.patch.yml'].map(
+    (file) =>
+      [`packages/util/tzs-base/${file}`, `primary-runtime/packages/util/tzs-base/${file}`] as const,
+  ),
 ] as const
 
 function payloadFixture(): { repoRoot: string; unpackedDir: string } {
