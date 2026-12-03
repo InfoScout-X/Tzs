@@ -1,0 +1,8 @@
+{
+  "name": "tzs-taint-guard",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@tzs/taint-guard": "link:../../packages/security/taint-guard"
+  }
+}
