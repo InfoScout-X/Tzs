@@ -79,14 +79,14 @@ manifest 逐文件摘要（与还原后目标侧逐字节一致，见 §3）与 
 
 `orchestrator: 11` 是本轮修复的直接可见效果：上一轮同一场景记的是 `0`。
 
-明文零暴露核对（容器全字节，Latin1 与 base64 双路；14 个 needle 全部 `false`）：
+明文零暴露核对（容器全字节，Latin1 与 base64 双路；14 个 needle 全部 `false`）：测试口令与两把测试 apiKey 的原文，以及它们所在的账号名、工作区路径、状态目录名、编排 ticket 内容，逐条扫描结果如下。
 
 ```
-s31-cross-user-api-key        s31-cross-user-api-key-two    apiKey
-our-free-model                s31-account-one               s31-account-two
-payloadBase64                 credentials.json              "S31 primary"
-<S31_FIXTURE_PASSPHRASE>      src-home                      previous-machine
-s31.qa.ticket                 S31-QA-1
+<S31_FIXTURE_API_KEY>    <S31_FIXTURE_API_KEY_2>    apiKey
+our-free-model           s31-account-one           s31-account-two
+payloadBase64            credentials.json          "S31 primary"
+<S31_FIXTURE_PASSPHRASE> src-home                  previous-machine
+s31.qa.ticket            S31-QA-1
 ```
 
 即除 scrypt + AES-256-GCM 之外，凭据明文、账号名、工作区路径与状态目录名都未以任何编码泄漏进容器。
