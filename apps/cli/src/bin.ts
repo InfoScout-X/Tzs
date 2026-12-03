@@ -13,6 +13,24 @@ import { resolveConfigPath, loadOverlayPatches } from '@tzs/app-boot'
 import type { PatchOptions } from '@tzs/cordis-plugin-include'
 import { createLaunchEnvironmentSnapshot } from '@tzs/launch-environment'
 import { NAME, runConfig, runProfile, repositoryProfilesDir } from './profile-boot.ts'
+import { autoloopCommand } from './commands/autoloop.ts'
+import { backupCommand, restoreCommand } from './commands/backup.ts'
+import { doctorCommand } from './commands/doctor.ts'
+import { evalCommand } from './commands/eval.ts'
+import { rollbackCommand } from './commands/rollback.ts'
+
+/**
+ * Operational subcommands. A first positional outside this table keeps the
+ * launcher path, so `tzs --profile …` and `tzs <config>` behave as before.
+ */
+const SUBCOMMANDS: Readonly<Record<string, (argv: readonly string[]) => Promise<number>>> = {
+  rollback: rollbackCommand,
+  doctor: doctorCommand,
+  backup: backupCommand,
+  restore: restoreCommand,
+  eval: evalCommand,
+  autoloop: autoloopCommand,
+}
 
 type BootSnapshotMode = 'off' | 'record' | 'replay'
 
@@ -24,7 +42,20 @@ interface LauncherArguments {
 }
 
 function usage(): string {
-  return `usage: ${NAME} [--config <path>] [--patch <file>]... [--profile <name>] [--snapshot <mode>]`
+  return `usage: ${NAME} [--config <path>] [--patch <file>]... [--profile <name>] [--snapshot <mode>]
+       ${NAME} <${Object.keys(SUBCOMMANDS).join('|')}> [options]`
+}
+
+/**
+ * Route to an operational subcommand when the first positional names one.
+ * @param argv - process arguments after the executable.
+ * @returns the subcommand exit code, or undefined when argv is launcher-shaped.
+ */
+async function runSubcommand(argv: readonly string[]): Promise<number | undefined> {
+  const [first] = argv
+  if (first === undefined) return undefined
+  const handler = SUBCOMMANDS[first]
+  return handler === undefined ? undefined : handler(argv.slice(1))
 }
 
 /**
@@ -71,6 +102,8 @@ function collectPatches(patches: readonly string[]): PatchOptions[] {
  * @returns the process exit code.
  */
 export async function main(argv: readonly string[]): Promise<number> {
+  const subcommand = await runSubcommand(argv)
+  if (subcommand !== undefined) return subcommand
   let args: LauncherArguments
   try {
     args = parseLauncherArguments(argv)
