@@ -250,13 +250,8 @@ export function withShortRoot<T>(root: string, use: (shortRoot: string) => T): T
  *
  * @param appVersion - Version written to `DisplayVersion` and the file name.
  * @param payloadRoot - Directory `File /r` walks; a `subst` root keeps it short.
- * @param installerPath - Absolute `OutFile`; same real directory as the default.
  */
-export function renderNsisScript(
-  appVersion: string,
-  payloadRoot: string = UNPACKED_DIR,
-  installerPath: string = installerPathFor(appVersion),
-): string {
+export function renderNsisScript(appVersion: string, payloadRoot: string = UNPACKED_DIR): string {
   return [
     'Unicode True',
     `!define APP_NAME "${APP_NAME}"`,
