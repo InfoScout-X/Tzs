@@ -3,7 +3,7 @@
 ## 1. 结论与验证边界
 
 - **最终候选：** 影响发行件的提交为 `4c88437a9d86866941bc5dca66d9430e564f6115`；分支 `qa/v03-s22-release-signoff` 的头为 `cb632281944327e54426a5461841ebb6d94eafa1`，只在其上追加本文档与验收报告，不含代码或构建配置改动。基线 `260ecb1727677df69a3da19b66b19323292c4cbc`（`origin/main`，已含 [W3A #27](https://github.com/InfoScout-X/Tzs/pull/27) 与 [W3B #28](https://github.com/InfoScout-X/Tzs/pull/28)）。
-- **候选 CI：** 发行件 SHA `4c88437` 对应的 [run 47108030604](https://github.com/InfoScout-X/Tzs/actions/runs/47108030604) 双绿，Ubuntu [4 分 42 秒](https://github.com/InfoScout-X/Tzs/actions/runs/47108030604/job/144258951830)、Windows [7 分 13 秒](https://github.com/InfoScout-X/Tzs/actions/runs/47108030604/job/144258951520)，各 ≤12 分钟。其后仅追加文档提交，各自的双平台运行同样全绿（4m16s/6m43s、4m20s/6m16s），无一次超时或失败。
+- **候选 CI：** 发行件 SHA `4c88437` 对应的 [run 47108030604](https://github.com/InfoScout-X/Tzs/actions/runs/47108030604) 双绿，Ubuntu [4 分 42 秒](https://github.com/InfoScout-X/Tzs/actions/runs/47108030604/job/144258951830)、Windows [7 分 13 秒](https://github.com/InfoScout-X/Tzs/actions/runs/47108030604/job/144258951520)，各 ≤12 分钟。其后提交只改 `docs/`，发行件字节未变，各自的双平台运行也逐次核验为 pass。
 - **S22 结论：** 13 道门禁本机全绿（exit 0）；安装、升级、回退、冷启动、首屏体积、杀 Host 自愈均实测通过。**本候选只能作为未签名测试件交付，不作正式发行件签收**：无代码签名证书（两件产物 `NotSigned`），且 §12.3 八步中三步因三处产品缺陷未通过、两步因外部依赖缺失记阻塞。
 - **与前版差异：** W3B（`c60b8a1`）当时的结论是「暂不签收」，理由是安装器声明 0.2.0、未签名、本机干净构建未复现。本轮把「本机干净全仓构建」补上了（`pnpm run build` exit 0 / 43.1s），并新增了安装后全套实机证据；剩余未签收理由已收敛为签名缺失 + 三处产品缺陷 + 两处外部依赖。
 - **详细逐项签收表、证据索引与缺陷定位见** [`docs/acceptance/tzs-s22-release-v03.md`](../acceptance/tzs-s22-release-v03.md)。
