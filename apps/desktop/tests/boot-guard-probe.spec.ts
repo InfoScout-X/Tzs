@@ -8,8 +8,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { UpdateBootGuardPort, UpdateSlotState } from '@tzs/contracts/src/v03-ports.ts'
-import { BOOT_VERIFICATION_WINDOW_MS } from '@tzs/updater/src/boot-guard.ts'
-import { createBootProbe, type BootAttemptMark } from '../src/boot-guard-probe.ts'
+import { BOOT_VERIFICATION_WINDOW_MS, createBootProbe, type BootAttemptMark } from '../src/boot-guard-probe.ts'
 
 function fakeGuard(options: { readonly pending?: boolean; readonly attempts?: number } = {}) {
   let attempts = options.attempts ?? 0

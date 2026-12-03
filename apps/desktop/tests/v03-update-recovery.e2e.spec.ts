@@ -1,21 +1,24 @@
 // reuse-exempt: Combines the signed update transaction with the desktop boot probe and real child exits.
 import { spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, generateKeyPairSync } from 'node:crypto'
 import { existsSync, rmSync, writeFileSync } from 'node:fs'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
 import { V03_ERROR_CODES } from '@tzs/contracts'
-import { createUpdateBootGuard, readUpdaterState, stageAndActivateUpdate, updaterPaths } from '@tzs/updater'
-import {
-  dropStateDir, makeKeys, makeStateDir, manifestFields, signManifest, startLoopbackServer,
-} from '../../../packages/platform/updater/tests/helpers.ts'
-import { createBootProbe } from '../src/boot-guard-probe.ts'
+import { BOOT_VERIFICATION_WINDOW_MS, createBootProbe } from '../src/boot-guard-probe.ts'
 import { buildCrashEventRecord, createHostChannel } from '../src/crash-recovery.ts'
 
 it('N: rejects a changed artifact and rolls back B after two pre-handshake exits', async () => {
-  const stateDir = await makeStateDir()
-  onTestFinished(() => dropStateDir(stateDir))
+  // Exercise the same built updater that the product ships without importing its Host TS graph.
+  const updaterEntry = new URL('../../../packages/platform/updater/lib/index.js', import.meta.url)
+  const updater = await import(updaterEntry.href) as typeof import('../../../packages/platform/updater/lib/types/index.d.ts')
+  const { createUpdateBootGuard, readUpdaterState, signUpdateManifest, stageAndActivateUpdate, updaterPaths } = updater
+  expect(BOOT_VERIFICATION_WINDOW_MS).toBe(updater.BOOT_VERIFICATION_WINDOW_MS)
+  const stateDir = await mkdtemp(join(tmpdir(), 'tzs-updater-'))
+  onTestFinished(() => rm(stateDir, { recursive: true, force: true }))
   const paths = updaterPaths(stateDir)
   const healthy = 'healthy installation fixture'
   const healthyPath = join(paths.slotsDir, 'A', '1.0.0.bin')
@@ -33,14 +36,27 @@ it('N: rejects a changed artifact and rolls back B after two pre-handshake exits
   const payload = 'process.exitCode = 73\n'
   // The slot stores an opaque executable artifact. A Node fixture supplies a deterministic pre-handshake exit.
   let served = payload.replace('73', '72')
-  const origin = await startLoopbackServer((_req, res) => res.end(served))
-  onTestFinished(() => origin.close())
-  const keys = makeKeys()
-  const manifest = signManifest(manifestFields({
-    artifactUrl: origin.origin + '/artifact.bin', sizeBytes: Buffer.byteLength(payload), sha256: sha(payload),
-  }), keys)
+  const server = createServer((_req, res) => { res.end(served) })
+  onTestFinished(() => new Promise<void>((done, reject) => server.close(error => error ? reject(error) : done())))
+  await new Promise<void>((done, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', done)
+  })
+  const address = server.address()
+  if (address === null || typeof address === 'string') throw new Error('No loopback port')
+  const keys = generateKeyPairSync('ed25519')
+  const publicKeyPem = keys.publicKey.export({ type: 'spki', format: 'pem' }).toString()
+  const fields = {
+    version: '1.2.0', channel: 'stable', releaseDate: '2026-12-01T00:00:00Z', minHostSchemaVersion: 0,
+    artifactUrl: 'http://127.0.0.1:' + String(address.port) + '/artifact.bin',
+    sizeBytes: Buffer.byteLength(payload), sha256: sha(payload),
+  } as const
+  const manifest = {
+    ...fields,
+    ed25519SignatureBase64: signUpdateManifest(fields, keys.privateKey, { allowLoopbackHttp: true }),
+  }
   const install = () => stageAndActivateUpdate({
-    stateDir, manifest, publicKeyPem: keys.publicKeyPem, host: { currentVersion: '1.0.0', hostSchemaVersion: 1 },
+    stateDir, manifest, publicKeyPem, host: { currentVersion: '1.0.0', hostSchemaVersion: 1 },
     allowLoopbackHttp: true, timeoutMs: 5_000,
   })
   await expect(install()).rejects.toMatchObject({ code: V03_ERROR_CODES.E22 })

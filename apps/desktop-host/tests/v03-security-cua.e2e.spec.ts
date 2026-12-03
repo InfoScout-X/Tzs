@@ -13,11 +13,25 @@ import { MockDesktopUiaDriver } from '@tzs/desktop-cua'
 import { launchSecretArgument } from '@tzs/desktop-ipc'
 import type { PreToolDecision, ToolExecution, ToolRunContext } from '@tzs/tools'
 import { displays, node, target, windowOf } from '../../../packages/execution/desktop-cua/tests/fixture.ts'
-import { createCuaKillSwitch, requestHostCuaKill } from '../../desktop/src/cua-kill-switch.ts'
 import { startCua } from '../src/cua-runtime.ts'
 import { loadTaintRuntime } from '../src/taint-runtime.ts'
 
 const root = resolve(import.meta.dirname, '../../..')
+
+interface DesktopKillBridge {
+  createCuaKillSwitch(options: {
+    shortcuts: { register(key: string, callback: () => void): boolean; unregister(key: string): void }
+    kill(): Promise<void>
+    onError?(error: unknown): void
+  }): { arm(): boolean; dispose(): void }
+  requestHostCuaKill(connection: { origin: string; token: string }): Promise<boolean>
+}
+
+function loadDesktopKillBridge(): Promise<DesktopKillBridge> {
+  // Exercise the actual Client module without importing Client sources into the Host TypeScript project.
+  const client = pathToFileURL(join(root, 'apps/desktop/src/cua-kill-switch.ts')).href
+  return import(client) as Promise<DesktopKillBridge>
+}
 
 async function scratch() {
   const dir = await mkdtemp(join(tmpdir(), 'tzs-v03-defensive-'))
@@ -115,6 +129,7 @@ it('U: the Host desktop controller rejects protected targets, requires tainted a
   const stopped = expect(pending).rejects.toMatchObject({ code: V03_ERROR_CODES.E31, reason: 'killed' })
   await expect.poll(() => driver.started).toBe(1)
   let pressEscape: (() => void) | undefined
+  const { createCuaKillSwitch } = await loadDesktopKillBridge()
   const bridge = createCuaKillSwitch({
     shortcuts: { register: (_key, stop) => { pressEscape = stop; return true }, unregister: () => {} },
     kill: async () => runtime.kill(),
@@ -155,7 +170,7 @@ it('U: the desktop Escape bridge reaches the real Host kill endpoint in a child 
   })
   const ready = Promise.withResolvers<{ origin: string; token: string }>()
   let errors = ''
-  child.stderr.setEncoding('utf8').on('data', chunk => { errors = (errors + String(chunk)).slice(-3000) })
+  child.stderr?.setEncoding('utf8').on('data', chunk => { errors = (errors + String(chunk)).slice(-3000) })
   child.on('message', (frame: { type: string; url: string; token: string }) => {
     if (frame.type === 'starting') child.send({ type: 'secret', secret })
     if (frame.type === 'url') ready.resolve({ origin: frame.url, token: frame.token })
@@ -165,6 +180,7 @@ it('U: the desktop Escape bridge reaches the real Host kill endpoint in a child 
   const connection = await ready.promise.finally(() => clearTimeout(timeout))
   let trigger: (() => void) | undefined
   const killed = Promise.withResolvers<boolean>()
+  const { createCuaKillSwitch, requestHostCuaKill } = await loadDesktopKillBridge()
   const bridge = createCuaKillSwitch({
     shortcuts: { register: (key, callback) => { expect(key).toBe('Escape'); trigger = callback; return true }, unregister: () => {} },
     kill: async () => { killed.resolve(await requestHostCuaKill(connection)) },

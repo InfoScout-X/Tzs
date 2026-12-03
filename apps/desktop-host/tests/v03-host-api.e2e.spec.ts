@@ -36,7 +36,7 @@ async function startHost(state: string, options: { args?: string[]; env?: NodeJS
   ], { cwd: root, env: { ...process.env, ...options.env }, stdio: ['ignore', 'ignore', 'pipe', 'ipc'] })
   const exit = once(child, 'exit')
   let stderr = ''
-  child.stderr.setEncoding('utf8').on('data', chunk => { stderr += String(chunk) })
+  child.stderr?.setEncoding('utf8').on('data', chunk => { stderr += String(chunk) })
   const stop = async () => {
     if (child.connected) {
       child.send({ type: 'shutdown' }, error => { if (error && child.exitCode === null) child.kill() })

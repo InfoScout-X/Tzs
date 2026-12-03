@@ -52,7 +52,7 @@ it('L: migrates and writes credentials, then starts a new BYOK runtime with the 
   vi.stubEnv('ANTHROPIC_API_KEY', undefined)
   vi.stubEnv('TZS_MESSAGES_BASE_URL', server.origin)
   vi.stubEnv('TZS_MESSAGES_MODEL', request.model)
-  onTestFinished(() => vi.unstubAllEnvs())
+  onTestFinished(() => { vi.unstubAllEnvs() })
 
   if (!available) {
     const strict = await startDesktopLlmRuntime({ stateDir: dir, sealer, sealPolicyMode: 'strict' })

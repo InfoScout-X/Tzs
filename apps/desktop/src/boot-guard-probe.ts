@@ -25,7 +25,9 @@
  */
 
 import type { UpdateBootGuardPort, UpdateSlotState } from '@tzs/contracts/src/v03-ports.ts'
-import { BOOT_VERIFICATION_WINDOW_MS } from '@tzs/updater/src/boot-guard.ts'
+
+// Mirror the updater's boot contract without importing its Host-only runtime.
+export const BOOT_VERIFICATION_WINDOW_MS = 15_000
 
 /** Result of {@link BootProbe.arm}. */
 export type BootStart =
