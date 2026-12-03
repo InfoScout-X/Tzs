@@ -120,8 +120,13 @@ describe('Packaged Electron Host standalone smoke', () => {
     const byName = (a: { readonly id: string }, b: { readonly id: string }) => a.id.localeCompare(b.id)
     expect(graph.entries.map(row => ({ id: row.id, inject: [...row.inject ?? []].sort() })).sort(byName))
       .toEqual(expectedModules.sort(byName))
-    expect(graph.batches.flatMap(batch => batch.entries).sort())
-      .toEqual(expectedModules.map(row => row.id).sort())
+    // §12.4 keeps the first screen under 6 MB by leaving non-critical rows out of every
+    // initial-load batch: they stay graph entries with a single-resource URL and arrive on
+    // first use, so batches cover a strict subset of the rows.
+    const batched = graph.batches.flatMap(batch => batch.entries)
+    expect(new Set(batched).size).toBe(batched.length)
+    expect(batched.every(id => graph.entries.some(row => row.id === id))).toBe(true)
+    expect(graph.entries.some(row => !batched.includes(row.id))).toBe(true)
 
     for (const row of graph.entries) {
       expect(row.rev).toBeTruthy()
