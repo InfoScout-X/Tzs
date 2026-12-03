@@ -24,6 +24,45 @@ export const CUA_ACTIVITY_CHANNEL = 'tzs:cua-activity'
 /** Host route that aborts the queue and every in-flight desktop action. */
 export const CUA_KILL_PATH = '/api/v1/cua/kill'
 
+/**
+ * Trusted local Shell launch only; reject ambiguous, relative, UNC and device paths.
+ * Renderer activity cannot create a policy or pass this flag to the Host.
+ */
+export function readCuaShellAllowlist(argv: readonly string[], platform: NodeJS.Platform): string | undefined {
+  if (platform !== 'win32') return undefined
+  const flag = '--desktop-cua-allowlist'
+  const matches = argv.filter(arg => arg === flag || arg.startsWith(flag + '='))
+  if (matches.length !== 1 || !matches[0]?.startsWith(flag + '=')) return undefined
+  const path = matches[0].slice(flag.length + 1)
+  return /^[a-z]:[\\/][^\x00-\x1f:*?"<>|]+\.json$/i.test(path) ? path : undefined
+}
+
+/** A Shell may arm only the first Host child, and only once its Esc hook exists. */
+export function createCuaHostLaunchGate(allowlist: string | undefined, board: Pick<CuaKillSwitch, 'arm'>) {
+  let consumed = false
+  let active = false
+  let stopping = false
+  return {
+    get active(): boolean { return active },
+    get stopping(): boolean { return stopping },
+    takeArgs(): readonly string[] {
+      if (consumed) return []
+      consumed = true
+      if (allowlist === undefined || !board.arm()) return []
+      active = true
+      return ['--cua-allowlist', allowlist, '--cua-arm']
+    },
+    beginStop(): boolean {
+      if (!active || stopping) return false
+      stopping = true
+      return true
+    },
+    retire(): void {
+      consumed = true
+      active = false
+    },
+  }
+}
 /** Bound on the loopback kill request; a hung Host must not hold the Shell. */
 export const CUA_KILL_REQUEST_TIMEOUT_MS = 1_000
 

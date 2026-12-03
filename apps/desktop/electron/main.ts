@@ -69,7 +69,9 @@ import {
   type BootProbe,
 } from '../src/boot-guard-probe.ts'
 import {
+  createCuaHostLaunchGate,
   createCuaKillSwitch,
+  readCuaShellAllowlist,
   CUA_ACTIVITY_CHANNEL,
   requestHostCuaKill,
   type CuaKillSwitch,
@@ -148,6 +150,7 @@ let manualReopenRoute: string | undefined
 let initialWindowPending = true
 let bootProbe: BootProbe | undefined
 let killSwitch: CuaKillSwitch | undefined
+let cuaHostLaunch: ReturnType<typeof createCuaHostLaunchGate> | undefined
 let rollbackRelaunched = false
 /** Renderers that declared an active CUA session; the `Esc` accelerator lives only while this is non-empty. */
 const cuaActiveWindows = new Set<number>()
@@ -343,7 +346,7 @@ function handleBootRollback(outcome: BootFailureOutcome): void {
  */
 function syncCuaKillSwitch(): void {
   const switchBoard = killSwitch
-  if (switchBoard === undefined) return
+  if (switchBoard === undefined || cuaHostLaunch?.active === true) return
   if (cuaActiveWindows.size > 0 && !quitting) {
     if (!switchBoard.arm()) recordCrash({ kind: 'main', processType: 'Main', reason: 'cua-hotkey-unavailable' })
     return
@@ -353,13 +356,26 @@ function syncCuaKillSwitch(): void {
 
 /** Fire the Host kill; the token stays in this closure and out of the log. */
 async function triggerCuaKill(): Promise<void> {
+  const launch = cuaHostLaunch
+  const trustedHost = launch?.active === true
+  if (trustedHost && !launch.beginStop()) return
   const connection = managedHost
-  if (connection === undefined) return
+  if (connection === undefined) {
+    // An early Esc must stop a child still in the launch handshake, not be lost.
+    if (trustedHost) app.quit()
+    return
+  }
   try {
     await requestHostCuaKill(connection)
+    if (trustedHost) {
+      launch.retire()
+      killSwitch?.disarm()
+    }
   } catch (error) {
     recordCrash({ kind: 'main', processType: 'Main', reason: 'cua-kill-failed' })
     console.warn('CUA kill request failed:', error instanceof Error ? error.message : 'unknown error')
+    // Never leave an opted-in Host running if its authenticated stop route failed.
+    if (trustedHost) app.quit()
   }
 }
 
@@ -432,12 +448,14 @@ function createSupervisor(): HostSupervisor {
     timers: hostTimers,
     spawn: () => {
       const webDistDir = resolveWebDistDir()
+      const cuaArgs = cuaHostLaunch?.takeArgs() ?? []
       const child = spawn(process.execPath, [
         resolveHostEntryPath(),
         '--state-dir', stateDir,
         '--port', '0',
         '--version', app.getVersion() || '0.1.0',
         '--build', 'desktop-win',
+        ...cuaArgs,
         `--tzs-secret=${secret}`,
         ...(webDistDir === undefined ? [] : ['--web-dist', webDistDir]),
       ], {
@@ -458,6 +476,10 @@ function createSupervisor(): HostSupervisor {
       },
       onExit: (code) => {
         const hadHost = managedHost !== undefined
+        if (cuaHostLaunch?.active === true) {
+          cuaHostLaunch.retire()
+          killSwitch?.disarm()
+        }
         lastHostExit = code
         managedHost = undefined
         // An exit before promotion is a boot failure; after promotion it is a plain crash.
@@ -1116,9 +1138,11 @@ if (!gotSingleInstanceLock) {
 
   app.on('before-quit', (event) => {
     quitting = true
-    killSwitch?.dispose()
     bootProbe?.dispose()
-    if (supervisor === undefined || shutdownComplete) return
+    if (supervisor === undefined || shutdownComplete) {
+      killSwitch?.dispose()
+      return
+    }
     event.preventDefault()
     if (shutdown !== undefined) return
     clearTimeout(pendingProbe)
@@ -1126,6 +1150,7 @@ if (!gotSingleInstanceLock) {
     hostTimers.cancel()
     shutdown = supervisor.stop().finally(() => {
       shutdownComplete = true
+      killSwitch?.dispose()
       tray?.destroy()
       tray = undefined
       app.quit()
@@ -1158,6 +1183,23 @@ if (!gotSingleInstanceLock) {
       handleBootRollback(start)
       return
     }
+    const requestedAllowlist = readCuaShellAllowlist(process.argv, process.platform)
+    let allowlist: string | undefined
+    if (requestedAllowlist !== undefined) {
+      try {
+        if (statSync(requestedAllowlist, { throwIfNoEntry: false })?.isFile() === true) allowlist = requestedAllowlist
+      } catch {
+        // Unreadable policy means the Host boots without desktop automation.
+      }
+      if (allowlist === undefined) console.warn('CUA remains disabled: no readable local allowlist file')
+    }
+    cuaHostLaunch = createCuaHostLaunchGate(allowlist, {
+      arm: () => {
+        const armed = killSwitch?.arm() === true
+        if (!armed) recordCrash({ kind: 'main', processType: 'Main', reason: 'cua-hotkey-unavailable' })
+        return armed
+      },
+    })
     supervisor = createSupervisor()
     supervisor.start()
   }).catch(showHostFailure)
