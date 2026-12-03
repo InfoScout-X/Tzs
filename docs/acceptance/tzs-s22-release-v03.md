@@ -130,7 +130,7 @@
 | 2 | 首屏去重 JS 解压体积 | ≤6,000,000 B | **2,255,072 B** | **通过** |
 | 3 | 冷启动 3 次 | 3 次全 ≤4s | 2,694 / 1,945 / 1,939 ms | **通过** |
 | 4 | `/compact` token 降幅 | ≥30% | 无有效读数 | **阻塞** |
-| 5 | 双平台门禁 | 各 ≤12 min | 4m16s / 6m43s | **通过** |
+| 5 | 双平台门禁 | 各 ≤12 min | 4m42s / 7m13s（发行件 SHA） | **通过** |
 
 **第 1 项**（`install-run/install-10.log`、`install-10.json`）：每次安装前删除安装目录与 `HKCU\...\Uninstall\Tzs`，安装到独立目录，装完校验 6 项——退出码 0、`Tzs.exe` 存在、SHA-256 匹配、`resources\app\package.json` 版本 `0.2.0`、`Uninstall Tzs.exe` 存在、注册表 `DisplayVersion` 与 `InstallLocation` 匹配，全部为 True。
 
