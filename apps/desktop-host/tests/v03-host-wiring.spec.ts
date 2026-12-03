@@ -45,6 +45,12 @@ function adapter(id: string, stream: ByokProviderAdapter['stream']): ByokProvide
   }
 }
 
+async function collect<T>(stream: AsyncIterable<T>): Promise<T[]> {
+  const chunks: T[] = []
+  for await (const chunk of stream) chunks.push(chunk)
+  return chunks
+}
+
 it('persists BYOK routing, keeps disabled failover on the selected channel, and exposes manual candidates', async () => {
   const store = new AgentRunStore(join(root, 'runs.sqlite'))
   dispose.push(() => store.close())
@@ -65,7 +71,7 @@ it('persists BYOK routing, keeps disabled failover on the selected channel, and 
   const request: LlmRequest = { model: 'fake', messages: [], metadata: { sessionId: 'test-session' } }
   const routed = runtime.llm.getProvider('primary')
   if (routed?.stream === undefined) throw new Error('Missing BYOK provider')
-  await expect(Array.fromAsync(routed.stream(request))).rejects.toMatchObject({
+  await expect(collect(routed.stream(request))).rejects.toMatchObject({
     code: 'EMPTY_RESPONSE', manualCandidates: [{ providerId: 'lm-studio', modelId: 'fake' }],
   })
   expect(fallback).not.toHaveBeenCalled()
@@ -73,7 +79,7 @@ it('persists BYOK routing, keeps disabled failover on the selected channel, and 
     manualCandidates: [{ providerId: 'lm-studio', modelId: 'fake' }],
   })
   await runtime.byok.configure({ autoFailoverEnabled: true, failoverChain })
-  expect(await Array.fromAsync(routed.stream(request))).toContainEqual({ type: 'text-delta', text: 'fallback response' })
+  expect(await collect(routed.stream(request))).toContainEqual({ type: 'text-delta', text: 'fallback response' })
   expect(await runtime.byok.probe('lm-studio')).toMatchObject({ provider: 'lm-studio' })
   await runtime.dispose()
   const restarted = await startDesktopLlmRuntime(options)
