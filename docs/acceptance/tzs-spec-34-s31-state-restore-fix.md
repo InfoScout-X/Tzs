@@ -204,6 +204,28 @@ busy=true  lock_read   verdict=database is locked
 
 **M19 / 黄金样例 S 结论：签收。** 三项缺口均已修复并有可复核证据，R20 与 M19/S 全部要素在本轮真实双用户复测中通过。
 
+### 8.1 CI（本提交 `6518c7b`）
+
+run `47108406584` — https://github.com/InfoScout-X/Tzs/actions/runs/47108406584
+
+| job | 结果 |
+| --- | --- |
+| `gates (windows-latest, 24)` | success |
+| `gates (ubuntu-latest, 24)` | success |
+
+前两次失败与本次修复无关，记录在此以免被误读为回归：
+
+- run `47107079696`（`5401822`）被 `concurrency: cancel-in-progress` 取消，属正常调度。
+- run `47107471801`（`6c6399d`）两个 job 同因 4 条类型错误失败，全在测试源码：
+```
+state-backup-hardening.spec.ts(202,62): TS2322: Type 'null' is not assignable to type 'readonly ArchivedCredentials[]'.
+state-backup-hardening.spec.ts(229,71): TS2322: 同上
+state-backup-s31.spec.ts(287,5): TS2532: Object is possibly 'undefined'.
+state-backup.spec.ts(229,62): TS2322: 同上
+```
+  成因是 `ArchivePayload.credentials` 由 `ArchivedCredentials | null` 改为 `readonly ArchivedCredentials[]`，三处 crafted 归档仍传 `null`；篡改行在 `noUncheckedIndexedAccess` 下索引可能为 `undefined`。`6518c7b` 改为传 `[]`，并把篡改改写为 `writeUInt8`。
+- **教训**：包内 `tsc -p packages/platform/state-backup/tsconfig.json --noEmit` 通过**不代表** CI 通过——CI 的 `host-check` 门用 `tsc -p tsconfig.host.json`，会把 `tests/` 一并纳入。改动本包须用 aggregate 配置自查。
+
 ## 9. 未做、阻塞与残留风险
 
 - **独立第二台物理设备**：本机只有一台 Windows，按任务约定记为**阻塞**。用两个真实 Windows 用户（不同 SID、不同 DPAPI 主密钥、不同状态目录）替代；硬件差异（磁盘、时钟、卷标）未覆盖。
