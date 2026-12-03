@@ -279,7 +279,7 @@ sidecarsBefore == sidecarsAfter : 10 个全部在场
 
 ```
 node node_modules/vitest/vitest.mjs run packages/platform/state-backup/tests apps/cli/tests
-  --pool=threads --maxWorkers=1     → Test Files 12 passed (12) · Tests 105 passed (105)
+  --pool=threads --maxWorkers=1     → Test Files 12 passed (12) · Tests 106 passed (106)
 
 node node_modules/vitest/vitest.mjs run --pool=threads --maxWorkers=2   （全仓 unit）
   → Test Files 324 passed | 1 skipped (325) · Tests 4851 passed | 43 skipped (4894)
