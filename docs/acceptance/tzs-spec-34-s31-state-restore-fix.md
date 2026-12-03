@@ -390,7 +390,7 @@ Ubuntu 侧逐文件计数：`state-backup-s31.spec.ts` **21 tests**、`apps/cli/
 
 **无后端负例确实在 Ubuntu 上执行**：`resolveOsSealBackend()` 在 Linux 上返回 `UnavailableSealBackend`，`isAvailable()` 为 false，所以 `backup.spec.ts:404` 的 `if (await backend.isAvailable()) return` 不会提前返回，`E18` + 「归档未写出」的断言真实跑过。Windows 上该用例提前返回——这是设计如此，不是伪造通过。
 
-本文件的提交 `c5364ea` 由 run `47123684325` 验证，双平台同样 success。分支最终头 `c5364ea`，PR #36 `state: OPEN` / `mergeable: MERGEABLE`。
+同一份记录的下一个提交 `c5364ea` 由 run `47123684325` 验证，双平台同样 success。分支头与最新 run 以 PR #36 为准。
 
 ### 10.8 结论
 
@@ -408,4 +408,5 @@ R20、M19 / 黄金样例 S 的前一轮结论（§8）在本轮复测中依然�
 - **YAML 解析面**：只支持 `version: 1` 的 `refs`/`records` 布局，与桌面 Host 现在写出的一致；`credentials-local` 的旧 flat 布局走的是迁移路径，本包不实现。上面已用 `shortcut:` 注释标注。
 - **desktop / updater 系 e2e**：需要全量 `pnpm run build`，本工作树未做，本地未跑；CI 会跑。
 - **测试材料**：`D:\s31-qa\{src-yaml,dst-yaml,src-legacy,dst-legacy,out4}` 与 `bin\tzs-fix2.mjs`、`bin\tzs-origin-main.mjs` 保留为证据，只含合成凭据。主机上遗留弱口令测试账户 `qa_s31_probe2` 需手动回收。
+
 
