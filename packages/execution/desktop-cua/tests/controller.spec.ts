@@ -48,6 +48,23 @@ describe('physical desktop coordinates', () => {
     expect(() => logicalToPhysical({ x: 10, y: 10 }, invalidScale)).toThrowError(expect.objectContaining({ code: e31, reason: 'target-denied' }))
   })
 
+  it('maps fixed coordinates across mixed-DPI seams and rejects points in desktop gaps', () => {
+    const primary = { physicalBounds: { x: 0, y: 0, width: 1920, height: 1080 }, scaleFactor: 1 }
+    const left = { physicalBounds: { x: -1500, y: 120, width: 1500, height: 900 }, scaleFactor: 1.5 }
+    const leftLayout = calibrateDisplays([left, primary])
+    expect(physicalToLogical({ x: -1350, y: 270 }, leftLayout)).toEqual({ x: -900, y: 220 })
+    expect(logicalToPhysical({ x: -100, y: 220 }, leftLayout)).toEqual({ x: -150, y: 270 })
+    expect(logicalToPhysical({ x: 0, y: 220 }, leftLayout)).toEqual({ x: 0, y: 220 })
+    expect(() => physicalToLogical({ x: -1, y: 119 }, leftLayout)).toThrowError(expect.objectContaining({ code: e31 }))
+
+    const above = { physicalBounds: { x: 300, y: -900, width: 1500, height: 900 }, scaleFactor: 1.5 }
+    const aboveLayout = calibrateDisplays([primary, above])
+    expect(physicalToLogical({ x: 450, y: -750 }, aboveLayout)).toEqual({ x: 400, y: -500 })
+    expect(logicalToPhysical({ x: 500, y: -400 }, aboveLayout)).toEqual({ x: 600, y: -600 })
+    expect(logicalToPhysical({ x: 500, y: 0 }, aboveLayout)).toEqual({ x: 500, y: 0 })
+    expect(() => logicalToPhysical({ x: 299, y: -1 }, aboveLayout)).toThrowError(expect.objectContaining({ code: e31 }))
+  })
+
   it('accepts an authorized physical pixel and refuses outside, nonfinite or rounded-out pixels', async () => {
     const { cua, arm, driver } = fixture()
     arm()

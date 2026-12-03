@@ -9,12 +9,15 @@
 - 独立 WPF 测试窗口：驱动读到按钮，UIA 物理边界 `(64,103,382,43)`，中心点 `(255,125)` ↔ DIP `(204,100)`，往返完全一致。确认命中测试 HWND 后，控制器按逻辑坐标点击，收到窗口自身的按钮 Click 事件；按 UIA 引用输入合成字符串，收到预期 TextChanged 事件。只使用测试窗，不保存截图或表单内容。
 - WPF PasswordBox：整窗树里节点名称与 AutomationId 均脱敏；定向读取、写入、窗口截图均拒绝（`E31/password-control`）；没有 PasswordChanged 事件。另一个实际合成 HWND 不在白名单时读/写均拒绝（`E31/target-denied`）；合成黑名单标题即使显式列入也拒绝，未发生输入。未测真实密码、UAC 或锁屏。早期 WinForms 夹具未稳定暴露所需 Edit/IsPassword 节点，未计入通过；这一轮的真窗结论仅覆盖已验证的 WPF 提供程序。
 
+- 同窗复测：上一轮先分别建窗；本轮保持同一 HWND 与 PID，移动后重新读树、点按钮、输入另一条合成文本。仍只有一块 125% 输出，实际做的是同屏平移：UIA 中心从像素 (255,125) / DIP (204,100) 移至 (375,125) / (300,100)，两个点与夹具自身 WPF PointToScreen 结果各相差 1 px。驱动比例与 Win32 窗口 DPI（120）一致，两轮真实点击和输入均成功。此结果不是跨屏证据。
+- 增加独立固定坐标期望：左侧副屏负坐标、上方错位、共享边界及显示器空隙。参考 [Electron screen API](https://github.com/electron/electron/blob/main/docs/api/screen.md)、[Chromium ScreenWin 测试](https://github.com/chromium/chromium/blob/main/ui/display/win/screen_win_unittest.cc) 和 [微软 WPF DPI 样例](https://github.com/microsoft/Windows-classic-samples/tree/main/Samples/PerMonitorDPIAware) 的验证思路，未复制第三方代码或引入依赖。
+
 ## 分层结果
 
 | 层 | 结果 | 边界 |
 | --- | --- | --- |
 | 真窗 / Win32 UIA | 单屏读树、DPI 往返、点击与输入、WPF 密码框和白名单拒止通过 | 125% 一屏；未验第二个不同缩放的实际输出，SYS-28 实机跨屏未签收 |
-| 模拟驱动 / Shell 单测 | 32/32，0 skip | 覆盖合成 100%/150% 和负原点；模拟急停断言 <100 ms、活动动作取消及队列清空；不是物理键盘时延 |
+| 模拟驱动 / Shell 单测 | 33/33，0 skip | 覆盖合成 100%/150% 和负原点；模拟急停断言 <100 ms、活动动作取消及队列清空；不是物理键盘时延 |
 | S28 + S33 / Host E2E | 3/3，0 skip | 真实 taint mod 的 web、mcp、feishu、external-file 标记进入桌面工具：4/4 要求审批，拒批后无分派；工作区普通读写未误杀。真实子进程 Host 控制路由接受桥接 POST；快捷键回调用替身，没有物理按键 |
 | S22 安装候选 / Electron | 44.7.0；一次性 user-data 与 Host state，真实本地渲染器暴露 `dshDesktop.cua.setActive`，true/false IPC 都能返回 | 未注入按键。空闲候选的真实认证急停路由返回 HTTP 503，没有启用 CUA 控制器；不能算有队列联动，不能算全局快捷键已生效 |
 | 物理 Esc / 真实队列 | **未执行，0 个时延样本** | 没有可人工按键的试次，也没有候选内处于激活状态的受控队列。没有 <100 ms 或“急停后零分派”的物理证据 |
@@ -23,7 +26,7 @@ S22 候选 `Tzs.exe` SHA-256 `2529b494f4123f152bce346051f7bd855ef95006424a561953
 
 ## 复测命令与结果
 
-从隔离工作树根目录执行。仅 opt-in 探针会显示自己的测试窗，可能需要人工激活标题栏；它不抢占非测试窗口的输入，不注入 Esc。若两屏可用，它逐个将夹具定位到屏幕内，要求按钮位于该屏的驱动物理范围内。
+从隔离工作树根目录执行。仅 opt-in 探针会显示自己的测试窗，可能需要人工激活标题栏；它不抢占非测试窗口的输入，不注入 Esc。若两屏可用，它移动同一窗口并重新读取 UIA，要求按钮位于目标屏的驱动物理范围内，同时与独立 WPF 像素测量比对。只有确实测过 96 和 144 DPI 时才报告 mixed100And150=true。
 
 ```powershell
 pnpm install --frozen-lockfile --offline
