@@ -43,6 +43,12 @@ export interface StateBackupExportResult {
   readonly manifest: StateBackupManifest
   /** Credentials that were unwrapped and packed into the container, zero when sealing was skipped. */
   readonly sealedCredentialCount: number
+  /**
+   * Credential stores found in the state directory but left out of the archive, because this
+   * machine has no OS seal backend. Named rather than summarised: a caller that reports "some
+   * credentials were skipped" leaves the user unable to tell which login is missing.
+   */
+  readonly skippedCredentials: readonly string[]
 }
 
 /** Options accepted by {@link restoreStateBackup}: the frozen restore contract plus the archive key. */

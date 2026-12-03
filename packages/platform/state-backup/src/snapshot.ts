@@ -26,8 +26,20 @@ import { unsealCredentialFile } from './seal.ts'
 import { copyDatabaseOnline, readDatabaseHealth, STATE_FILE_MODE } from './sqlite.ts'
 import type { StateBackupExportOptions, StateBackupExportResult } from './types.ts'
 
-/** Default file inside the state directory that holds OS-sealed credentials. */
-const DEFAULT_CREDENTIALS_FILE = 'credentials.json'
+/**
+ * Credential stores inside the state directory that an export carries when none is named.
+ *
+ * `credentials.json` is this package's own fixture. The Host writes the other three:
+ * `llm/.credentials.yaml` for provider references and records, `llm/our-free-model/vault` for
+ * per-account API keys, and `channel-pack-vault` for the plugin's own vault. A backup that only
+ * looked at the first one shipped without any of the credentials a desktop machine actually uses.
+ */
+const DEFAULT_CREDENTIALS_PATHS = [
+  'credentials.json',
+  'llm/.credentials.yaml',
+  'llm/our-free-model/vault',
+  'channel-pack-vault',
+] as const
 
 /** Credential records are JSON; a vault directory is read as every `.json` directly inside it. */
 const CREDENTIAL_SUFFIX = '.json'
@@ -78,23 +90,31 @@ async function expandCredentialPath(stateDir: string, relativePath: string): Pro
 
 /**
  * Unwrap this machine's sealed credentials for the archive.
- * @returns one template per credential file, or empty when the export was not given a seal
- * backend or the path holds no sealed records.
+ *
+ * Path safety is checked before the backend, so an export pointed outside the state directory
+ * fails on every platform instead of being silently ignored where no sealer exists.
+ * @returns one template per credential file, plus the paths that were found but left out.
+ * @throws StateBackupError when a named path is unsafe or not a file or a directory.
  */
 async function collectCredentials(
   stateDir: string,
   options: StateBackupExportOptions,
-): Promise<ArchivedCredentialFile[]> {
+): Promise<{ credentials: ArchivedCredentialFile[]; skipped: string[] }> {
+  const named = options.credentialsFileName
+  const candidates = named === undefined ? DEFAULT_CREDENTIALS_PATHS : [named]
+  const paths: string[] = []
+  for (const candidate of candidates) {
+    paths.push(...(await expandCredentialPath(stateDir, candidate)))
+  }
   const backend = options.sourceSealBackend
-  if (backend === undefined) return []
-  const paths = await expandCredentialPath(stateDir, options.credentialsFileName ?? DEFAULT_CREDENTIALS_FILE)
+  if (backend === undefined) return { credentials: [], skipped: paths }
   const credentials: ArchivedCredentialFile[] = []
   for (const fileName of paths) {
     const text = (await readStateFile(stateDir, fileName)).toString('utf8')
     const file = await unsealCredentialFile(fileName, text, backend)
     if (file !== null) credentials.push(file)
   }
-  return credentials
+  return { credentials, skipped: [] }
 }
 
 /**
@@ -150,7 +170,7 @@ export async function createStateBackup(options: StateBackupExportOptions): Prom
       })
     }
 
-    const credentials = await collectCredentials(stateDir, options)
+    const { credentials, skipped } = await collectCredentials(stateDir, options)
     assertArchivePaths(
       files.map((file) => file.path),
       credentials.map((file) => file.fileName),
@@ -170,6 +190,7 @@ export async function createStateBackup(options: StateBackupExportOptions): Prom
       outputPath,
       manifest,
       sealedCredentialCount: credentials.reduce((total, file) => total + file.slots.length, 0),
+      skippedCredentials: skipped,
     }
   } finally {
     // Whether the export succeeded or threw, no plaintext state or credential stays on disk.

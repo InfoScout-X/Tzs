@@ -5,7 +5,9 @@
  *
  * The idle probe opens every target database read-write before the swap. On a WAL database
  * that close checkpoints and drops `-wal`, so the restore's own pre-check rewrote bytes the
- * "untouched" guarantee is about; the probe now puts back the three files it found.
+ * "untouched" guarantee is about. Copying the three files aside and probing the copy made it
+ * worse, not better: a copy carries none of the live locks. The probe now renames a sidecar
+ * aside and back, which touches no bytes at all and still sees a held handle.
  *
  * The orchestration store records its schema generation in `kv` under `store.schema` and never
  * sets `PRAGMA user_version`, so a manifest that read only the pragma recorded `0` for
@@ -14,7 +16,11 @@
  *
  * Credentials do not live in one flat `credentials.json`. The Host writes one sealed record
  * per account into `llm/our-free-model/vault/<accountId>.json`, with the envelope nested under
- * `data`, so the archive has to carry a directory of them and re-seal each record in place.
+ * `data`, and keeps provider references as `tzs-sealed:` scalars inside `llm/.credentials.yaml`.
+ * The archive carries a directory of records and a text store of scalars, and re-seals each in
+ * place. An export on a machine with no sealer used to return before it even checked the path
+ * flag, so a bad `--credentials` value passed on Linux and the real stores were skipped without
+ * a word; both are refused or reported now.
  */
 
 import type { OsSealBackend, SealedCredentialEnvelope, StateBackupManifest } from '@tzs/contracts'
@@ -206,7 +212,7 @@ describe('S31 cross-machine restore', () => {
     writer.close()
 
     // The pragma is 0 for this database; only the kv row carries the generation.
-    expect(readSchemaVersion(databasePath)).toBe(11)
+    expect(await readSchemaVersion(databasePath)).toBe(11)
     expect(readDatabaseHealth(databasePath).schemaVersion).toBe(11)
 
     const source = await scratchDir('schema-source')
@@ -238,6 +244,15 @@ describe('S31 cross-machine restore', () => {
       expect(error.code).toBe(V03_ERROR_CODES.E29)
       expect(error.message).toContain('already runs 12')
     }
+  })
+
+  it('refuses to judge a schema it cannot read instead of waving the archive through', async () => {
+    // Reporting "no such database" here would let a stale archive past the version gate, which
+    // is exactly the case a cross-user restore runs into when the probe's temp dir is not writable.
+    const target = await scratchDir('unreadable-target')
+    await writeFile(join(target, 'orchestrator.sqlite'), 'not a database\n')
+
+    await expect(readSchemaVersion(join(target, 'orchestrator.sqlite'))).rejects.toThrow(StateBackupError)
   })
 
   it('carries a vault directory across machines and re-seals every record', async () => {
@@ -371,6 +386,103 @@ describe('S31 cross-machine restore', () => {
         credentialsFileName: '../escaped',
       }),
     ).rejects.toThrow(/unsafe/)
+  })
+
+  it('refuses an unsafe credentials path even where no seal backend exists', async () => {
+    // A machine without DPAPI (Linux CI, a container) used to return before the path was
+    // checked, so the same bad flag exported happily and only failed on a Windows desktop.
+    const source = join(await scratchDir('escape-nobackend-source'), 'state')
+    const writer = await seedState(source)
+    writer.close()
+
+    const archivePath = join(await scratchDir('escape-nobackend-archive'), 'state.tzs-backup')
+    await expect(
+      createStateBackup({
+        stateDir: source,
+        outputPath: archivePath,
+        passphrase: PASSPHRASE,
+        credentialsFileName: '../escaped',
+      }),
+    ).rejects.toThrow(/unsafe/)
+  })
+
+  it('names the credential stores it left out when the machine cannot seal', async () => {
+    // Silence here is the expensive failure: the archive looks complete and the user only
+    // discovers the missing login after restoring onto the new machine.
+    const source = join(await scratchDir('skip-source'), 'state')
+    const writer = await seedState(source)
+    const backendA = fakeBackend('win32-dpapi', 'USER-A')
+    await writeVaultRecord(join(source, 'llm', 'our-free-model', 'vault'), 'account-one', backendA, 'sk-one')
+    writer.close()
+
+    const archivePath = join(await scratchDir('skip-archive'), 'state.tzs-backup')
+    const result = await createStateBackup({ stateDir: source, outputPath: archivePath, passphrase: PASSPHRASE })
+    expect(result.sealedCredentialCount).toBe(0)
+    expect(result.skippedCredentials).toEqual(['llm/our-free-model/vault/account-one.json'])
+  })
+
+  it('carries the Host credential stores without being pointed at them', async () => {
+    // The default has to be where the Host writes, not a file this package invented:
+    // `llm/.credentials.yaml` for references and `llm/our-free-model/vault` for API keys.
+    const source = join(await scratchDir('default-source'), 'state')
+    const writer = await seedState(source)
+    const backendA = fakeBackend('win32-dpapi', 'USER-A')
+    await writeVaultRecord(join(source, 'llm', 'our-free-model', 'vault'), 'account-one', backendA, 'sk-one')
+    const yamlEnvelope = await backendA.seal('sk-yaml-reference')
+    await writeFile(
+      join(source, 'llm', '.credentials.yaml'),
+      `# written by the Host\nrefs:\n  S31_TOKEN: tzs-sealed:${Buffer.from(yamlEnvelope, 'utf8').toString('base64')}\n`,
+    )
+    writer.close()
+
+    const archivePath = join(await scratchDir('default-archive'), 'state.tzs-backup')
+    const result = await createStateBackup({
+      stateDir: source,
+      outputPath: archivePath,
+      passphrase: PASSPHRASE,
+      sourceSealBackend: backendA,
+    })
+    expect(result.sealedCredentialCount).toBe(2)
+    expect(result.skippedCredentials).toEqual([])
+    const container = await readFile(archivePath)
+    expect(container.toString('latin1')).not.toContain('sk-yaml-reference')
+
+    const target = await scratchDir('default-target')
+    const backendB = fakeBackend('electron-safe-storage', 'USER-B')
+    const restored = await restoreStateBackup(archivePath, {
+      targetStateDir: target,
+      passphrase: PASSPHRASE,
+      targetSealBackend: backendB,
+    })
+    expect(restored.restoredFiles).toEqual(
+      expect.arrayContaining(['llm/.credentials.yaml', 'llm/our-free-model/vault/account-one.json']),
+    )
+
+    // The text store keeps its comments and indentation; only the sealed scalar is replaced.
+    const yaml = await readFile(join(target, 'llm', '.credentials.yaml'), 'utf8')
+    expect(yaml.startsWith('# written by the Host\nrefs:\n  S31_TOKEN: tzs-sealed:')).toBe(true)
+    const sealed = yaml.slice(yaml.indexOf('tzs-sealed:') + 'tzs-sealed:'.length).trim()
+    const resealed = Buffer.from(sealed, 'base64').toString('utf8')
+    expect(JSON.parse(resealed).backend).toBe('electron-safe-storage')
+    expect(await backendB.unseal(resealed)).toBe('sk-yaml-reference')
+    await expect(backendA.unseal(resealed)).rejects.toThrow(/another machine/)
+
+    const record = JSON.parse(
+      await readFile(join(target, 'llm', 'our-free-model', 'vault', 'account-one.json'), 'utf8'),
+    ) as Record<string, unknown>
+    expect(JSON.parse(await backendB.unseal(JSON.stringify(record.data)))).toEqual({
+      apiKey: 'sk-one',
+      provider: 'our-free-model',
+    })
+  })
+
+  it('leaves no probe artifact behind beside the database it inspected', async () => {
+    // The probe renames a file and renames it back; a crash mid-probe must not leave a stray
+    // copy that a later export would sweep into the archive.
+    const root = join(await scratchDir('probe-residue'), 'state')
+    const databasePath = await seedWalAtRest(root, 20)
+    expect(isDatabaseInUse(databasePath)).toBe(false)
+    expect((await readdir(root)).filter((name) => name.includes('tzs-probe'))).toEqual([])
   })
 
   it('does not leave a partially written vault record when the swap fails', async () => {

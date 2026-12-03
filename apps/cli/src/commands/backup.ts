@@ -71,8 +71,8 @@ export async function backupCommand(argv: readonly string[]): Promise<number> {
     out(
       `tzs: wrote ${result.outputPath} (${String(result.manifest.files.length)} files, ${String(result.sealedCredentialCount)} sealed credentials)\n`,
     )
-    if (sourceSealBackend === undefined) {
-      err('tzs: no OS seal backend on this machine; sealed credentials were left out of the archive\n')
+    for (const skipped of result.skippedCredentials) {
+      err(`tzs: warning: ${skipped} was left out of the archive: this machine has no OS seal backend\n`)
     }
     return EXIT_OK
   } catch (error) {

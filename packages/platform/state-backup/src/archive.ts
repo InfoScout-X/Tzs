@@ -25,11 +25,19 @@ export const SLOT_KEY = '$slot'
 /** Key the earlier single-store writer used to wrap a flat credential map. */
 const LEGACY_CONTAINER_KEY = 'credentials'
 
-/** One credential file unwrapped on the source machine, carried in the encrypted header. */
+/**
+ * One credential file unwrapped on the source machine, carried in the encrypted header.
+ *
+ * Two shapes travel. `json` holds a parsed document whose envelope objects became slot markers;
+ * `text` holds the file's own bytes with each `tzs-sealed:` value swapped for a placeholder, which
+ * is how `<stateDir>/llm/.credentials.yaml` goes across without parsing YAML.
+ */
 export interface ArchivedCredentialFile {
   /** Path inside the state directory that held the sealed envelopes. */
   readonly fileName: string
-  /** The file with every envelope replaced by a slot marker, as JSON text. */
+  /** Which template the `template` field holds; absent means `json`. */
+  readonly format?: 'json' | 'text'
+  /** The file with every envelope replaced by a slot marker. */
   readonly template: string
   /** Slot path to plaintext. Plaintext exists only inside this container. */
   readonly slots: readonly { readonly name: string; readonly plaintextUtf8: string }[]
@@ -129,6 +137,10 @@ function readCredentialFile(value: unknown): ArchivedCredentialFile | null {
   if (typeof template !== 'string' || template === '') {
     malformed(`backup credential file ${JSON.stringify(fileName)} carries no template`)
   }
+  const format = record.format
+  if (format !== undefined && format !== 'json' && format !== 'text') {
+    malformed(`backup credential file ${JSON.stringify(fileName)} carries an unknown template format`)
+  }
   if (!Array.isArray(record.slots)) malformed('backup credentials carry no entries')
   const slots = record.slots.map((item) => {
     const entry = asRecord(item)
@@ -141,7 +153,7 @@ function readCredentialFile(value: unknown): ArchivedCredentialFile | null {
     }
     return { name, plaintextUtf8 }
   })
-  return slots.length === 0 ? null : { fileName, template, slots }
+  return slots.length === 0 ? null : { fileName, ...(format === undefined ? {} : { format }), template, slots }
 }
 
 /**

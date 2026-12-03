@@ -15,12 +15,33 @@
  * a fresh envelope back at exactly that position. Recursing also removes the old need to
  * guess whether `{"credentials": {...}}` is a wrapper or a credential whose name happens to
  * be `credentials`.
+ *
+ * The Host also stores credentials in `<stateDir>/llm/.credentials.yaml`, where each secret is a
+ * `tzs-sealed:<base64 envelope>` scalar rather than a JSON object. That file is carried as raw
+ * text with each such scalar swapped for a placeholder: this module has no YAML parser and does
+ * not need one, because the placeholder occupies exactly the same scalar shape as the value it
+ * replaced, so quotes, comments and indentation are the source file's own.
  * @module @tzs/state-backup/seal
  */
 
 import { SLOT_KEY, type ArchivedCredentialFile } from './archive.ts'
 import type { OsSealBackend, SealedCredentialEnvelope } from '@tzs/contracts'
 import { StateBackupError, StateSealUnavailableError } from './errors.ts'
+
+/** Prefix of a sealed scalar in `<stateDir>/llm/.credentials.yaml`; mirrors credentials-local. */
+const SEALED_PREFIX = 'tzs-sealed:'
+
+/** Prefix of the placeholder that stands in for a sealed scalar while it is in the container. */
+const SLOT_PREFIX = 'tzs-slot:'
+
+/** A sealed scalar in the source text. */
+const SCALAR_PATTERN = /tzs-sealed:([A-Za-z0-9+/=]+)/g
+
+/** A placeholder standing in for one sealed scalar. */
+const PLACEHOLDER_PATTERN = /tzs-slot:([A-Za-z0-9._-]+)/g
+
+/** Credential files with these suffixes hold sealed scalars instead of envelopes. */
+const TEXT_STORE_PATTERN = /\.ya?ml$/i
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
@@ -46,6 +67,67 @@ function isSlot(value: unknown): string | undefined {
 
 function joinPath(path: string, key: string): string {
   return path === '' ? key : `${path}.${key}`
+}
+
+/** Does this file look like a store of `tzs-sealed:` scalars rather than a JSON document? */
+function isTextStore(fileName: string, text: string): boolean {
+  return TEXT_STORE_PATTERN.test(fileName) || text.includes(SEALED_PREFIX)
+}
+
+/**
+ * Replace every sealed scalar in a text store with a placeholder, unsealing as it goes.
+ *
+ * Offsets are taken from one pass over the original text and the output is stitched from
+ * untouched slices, so a value that happens to contain the prefix cannot shift the next match.
+ * @param text - the file's own bytes as text.
+ * @param slots - collects slot name to plaintext, in document order.
+ * @param backend - sealing backend of this machine.
+ * @returns the template text.
+ */
+async function slotScalars(
+  text: string,
+  slots: { name: string; plaintextUtf8: string }[],
+  backend: OsSealBackend,
+): Promise<string> {
+  let out = ''
+  let cursor = 0
+  let index = 0
+  for (const match of text.matchAll(SCALAR_PATTERN)) {
+    const name = `text-${String(index)}`
+    index += 1
+    const envelopeJson = Buffer.from(String(match[1]), 'base64').toString('utf8')
+    let plaintextUtf8: string
+    try {
+      if (!isEnvelope(JSON.parse(envelopeJson))) throw new StateBackupError('not an envelope')
+      plaintextUtf8 = await backend.unseal(envelopeJson)
+    } catch {
+      // Same reason as the JSON path: a backend failure can quote what it was handed.
+      throw new StateBackupError(`credential ${JSON.stringify(name)} could not be unsealed`)
+    }
+    slots.push({ name, plaintextUtf8 })
+    out += `${text.slice(cursor, match.index)}${SLOT_PREFIX}${name}`
+    cursor = match.index + match[0].length
+  }
+  return out + text.slice(cursor)
+}
+
+/**
+ * Put a freshly sealed scalar back at every placeholder of an archived text store.
+ * @param text - template text.
+ * @param sealed - slot name to envelope JSON, all sealed with this machine's backend.
+ * @returns the file's restored text, byte-identical outside the sealed values.
+ */
+function fillScalars(text: string, sealed: ReadonlyMap<string, string>): string {
+  return text.replace(
+    PLACEHOLDER_PATTERN,
+    (_whole: string, name: string): string => {
+      const envelopeJson = sealed.get(name)
+      if (envelopeJson === undefined) {
+        throw new StateBackupError(`credential ${JSON.stringify(name)} is missing from the archive`)
+      }
+      return `${SEALED_PREFIX}${Buffer.from(envelopeJson, 'utf8').toString('base64')}`
+    },
+  )
 }
 
 /**
@@ -148,6 +230,12 @@ export async function unsealCredentialFile(
   if (!(await backend.isAvailable())) {
     throw new StateSealUnavailableError('cannot unseal credentials on this machine: no sealing backend is available')
   }
+  if (isTextStore(fileName, text)) {
+    const textSlots: { name: string; plaintextUtf8: string }[] = []
+    const template = await slotScalars(text, textSlots, backend)
+    if (textSlots.length === 0) return null
+    return { fileName, format: 'text', template, slots: textSlots }
+  }
   let parsed: unknown
   try {
     parsed = JSON.parse(text)
@@ -183,6 +271,9 @@ export async function resealCredentialFile(file: ArchivedCredentialFile, backend
     }
   }
   let template: unknown
+  if (file.format === 'text') {
+    return fillScalars(file.template, sealed)
+  }
   try {
     template = JSON.parse(file.template)
   } catch {

@@ -10,8 +10,10 @@
  * @module @tzs/state-backup/sqlite
  */
 
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { chmod, rm } from 'node:fs/promises'
+import { chmod, copyFile, mkdtemp, rm } from 'node:fs/promises'
+import { existsSync, renameSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
 import { backup as copyPages, DatabaseSync } from 'node:sqlite'
 import { StateBackupError } from './errors.ts'
 
@@ -75,7 +77,7 @@ export async function copyDatabaseOnline(sourcePath: string, targetPath: string)
 
 /**
  * Read a database's integrity verdict, schema version and object count.
- * @param path - database file to inspect.
+ * @param path - database file to inspect; it must not be live, the staging copies never are.
  * @throws StateBackupError when the file is not a readable database or fails `quick_check`.
  */
 export function readDatabaseHealth(path: string): DatabaseHealth {
@@ -109,103 +111,84 @@ export function readDatabaseHealth(path: string): DatabaseHealth {
 }
 
 /**
- * Read just `PRAGMA user_version`, without the table-count check {@link readDatabaseHealth}
- * runs: the restore compares the archive's version against a host database that may be
- * older, empty, or damaged, and every one of those outcomes is a comparison, not a failure.
+ * Read the schema generation of a database that belongs to the user, without touching it.
+ *
+ * Opening and closing a WAL database checkpoints it: `-wal` disappears, the main file is
+ * rewritten, and committed rows move. The restore compares versions against the user's live
+ * state directory, so the comparison reads a copy instead — and the copy has to carry `-wal`
+ * and `-shm`, because the orchestration store keeps its schema generation in the `kv` table
+ * and a freshly written row can still be sitting in the log rather than in the database.
  * @param path - database file that may or may not exist.
  * @returns the stored version, or undefined when the file cannot be read at all.
  */
-export function readSchemaVersion(path: string): number | undefined {
-  // Opening and closing a WAL database checkpoints it, which deletes `-wal` and rewrites the
-  // database; the restore compares versions against the user's live state directory, so the
-  // bytes are put back exactly as they were found.
-  const snapshot = snapshotProbeFiles(path)
-  let database: DatabaseSync | undefined
+export async function readSchemaVersion(path: string): Promise<number | undefined> {
+  if (!existsSync(path)) return undefined
+  let scratch: string | undefined
   let version: unknown
   try {
-    database = new DatabaseSync(path)
-    version = readRecordedSchema(database)
-  } catch {
-    return undefined
+    scratch = await mkdtemp(join(tmpdir(), 'tzs-schema-probe-'))
+    const copy = join(scratch, basename(path))
+    await copyFile(path, copy)
+    for (const suffix of ['-wal', '-shm'] as const) {
+      if (existsSync(`${path}${suffix}`)) await copyFile(`${path}${suffix}`, `${copy}${suffix}`)
+    }
+    const database = new DatabaseSync(copy)
+    try {
+      version = readRecordedSchema(database)
+    } finally {
+      database.close()
+    }
+  } catch (error) {
+    // Returning undefined here would read as "this machine holds no such database" and let a
+    // stale archive through the version gate unjudged; the file exists, so say so.
+    throw new StateBackupError(`could not read the schema of ${path}`, { cause: error })
   } finally {
-    database?.close()
-    if (snapshot !== undefined) restoreProbeFiles(path, snapshot)
+    if (scratch !== undefined) await rm(scratch, { recursive: true, force: true })
   }
   return typeof version === 'number' ? version : 0
 }
 
 /**
- * The three files a read-only look may disturb: the database and its WAL sidecars.
+ * Rename a file aside and straight back.
  *
- * Opening a WAL database read-write and closing it lets SQLite checkpoint and delete `-wal`,
- * which drops committed pages the caller was only supposed to look at. `ROLLBACK` avoids the
- * commit that triggers a checkpoint but not the checkpoint on close, and even a reader rewrites
- * `-shm`, so every probe puts back the bytes it found instead of assuming it left them alone.
+ * Windows refuses to rename a file any process holds open, which makes this the only occupancy
+ * test that opens nothing and writes nothing: an earlier probe took `BEGIN EXCLUSIVE` on the
+ * database and put the bytes back afterwards, which left a window where the process could die
+ * between the checkpoint and the restore and silently delete `-wal`.
+ * shortcut: the rename can fail for reasons other than a lock (ACL denial, a share without
+ * delete access), and then the restore refuses a database nobody holds. That errs towards the
+ * safe side, and it keeps the one invariant that matters: the probe never writes.
+ * @returns true when the rename succeeded, i.e. nothing held the file.
  */
-const PROBE_FILES = ['', '-wal', '-shm'] as const
-
-/** Bytes of one database and its sidecars, taken before a probe is allowed to open it. */
-type ProbeSnapshot = ReadonlyMap<string, Buffer>
-
-/**
- * Capture the bytes a probe is about to disturb.
- * @returns the snapshot, or undefined when a live writer holds a sidecar: rewriting bytes under
- * an open writer would corrupt it, so the probe leaves the files alone instead.
- */
-function snapshotProbeFiles(path: string): ProbeSnapshot | undefined {
-  const snapshot = new Map<string, Buffer>()
+function renameProbe(file: string): boolean {
+  const aside = `${file}.tzs-probe`
   try {
-    for (const suffix of PROBE_FILES) {
-      const file = `${path}${suffix}`
-      snapshot.set(suffix, existsSync(file) ? readFileSync(file) : Buffer.alloc(0))
-    }
+    renameSync(file, aside)
   } catch {
-    return undefined
+    return false
   }
-  return snapshot
-}
-
-function restoreProbeFiles(path: string, snapshot: ProbeSnapshot): void {
-  for (const suffix of PROBE_FILES) {
-    const file = `${path}${suffix}`
-    const before = snapshot.get(suffix) ?? Buffer.alloc(0)
-    if (before.length === 0) {
-      rmSync(file, { force: true })
-      continue
-    }
-    if (existsSync(file) && readFileSync(file).equals(before)) continue
-    writeFileSync(file, before)
+  try {
+    renameSync(aside, file)
+    return true
+  } catch {
+    // The file is now named `<file>.tzs-probe`; leaving it there loses the user's data, and
+    // reporting an occupied database is the only answer the caller can act on.
+    return false
   }
 }
 
 /**
  * Probe whether anything else holds the database: an open Host, or a second connection.
  *
- * `BEGIN EXCLUSIVE` is the only portable answer, because a WAL reader still permits writes
- * and a shared lock proves nothing. A read-only connection cannot answer it at all: it either
- * fails outright or misses a writer, so the probe needs write access and must therefore put
- * back what it found.
+ * A WAL database keeps a `-shm` file open for as long as any connection exists, so that is the
+ * file to test first; a rollback-journal database has no sidecar and only the main file can
+ * answer. A read-only connection cannot answer the question at all — it either fails outright
+ * or misses a writer — which is why the probe tests handles instead of taking a lock.
  * @param path - database path that may or may not exist.
- * @returns true when another connection holds a write lock.
+ * @returns true when another connection holds the file open.
  */
 export function isDatabaseInUse(path: string): boolean {
-  const snapshot = snapshotProbeFiles(path)
-  let database: DatabaseSync | undefined
-  let busy: boolean
-  try {
-    database = new DatabaseSync(path)
-    database.exec('PRAGMA busy_timeout=0; PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; ROLLBACK;')
-    busy = false
-  } catch (error) {
-    // A database SQLite cannot read at all is not "in use"; the restore may be exactly the
-    // repair it needs, so only a lock verdict refuses.
-    busy = /locked|busy/i.test(String(error))
-  } finally {
-    // A failed ROLLBACK leaves the transaction open; closing releases the lock either way.
-    database?.close()
-  }
-  // Only an idle verdict can have checkpointed anything; a refused `BEGIN EXCLUSIVE` wrote
-  // nothing, and the snapshot is absent when a live writer held a sidecar.
-  if (!busy && snapshot !== undefined) restoreProbeFiles(path, snapshot)
-  return busy
+  const sidecar = `${path}-shm`
+  if (existsSync(sidecar)) return !renameProbe(sidecar)
+  return existsSync(path) ? !renameProbe(path) : false
 }

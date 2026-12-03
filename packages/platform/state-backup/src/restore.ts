@@ -177,7 +177,7 @@ async function assertHostSchema(targetStateDir: string, staged: readonly StagedE
     if (entry.schemaVersion === undefined) continue
     const target = resolveInside(targetStateDir, entry.relativePath)
     if (!(await pathExists(target))) continue
-    const host = readSchemaVersion(target)
+    const host = await readSchemaVersion(target)
     if (host === undefined) continue
     if (host > entry.schemaVersion) {
       throw new StateBackupError(
