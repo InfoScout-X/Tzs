@@ -1,0 +1,62 @@
+# S34 / M22（黄金样例 V）复验
+
+- 基线: `260ecb1727677df69a3da19b66b19323292c4cbc`（W3B 合入后的 `origin/main`）。环境: Windows x64、Node v24.22.3、pnpm 11.28.5、Vitest 4.1.11。
+- 判据: TZS-SPEC-34 §7 M22、工作手册卷六 S34 及卷七 M22 / SYS-29 / SYS-30。旧 S34.1 的 32 MiB 归档总解码值与本次 50 MiB 解码正向验收冲突；本次仅将压缩归档累计解码上限设为 64 MiB，保留明文及 sidecar 原限额、压缩文件和单帧各 8 MiB、单行 2 MiB。
+- 复用现有 Zstd 帧扫描、行级缓冲、索引预览和顺序游标，不改变鉴权、内部消息过滤、元数据损坏保护或响应预算。累计解码上限是工作量边界，不是用于分配整份归档的缓冲。
+
+## 样例与实测
+
+| 指标 | 实测值 | 判定 |
+| --- | ---: | --- |
+| 压缩体积 | 6,795 B | 49 个独立 Zstd 帧；样本为可重复生成、压缩率高的合成文本 |
+| 解码体积 | 52,428,800 B（50 MiB） | 49 条；首行 2,097,151 B，不含换行 |
+| 索引 | 96.7 ms | <500 ms |
+| 索引期间采样峰值 RSS 相对基线 | 16,146,432 B（15.40 MiB） | <40 MiB |
+| GC 后保留堆增量 | 540,448 B（约 0.52 MiB） | 低于回归阈值 8 MiB；非 V8 堆快照 |
+| 最大序列化响应（完整索引和 7 个正文页） | 461,469 B（450.65 KiB） | ≤512 KiB |
+| 正文游标 | 7 页，序号 0–48 各出现一次 | 49 条预览和正文标记逐项核对；首、尾可读；正文按原预算截断 |
+
+计时在新子进程中预加载源代码并执行 GC 后开始，包含首次打开、解压及构建索引；RSS 每 4 ms 及索引结束时采样。文件生成、后续翻页及测试启动不计入索引耗时。保留堆比较两次显式 GC 后的 heapUsed。RSS 与耗时只代表该 Windows 合成样本，并不是所有压缩率、记录数量或主机上的上界。
+
+## 复测命令及退出码
+
+基线 `c60b8a1`（与 `260ecb1` 的分页包无差异）：旧用例执行退出 0（1 通过、按筛选未运行 12），因为其断言 50 MiB 返回 `SESSION_LOG_LIMIT / decoded`，仅 32 MiB 走索引成功分支。复现命令：
+
+```powershell
+node --max-old-space-size=2048 node_modules/vitest/vitest.mjs run packages/session-query/session-paged-reader/tests/paged-reader.spec.ts -t 'rejects a 50 MiB decoded archive' --pool=threads --maxWorkers=1
+```
+
+整改后 Windows 实测退出 0：8 文件、40/40 通过，0 跳过，Vitest 总耗时 8.89 s。重跑命令：
+
+```powershell
+node --max-old-space-size=2048 node_modules/vitest/vitest.mjs run packages/session-query/session-paged-reader/tests packages/bundle/session-map/tests packages/client/ui-conversation/tests packages/client/ui-primitives/tests/conversation-cache.spec.ts apps/web/tests/wave2-views.spec.tsx apps/web/tests/wave2-api.spec.ts --pool=threads --maxWorkers=1 --disableConsoleIntercept
+```
+
+覆盖默认内部消息过滤、无效游标、压缩/帧/单行超限、超过归档累计解码上限、明文上限、坏校验和及损坏元数据拒绝且不覆写。包含双 LRU 的容量/字节淘汰、大消息和流式内容绕过测试。新增 jsdom 使用模拟 Host、滚动位置及 IntersectionObserver，装入 1,000 条预览、10 个索引页，验证首/中/末三处访问和离屏后移除正文 DOM、保留占位高度。地图图模型覆盖嵌套分支和只读投影；jsdom 覆盖选择、切换比较分支及续接请求参数。
+
+
+### Host HTTP 与构建复核
+
+真实 Host/CLI 子进程 E2E：退出 0，1 文件、3/3 通过、0 跳过，Vitest 总耗时 7.94 s。K/V 用例验证 SQLite 历史 `/index` ≤512 KiB、`/pages` ≤128 KiB、游标有进展且不漏不重、坏 sidecar 返回 E32/422 并原样保留。
+
+```powershell
+node --max-old-space-size=2048 node_modules/vitest/vitest.mjs run --config vitest.e2e.config.ts apps/desktop-host/tests/v03-host-api.e2e.spec.ts --pool=threads --maxWorkers=1
+```
+
+- `pnpm install --offline --frozen-lockfile --ignore-scripts` 退出 0。
+- `pnpm run build --scope artifacts --serial` 正常环境和 `NODE_OPTIONS=--jitless` 两次均退出 1；Host 引用工程通过，Client 引用工程的 Node 子进程原生退出 3221225477。中间直接尝试 tsdown 因缺少尚未生成的客户端入口退出 1。
+- 保留同一工作树成功编译的 Host 引用产物，用仓库的 `benchmark-emit`（客户端仅生成）补齐客户端产物，再运行 tsdown，退出 0；未复用其他工作树的构建产物。Host/CLI E2E 使用这次生成的入口。
+- `node --max-old-space-size=4096 node_modules/typescript/bin/tsc -p tsconfig.host.json` 与同命令的 `tsconfig.client.json` 聚合项目检查均退出 0。不把仅生成替代路径或聚合检查等同于完整的客户端引用工程检查。
+- `pnpm run lint`、`node tools/identity/gate.mjs .`、`pnpm run check:reuse`、`git diff --check` 退出 0。
+
+```powershell
+node --import tsx --input-type=module -e 'import{spawnSync}from''node:child_process'';import{referencedProjectsCompilerArgs}from''./scripts/compile-referenced-projects.ts'';const r=spawnSync(process.execPath,referencedProjectsCompilerArgs(process.cwd(),''client'',''benchmark-emit''),{stdio:''inherit''});if(r.error)console.error(r.error);process.exitCode=r.status??1'; if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}; node --max-old-space-size=4096 node_modules/tsdown/dist/run.mjs
+```
+
+## 未验证范围
+
+1. 未在真实 Chromium/Electron 验证 1,000 条全程连续滚动的帧率、浏览器堆或所有行逐条离屏；jsdom 三处抽测不能替代真机滚动。
+2. 未验证真实模型运行中多次在会话和地图间切换对 provider KV-Cache 的影响。只读地图模型及模拟 Host 的 UI 行为不可替代实际 KV 指标。
+3. 50 MiB 测量直接通过分页包的归档读入口。现有 Host 通过 SQLite 快照和明文桥接，未把 `.jsonl.zst` 直接接入 HTTP，也不据此宣称 Host 的 50 MiB 明文/SQLite 请求已放行。
+4. 未做 V8 堆快照或长期留存压力验证；已通过强制 GC 后保留堆增量及预览回归。
+5. 未复测其他系统上的耗时与内存，不把本次 Windows 数据推定为跨平台结果。

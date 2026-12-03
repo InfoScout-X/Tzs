@@ -12,7 +12,7 @@ const chunkBytes = 64 * 1024
 const indexStringBytes = 2048
 const jsonEscapes = [34, 47, 92, 98, 102, 110, 114, 116]
 export const SESSION_LOG_LIMITS = Object.freeze({
-  compressed: 8 * MiB, frame: 8 * MiB, decoded: 32 * MiB, line: 2 * MiB,
+  compressed: 8 * MiB, frame: 8 * MiB, decoded: 32 * MiB, archiveDecoded: 64 * MiB, line: 2 * MiB,
 })
 
 export class SessionLogLimitError extends TzsError {
@@ -185,8 +185,10 @@ export async function scanSessionLog(path: string, visit: (event: unknown) => vo
   try {
     const snapshot = await file.stat()
     if (!snapshot.isFile()) throw corruptLog()
-    const limit = compressed ? 'compressed' : 'decoded'
-    if (snapshot.size > SESSION_LOG_LIMITS[limit]) throw new SessionLogLimitError(limit)
+    if (compressed && snapshot.size > SESSION_LOG_LIMITS.compressed) throw new SessionLogLimitError('compressed')
+    // The archive scan retains at most one decoded line. Its total is a work bound, not a buffer size.
+    const decodedLimit = compressed ? SESSION_LOG_LIMITS.archiveDecoded : SESSION_LOG_LIMITS.decoded
+    if (!compressed && snapshot.size > decodedLimit) throw new SessionLogLimitError('decoded')
     if (snapshot.size === 0) return
     let decoded = 0
     let carry: Buffer | undefined
@@ -204,7 +206,7 @@ export async function scanSessionLog(path: string, visit: (event: unknown) => vo
     }
     function consumeChunk(chunk: Buffer): void {
       decoded += chunk.length
-      if (decoded > SESSION_LOG_LIMITS.decoded) throw new SessionLogLimitError('decoded')
+      if (decoded > decodedLimit) throw new SessionLogLimitError('decoded')
       let start = 0
       while (start < chunk.length) {
         const newline = chunk.indexOf(10, start)
