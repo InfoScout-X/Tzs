@@ -79,7 +79,7 @@ describe('@tzs/ame-memory', () => {
   })
 
   describe('SQLite schema, pragmas, and user_version migration', () => {
-    it('configures WAL, synchronous=FULL, foreign_keys=ON, and PRAGMA user_version=1 on disk', () => {
+    it('configures WAL, synchronous=FULL, foreign_keys=ON, and PRAGMA user_version=2 on disk', () => {
       const dbPath = tempDbPath()
       const store = createStore(dbPath)
 
@@ -91,7 +91,7 @@ describe('@tzs/ame-memory', () => {
       expect(synchronous).toBe(2) // FULL = 2
       expect(foreignKeys).toBe(1)
       expect(store.schemaVersion()).toBe(AME_SCHEMA_VERSION)
-      expect(store.schemaVersion()).toBe(1)
+      expect(store.schemaVersion()).toBe(2)
 
       const created = store.applyOperation({
         opType: 'create',
@@ -103,7 +103,7 @@ describe('@tzs/ame-memory', () => {
 
       // Reopen the same file and verify data and schema version survive intact.
       const reopened = createStore(dbPath)
-      expect(reopened.schemaVersion()).toBe(1)
+      expect(reopened.schemaVersion()).toBe(2)
       expect(reopened.getMemory(created.entry.id)?.excerpt).toBe(created.entry.excerpt)
     })
 

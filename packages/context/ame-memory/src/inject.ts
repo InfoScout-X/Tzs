@@ -26,6 +26,11 @@ export interface SelectForContextOptions {
   readonly limit?: number
   /** Optional token estimator (e.g., context-forge M7 calibrated estimator). */
   readonly tokenEstimator?: (text: string, evidenceRefs: readonly EvidenceRef[]) => number
+  /**
+   * Whether the caller records access heat for the selected memories (default `true` when called
+   * through {@link AmeMemoryStore.selectForContext}). Set `false` for read-only previews.
+   */
+  readonly trackAccess?: boolean
 }
 
 /** One deduplicated, budget-fitted memory snippet ready for runtime context injection. */

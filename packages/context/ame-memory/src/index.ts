@@ -11,6 +11,9 @@ export {
   type AmeMemoryStoreOptions,
   type ListEpisodesOptions,
   type ListMemoriesOptions,
+  type MemoryStoreStats,
+  type MemoryTimelineChange,
+  type MemoryTimelinePoint,
 } from './store.ts'
 
 export {
@@ -18,6 +21,7 @@ export {
   EpisodeInputSchema,
   EvidenceRefSchema,
   MAX_EXCERPT_LENGTH,
+  MEMORY_ENTRY_SELECT,
   MEMORY_OP_TYPES,
   MEMORY_STATUSES,
   MEMORY_TYPES,
@@ -91,6 +95,38 @@ export {
   type ConsolidateResult,
   type EpisodeCandidateExtractor,
 } from './consolidate.ts'
+
+export {
+  DAY_MS,
+  DEFAULT_ACCESS_WEIGHT,
+  DEFAULT_DECAY_THRESHOLD,
+  DEFAULT_HALF_LIFE_MS,
+  DEFAULT_RECENT_PROTECTION_MS,
+  computeDecayScore,
+  isDecayEligible,
+  isWithinRecentProtection,
+  lastActivityMs,
+  pinMemoryEntry,
+  recomputeDecayScores,
+  recordMemoryAccessBatch,
+  resolveDecayPolicy,
+  type DecayScoringOptions,
+  type RecomputeDecayOptions,
+  type RecomputeDecayResult,
+} from './decay.ts'
+
+export {
+  MemoryConsolidationConflictError,
+  consolidateDecayedMemories,
+  defaultConsolidationSummary,
+  unconsolidateMemoryEntry,
+  type ConsolidateDecayedOptions,
+  type ConsolidationSummary,
+  type MemorySummarizer,
+  type UnconsolidateResult,
+} from './consolidation-engine.ts'
+
+export type { MemoryConsolidationResult, MemoryDecayPolicy } from '@tzs/contracts'
 
 export {
   MEMORY_TOOL_NAMES,
