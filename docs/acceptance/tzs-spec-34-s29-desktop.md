@@ -242,6 +242,11 @@ typecheck 修复说明：新增桌面用例初版放在 apps/desktop/tests/，�
     Run pnpm run test:e2e → Test Files 11 passed (11)                     （两端；不含 *.desktop.spec.ts）
     Run pnpm vitest run   → Test Files 324 passed | 2 skipped (326)        （两端）
   即：跨页检索回归在 Windows 与 Ubuntu 上都被真实执行并通过；依赖本机 Electron 的实机用例不再进入任何默认车道。
+  签收口径：代码与用例的验收对象是 a187d61（上述 run）。其后提交（若存在）仅修改本文件，
+  不改变任何被验证行为；对应 run 同样要求双平台 pass。
+  缺环境自证：清空 TZS_ELECTRON_PATH 后 node … --config vitest.desktop.config.ts →
+    "Error: Set TZS_ELECTRON_PATH to a directory holding electron.exe before running S29 desktop acceptance."
+    Test Files 1 failed (1) / Tests 1 failed (1)，退出码 1 —— 显式车道在缺环境时清楚失败，不静默跳过。
 
 [未验证 / 遗留]
 - 安装包未重打：本次未跑 pnpm run package:win，故没有 NSIS/win-unpacked 新哈希；桌面证据来自
