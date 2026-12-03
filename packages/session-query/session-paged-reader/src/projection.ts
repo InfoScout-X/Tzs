@@ -182,6 +182,7 @@ export function draftMessage(row: SessionRow, wanted: Set<string>): MessageDraft
 /** Bound the process list first, then leave the remaining message budget to text. */
 export function finishMessage(
   draft: MessageDraft, results: ReadonlyMap<string, ReturnType<typeof boundedString>>,
+  byteLimit: number = maxMessageBytes,
 ): PagedSessionMessage {
   let truncated = draft.truncated
   let processBytes = 2
@@ -200,7 +201,7 @@ export function finishMessage(
     truncated ||= result?.truncated === true
   }
   const message = { ...draft.entry, parts: [], truncated: false }
-  let remaining = maxMessageBytes - jsonBytes(message) - (processBytes - 2)
+  let remaining = Math.min(maxMessageBytes, byteLimit) - jsonBytes(message) - (processBytes - 2)
   const parts: PagedSessionMessage['parts'][number][] = []
   let textCount = 0
   for (const part of draft.parts) {

@@ -15,7 +15,8 @@ import { parseArgs } from 'node:util'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { createStateBackup, restoreStateBackup } from '@tzs/state-backup'
+import { createStateBackup, restoreStateBackup, StateBackupError } from '@tzs/state-backup'
+import { lockDirectory, type DirectoryLock } from '@tzs/orchestration-store'
 import type { OsSealBackend } from '@tzs/contracts'
 import { resolveOsSealBackend } from '@tzs/credentials-os-seal'
 import {
@@ -92,6 +93,7 @@ export async function restoreCommand(argv: readonly string[]): Promise<number> {
     return 2
   }
   let dryDir: string | undefined
+  let targetLock: DirectoryLock | undefined
   try {
     const passphrase = await readPassphrase({
       envName: parsed.passphraseEnv,
@@ -102,8 +104,16 @@ export async function restoreCommand(argv: readonly string[]): Promise<number> {
     // A dry run restores into a throwaway directory: an archive that cannot be opened must
     // not look restorable, and the real target stays untouched either way.
     if (parsed.dryRun) dryDir = await mkdtemp(join(tmpdir(), 'tzs-restore-dry-'))
+    const targetStateDir = dryDir ?? resolveStateDir(parsed.target)
+    if (!parsed.dryRun) {
+      try {
+        targetLock = await lockDirectory(targetStateDir, { waitMs: 0 })
+      } catch (error) {
+        throw new StateBackupError('cannot restore: the target state directory could not be locked', { cause: error })
+      }
+    }
     const result = await restoreStateBackup(resolve(parsed.archive), {
-      targetStateDir: dryDir ?? resolveStateDir(parsed.target),
+      targetStateDir,
       passphrase,
       ...(Object.keys(parsed.workspacePathMap).length === 0 ? {} : { workspacePathMap: parsed.workspacePathMap }),
       ...(targetSealBackend === undefined ? {} : { targetSealBackend }),
@@ -121,6 +131,7 @@ export async function restoreCommand(argv: readonly string[]): Promise<number> {
   } catch (error) {
     return reportFailure(error, parsed.json)
   } finally {
+    await targetLock?.release()
     if (dryDir !== undefined) await rm(dryDir, { recursive: true, force: true })
   }
 }

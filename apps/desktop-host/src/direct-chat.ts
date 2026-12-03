@@ -1046,7 +1046,7 @@ export class DirectChatService {
     }
     return {
       index: (id, includeInternal) => read(id, path => readSessionIndex(path, { includeInternal })),
-      page: (id, options) => read(id, path => readSessionPage(path, options)),
+      page: (id, options) => read(id, path => readSessionPage(path, { ...options, responseByteLimit: 128 * 1024 })),
     }
   }
 

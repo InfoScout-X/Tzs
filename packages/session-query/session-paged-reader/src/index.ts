@@ -27,6 +27,8 @@ export interface SessionPageOptions extends SessionIndexOptions {
   readonly seqs?: readonly number[]
   readonly cursor?: string | null
   readonly limit?: number
+  /** Optional transport cap; may be lower than the shared response ceiling. */
+  readonly responseByteLimit?: number
 }
 
 const maxPageMessages = 20
@@ -87,11 +89,13 @@ export async function readSessionPage(
 
   const items: PagedSessionMessage[] = []
   // Reserve the largest possible sequence cursor so the final envelope is bounded too.
-  let bytes = jsonBytes({ kind: 'full', items, nextCursor: String(Number.MAX_SAFE_INTEGER) })
+  const envelopeBytes = jsonBytes({ kind: 'full', items, nextCursor: String(Number.MAX_SAFE_INTEGER) })
+  const byteLimit = options.responseByteLimit ?? PAGED_SESSION_BUDGET.maxResponseBytes
+  let bytes = envelopeBytes
   for (const draft of drafts) {
-    const message = finishMessage(draft, results)
+    const message = finishMessage(draft, results, byteLimit - envelopeBytes)
     bytes += jsonBytes(message) + Number(items.length > 0)
-    if (bytes > PAGED_SESSION_BUDGET.maxResponseBytes) {
+    if (bytes > byteLimit) {
       more = true
       break
     }

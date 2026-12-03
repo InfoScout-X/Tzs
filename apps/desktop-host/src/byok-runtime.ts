@@ -26,6 +26,10 @@ export async function defaultByokAdapters(credentials: CredentialProvider): Prom
   ])
   const messagesUrl = process.env['TZS_MESSAGES_BASE_URL']?.trim()
   const messagesModel = process.env['TZS_MESSAGES_MODEL']?.trim()
+  const configuredContext = Number(process.env['TZS_MESSAGES_CONTEXT_WINDOW'])
+  // A zero-sized descriptor leaves the Host context planner no input budget.
+  const messagesContextWindow = Number.isSafeInteger(configuredContext) && configuredContext > 0
+    ? configuredContext : 32_768
   return [
     ...(chat === undefined ? [] : [
       createOpenAICompatibleProvider({ id: 'openai-chat', apiKey: chat.value, models: [{ id: 'gpt-4o-mini', tools: true, vision: true }] }),
@@ -33,7 +37,7 @@ export async function defaultByokAdapters(credentials: CredentialProvider): Prom
     ]),
     ...(messages === undefined || !messagesUrl || !messagesModel ? [] : [
       createMessagesProvider({ baseUrl: messagesUrl, apiKey: messages.value,
-        models: [{ id: messagesModel, tools: true, vision: true }] }),
+        models: [{ id: messagesModel, tools: true, vision: true, contextWindow: messagesContextWindow }] }),
     ]),
     createOllamaProvider({ responseHeaderTimeoutMs: LOCAL_PROBE_TIMEOUT_MS }),
     createLmStudioProvider({ id: 'lm-studio', responseHeaderTimeoutMs: LOCAL_PROBE_TIMEOUT_MS }),

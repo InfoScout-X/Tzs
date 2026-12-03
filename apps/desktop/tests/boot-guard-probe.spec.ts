@@ -8,8 +8,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { UpdateBootGuardPort, UpdateSlotState } from '@tzs/contracts/src/v03-ports.ts'
-import { BOOT_VERIFICATION_WINDOW_MS } from '@tzs/updater/src/boot-guard.ts'
-import { createBootProbe, type BootAttemptMark } from '../src/boot-guard-probe.ts'
+import { BOOT_VERIFICATION_WINDOW_MS, createBootProbe, type BootAttemptMark } from '../src/boot-guard-probe.ts'
 
 function fakeGuard(options: { readonly pending?: boolean; readonly attempts?: number } = {}) {
   let attempts = options.attempts ?? 0
@@ -96,6 +95,23 @@ describe('boot probe', () => {
     const { guard } = fakeGuard({ attempts: 1 })
     const probe = createBootProbe({ guard, mark: fakeMark(true) })
     await expect(probe.arm()).resolves.toMatchObject({ kind: 'rolled-back', rolledBackTo: 'B' })
+  })
+
+  it('clears the in-flight mark on dispose and does not count a clean quit as a failed launch', async () => {
+    const { guard, calls } = fakeGuard()
+    const mark = fakeMark()
+    const first = createBootProbe({ guard, mark })
+    await expect(first.arm()).resolves.toMatchObject({ kind: 'probation' })
+    expect(mark.present).toBe(true)
+
+    first.dispose()
+    expect(mark.present).toBe(false)
+
+    const next = createBootProbe({ guard, mark })
+    await expect(next.arm()).resolves.toMatchObject({ kind: 'probation' })
+    expect(calls).toEqual([])
+    expect(mark.present).toBe(true)
+    next.dispose()
   })
 
   it('cancels the pending promotion when the app quits, and refuses a second arm', async () => {
