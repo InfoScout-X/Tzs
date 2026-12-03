@@ -198,6 +198,16 @@ export interface MemoryEntry {
   readonly evidenceRefs: readonly EvidenceRef[]
   readonly createdAt: string
   readonly updatedAt: string
+  /** Number of retrieval hits recorded for this entry (schema v2). */
+  readonly accessCount: number
+  /** UTC instant of the most recent recorded access, or `null` when never accessed. */
+  readonly lastAccessedAt: string | null
+  /** Pinned entries are permanently exempt from decay scoring and consolidation merging. */
+  readonly pinned: boolean
+  /** Persisted exponential half-life decay score in `[0, 1]`; 1.0 means fully fresh. */
+  readonly decayScore: number
+  /** ID of the consolidated entry that absorbed this one, or `null` when never consolidated. */
+  readonly consolidatedInto: string | null
 }
 
 /** Point-in-time snapshot persisted on every `memory_operation` row for lossless rollback. */
@@ -327,7 +337,19 @@ export interface MemoryEntryRow {
   readonly evidence_refs: string
   readonly created_at: string
   readonly updated_at: string
+  readonly access_count: number
+  readonly last_accessed_at: string | null
+  readonly pinned: number
+  readonly decay_score: number
+  readonly consolidated_into: string | null
 }
+
+/**
+ * Shared `memory_entry` projection so every SELECT stays column-complete after the v2 migration.
+ * Omitting a column here silently truncates {@link rowToMemoryEntry} output.
+ */
+export const MEMORY_ENTRY_SELECT =
+  'id, type, scope, entity, attribute, value_text, excerpt, status, version, evidence_refs, created_at, updated_at, access_count, last_accessed_at, pinned, decay_score, consolidated_into'
 
 /** Raw SQLite row shape for `memory_operation`. */
 export interface MemoryOperationRow {
@@ -357,6 +379,12 @@ const MemorySnapshotSchema = z.strictObject({
   evidenceRefs: EvidenceRefsArraySchema,
   createdAt: z.string().min(1),
   updatedAt: z.string().min(1),
+  // Optional so pre-v2 snapshots (persisted before the decay columns existed) still parse.
+  accessCount: z.number().int().min(0).optional(),
+  lastAccessedAt: z.string().nullable().optional(),
+  pinned: z.boolean().optional(),
+  decayScore: z.number().min(0).optional(),
+  consolidatedInto: z.string().nullable().optional(),
 })
 
 /**
@@ -407,6 +435,11 @@ export function parseSnapshotJson(raw: string): MemorySnapshot {
       sessionId: ref.sessionId,
       seqRange: [ref.seqRange[0], ref.seqRange[1]],
     })),
+    accessCount: result.data.accessCount ?? 0,
+    lastAccessedAt: result.data.lastAccessedAt ?? null,
+    pinned: result.data.pinned ?? false,
+    decayScore: result.data.decayScore ?? 1,
+    consolidatedInto: result.data.consolidatedInto ?? null,
   }
 }
 
@@ -429,6 +462,11 @@ export function rowToMemoryEntry(row: MemoryEntryRow): MemoryEntry {
     evidenceRefs: parseEvidenceRefsJson(row.evidence_refs),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    accessCount: Number(row.access_count),
+    lastAccessedAt: row.last_accessed_at,
+    pinned: Number(row.pinned) === 1,
+    decayScore: Number(row.decay_score),
+    consolidatedInto: row.consolidated_into,
   }
 }
 
@@ -535,10 +573,9 @@ function assertSourceEpisodeExists(db: MemoryDb, sourceEpisodeId: string | undef
   return normalized
 }
 
-function loadEntryOrThrow(db: MemoryDb, memoryId: string): MemoryEntry {
+export function loadEntryOrThrow(db: MemoryDb, memoryId: string): MemoryEntry {
   const row = db.one<MemoryEntryRow>(
-    `SELECT id, type, scope, entity, attribute, value_text, excerpt, status, version, evidence_refs, created_at, updated_at
-     FROM memory_entry WHERE id = ?`,
+    `SELECT ${MEMORY_ENTRY_SELECT} FROM memory_entry WHERE id = ?`,
     memoryId,
   )
   if (row === undefined) {
@@ -562,7 +599,7 @@ function assertExpectedVersion(entry: MemoryEntry, expectedVersion: number): voi
   }
 }
 
-function recordOperation(
+export function recordOperation(
   db: MemoryDb,
   entry: MemoryEntry,
   opType: MemoryOpType,
@@ -608,7 +645,7 @@ function findContradictingPeers(
 ): MemoryEntry[] {
   if (entity === null || attribute === null || valueText === null) return []
   const rows = db.all<MemoryEntryRow>(
-    `SELECT id, type, scope, entity, attribute, value_text, excerpt, status, version, evidence_refs, created_at, updated_at
+    `SELECT ${MEMORY_ENTRY_SELECT}
      FROM memory_entry
      WHERE scope = ?
        AND entity = ?
@@ -725,12 +762,18 @@ export function applyMemoryOperation(db: MemoryDb, input: MemoryOperationInput):
           })),
           createdAt: at,
           updatedAt: at,
+          accessCount: 0,
+          lastAccessedAt: null,
+          pinned: false,
+          decayScore: 1,
+          consolidatedInto: null,
         }
 
         db.run(
           `INSERT INTO memory_entry
-             (id, type, scope, entity, attribute, value_text, excerpt, status, version, evidence_refs, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             (id, type, scope, entity, attribute, value_text, excerpt, status, version, evidence_refs, created_at, updated_at,
+              access_count, last_accessed_at, pinned, decay_score, consolidated_into)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           entry.id,
           entry.type,
           entry.scope,
@@ -743,6 +786,11 @@ export function applyMemoryOperation(db: MemoryDb, input: MemoryOperationInput):
           JSON.stringify(entry.evidenceRefs),
           entry.createdAt,
           entry.updatedAt,
+          entry.accessCount,
+          entry.lastAccessedAt,
+          entry.pinned ? 1 : 0,
+          entry.decayScore,
+          entry.consolidatedInto,
         )
 
         const operation = recordOperation(db, entry, 'create', actor, sourceEpisodeId, reason, at)
@@ -985,6 +1033,12 @@ export function applyMemoryOperation(db: MemoryDb, input: MemoryOperationInput):
           evidenceRefs: targetSnapshot.evidenceRefs,
           createdAt: current.createdAt,
           updatedAt: at,
+          // Decay bookkeeping is not versioned: it belongs to the row, not to the snapshot.
+          accessCount: current.accessCount,
+          lastAccessedAt: current.lastAccessedAt,
+          pinned: current.pinned,
+          decayScore: current.decayScore,
+          consolidatedInto: current.consolidatedInto,
         }
 
         db.run(

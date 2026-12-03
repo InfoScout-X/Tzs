@@ -1,0 +1,238 @@
+// 复用形态: F4 | 来源: dsh-synapse-main/session-bodies.js:226 (MIT)
+// sync-upstream: no
+import { Buffer } from 'node:buffer'
+import { open, type FileHandle } from 'node:fs/promises'
+import { constants, createZstdDecompress } from 'node:zlib'
+import { TzsError } from '@tzs/error'
+import { asRecord } from './values.ts'
+
+const MiB = 1024 * 1024
+const chunkBytes = 64 * 1024
+// Retain enough bytes for a 280-unit preview even when every character is escaped.
+const indexStringBytes = 2048
+const jsonEscapes = [34, 47, 92, 98, 102, 110, 114, 116]
+export const SESSION_LOG_LIMITS = Object.freeze({
+  compressed: 8 * MiB, frame: 8 * MiB, decoded: 32 * MiB, line: 2 * MiB,
+})
+
+export class SessionLogLimitError extends TzsError {
+  constructor(readonly limit: keyof typeof SESSION_LOG_LIMITS) {
+    super(`Session log exceeds its ${limit} limit.`, 'SESSION_LOG_LIMIT')
+  }
+}
+
+function corruptLog(options?: ErrorOptions): TzsError {
+  return new TzsError('Session log contains an invalid record or Zstandard frame.', 'CORRUPT_SESSION_LOG', options)
+}
+
+/** Read only bytes present in the opened file when the snapshot was taken. */
+export async function readPinned(file: FileHandle, size: number): Promise<Buffer> {
+  const data = Buffer.allocUnsafe(size)
+  let offset = 0
+  while (offset < size) {
+    const { bytesRead } = await file.read(data, offset, size - offset, offset)
+    if (bytesRead === 0) break
+    offset += bytesRead
+  }
+  return data.subarray(0, offset)
+}
+
+// Magic bytes can appear inside a block, so advance by actual frame lengths.
+function* zstdFrames(data: Buffer): Generator<Buffer> {
+  let offset = 0
+  while (offset + 4 <= data.length) {
+    const start = offset
+    const magic = data.readUInt32LE(offset)
+    if (magic >= 0x184d2a50 && magic <= 0x184d2a5f) {
+      if (offset + 8 > data.length) return
+      offset += 8 + data.readUInt32LE(offset + 4)
+      continue
+    }
+    if (magic !== 0xfd2fb528) throw corruptLog()
+    const descriptor = data[offset + 4]
+    if (descriptor === undefined) return
+    if ((descriptor & 0x18) !== 0) throw corruptLog()
+    const singleSegment = (descriptor & 0x20) !== 0
+    const sizeBytes = [singleSegment ? 1 : 0, 2, 4, 8][descriptor >>> 6]!
+    offset += 5
+    if (!singleSegment) {
+      const window = data[offset++]
+      if (window === undefined) return
+      const base = 2 ** (10 + (window >>> 3))
+      if (base + (base / 8) * (window & 7) > SESSION_LOG_LIMITS.frame) throw new SessionLogLimitError('frame')
+    }
+    offset += [0, 1, 2, 4][descriptor & 3]!
+    if (offset + sizeBytes > data.length) return
+    if (sizeBytes > 0) {
+      const size = sizeBytes === 8 ? data.readBigUInt64LE(offset)
+        : BigInt(data.readUIntLE(offset, sizeBytes) + (sizeBytes === 2 ? 256 : 0))
+      if (size > BigInt(SESSION_LOG_LIMITS.frame)) throw new SessionLogLimitError('frame')
+    }
+    offset += sizeBytes
+    for (;;) {
+      if (offset + 3 > data.length) return
+      const block = data.readUIntLE(offset, 3)
+      const type = (block >>> 1) & 3
+      if (type === 3) throw corruptLog()
+      offset += 3 + (type === 1 ? 1 : block >>> 3)
+      if ((block & 1) !== 0) break
+    }
+    if ((descriptor & 4) !== 0) offset += 4
+    if (offset > data.length) return
+    yield data.subarray(start, offset)
+  }
+}
+
+async function scanDecodedFrames(data: Buffer, consume: (chunk: Buffer) => void): Promise<void> {
+  const stream = createZstdDecompress({ chunkSize: chunkBytes, params: { [constants.ZSTD_d_windowLogMax]: 23 } })
+  let rejectWrite: ((cause: Error) => void) | undefined
+  let frameBytes = 0
+  // The same decoder serves each frame. Consume output directly to avoid an iterator's
+  // additional buffering and let only a single write contribute to the frame counter.
+  stream.on('error', (cause: Error) => rejectWrite?.(cause))
+  stream.on('data', (chunk: Buffer) => {
+    try {
+      frameBytes += chunk.length
+      if (frameBytes > SESSION_LOG_LIMITS.frame) throw new SessionLogLimitError('frame')
+      consume(chunk)
+    } catch (cause: unknown) {
+      stream.destroy(cause instanceof Error ? cause : new Error('Session log scan failed.', { cause }))
+    }
+  })
+  try {
+    for (const frame of zstdFrames(data)) {
+      frameBytes = 0
+      await new Promise<void>((resolve, reject) => {
+        rejectWrite = reject
+        stream.write(frame, (cause) => {
+          if (cause) reject(cause)
+          else if (!stream.destroyed) resolve()
+        })
+      })
+    }
+    if (rejectWrite !== undefined) {
+      await new Promise<void>((resolve, reject) => {
+        rejectWrite = reject
+        stream.end((cause?: Error | null) => cause ? reject(cause) : resolve())
+      })
+    }
+  } catch (cause: unknown) {
+    if (asRecord(cause)?.code === 'ZSTD_error_checksum_wrong') throw corruptLog({ cause })
+    throw cause
+  } finally {
+    stream.destroy()
+  }
+}
+
+function hex(byte: number): boolean {
+  return (byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 70) || (byte >= 97 && byte <= 102)
+}
+
+function plainStringEnd(line: Buffer, offset: number): number {
+  const quote = line.indexOf(34, offset)
+  if (quote - offset < indexStringBytes) return offset
+  const suffix = line.subarray(offset, quote)
+  if (suffix.includes(92)) return offset
+  for (let control = 0; control < 32; control += 1) {
+    if (suffix.includes(control)) return offset
+  }
+  return quote
+}
+
+/** Shorten overlong JSON strings for index scans without allocating the full decoded body. */
+function indexJson(line: Buffer): Buffer {
+  if (line.length <= indexStringBytes) return line
+  const spans: Buffer[] = []
+  let copied = 0
+  for (let quote = line.indexOf(34); quote !== -1; quote = line.indexOf(34, quote + 1)) {
+    const start = quote + 1
+    let end = start
+    let cursor = start
+    let pastPrefix = false
+    for (; cursor < line.length; cursor += 1) {
+      if (!pastPrefix && cursor - start >= indexStringBytes) {
+        pastPrefix = true
+        cursor = plainStringEnd(line, cursor)
+      }
+      const byte = line[cursor]!
+      if (byte === 34) break
+      if (byte < 32) return line
+      if (byte === 92) {
+        const escape = line[++cursor]
+        if (escape === 117) {
+          for (let digit = 0; digit < 4; digit += 1) if (!hex(line[++cursor] ?? 0)) return line
+        } else if (escape === undefined || !jsonEscapes.includes(escape)) {
+          return line
+        }
+      }
+      if (cursor - start < indexStringBytes) end = cursor + 1
+    }
+    if (cursor >= line.length) return line
+    if (end !== cursor) {
+      while (end > start && (line[end]! & 0xc0) === 0x80) end -= 1
+      spans.push(line.subarray(copied, end))
+      copied = cursor
+    }
+    quote = cursor
+  }
+  return spans.length === 0 ? line : Buffer.concat([...spans, line.subarray(copied)])
+}
+
+/** Visit one decoded record at a time. Raw JSON lines never leave the scan. */
+export async function scanSessionLog(path: string, visit: (event: unknown) => void, previewOnly: boolean): Promise<void> {
+  const compressed = /\.jsonl\.zst[d]?$/u.test(path)
+  const file = await open(path, 'r')
+  try {
+    const snapshot = await file.stat()
+    if (!snapshot.isFile()) throw corruptLog()
+    const limit = compressed ? 'compressed' : 'decoded'
+    if (snapshot.size > SESSION_LOG_LIMITS[limit]) throw new SessionLogLimitError(limit)
+    if (snapshot.size === 0) return
+    let decoded = 0
+    let carry: Buffer | undefined
+    let pending = 0
+    function consume(line: Buffer, tail: boolean): void {
+      if (line.length === 0 || (line.length === 1 && line[0] === 13)) return
+      let value: unknown
+      try {
+        value = JSON.parse((previewOnly ? indexJson(line) : line).toString('utf8'))
+      } catch {
+        if (tail) return
+        throw corruptLog()
+      }
+      visit(value)
+    }
+    function consumeChunk(chunk: Buffer): void {
+      decoded += chunk.length
+      if (decoded > SESSION_LOG_LIMITS.decoded) throw new SessionLogLimitError('decoded')
+      let start = 0
+      while (start < chunk.length) {
+        const newline = chunk.indexOf(10, start)
+        const end = newline === -1 ? chunk.length : newline
+        const part = chunk.subarray(start, end)
+        if (pending + part.length > SESSION_LOG_LIMITS.line) throw new SessionLogLimitError('line')
+        if (pending === 0 && newline !== -1) {
+          consume(part, false)
+        } else {
+          carry ??= Buffer.allocUnsafe(SESSION_LOG_LIMITS.line)
+          part.copy(carry, pending)
+          pending += part.length
+          if (newline !== -1) {
+            consume(carry.subarray(0, pending), false)
+            pending = 0
+          }
+        }
+        start = end + 1
+      }
+    }
+    if (compressed) {
+      await scanDecodedFrames(await readPinned(file, snapshot.size), consumeChunk)
+    } else {
+      const chunks = file.createReadStream({ end: snapshot.size - 1, highWaterMark: chunkBytes, autoClose: false })
+      for await (const chunk of chunks) consumeChunk(chunk as Buffer)
+    }
+    if (carry !== undefined && pending > 0) consume(carry.subarray(0, pending), true)
+  } finally {
+    await file.close()
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "rules": [
+    {
+      "name": "feishu-brief.collect",
+      "agent": "brief-collector",
+      "prompt": "用指定的本人身份读取本期飞书资料。完整采集后交回 brief.ready。",
+      "when": { "cron": "0 18 * * 0", "timeZone": "Asia/Shanghai" },
+      "emits": { "source": "feishu-brief", "types": ["brief.ready"] }
+    },
+    {
+      "name": "feishu-brief.summarize",
+      "agent": "brief-summary",
+      "prompt": "按 feishu-brief 技能整理本期资料并交回摘要通知。",
+      "when": { "source": "feishu-brief", "type": "brief.ready" }
+    }
+  ],
+  "agents": {
+    "brief-collector": { "command": ["node", "{recipe}/collect.ts", "{cwd}/sources.json"] },
+    "brief-summary": { "skill": "feishu-brief" }
+  },
+  "channels": { "feishu": { "answerers": ["ou_REPLACE_ME"] } }
+}

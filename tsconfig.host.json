@@ -12,6 +12,9 @@
     "scripts/**/*.ts",
     "tools/**/*.ts",
     "packages/platform/*/tests/**/*.ts",
+    "packages/security/*/tests/**/*.ts",
+    "packages/eval/*/tests/**/*.ts",
+    "packages/bundle/*/tests/**/*.ts",
     "packages/orchestration/*/tests/**/*.ts",
     "packages/context/*/tests/**/*.ts",
     "packages/execution/*/tests/**/*.ts",
@@ -308,6 +311,19 @@
     { "path": "./packages/client/ui-sidebar-documentpreview/tsconfig.host.json" },
     { "path": "./packages/client/ui-trajectory/tsconfig.host.json" },
     { "path": "./packages/client/ui-workspace/tsconfig.host.json" },
-    { "path": "./packages/session-query/session-log-export/tsconfig.host.json" }
+    { "path": "./packages/session-query/session-log-export/tsconfig.host.json" },
+    { "path": "./packages/deliverables/turn-checkpoint" },
+    { "path": "./packages/credentials/credentials-os-seal" },
+    { "path": "./packages/agent/llm-providers" },
+    { "path": "./packages/agent/llm-failover" },
+    { "path": "./packages/platform/updater" },
+    { "path": "./packages/orchestration/autoloop-kernel" },
+    { "path": "./packages/security/taint-guard" },
+    { "path": "./packages/platform/doctor" },
+    { "path": "./packages/platform/state-backup" },
+    { "path": "./packages/eval/eval-harness" },
+    { "path": "./packages/execution/desktop-cua" },
+    { "path": "./packages/session-query/session-paged-reader" },
+    { "path": "./packages/bundle/session-map" }
   ]
 }

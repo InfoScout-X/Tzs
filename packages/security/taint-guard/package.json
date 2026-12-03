@@ -1,0 +1,30 @@
+{
+  "name": "@tzs/taint-guard",
+  "description": "Trust labels and taint policy contracts",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/index.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@tzs/contracts": "workspace:*",
+    "@tzs/error": "workspace:*",
+    "@tzs/outbound-guard": "workspace:*"
+  }
+}

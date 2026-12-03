@@ -8,9 +8,11 @@
  * @module @tzs/sources/feishu
  */
 
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
+import { createInterface } from 'node:readline'
+import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
-import { ApiError, newId, type ChannelRef } from '@tzs/contracts'
+import { ApiError, newId, V03_ERROR_CODES, type ChannelRef } from '@tzs/contracts'
 import type {
   CommandContext,
   Disposition,
@@ -18,6 +20,8 @@ import type {
   HealthBoard,
   TriggerInput,
 } from '@tzs/core'
+import { TzsError } from '@tzs/error'
+import type { FeishuCardCliPort } from './feishu-card.ts'
 import { SourceCliError } from './github.ts'
 import { deriveIdempotencyKey } from './local.ts'
 
@@ -96,6 +100,16 @@ export interface NodeLarkCliPortOptions {
   readonly timeoutMs?: number
   /** Optional working directory for spawning `lark`. */
   readonly cwd?: string
+  /** Optional separate executable for the card API. Defaults to lark-cli. */
+  readonly cardBinary?: string
+  /** Fixed arguments for an executable wrapper, such as a local Node adapter. */
+  readonly cardArgs?: readonly string[]
+}
+
+export class FeishuAuthorizationError extends TzsError {
+  constructor() {
+    super('Feishu authorization is required', V03_ERROR_CODES.E25)
+  }
 }
 
 /** Outbound reply text, either pre-rendered or keyed by BCP-47 language tag (`Line 8`). */
@@ -232,8 +246,10 @@ export function resolveThreadLanguageText(
 /**
  * Default {@link LarkCliPort} spawning the local `lark` binary through `execFile`.
  */
-export class NodeLarkCliPort implements LarkCliPort {
+export class NodeLarkCliPort implements LarkCliPort, FeishuCardCliPort {
   private readonly binary: string
+  private readonly cardBinary: string
+  private readonly cardArgs: readonly string[]
   private readonly timeoutMs: number
   private readonly cwd?: string
 
@@ -242,6 +258,8 @@ export class NodeLarkCliPort implements LarkCliPort {
    */
   constructor(options: NodeLarkCliPortOptions = {}) {
     this.binary = options.binary ?? 'lark'
+    this.cardBinary = options.cardBinary ?? options.binary ?? 'lark-cli'
+    this.cardArgs = [...options.cardArgs ?? []]
     this.timeoutMs = options.timeoutMs ?? DEFAULT_CLI_TIMEOUT_MS
     if (options.cwd !== undefined) this.cwd = options.cwd
   }
@@ -344,6 +362,92 @@ export class NodeLarkCliPort implements LarkCliPort {
       }
     }
     return { messageId: trimmed !== '' ? trimmed : newId() }
+  }
+
+  async sendCardMessage(userId: string, content: string, idempotencyKey: string): Promise<string> {
+    const response = await this.cardCommand([
+      'im', '+messages-send', '--user-id', userId, '--as', 'bot', '--msg-type', 'interactive',
+      '--idempotency-key', idempotencyKey, '--content', content,
+    ])
+    const data = isRecord(response['data']) ? response['data'] : response
+    const id = data['message_id']
+    if (typeof id !== 'string' || !id.trim()) throw new SourceCliError('Feishu returned no card message ID', 'CLI_FAILED')
+    return id
+  }
+
+  async patchCardMessage(messageId: string, content: string): Promise<void> {
+    await this.cardCommand([
+      'im', 'messages', 'patch', '--message-id', messageId, '--as', 'bot', '--data', '-',
+    ], JSON.stringify({ content }))
+  }
+
+  /** Consumes the CLI stream asynchronously and reconnects after a transient disconnect. */
+  async *watchCardActions(signal: AbortSignal): AsyncGenerator<unknown> {
+    let reconnectMs = 1_000
+    while (!signal.aborted) {
+      const child = spawn(this.cardBinary, [...this.cardArgs, 'event', 'consume', 'card.action.trigger', '--as', 'bot'], {
+        stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, signal, cwd: this.cwd,
+      })
+      let failure: Error | undefined
+      let stderr = ''
+      child.on('error', error => { failure = error })
+      child.stderr.setEncoding('utf8').on('data', (chunk: string) => { stderr = (stderr + chunk).slice(-8_192) })
+      const closed = new Promise<void>(resolve => { child.once('close', () => { resolve() }) })
+      const lines = createInterface({ input: child.stdout, crlfDelay: Infinity })
+      // Keep stdin open until the listener is closed. The CLI treats EOF as a subscription stop.
+      try {
+        for await (const line of lines) {
+          if (signal.aborted) break
+          if (line.length > 65_536) continue
+          const event = parseCliJson(line)
+          if (event === undefined) continue
+          if (hasFeishuAuthorizationError(event)) throw new FeishuAuthorizationError()
+          reconnectMs = 1_000
+          yield event
+        }
+        await closed
+      } finally {
+        lines.close()
+        if (child.exitCode === null && child.signalCode === null && !child.killed) child.kill()
+        await closed
+      }
+      if (signal.aborted) return
+      if (isMissingCliError(failure)) throw new SourceCliError('lark-cli was not found in PATH', 'CLI_MISSING')
+      if (FEISHU_AUTH_PATTERN.test(stderr)) throw new FeishuAuthorizationError()
+      await delay(reconnectMs, undefined, { signal }).catch(error => {
+        if (!signal.aborted) throw error
+      })
+      reconnectMs = Math.min(reconnectMs * 2, 60_000)
+    }
+  }
+
+  private async cardCommand(args: readonly string[], input?: string): Promise<Record<string, unknown>> {
+    let printed: string
+    try {
+      const execution = execFileAsync(this.cardBinary, [...this.cardArgs, ...args], {
+        encoding: 'utf8', timeout: this.timeoutMs, windowsHide: true, cwd: this.cwd,
+      })
+      const { stdin } = execution.child
+      let stdinError: Error | undefined
+      if (input !== undefined && stdin !== null) {
+        stdin.once('error', error => { stdinError = error })
+        stdin.end(input, 'utf8')
+      }
+      const { stdout } = await execution
+      if (stdinError !== undefined) throw stdinError
+      printed = stdout
+    } catch (error) {
+      if (isRecord(error) && [error['stdout'], error['stderr']].some(value =>
+        typeof value === 'string' && FEISHU_AUTH_PATTERN.test(value))) throw new FeishuAuthorizationError()
+      if (isMissingCliError(error)) throw new SourceCliError('lark-cli was not found in PATH', 'CLI_MISSING')
+      throw new SourceCliError('Feishu card command failed', 'CLI_FAILED')
+    }
+    const response = parseCliJson(printed)
+    if (hasFeishuAuthorizationError(response)) throw new FeishuAuthorizationError()
+    if (response === undefined || response['ok'] === false || response['error'] != null) {
+      throw new SourceCliError('Feishu card command returned an invalid or unsuccessful response', 'CLI_FAILED')
+    }
+    return response
   }
 
   private async exec(args: readonly string[]): Promise<{ stdout: string; stderr: string }> {
@@ -681,6 +785,23 @@ function assertNonEmpty(value: string, field: string, message: string): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+const FEISHU_AUTH_PATTERN = /not logged|unauthorized|\bauthorization\b|\bauthentication\b|token expired|http 401/iu
+
+function parseCliJson(value: string): Record<string, unknown> | undefined {
+  try {
+    const parsed: unknown = JSON.parse(value)
+    return isRecord(parsed) ? parsed : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function hasFeishuAuthorizationError(value: Record<string, unknown> | undefined): boolean {
+  const error = value?.['error']
+  const type = isRecord(error) ? error['type'] : value?.['type']
+  return type === 'authorization' || type === 'authentication'
 }
 
 function isMissingCliError(error: unknown): boolean {

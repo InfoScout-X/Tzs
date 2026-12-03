@@ -1,0 +1,61 @@
+TZS-SPEC-34 · v0.3.x Wave 0 验收记录
+2026-12-02 · Windows x64 · Asia/Shanghai
+分支 feat/v03-w0-contracts
+基线 16fc096af4395a5337d4548dd8bc5a1c26204ce0，与开工时远端 main 一致。
+
+=== 规格依据 ===
+主规格 §4–§6，SHA-256 FABDF238D337530D18F5B91843B011E60B27BFD8AA8468A3E0B69CB3D90346F4
+手册 00-INDEX.md §4.1–§4.2，SHA-256 E1294F37F218E90FCD1A632C5BC44C23D4F03336B2BC50F4C7B7331670C4E0BC
+手册 03-ARCHITECTURE-AND-CODE-ORG.md §3–§4，SHA-256 D9332B9A1D9D86AB73018E4BF670C92AA01035C7E633C812CBD5DE4D04293B78
+规格与手册由主工作区提供，只读参考。
+
+=== 冻结内容 ===
+@tzs/contracts 集中导出 S23–S34 的窄契约。E16–E32 可通过 V03_ERROR_CODES 查询，
+原有管理 API 的 ERROR_CODES 与 ERROR_TABLE 保持原集合和原行为。
+S34 预算同时提供字面量类型和运行时值，分别为 524288 / 131072 / 65536 / 8192 字节
+以及 280 字符预览。S27 通知卡沿用 ask / notice，fyi 是通知卡模式。
+
+13 个 workspace 骨架及 Wave 1 归属
+  S23  @tzs/turn-checkpoint
+  S24  @tzs/credentials-os-seal
+  S25  @tzs/llm-providers、@tzs/llm-failover
+  S26  @tzs/updater
+  S27  @tzs/autoloop-kernel
+  S28  @tzs/taint-guard 和独立 Mod 骨架
+  S29  契约已冻结，沿用既有 @tzs/ame-memory
+  S30  @tzs/doctor
+  S31  @tzs/state-backup
+  S32  @tzs/eval-harness
+  S33  @tzs/desktop-cua
+  S34  @tzs/session-paged-reader、@tzs/bundle-session-map
+
+每包有独立清单、Host 项目引用、类型/版本入口及一条 smoke 测试。Mod 注册入口
+只保留占位，未挂载行为。身份门禁只在 llm-providers 目录接受指定协议词表，
+其余规则继续检查相同行及相邻目录。
+
+=== 本地验证 ===
+  pnpm install --offline  退出 0，执行一次
+  node node_modules/typescript/bin/tsc -b tsconfig.host.json  退出 0
+    新工作区先生成 34 份仓库要求的 Typert 声明。
+    重编时一次 Windows 原生进程以 0xC0000409 退出，串行复跑通过。
+  node node_modules/vitest/vitest.mjs run <契约与 13 个包的测试目录> --pool=threads --maxWorkers=1
+    退出 0，18 文件，77 通过，0 跳过。含 13 条包 smoke。
+  node tools/identity/gate.mjs .  退出 0，0 命中
+  pnpm run check:reuse  退出 0，检查 2 个新源文件，0 跳过
+  pnpm run lint  退出 0
+  pnpm run build --serial  退出 0，6 道构建门禁通过。
+    13 个发布入口及 @tzs/contracts 均从构建产物实际解析并导入成功。
+  git status --short  退出 0
+  git diff --stat main -- apps/ scripts/ vitest.config.ts packages/orchestration/store/
+    退出 0，输出为空。
+  git diff --check  退出 0
+
+红灯复核曾确认新错误表、分页预算和新包入口缺失时，新增断言确实失败。
+独立词表样例验证 4 个场景，涵盖指定协议词、相邻目录、扩展词及同一行的其他禁词。
+
+=== 锁文件与波次交接 ===
+pnpm-lock.yaml 仅增加 13 个内部 importer，144 行新增。解析前后锁文件并移除这
+13 个 importer 后，全部原有数据完全相等。35 条依赖均为 workspace:*，并已核验
+实际安装链接指向相应仓内包。无外部版本、解析或快照变动。
+Wave 1 使用已冻结的声明。独立 worktree 的 node_modules 由各自本地维护，已有链接
+可复用。空 worktree 可以使用冻结锁文件离线建链。

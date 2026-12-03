@@ -15,6 +15,9 @@ export {
   type RetryAdvice,
 } from './errors.ts'
 
+export { V03_ERROR_CODES, type V03ErrorCode, type V03ErrorId } from './v03-errors.ts'
+export * from './v03-ports.ts'
+
 export {
   DECIDE_ACTIONS,
   FINDING_STATUSES,

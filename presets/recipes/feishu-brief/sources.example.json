@@ -1,0 +1,7 @@
+{
+  "reportRule": "周报",
+  "reportUsers": ["ou_REPLACE_ME"],
+  "tables": [
+    { "name": "业务跟进", "baseToken": "REPLACE_ME", "tableId": "REPLACE_ME", "fields": ["REPLACE_ME"] }
+  ]
+}
