@@ -41,7 +41,7 @@ it('L: migrates and writes credentials, then starts a new BYOK runtime with the 
   const replacement = 'rotated-messages-test-key'
   const credentialPath = join(dir, 'llm', '.credentials.yaml')
   await mkdir(join(dir, 'llm'))
-  await writeFile(credentialPath, key + ': ' + legacy + '\n')
+  await writeFile(credentialPath, key + ': ' + legacy + '\n', { mode: 0o600, flag: 'wx' })
   const seen: (string | string[] | undefined)[] = []
   const server = await startLoopbackServer((req, res) => {
     seen.push(req.headers['x-api-key'])
