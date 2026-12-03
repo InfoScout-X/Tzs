@@ -9,6 +9,7 @@ import '@tzs/client-ui-theme/styles/corner-shape.css'
 import '@tzs/client-ui-theme/styles/shiki.css'
 import './styles/app-frame.css'
 import { Context } from '@tzs/cordis'
+import type { ClientModuleLoader } from '@tzs/client-modules/client'
 import { TzsLocaleService, TzsSlotService, prepareDesktopClientModules } from '@tzs/client-web'
 import { bootClient } from '@tzs/client-web/src/boot-client.ts'
 import { mountClient } from '@tzs/client-web/src/mount.ts'
@@ -17,7 +18,6 @@ import { mountWave2Seats } from './plugins/wave2-seats.tsx'
 import { mountHostClientPlugins } from './plugins/kernel-plugins.ts'
 import { mountIconSprite } from './brand/icon-sprite.ts'
 import { TzsBrandPlugin } from './brand/TzsBrand.tsx'
-import { AppShell } from './shell/AppShell.tsx'
 
 mountIconSprite()
 
@@ -33,6 +33,33 @@ if (mount !== null) void boot(mount)
 
 function renderFailure(container: HTMLElement, error: unknown): void {
   createRoot(container).render(<p role="alert">{error instanceof Error ? error.message : String(error)}</p>)
+}
+
+/**
+ * Release the rows the first screen did not need, after the first paint.
+ *
+ * Deferred rows are created behind the first screen: nothing they own renders
+ * until a slot or a route asks for it, so a release that starts at idle is
+ * already in place before the first click. The gesture listeners catch the case
+ * where the import is still running when the user reaches the feature.
+ * @param ctx - the page Context, used for the logger.
+ * @param modules - the module system whose entries hold the deferred tier.
+ */
+function scheduleDeferredRelease(ctx: Context, modules: ClientModuleLoader): void {
+  const release = (): void => {
+    for (const type of ['pointerdown', 'keydown', 'focusin'] as const) {
+      globalThis.removeEventListener(type, release, true)
+    }
+    void modules.entries.releaseDeferred().catch((error: unknown) => {
+      ctx.logger.warn('deferred client entries failed: %s', error instanceof Error ? error.message : String(error))
+    })
+  }
+  for (const type of ['pointerdown', 'keydown', 'focusin'] as const) {
+    globalThis.addEventListener(type, release, { capture: true, once: true, passive: true })
+  }
+  // `requestIdleCallback` is absent in some embedded engines; a task is a fine substitute.
+  const schedule = globalThis.requestIdleCallback ?? ((callback: () => void) => { setTimeout(callback, 0) })
+  schedule(() => { release() })
 }
 
 /**
@@ -59,6 +86,11 @@ async function boot(container: HTMLElement): Promise<void> {
       ctx.plugin(TzsBrandPlugin)
       mountWave2Seats(ctx, connection)
       await mountClient(ctx, container)
+      // The Host leaves every row outside the first screen's closure out of the initial
+      // batches; releasing them here (and again on the first gesture, so a slow import
+      // does not lose the race with a click) keeps the first screen inside §12.4's
+      // budget without deferring a feature past its first use.
+      scheduleDeferredRelease(ctx, prepared.modules)
       // Spec `:706`: external client plugins mount once their services are ready, then
       // report through `POST /api/v1/plugins/client-status`. AppShell does this for the
       // self-contained composition; the kernel renders the bundle's own seat instead.
@@ -78,6 +110,10 @@ async function boot(container: HTMLElement): Promise<void> {
   ctx.plugin(TzsSlotService)
   ctx.plugin(TzsLocaleService)
   ctx.plugin(TzsBrandPlugin)
+  // The self-contained shell is the bare-static-build composition only; a page
+  // with a Host boot graph renders the bundle's own seat. Importing it eagerly
+  // put every view it owns in front of the first keystroke (§12.4).
+  const { AppShell } = await import('./shell/AppShell.tsx')
   createRoot(container).render(
     <React.StrictMode>
       <AppShell ctx={ctx} />
