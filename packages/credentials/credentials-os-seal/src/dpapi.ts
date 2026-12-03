@@ -27,7 +27,24 @@ const SCRIPT = [
 
 const ARGS = ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', SCRIPT] as const
 const MAX_OUTPUT_BYTES = 16 * 1024 * 1024
-const TIMEOUT_MS = 10_000
+const TIMEOUT_MS = 30_000
+const WINDOWS_ENV_KEYS = [
+  'SystemRoot', 'WINDIR', 'SystemDrive', 'ComSpec', 'USERPROFILE', 'APPDATA',
+  'LOCALAPPDATA', 'TEMP', 'TMP', 'HOMEDRIVE', 'HOMEPATH', 'PATHEXT', 'PSModulePath',
+] as const
+
+function windowsEnvironment(): NodeJS.ProcessEnv {
+  // Windows names are case-insensitive, including when the caller is a Node worker.
+  const parentKeys = new Map(Object.keys(process.env).map(key => [key.toLowerCase(), key]))
+  const env: NodeJS.ProcessEnv = {}
+  for (const key of WINDOWS_ENV_KEYS) {
+    const parentKey = parentKeys.get(key.toLowerCase())
+    if (parentKey === undefined) continue
+    const value = process.env[key] ?? process.env[parentKey]
+    if (value !== undefined) env[key] = value
+  }
+  return env
+}
 
 /** Runner consumes stdin before settling and transfers ownership of stdout. */
 export type DpapiRunner = (
@@ -126,7 +143,8 @@ export class Win32DpapiBackend implements OsSealBackend {
   }
 
   private async run(operation: 'protect' | 'unprotect', payloadBase64: string): Promise<string> {
-    const systemRoot = process.env['SystemRoot'] ?? 'C:\\Windows'
+    const env = windowsEnvironment()
+    const systemRoot = env['SystemRoot'] ?? env['WINDIR'] ?? 'C:\\Windows'
     const executable = win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
     const entropy = Buffer.from(this.keyScope, 'utf8')
     const input = Buffer.from(JSON.stringify({ operation, payloadBase64, entropyBase64: entropy.toString('base64') }))
@@ -134,7 +152,7 @@ export class Win32DpapiBackend implements OsSealBackend {
     try {
       output = await this.runner(executable, ARGS, {
         cwd: systemRoot,
-        env: { SystemRoot: systemRoot, WINDIR: systemRoot },
+        env,
         shell: false,
         windowsHide: true,
         stdio: ['pipe', 'pipe', 'ignore'],

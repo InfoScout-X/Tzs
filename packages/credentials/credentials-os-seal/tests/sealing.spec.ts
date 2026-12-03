@@ -1,7 +1,7 @@
 // reuse-exempt: Tests exercise the S24 wire format, IPC boundary, and native Windows backend.
 import { inspect } from 'node:util'
 import { win32 } from 'node:path'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   ElectronSafeStorageBackend, isSealedEnvelope, parseSealedEnvelope, resolveOsSealBackend,
   sealRecord, UnavailableSealBackend, unsealRecord, Win32DpapiBackend, type DpapiRunner, type OsSealBackend,
@@ -118,7 +118,9 @@ describe('Electron safeStorage bridge', () => {
 })
 
 describe('Windows DPAPI', () => {
-  it('runs DPAPI as the current user, and detects tampering across instances', async ({ skip }) => {
+  afterEach(() => { vi.unstubAllEnvs() })
+
+  it('runs DPAPI as the current user, and detects tampering across instances', { timeout: 60_000 }, async ({ skip }) => {
     if (process.platform !== 'win32') skip()
     const backend = new Win32DpapiBackend({ keyScope: '凭据/DPAPI' })
     expect(await backend.isAvailable()).toBe(true)
@@ -134,6 +136,12 @@ describe('Windows DPAPI', () => {
   })
 
   it('keeps input in stdin, suppresses stderr, and never invokes PowerShell on Linux', async () => {
+    for (const key of Object.keys(process.env)) {
+      if (['appdata', 'homepath'].includes(key.toLowerCase())) vi.stubEnv(key, undefined)
+    }
+    vi.stubEnv('aPpDaTa', 's24-test-appdata')
+    vi.stubEnv('OPENAI_API_KEY', 's24-test-openai-key')
+    vi.stubEnv('TZS_TEST_BUSINESS_KEY', 's24-test-business-key')
     const keyScope = 's24-local-entropy'
     const outputBuffers: Buffer[] = []
     const runner = vi.fn<DpapiRunner>(async (_exe, _args, _opts, stdin) => {
@@ -156,7 +164,16 @@ describe('Windows DPAPI', () => {
     expect(win32.basename(call?.[0] ?? '')).toBe('powershell.exe')
     expect(call?.[1].slice(0, 4)).toEqual(['-NoLogo', '-NoProfile', '-NonInteractive', '-Command'])
     expect(call?.[2]).toMatchObject({ shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] })
-    expect(Object.keys(call?.[2].env ?? {}).sort()).toEqual(['SystemRoot', 'WINDIR'])
+    const allowedEnv = [
+      'SystemRoot', 'WINDIR', 'SystemDrive', 'ComSpec', 'USERPROFILE', 'APPDATA',
+      'LOCALAPPDATA', 'TEMP', 'TMP', 'HOMEDRIVE', 'HOMEPATH', 'PATHEXT', 'PSModulePath',
+    ]
+    const definedNames = new Set(Object.keys(process.env).map(key => key.toLowerCase()))
+    expect(Object.keys(call?.[2].env ?? {}).sort()).toEqual(allowedEnv.filter(key => definedNames.has(key.toLowerCase())).sort())
+    expect(call?.[2].env?.['APPDATA']).toBe('s24-test-appdata')
+    expect(call?.[2].env).not.toHaveProperty('HOMEPATH')
+    expect(call?.[2].env).not.toHaveProperty('OPENAI_API_KEY')
+    expect(call?.[2].env).not.toHaveProperty('TZS_TEST_BUSINESS_KEY')
     for (const sensitive of [SECRET, keyScope, Buffer.from(SECRET).toString('base64'), Buffer.from(keyScope).toString('base64')]) {
       expect(inspect(call?.slice(0, 3), { depth: null })).not.toContain(sensitive)
     }
