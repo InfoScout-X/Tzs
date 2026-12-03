@@ -197,7 +197,66 @@ function installerPathFor(appVersion: string): string {
   return resolve(DIST_DIR, `${APP_NAME}-Setup-${appVersion}-x64.exe`)
 }
 
-export function renderNsisScript(appVersion: string): string {
+/** Longest payload path NSIS 3 can open: one less than Windows' legacy `MAX_PATH`. */
+const MAX_PAYLOAD_PATH = 259
+
+/**
+ * Whether any file below `dir` is too deep for `makensis.exe` to open.
+ *
+ * NSIS 3 has no long-path support, so a deep checkout aborts on the `File /r`
+ * line with `failed opening file` rather than a usable message.
+ */
+export function exceedsMaxPayloadPath(dir: string): boolean {
+  const pending = [dir]
+  while (pending.length > 0) {
+    const current = pending.pop() as string
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      const path = join(current, entry.name)
+      if (path.length > MAX_PAYLOAD_PATH) {
+        return true
+      }
+      if (entry.isDirectory()) {
+        pending.push(path)
+      }
+    }
+  }
+  return false
+}
+
+/**
+ * Run `use` against `root` reached through an unused drive letter.
+ *
+ * `subst` shortens the path prefix without copying the ~240 MiB payload; the
+ * files land in the same real directory. Without a free letter the original
+ * root is used so the caller still sees the real NSIS error.
+ */
+export function withShortRoot<T>(root: string, use: (shortRoot: string) => T): T {
+  const letter = 'ZYXWVUTSRQPONMLKJIHGFED'
+    .split('')
+    .find((candidate) => !existsSync(`${candidate}:\\`))
+  if (letter === undefined) {
+    return use(root)
+  }
+  execFileSync('subst', [`${letter}:`, root], { stdio: 'ignore', windowsHide: true })
+  try {
+    return use(`${letter}:\\`)
+  } finally {
+    execFileSync('subst', [`${letter}:`, '/d'], { stdio: 'ignore', windowsHide: true })
+  }
+}
+
+/**
+ * Render the NSIS script.
+ *
+ * @param appVersion - Version written to `DisplayVersion` and the file name.
+ * @param payloadRoot - Directory `File /r` walks; a `subst` root keeps it short.
+ * @param installerPath - Absolute `OutFile`; same real directory as the default.
+ */
+export function renderNsisScript(
+  appVersion: string,
+  payloadRoot: string = UNPACKED_DIR,
+  installerPath: string = installerPathFor(appVersion),
+): string {
   return [
     'Unicode True',
     `!define APP_NAME "${APP_NAME}"`,
@@ -221,7 +280,7 @@ export function renderNsisScript(appVersion: string): string {
     '',
     'Section "Install"',
     '  SetOutPath "$INSTDIR"',
-    `  File /r "${UNPACKED_DIR}\\*.*"`,
+    `  File /r "${payloadRoot}\\*.*"`,
     '  WriteUninstaller "$INSTDIR\\Uninstall ${APP_NAME}.exe"',
     '',
     '  CreateDirectory "$SMPROGRAMS\\${APP_NAME}"',
@@ -253,8 +312,17 @@ export function renderNsisScript(appVersion: string): string {
 
 function buildNsisInstaller(makensisExe: string, appVersion: string): string {
   const nsiPath = resolve(DIST_DIR, 'tzs-installer.nsi')
-  writeFileSync(nsiPath, renderNsisScript(appVersion), 'utf8')
-  execFileSync(makensisExe, ['/V2', nsiPath], { stdio: 'inherit', windowsHide: true })
+  const compile = (payloadRoot: string): void => {
+    writeFileSync(nsiPath, renderNsisScript(appVersion, payloadRoot), 'utf8')
+    execFileSync(makensisExe, ['/V2', nsiPath], { stdio: 'inherit', windowsHide: true })
+  }
+  // NSIS 3 cannot open a payload file at or beyond MAX_PATH; `subst` keeps the
+  // real files in place while shortening the prefix it walks.
+  if (exceedsMaxPayloadPath(UNPACKED_DIR)) {
+    withShortRoot(UNPACKED_DIR, (shortRoot) => compile(shortRoot))
+  } else {
+    compile(UNPACKED_DIR)
+  }
   rmSync(nsiPath, { force: true })
   return installerPathFor(appVersion)
 }
