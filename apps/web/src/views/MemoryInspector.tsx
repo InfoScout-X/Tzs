@@ -4,6 +4,11 @@ import type { MemoryEntries, MemoryStats, Wave2HostApi } from '../api/wave2.ts'
 
 const display = (value: unknown): string => typeof value === 'string' ? value : JSON.stringify(value) ?? '—'
 
+// Rows carry pin/decay/consolidation state, so filtering must use the entry list rather than
+// `GET /memory/search` hits. 8 pages × the API's 25-row page covers 200 rows.
+// shortcut: filters scan at most 200 rows of the scope, switch to a Host-side filtered list when a scope can exceed that.
+const FILTER_SCAN_PAGES = 8
+
 export function MemoryInspector({ api, zh }: { readonly api: Wave2HostApi; readonly zh: boolean }): React.ReactElement {
   const [draft, setDraft] = useState('')
   const [scope, setScope] = useState('')
@@ -18,6 +23,7 @@ export function MemoryInspector({ api, zh }: { readonly api: Wave2HostApi; reado
   const [message, setMessage] = useState('')
   const [merges, setMerges] = useState<Readonly<Record<string, readonly string[]>>>({})
   const [sourceRows, setSourceRows] = useState<MemoryEntries['items']>([])
+  const [scan, setScan] = useState<{ readonly key: string; readonly rows: MemoryEntries['items'] }>()
 
   useEffect(() => {
     if (!scope) return
@@ -55,7 +61,32 @@ export function MemoryInspector({ api, zh }: { readonly api: Wave2HostApi; reado
       setError(zh ? '记忆操作失败。' : 'Memory operation failed.')
     } finally { setBusy(false) }
   }
-  const entries = data?.items.filter(row => row.scope === scope && row.excerpt.toLowerCase().includes(filter.trim().toLowerCase())) ?? []
+  useEffect(() => {
+    // The list page is capped at 25 rows by the Host API, so filtering only the loaded page hides
+    // matches that exist further down. Page through the scope until the needle is found or the
+    // budget runs out, so this box searches the scope instead of one screenful.
+    const needle = filter.trim().toLowerCase()
+    if (!scope || needle === '') return
+    const key = `${scope}\u0000${needle}`
+    const abort = new AbortController()
+    void (async () => {
+      const rows: MemoryEntries['items'] = []
+      let next = await api.memoryEntries(scope, abort.signal)
+      for (let page = 0; page < FILTER_SCAN_PAGES; page += 1) {
+        rows.push(...next.items)
+        if (rows.some(row => row.scope === scope && row.excerpt.toLowerCase().includes(needle))) break
+        if (next.nextCursor == null) break
+        next = await api.memoryEntries(scope, abort.signal, undefined, next.nextCursor)
+      }
+      if (!abort.signal.aborted) setScan({ key, rows })
+    })().catch(() => { if (!abort.signal.aborted) setScan({ key, rows: [] }) })
+    return () => abort.abort()
+  }, [api, scope, filter, revision])
+
+  const needle = filter.trim().toLowerCase()
+  const scanned = scan?.key === `${scope}\u0000${needle}` ? scan.rows : undefined
+  const entries = (needle === '' || scanned === undefined ? data?.items ?? [] : scanned)
+    .filter(row => row.scope === scope && row.excerpt.toLowerCase().includes(needle))
   const selectedEntry = detail?.items.find(entry => entry.id === selected && entry.scope === scope)
   const cursor = data?.nextCursor
   const sources = selectedEntry === undefined ? [] : sourceRows.length > 0
