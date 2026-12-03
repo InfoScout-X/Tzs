@@ -395,7 +395,7 @@ v1.4：`contestedCount 38`（WB 30 + OFM 8），`contestedModels` 列表含 `our
 |---|---|---|
 | U7「真浏览器探针额度角标为 0」 | **闭合** | §4.1 真实会话读数 1,140 与接口值一致，同屏截图存在 |
 | U13「0.2.0 安装器证据待发布阶段」 | **闭合** | §1.2 绑定 `Tzs.exe` 与 `Tzs-Setup-0.2.0-x64.exe` 的 SHA-256，且窗口跑在该产物上 |
-| `s13-external-plugin-ui.spec.ts:45-46` 默认 bundle 路径仍指向 R15 来源 | **未闭合（已知）** | 源码默认值为 `D:\DeepSeek_Harness_tools\plugins\...\lib\client.js`；本轮以 `TZS_WORKBUDDY_CLIENT_BUNDLE` 覆盖为副本，来源未被读。与 v1.4 §16 登记的 `llm-runtime.ts` 兜底属同类问题，需后续改为夹具路径 |
+| `s13-external-plugin-ui.spec.ts` 默认 bundle 依赖 R15 目录 | **闭合** | 默认读取仓内合成夹具 `packages/client/web/tests/fixtures/s16-session-readout.client.js`，无条件执行原 UI 断言，并验证停止后移除注册项和 DOM。`TZS_WORKBUDDY_CLIENT_BUNDLE` 只作为显式入口，路径不可读时带变量名、路径和底层错误失败，不回退。默认、显式真实 bundle 和错误路径证据见 §11。 |
 
 ## 9. 证据文件清单与脱敏说明
 
@@ -454,6 +454,21 @@ v1.4：`contestedCount 38`（WB 30 + OFM 8），`contestedModels` 列表含 `our
 
 产物绑定：§1.2 的哈希即生成本节数据的运行产物（window4），满足"当前产物 hash 随记录"的要求。
 
-## 11. 未通过项汇总
+## 11. 本轮收尾回归与证据边界
 
-无 S16.1–S16.6 判定失败项。以下三项为观察偏差/待说明，已在上文登记：§8.1 web 产物字节差异（发布说明不得声称可复现）、§8.2 设置面板截图无效样本、§8.3 contested 计数口径变化。另有一项已知未闭合的源码遗留：§8.4 `s13-external-plugin-ui.spec.ts:45-46` 默认 bundle 路径指向 R15 来源目录。
+基线 `7d5a973`，Windows / Node `v24.22.3`。S16.1–S16.6 的实机结论沿用 §4–§7；本轮只关闭 §8.4 的源码问题，不把受控用例等同于重新验收 Electron、真实账号或双 API。§8.1–§8.3 的观察偏差仍保留。
+
+### 11.1 仓内夹具与显式入口
+
+| 场景 | 命令 / 设置 | 退出码与结果 |
+|---|---|---|
+| 默认夹具，R15 路径不允许读取 | 删除 `TZS_WORKBUDDY_CLIENT_BUNDLE` 后执行 `node node_modules/vitest/vitest.mjs run packages/client/web/tests/s13-external-plugin-ui.spec.ts packages/agent/llm/tests/s13-list-models-merge.spec.ts --maxWorkers 1 --reporter=verbose`，用临时 Node 预加载守卫记录实际读取的文件并拒绝对 R15 的文件访问 | **0**，UI **2/2**、目录合并 **11/11**，0 skip。唯一 bundle 读取：`packages/client/web/tests/fixtures/s16-session-readout.client.js`，未触发 R15 拒绝。 |
+| 显式真实 bundle | 同一 Vitest 入口，只运行 UI spec；`TZS_WORKBUDDY_CLIENT_BUNDLE` 指向本轮验收工作树中既有的授权副本 `.tmp-qa/s16-live/plugins/dsh-connect-workbuddy-main/lib/client.js`（778,070 B，SHA-256 `C1D904BFBEBF0299E2E268261A86BD32F454A304805FB52771866B1E2934BC18`） | **0**，**2/2**，0 skip。使用全新 jsdom/Cordis 隔离上下文，网络返回受控 503，不读取真实桌面 Profile 或账号。不是新增的登录态或 Electron 证据；原独立 Profile 的实机证据见 §7.2–§7.4。 |
+| 显式无效路径 | 同一 UI spec，`TZS_WORKBUDDY_CLIENT_BUNDLE` 指向不存在的临时文件 | **1（预期）**。套件初始化失败，显示变量名、指定路径和 `ENOENT`；未执行 UI 用例，也未读夹具。 |
+
+两种有效 bundle 都经生产模块加载器注册到真实 `SlotRegistry`：验证会话作用域、父槽锚点、非空按钮及另一提供方不渲染；停止后注册项和 DOM 一并移除。
+
+### 11.2 Host 凭据导入与静态门禁
+
+- 历史记录提及的 Host 兜底已由 `d51276d` 移除。当前 `apps/desktop-host/src/index.ts` 启动 `startDesktopLlmRuntime` 时不传导入目录；`apps/desktop-host/src/llm-runtime.ts:78` 的 `resolveImportPoolDirs` 无配置返回空数组。扫描只在显式凭据导入（`POST /llm/pools/import`）时进入 `importExistingPools`（同文件第 291 行），只扫描 `importPoolDirs` 或 `TZS_IMPORT_POOLS_DIRS` 提供的目录。它不参与客户端测试的 bundle 选择或桌面默认启动扫描，本轮不改 Host。清空导入变量后，用同一 Vitest 命令复跑 `apps/desktop-host/tests/llm-runtime-import-pools.host.spec.ts`，**5/5** 通过，退出 **0**。
+- 改动范围 lint：UI spec 使用仓库配置，合成 JS 夹具因仓库默认忽略 `*.js`，使用临时启用 correctness 规则的 Oxlint 配置单独检查；两条 lint 均退出 **0**、0 警告、0 错误。夹具 `node --check` 退出 **0**。完整 `node tools/identity/gate.mjs .` 在不含旧 QA 外部产物的暂存源码快照中运行：退出 **0**，0 命中。保留原工作树的历史采集（直接扫描会将其第三方材料计为命中）。`pnpm run check:reuse`：退出 **0**。`pnpm-lock.yaml` 无变更。
