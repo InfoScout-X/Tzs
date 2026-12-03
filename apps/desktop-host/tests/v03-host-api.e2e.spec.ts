@@ -305,10 +305,16 @@ it('O: CLI status reads the live Host store without taking the callback listener
 
 it('V: serves a 50 MiB SQLite history across authenticated Host cursors', async () => {
   const { state, workspace } = await scratch()
+  const model = process.env['TZS_M22_LOCAL_MODEL']
+  if (model !== undefined && process.env['TZS_M22_ELECTRON'] === undefined) throw new Error('Local KV probe requires the Electron run')
+  const local = model === undefined ? undefined : (await import('./s34-local-kv-probe.ts')).createLocalM22Probe(model)
   let modelCalls = 0
-  const provider = await startLoopbackServer((_request, response) => {
+  const provider = await startLoopbackServer(async (request, response) => {
     modelCalls++
-    sendMessages(response, [textFrame('fixture')])
+    if (local === undefined) { sendMessages(response, [textFrame('fixture')]); return }
+    for await (const _chunk of request) { /* Do not forward Host text; the local input is synthetic. */ }
+    const generated = await local.generate('Tzs M22 synthetic setup. Reply yes.')
+    sendMessages(response, [textFrame(generated.response || 'fixture')])
   })
   onTestFinished(() => provider.close())
   const env = messageEnv(provider.origin)
@@ -319,7 +325,7 @@ it('V: serves a 50 MiB SQLite history across authenticated Host cursors', async 
   }), 201)
   const id = SessionId(String(sessionId))
   await json(await first.call('/sessions/' + id + '/messages', 'POST', { text: 'M22 fixture setup' }), 202)
-  await expect.poll(async () => (await json(await first.call('/sessions/' + id)))['turnState'], { timeout: 15_000 }).toBe('idle')
+  await expect.poll(async () => (await json(await first.call('/sessions/' + id)))['turnState'], { timeout: local === undefined ? 15_000 : 75_000 }).toBe('idle')
   const baselineCalls = modelCalls
   expect(baselineCalls).toBeGreaterThan(0)
   await first.stop()
@@ -402,8 +408,10 @@ it('V: serves a 50 MiB SQLite history across authenticated Host cursors', async 
   if (process.env['TZS_M22_ELECTRON'] !== undefined) {
     await host.stop()
     const { probeElectron } = await import('./s34-electron-probe.ts')
-    await probeElectron({ state, root, id, env, firstSeq })
+    const run = () => probeElectron({ state, root, id, env, firstSeq })
+    if (local === undefined) await run()
+    else await local.measure(run, () => modelCalls)
     expect(modelCalls - baselineCalls).toBe(0)
     console.info('S34 Electron model calls during history/map/fork: ' + (modelCalls - baselineCalls))
   }
-}, 180_000)
+}, 240_000)

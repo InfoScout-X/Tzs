@@ -99,3 +99,22 @@ node --max-old-space-size=2048 node_modules/vitest/vitest.mjs run --config vites
 构建退出 0，真实 HTTP 和 Electron 联合回归退出 0，4/4，0 跳过，Vitest 总耗时 66.24 s。最终分层回归退出 0，52/52，0 跳过，11.72 s；20 条以内的合批及字节预算续页纳入回归。该轮文件归档基准：6,795 B 压缩 / 52,428,800 B 解码，索引 128.0 ms，采样 RSS 增量 19,369,984 B（18.47 MiB），最大响应 461,469 B。Host 聚合、Client 聚合、lint、identity、reuse 和补丁格式均通过本地检查。
 
 真实 Electron 是 Windows 桌面构建，不是 jsdom；操作由本机调试接口驱动，未做手动滚轮帧率或浏览器长时堆测量。标准双平台 CI 跑 Host 回归；实际桌面窗口步骤是本地 opt-in。Ubuntu/Windows 最新提交结果由 PR #29 检查记录为准。真实模型 `cache_read_input_tokens` / `cache_creation_input_tokens` 或等价 KV 指标尚缺，M22 不作整项签收。
+
+### 真实本地 KV A/B 复测
+
+Windows / Electron 与 Host 真机用例使用同一份 1,000 条、54,651,052 字节的 SQLite 夹具。采用 Ollama 0.40.9、SmolLM2-135M-Instruct Q4_K_M（本地名 `tzs-m22-smollm2:q4km`，GGUF SHA-256 `2e8040ceae7815abe0dcb3540b9995eaa1fa0d2ca9e797d0a635ae4433c68c2d`）。两个独立合成前缀长度一致，开头使用不同标记隔离缓存。先预热各组，然后 B 组在同一推理服务运行千行滚动、地图切换、分支续接；A 组空等同样的 44.338 秒。两组均使用短后缀发起真实续测推理。Host 初始轮次也通过回环适配器调用同一 Ollama；未向模型发送 SQLite 夹具、真实对话或工作区内容。
+
+| 组别 | 冷预热输入 / 命中 | 续测输入 | 续测缓存命中 | 续测重新计算 |
+| --- | ---: | ---: | ---: | ---: |
+| A，等时空闲 | 1,735 / 0 | 1,736 | 1,730 | 6 |
+| B，滚动、切图、续接 | 1,735 / 0 | 1,736 | 1,730 | 6 |
+
+缓存命中取 [Ollama 原生 `prompt_eval_cached_count`](https://github.com/ollama/ollama/blob/main/docs/api/usage.mdx)；重新计算取输入减命中，不把它称为缓存写入指标。B 组操作期间 Host 新增模型调用 0，续测没有额外重算。实际滚过 1,000 条，999 个离屏正文卸载；222 个正文资源请求；地图切换及 fork 成功。Host 最大索引 32,757 B、最大正文 92,632 B。联合回归退出 0，4/4、0 跳过，总用时 116.28 s。Host 类型、lint 和补丁格式检查退出 0。
+
+```powershell
+$env:TZS_M22_ELECTRON = 'D:\PATH\electron\electron.exe'
+$env:TZS_M22_LOCAL_MODEL = 'tzs-m22-smollm2:q4km'
+node --max-old-space-size=2048 node_modules/vitest/vitest.mjs run --config vitest.e2e.config.ts apps/desktop-host/tests/v03-host-api.e2e.spec.ts --pool=threads --maxWorkers=1 --disableConsoleIntercept
+```
+
+模型需提前在本地 Ollama 注册。验的是 UI 操作前后真实模型进程内、等长合成前缀的 KV 复用，不是把 52 MiB 历史传入 4K 模型，也不推论其他模型、远端提供方或超过缓存 TTL 的命中行为。本节补齐前文所列真实 KV 缺项；最终签收以包含本证据的 PR 提交双平台 CI 通过为准。
