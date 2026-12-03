@@ -15,6 +15,8 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { DesktopKeyboardApi, DesktopShortcutInput } from '@tzs/client-shortcuts/src/native.ts'
 import type { DesktopShortcutsApi, ShortcutRevision } from '@tzs/client-shortcuts/src/persistence.ts'
 import type { CloseActionDecision, HostConnection, ShellIpcBridge } from '../src/windows.ts'
+import { SEALED_CREDENTIAL_CHANNELS } from '../src/credential-channels.ts'
+import { CUA_ACTIVITY_CHANNEL } from '../src/cua-kill-switch.ts'
 
 /**
  * `data-platform` value the Client reads to select the Desktop runtime.
@@ -115,6 +117,32 @@ const shortcuts: DesktopShortcutsApi = {
   recording: (active: boolean) => ipcRenderer.invoke('tzs:shortcuts-recording', active) as Promise<void>,
 }
 
+/**
+ * Sealed-credential capability (S24).
+ *
+ * The Renderer can ask the OS keychain to seal or unseal one value at a time; it
+ * never sees `safeStorage` itself and never receives a plaintext it did not send.
+ * `status()` reports `available: false` when no OS backend exists, so the caller
+ * can refuse to handle a credential instead of storing it in the clear.
+ */
+const credentials = {
+  status: () => ipcRenderer.invoke(SEALED_CREDENTIAL_CHANNELS.status) as Promise<{ readonly available: boolean }>,
+  seal: (value: string, keyScope?: string) =>
+    ipcRenderer.invoke(SEALED_CREDENTIAL_CHANNELS.seal, { value, ...(keyScope === undefined ? {} : { keyScope }) }) as Promise<{ readonly sealed: string }>,
+  unseal: (sealed: string, keyScope?: string) =>
+    ipcRenderer.invoke(SEALED_CREDENTIAL_CHANNELS.unseal, { sealed, ...(keyScope === undefined ? {} : { keyScope }) }) as Promise<{ readonly value: string }>,
+}
+
+/**
+ * Tell the Shell whether CUA holds the desktop (S33).
+ *
+ * The process-wide `Esc` accelerator is registered only while a Renderer says
+ * CUA is active, so ordinary typing is never intercepted between sessions.
+ */
+const cua = {
+  setActive: (active: boolean) => ipcRenderer.invoke(CUA_ACTIVITY_CHANNEL, active) as Promise<void>,
+}
+
 if (window.location.protocol === 'data:') {
   document.addEventListener('click', (event) => {
     if (!(event.target instanceof HTMLButtonElement)) return
@@ -133,5 +161,5 @@ if (window.location.protocol === 'data:') {
   })
 } else {
   contextBridge.exposeInMainWorld('tzsShell', bridge)
-  contextBridge.exposeInMainWorld('dshDesktop', { protocolVersion: 1, keyboard, shortcuts })
+  contextBridge.exposeInMainWorld('dshDesktop', { protocolVersion: 1, keyboard, shortcuts, credentials, cua })
 }

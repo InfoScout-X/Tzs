@@ -68,7 +68,8 @@ const CRASH_REASONS = [
   'clean-exit', 'killed', 'crashed', 'oom', 'launch-failed', 'integrity-failure',
   'abnormal-exit', 'memory-eviction', 'exit', 'ready', 'gave-up', 'protocol-error',
   'unresponsive', 'responsive', 'load-failed', 'recovered', 'uncaught-exception',
-  'unhandled-rejection', 'diagnostics-unavailable',
+  'unhandled-rejection', 'diagnostics-unavailable', 'update-rollback',
+  'cua-hotkey-unavailable', 'cua-kill-failed',
 ] as const
 const PROCESS_TYPES = ['Renderer', 'GPU', 'Utility', 'Host', 'Main', 'Zygote', 'Sandbox helper', 'PPAPI plugin', 'PPAPI broker']
 const ROUTE_FAMILIES = ['/tickets', '/settings', '/sessions', '/workspaces', '/workspace', '/chat']
@@ -83,7 +84,7 @@ export interface CrashEventInput {
   readonly route?: string
   readonly hostHealthy?: boolean
   readonly attempt?: number
-  readonly action?: RendererRecovery['action'] | 'restart-host' | 'gpu-fallback' | 'record'
+  readonly action?: RendererRecovery['action'] | 'restart-host' | 'gpu-fallback' | 'update-rollback' | 'record'
 }
 
 function routeFamily(route: string | undefined): string | null {
