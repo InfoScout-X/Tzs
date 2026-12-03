@@ -98,6 +98,23 @@ describe('boot probe', () => {
     await expect(probe.arm()).resolves.toMatchObject({ kind: 'rolled-back', rolledBackTo: 'B' })
   })
 
+  it('clears the in-flight mark on dispose and does not count a clean quit as a failed launch', async () => {
+    const { guard, calls } = fakeGuard()
+    const mark = fakeMark()
+    const first = createBootProbe({ guard, mark })
+    await expect(first.arm()).resolves.toMatchObject({ kind: 'probation' })
+    expect(mark.present).toBe(true)
+
+    first.dispose()
+    expect(mark.present).toBe(false)
+
+    const next = createBootProbe({ guard, mark })
+    await expect(next.arm()).resolves.toMatchObject({ kind: 'probation' })
+    expect(calls).toEqual([])
+    expect(mark.present).toBe(true)
+    next.dispose()
+  })
+
   it('cancels the pending promotion when the app quits, and refuses a second arm', async () => {
     const { guard, calls } = fakeGuard()
     const probe = createBootProbe({ guard, mark: fakeMark() })

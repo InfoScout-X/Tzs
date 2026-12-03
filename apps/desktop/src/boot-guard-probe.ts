@@ -144,6 +144,7 @@ export function createBootProbe(options: BootProbeOptions): BootProbe {
 
     dispose(): void {
       clearTimer()
+      if (armed && !settled) options.mark.clear()
       settled = true
     },
   }
