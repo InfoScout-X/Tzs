@@ -74,10 +74,25 @@ function isStrictBase64(value: string): boolean {
   return Buffer.from(value, 'base64').toString('base64') === value
 }
 
-/** Whether the version is legal SemVer and cannot be spelled into a filesystem path. */
-function assertVersion(version: string): void {
+/**
+ * Whether the version is legal SemVer and cannot be spelled into a filesystem path.
+ * Exported so a caller that reaches a slot without a manifest still refuses an
+ * unsafe version.
+ * @param version - the version a manifest or a caller claims.
+ * @throws {UpdateSignatureError} `E22` when it carries a path segment or is not SemVer.
+ */
+export function assertUpdateVersion(version: string): void {
   if (FORBIDDEN_VERSION_CHARS.test(version)) throw invalid(`version contains a path segment: ${version}`)
   if (!SEMVER_PATTERN.test(version)) throw invalid(`version is not SemVer: ${version}`)
+}
+
+/** Whether `value` is a real calendar instant, not just a pattern match. */
+function isCalendarInstant(value: string): boolean {
+  if (!ISO_INSTANT_PATTERN.test(value)) return false
+  const parsed = new Date(value)
+  if (Number.isNaN(parsed.getTime())) return false
+  // `2026-02-30` parses as March: only a component round-trip catches it.
+  return parsed.toISOString().slice(0, 19) === value.slice(0, 19)
 }
 
 /** Whether the artifact URL is HTTPS, or loopback HTTP when the caller opted in. */
@@ -111,15 +126,13 @@ export function validateUnsignedUpdateManifest(
 ): UnsignedUpdateManifest {
   const record = recordOf(input)
   const version = textField(record, 'version')
-  assertVersion(version)
+  assertUpdateVersion(version)
 
   const channel = textField(record, 'channel')
   if (!CHANNEL_PATTERN.test(channel)) throw invalid(`channel is not a legal channel name: ${channel}`)
 
   const releaseDate = textField(record, 'releaseDate')
-  if (!ISO_INSTANT_PATTERN.test(releaseDate) || Number.isNaN(Date.parse(releaseDate))) {
-    throw invalid(`releaseDate is not an ISO instant: ${releaseDate}`)
-  }
+  if (!isCalendarInstant(releaseDate)) throw invalid(`releaseDate is not an ISO instant: ${releaseDate}`)
 
   const artifactUrl = textField(record, 'artifactUrl')
   assertArtifactUrl(artifactUrl, options)

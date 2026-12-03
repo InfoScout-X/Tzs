@@ -14,6 +14,7 @@ import type { UpdateManifestV1 } from '@tzs/contracts'
 import { downloadVerifiedArtifact, moveIntoSlot } from './download.ts'
 import {
   UpdateSignatureError,
+  assertUpdateVersion,
   compareSemverVersions,
   validateUpdateManifest,
   verifyUpdateManifestSignature,
@@ -32,9 +33,10 @@ import {
 /**
  * Why an otherwise authentic update was refused. `downgrade` and `blacklisted`
  * are the two anti-loop guards: a rollback must never re-install the version it
- * just disabled, and an old manifest must never be replayed.
+ * just disabled, and an old manifest must never be replayed. `pending-verification`
+ * keeps the untouched fallback slot alive while a fresh install is still on trial.
  */
-export type UpdatePolicyReason = 'downgrade' | 'blacklisted' | 'host-schema'
+export type UpdatePolicyReason = 'downgrade' | 'blacklisted' | 'host-schema' | 'pending-verification'
 
 /** An authentic manifest that this Host must not install. */
 export class UpdatePolicyError extends TzsError {
@@ -114,6 +116,25 @@ function assertPolicy(manifest: UpdateManifestV1, host: HostEnvironment, state: 
       `update ${manifest.version} needs host schema ${String(manifest.minHostSchemaVersion)}, host has ${String(host.hostSchemaVersion)}`,
     )
   }
+  assertFallbackSlotFree(state, manifest.version)
+}
+
+/**
+ * Refuse a second install while a build is still on trial: the idle slot is the
+ * only healthy fallback the rollback can return to, so overwriting it would turn
+ * one bad boot into a build with nowhere to go.
+ */
+function assertFallbackSlotFree(state: UpdaterState, version: string): void {
+  if (!state.pendingVerification) return
+  throw new UpdatePolicyError(
+    'pending-verification',
+    version,
+    `update ${version} cannot install while ${activeVersion(state) || 'the running build'} is still pending verification`,
+  )
+}
+
+function activeVersion(state: UpdaterState): string {
+  return state.slots[state.activeSlot]?.version ?? ''
 }
 
 /**
@@ -192,6 +213,7 @@ export async function activateStagedUpdate(options: ActivateStagedOptions): Prom
   readonly artifactPath: string
 }> {
   const { stateDir, staged } = options
+  assertUpdateVersion(staged.version)
   if (!/^[0-9a-f]{64}$/u.test(staged.sha256)) {
     throw new UpdateSignatureError('staged artifact carries no usable sha256')
   }
@@ -207,9 +229,12 @@ export async function activateStagedUpdate(options: ActivateStagedOptions): Prom
         `update ${staged.version} was rolled back before and stays disabled`,
       )
     }
+    // Re-checked under the lock: a boot failure could have started a rollback
+    // between the decision to install and this write.
+    assertFallbackSlotFree(state, staged.version)
     const targetSlot = idleSlot(state.activeSlot)
     const artifactPath = relativeArtifactPath(targetSlot, staged.version)
-    await moveIntoSlot(staged.path, resolveSlotArtifactPath(stateDir, targetSlot, staged.version))
+    await moveIntoSlot(stateDir, staged.path, resolveSlotArtifactPath(stateDir, targetSlot, staged.version))
     const record: SlotRecord = {
       version: staged.version,
       artifactPath,

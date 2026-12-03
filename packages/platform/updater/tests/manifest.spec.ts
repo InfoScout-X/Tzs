@@ -129,6 +129,8 @@ describe('manifest field boundaries', () => {
     ['path-ish channel', { channel: '../stable' }],
     ['non-ISO release date', { releaseDate: 'yesterday' }],
     ['date without zone', { releaseDate: '2026-12-01T00:00:00' }],
+    ['calendar-invalid day', { releaseDate: '2026-02-30T00:00:00Z' }],
+    ['calendar-invalid month', { releaseDate: '2026-13-01T00:00:00Z' }],
     ['file artifact url', { artifactUrl: 'file:///etc/passwd' }],
     ['javascript artifact url', { artifactUrl: 'javascript:alert(1)' }],
     ['plain http artifact url', { artifactUrl: 'http://updates.example.com/a.zip' }],

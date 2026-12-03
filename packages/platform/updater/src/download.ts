@@ -11,12 +11,17 @@
 
 import { createHash, randomBytes } from 'node:crypto'
 import { mkdir, open, rename, rm } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { UpdateSignatureError } from './manifest.ts'
-import { updaterPaths } from './state.ts'
+import { assertSafePath, updaterPaths } from './state.ts'
 
 /** Default ceiling for one transfer, long enough for a slow 512 MiB link. */
 export const DOWNLOAD_TIMEOUT_MS = 10 * 60 * 1_000
+
+/** Windows rename races a scanner or an indexer; a few short retries settle it. */
+const RENAME_RETRY_CODES: ReadonlySet<string> = new Set(['EBUSY', 'EPERM', 'EACCES'])
+const RENAME_RETRIES = 5
+const RENAME_RETRY_DELAY_MS = 20
 
 /** What a download must prove it delivered. */
 export interface DownloadExpectation {
@@ -58,13 +63,14 @@ export function stagingFileName(version: string): string {
  * @throws {UpdateSignatureError} `E22` when the bytes or the length disagree with the manifest.
  */
 export async function downloadVerifiedArtifact(options: DownloadOptions): Promise<DownloadedArtifact> {
-  const { stagingDir } = updaterPaths(options.stateDir)
+  const { root, stagingDir } = updaterPaths(options.stateDir)
   const tmpPath = join(stagingDir, stagingFileName(options.version))
   const doFetch = options.fetchImpl ?? fetch
   const timeout = AbortSignal.timeout(options.timeoutMs ?? DOWNLOAD_TIMEOUT_MS)
   const signal = options.signal === undefined ? timeout : AbortSignal.any([options.signal, timeout])
 
   await mkdir(stagingDir, { recursive: true, mode: 0o700 })
+  await assertSafePath(root, tmpPath)
   await rm(tmpPath, { force: true })
   let handle: Awaited<ReturnType<typeof open>> | undefined
   try {
@@ -88,7 +94,7 @@ export async function downloadVerifiedArtifact(options: DownloadOptions): Promis
         )
       }
       hash.update(bytes)
-      await handle.write(bytes)
+      await writeFully(handle, bytes)
     }
     const sha256 = hash.digest('hex')
     if (received !== options.expectation.sizeBytes) {
@@ -113,16 +119,49 @@ export async function downloadVerifiedArtifact(options: DownloadOptions): Promis
 
 /**
  * Move a verified temp file to its slot path, creating the slot directory.
- * A failed rename removes the temp file so nothing half-installed survives.
+ * The slot directory chain is proved link-free before the rename, because a
+ * junction there would take the artifact outside the updater root. A failed
+ * rename removes the temp file so nothing half-installed survives.
+ * @param stateDir - the Host state directory the slots live under.
  * @param tmpPath - the verified temp file.
  * @param destination - absolute destination inside the updater root.
+ * @throws {UpdateStateError} when the slot path escapes the root or is a symlink.
  */
-export async function moveIntoSlot(tmpPath: string, destination: string): Promise<void> {
-  await mkdir(dirname(destination), { recursive: true, mode: 0o700 })
+export async function moveIntoSlot(stateDir: string, tmpPath: string, destination: string): Promise<void> {
+  const { root, slotsDir } = updaterPaths(stateDir)
+  await mkdir(slotsDir, { recursive: true, mode: 0o700 })
+  await assertSafePath(root, destination)
+  const slotDir = join(slotsDir, destination.slice(slotsDir.length + 1).split(/[/\\]/u)[0] ?? '')
+  await mkdir(slotDir, { recursive: true, mode: 0o700 })
+  await assertSafePath(root, destination)
   try {
-    await rename(tmpPath, destination)
+    await renameWithRetry(tmpPath, destination)
   } catch (error) {
     await rm(tmpPath, { force: true })
     throw error
+  }
+}
+
+/** Write every byte of `bytes`: a single `write` may return short on a file handle. */
+async function writeFully(handle: Awaited<ReturnType<typeof open>>, bytes: Uint8Array): Promise<void> {
+  let offset = 0
+  while (offset < bytes.byteLength) {
+    const { bytesWritten } = await handle.write(bytes, offset, bytes.byteLength - offset)
+    if (bytesWritten === 0) throw new UpdateSignatureError('artifact write stalled before the file was complete')
+    offset += bytesWritten
+  }
+}
+
+/** `rename` past a transient Windows sharing violation, then give up. */
+async function renameWithRetry(from: string, to: string): Promise<void> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await rename(from, to)
+      return
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? ''
+      if (attempt >= RENAME_RETRIES || !RENAME_RETRY_CODES.has(code)) throw error
+      await new Promise((resolve) => setTimeout(resolve, RENAME_RETRY_DELAY_MS * (attempt + 1)))
+    }
   }
 }

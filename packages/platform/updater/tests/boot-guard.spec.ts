@@ -289,6 +289,19 @@ describe('SYS-23: no rollback after promotion or a clean exit', () => {
     expect((await guard.readActiveSlotState()).bootAttempts).toBe(1)
   })
 
+  it('reports `aborted` for a signal that already fired without starting the window', async () => {
+    await seedHealthySlotA()
+    await installUpdate()
+    const controller = new AbortController()
+    controller.abort(new Error('host died before the window opened'))
+
+    await expect(evaluateBootHealthTimer(guard, { windowMs: 5_000, signal: controller.signal })).resolves.toBe(
+      'aborted',
+    )
+    expect(await guard.readActiveSlotState()).toMatchObject({ activeSlot: 'B', pendingVerification: true })
+    expect((await readUpdaterState(stateDir)).blacklistedVersions).toStrictEqual([])
+  })
+
   it('publishes a 15 s verification window for Wave 2B', () => {
     expect(BOOT_VERIFICATION_WINDOW_MS).toBe(15_000)
   })

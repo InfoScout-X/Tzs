@@ -9,7 +9,7 @@
  */
 
 import { lstat, readFile } from 'node:fs/promises'
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { withFileLock, writeFileAtomic } from '@tzs/atomic-write'
 import { TzsError } from '@tzs/error'
 
@@ -121,21 +121,33 @@ export function resolveSlotArtifactPath(stateDir: string, slot: UpdateSlot, vers
 }
 
 /**
- * Refuse a symlink at `target`, or at the directory about to receive it: a
- * symlinked `state.json` or slot directory would let a rename commit land
- * outside the updater root. Absence is fine — first run creates the tree.
+ * Refuse a symlink or junction at `target` or at any component between `root`
+ * and it: one redirected directory anywhere on the way would let a write land
+ * outside the updater root. Absence is fine — the first run creates the tree,
+ * and a missing component means nothing below it can be a link either.
+ * @param root - the updater root the path must stay under.
+ * @param target - the absolute path about to be read or written.
+ * @returns the resolved `target`, proven to be inside `root`.
+ * @throws {UpdateStateError} when the path escapes `root` or any component is a link.
  */
-async function assertNotSymlink(target: string): Promise<void> {
-  for (const candidate of [dirname(target), target]) {
+export async function assertSafePath(root: string, target: string): Promise<string> {
+  const resolved = assertInside(root, target)
+  const base = resolve(root)
+  const components = [base]
+  for (const part of relative(base, resolved).split(sep).filter((name) => name !== '')) {
+    components.push(join(components[components.length - 1] ?? base, part))
+  }
+  for (const candidate of components) {
     let info
     try {
       info = await lstat(candidate)
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') break
       throw error
     }
     if (info.isSymbolicLink()) throw new UpdateStateError(`updater path is a symlink: ${candidate}`)
   }
+  return resolved
 }
 
 function readSlot(value: unknown): SlotRecord | undefined {
@@ -198,8 +210,8 @@ function parseState(text: string): UpdaterState | undefined {
  * @returns the current state, never `undefined`.
  */
 export async function readUpdaterState(stateDir: string): Promise<UpdaterState> {
-  const { statePath } = updaterPaths(stateDir)
-  await assertNotSymlink(statePath)
+  const { root, statePath } = updaterPaths(stateDir)
+  await assertSafePath(root, statePath)
   let text: string
   try {
     text = await readFile(statePath, 'utf8')
@@ -232,8 +244,7 @@ export async function updateUpdaterState<T>(
   options?: { readonly waitMs?: number },
 ): Promise<T> {
   const { root, statePath } = updaterPaths(stateDir)
-  assertInside(root, statePath)
-  await assertNotSymlink(statePath)
+  await assertSafePath(root, statePath)
   return withFileLock(
     statePath,
     async () => {

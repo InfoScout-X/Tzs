@@ -7,13 +7,15 @@
 
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { V03_ERROR_CODES } from '@tzs/contracts'
 import {
   UpdatePolicyError,
   UpdateSignatureError,
+  UpdateStateError,
+  activateStagedUpdate,
   readUpdaterState,
   stageAndActivateUpdate,
   updaterPaths,
@@ -267,6 +269,70 @@ describe('policy guards', () => {
 
     await expect(run(forged)).rejects.toBeInstanceOf(UpdateSignatureError)
     expect(server?.requests).toEqual([])
+    expect(existsSync(updaterPaths(stateDir).statePath)).toBe(false)
+  })
+})
+
+describe('healthy fallback protection', () => {
+  it('refuses a second install while the first is still pending verification', async () => {
+    const { slotsDir } = updaterPaths(stateDir)
+    await mkdir(join(slotsDir, 'A'), { recursive: true })
+    await writeFile(join(slotsDir, 'A', '1.0.0.bin'), 'healthy-build')
+
+    const origin = (await serve()).origin
+    await run(intactManifest(origin))
+
+    const second = await run(intactManifest(origin, { version: '1.3.0' })).catch((caught: unknown) => caught)
+    expect(second).toBeInstanceOf(UpdatePolicyError)
+    expect((second as UpdatePolicyError).reason).toBe('pending-verification')
+    // The retry never reached the network, and the fallback slot is untouched.
+    expect(server?.requests).toHaveLength(1)
+    expect(await readFile(join(slotsDir, 'A', '1.0.0.bin'), 'utf8')).toBe('healthy-build')
+    expect((await readUpdaterState(stateDir)).activeSlot).toBe('B')
+  })
+
+  it('refuses a staged version that bypassed the manifest guard', async () => {
+    const { stagingDir } = updaterPaths(stateDir)
+    await mkdir(stagingDir, { recursive: true })
+    const tmpPath = join(stagingDir, 'handmade.tmp')
+    await writeFile(tmpPath, BODY)
+
+    const error = await activateStagedUpdate({
+      stateDir,
+      staged: { version: '../evil', sha256: BODY_SHA, path: tmpPath },
+    }).catch((caught: unknown) => caught)
+
+    expect(error).toBeInstanceOf(UpdateSignatureError)
+    expect(existsSync(updaterPaths(stateDir).statePath)).toBe(false)
+  })
+})
+
+describe('link escapes', () => {
+  it('refuses a staging directory reached through a link', async () => {
+    const { root } = updaterPaths(stateDir)
+    const outside = join(stateDir, 'outside')
+    await mkdir(root, { recursive: true })
+    await mkdir(outside, { recursive: true })
+    await symlink(outside, updaterPaths(stateDir).stagingDir, 'junction')
+    const origin = (await serve()).origin
+
+    await expect(run(intactManifest(origin))).rejects.toBeInstanceOf(UpdateStateError)
+    expect(await readdir(outside)).toEqual([])
+    expect(existsSync(updaterPaths(stateDir).statePath)).toBe(false)
+  })
+
+  it('refuses a slot directory reached through a link', async () => {
+    const { root, stagingDir, slotsDir } = updaterPaths(stateDir)
+    const outside = join(stateDir, 'outside')
+    await mkdir(root, { recursive: true })
+    await mkdir(stagingDir, { recursive: true })
+    await mkdir(outside, { recursive: true })
+    await symlink(outside, slotsDir, 'junction')
+    const origin = (await serve()).origin
+
+    await expect(run(intactManifest(origin))).rejects.toBeInstanceOf(UpdateStateError)
+    expect(await readdir(outside)).toEqual([])
+    expect(await readdir(stagingDir)).toEqual([])
     expect(existsSync(updaterPaths(stateDir).statePath)).toBe(false)
   })
 })

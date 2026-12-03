@@ -244,14 +244,22 @@ export async function evaluateBootHealthTimer(
   guard: UpdateBootGuard,
   options: { readonly windowMs?: number; readonly signal?: AbortSignal } = {},
 ): Promise<'promoted' | 'aborted'> {
+  // A signal that already fired means the window never ran: promoting here would
+  // sign off the very build whose startup was cancelled.
+  if (options.signal?.aborted === true) return 'aborted'
   const windowMs = options.windowMs ?? BOOT_VERIFICATION_WINDOW_MS
+  const signal = options.signal
   try {
     await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(resolve, windowMs)
-      options.signal?.addEventListener('abort', () => {
+      const onAbort = (): void => {
         clearTimeout(timer)
-        reject(options.signal?.reason instanceof Error ? options.signal.reason : new Error('aborted'))
-      }, { once: true })
+        reject(signal?.reason instanceof Error ? signal.reason : new Error('aborted'))
+      }
+      const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', onAbort)
+        resolve()
+      }, windowMs)
+      signal?.addEventListener('abort', onAbort, { once: true })
     })
   } catch {
     return 'aborted'

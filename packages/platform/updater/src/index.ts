@@ -19,6 +19,7 @@ export type {
 export {
   MAX_ARTIFACT_SIZE_BYTES,
   UpdateSignatureError,
+  assertUpdateVersion,
   canonicalManifestBytes,
   canonicalManifestPayload,
   compareSemverVersions,
@@ -43,6 +44,7 @@ export {
 export {
   EMPTY_UPDATER_STATE,
   UpdateStateError,
+  assertSafePath,
   readUpdaterState,
   relativeArtifactPath,
   resolveRecordedPath,
