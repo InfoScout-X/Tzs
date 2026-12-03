@@ -2,8 +2,8 @@
 
 ## 1. 结论与验证边界
 
-- **最终候选：** `4c88437a9d86866941bc5dca66d9430e564f6115`，分支 `qa/v03-s22-release-signoff`，基线 `260ecb1727677df69a3da19b66b19323292c4cbc`（`origin/main`，已含 [W3A #27](https://github.com/InfoScout-X/Tzs/pull/27) 与 [W3B #28](https://github.com/InfoScout-X/Tzs/pull/28)）。
-- **候选 CI：** [run 47108030604](https://github.com/InfoScout-X/Tzs/actions/runs/47108030604) 双绿，Ubuntu [4 分 42 秒](https://github.com/InfoScout-X/Tzs/actions/runs/47108030604/job/144258951830)、Windows [7 分 13 秒](https://github.com/InfoScout-X/Tzs/actions/runs/47108030604/job/144258951520)，各 ≤12 分钟。
+- **最终候选：** 影响发行件的提交为 `4c88437a9d86866941bc5dca66d9430e564f6115`；分支 `qa/v03-s22-release-signoff` 的头为 `cb632281944327e54426a5461841ebb6d94eafa1`，只在其上追加本文档与验收报告，不含代码或构建配置改动。基线 `260ecb1727677df69a3da19b66b19323292c4cbc`（`origin/main`，已含 [W3A #27](https://github.com/InfoScout-X/Tzs/pull/27) 与 [W3B #28](https://github.com/InfoScout-X/Tzs/pull/28)）。
+- **候选 CI：** [run 47112009452](https://github.com/InfoScout-X/Tzs/actions/runs/47112009452) 双绿，Ubuntu [4 分 16 秒](https://github.com/InfoScout-X/Tzs/actions/runs/47112009452/job/144273112176)、Windows [6 分 43 秒](https://github.com/InfoScout-X/Tzs/actions/runs/47112009452/job/144273112792)，各 ≤12 分钟。
 - **S22 结论：** 13 道门禁本机全绿（exit 0）；安装、升级、回退、冷启动、首屏体积、杀 Host 自愈均实测通过。**本候选只能作为未签名测试件交付，不作正式发行件签收**：无代码签名证书（两件产物 `NotSigned`），且 §12.3 八步中三步因三处产品缺陷未通过、两步因外部依赖缺失记阻塞。
 - **与前版差异：** W3B（`c60b8a1`）当时的结论是「暂不签收」，理由是安装器声明 0.2.0、未签名、本机干净构建未复现。本轮把「本机干净全仓构建」补上了（`pnpm run build` exit 0 / 43.1s），并新增了安装后全套实机证据；剩余未签收理由已收敛为签名缺失 + 三处产品缺陷 + 两处外部依赖。
 - **详细逐项签收表、证据索引与缺陷定位见** [`docs/acceptance/tzs-s22-release-v03.md`](../acceptance/tzs-s22-release-v03.md)。
@@ -74,7 +74,7 @@
 | 2 | 首屏去重 JS 解压体积 | ≤6,000,000 B | **2,255,072 B** | 通过 |
 | 3 | 冷启动 3 次 | 3 次全 ≤4s | 2694 / 1945 / 1939 ms | 通过 |
 | 4 | `/compact` token 降幅 | ≥30% | 无有效读数 | 阻塞 |
-| 5 | 双平台门禁 | 各 ≤12 min | 4m42s / 7m13s | 通过 |
+| 5 | 双平台门禁 | 各 ≤12 min | 4m16s / 6m43s | 通过 |
 
 **第 1 项**：每次安装前删安装目录与注册表键，装完校验 6 项（退出码 / `Tzs.exe` 存在 / SHA-256 匹配 / `resources\app\package.json` 版本 / 卸载器存在 / 注册表 `DisplayVersion` 与 `InstallLocation`），全部 True。
 

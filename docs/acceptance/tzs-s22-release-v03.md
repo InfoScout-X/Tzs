@@ -92,13 +92,14 @@
 
 | 运行 | 触发 | 提交 | Ubuntu | Windows | 结论 |
 | --- | --- | --- | ---: | ---: | --- |
-| [47108030604](https://github.com/InfoScout-X/Tzs/actions/runs/47108030604) | `pull_request`（PR #35） | `4c88437` | [4m42s](https://github.com/InfoScout-X/Tzs/actions/runs/47108030604/job/144258951830) pass | [7m13s](https://github.com/InfoScout-X/Tzs/actions/runs/47108030604/job/144258951520) pass | **双绿** |
+| [47112009452](https://github.com/InfoScout-X/Tzs/actions/runs/47112009452) | `pull_request`（PR #35 最终头） | `cb63228` | [4m16s](https://github.com/InfoScout-X/Tzs/actions/runs/47112009452/job/144273112176) pass | [6m43s](https://github.com/InfoScout-X/Tzs/actions/runs/47112009452/job/144273112792) pass | **双绿** |
+| [47108030604](https://github.com/InfoScout-X/Tzs/actions/runs/47108030604) | `pull_request` | `4c88437` | [4m42s](https://github.com/InfoScout-X/Tzs/actions/runs/47108030604/job/144258951830) pass | [7m13s](https://github.com/InfoScout-X/Tzs/actions/runs/47108030604/job/144258951520) pass | 双绿 |
 | [47066760021](https://github.com/InfoScout-X/Tzs/actions/runs/47066760021) | `push`（基线） | `260ecb1` | 4m21s pass | 7m27s pass | 双绿 |
 | [47107035877](https://github.com/InfoScout-X/Tzs/actions/runs/47107035877) | `pull_request`（首次） | `f0b299c` | 失败（TS6133） | skipped | 红，已由 `4c88437` 修复 |
 
-跳过项：三处仅有 Ubuntu 侧的 `Prepare Windows runner storage`（Windows-only 步骤），属于设计内跳过，不是覆盖缺口。
+跳过项：仅有 Ubuntu 侧的 `Prepare Windows runner storage`（Windows-only 步骤），属于设计内跳过，不是覆盖缺口。
 
-**§12.4 第 5 项（双平台门禁各 ≤12 分钟）：通过**（4m42s / 7m13s）。
+**§12.4 第 5 项（双平台门禁各 ≤12 分钟）：通过**（最终头 4m16s / 6m43s）。
 
 ### 4.3 Schema v11 历史兼容
 
@@ -128,7 +129,7 @@
 | 2 | 首屏去重 JS 解压体积 | ≤6,000,000 B | **2,255,072 B** | **通过** |
 | 3 | 冷启动 3 次 | 3 次全 ≤4s | 2,694 / 1,945 / 1,939 ms | **通过** |
 | 4 | `/compact` token 降幅 | ≥30% | 无有效读数 | **阻塞** |
-| 5 | 双平台门禁 | 各 ≤12 min | 4m42s / 7m13s | **通过** |
+| 5 | 双平台门禁 | 各 ≤12 min | 4m16s / 6m43s | **通过** |
 
 **第 1 项**（`install-run/install-10.log`、`install-10.json`）：每次安装前删除安装目录与 `HKCU\...\Uninstall\Tzs`，安装到独立目录，装完校验 6 项——退出码 0、`Tzs.exe` 存在、SHA-256 匹配、`resources\app\package.json` 版本 `0.2.0`、`Uninstall Tzs.exe` 存在、注册表 `DisplayVersion` 与 `InstallLocation` 匹配，全部为 True。
 
