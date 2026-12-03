@@ -92,14 +92,15 @@
 
 | 运行 | 触发 | 提交 | Ubuntu | Windows | 结论 |
 | --- | --- | --- | ---: | ---: | --- |
-| [47112009452](https://github.com/InfoScout-X/Tzs/actions/runs/47112009452) | `pull_request`（PR #35 最终头） | `cb63228` | [4m16s](https://github.com/InfoScout-X/Tzs/actions/runs/47112009452/job/144273112176) pass | [6m43s](https://github.com/InfoScout-X/Tzs/actions/runs/47112009452/job/144273112792) pass | **双绿** |
-| [47108030604](https://github.com/InfoScout-X/Tzs/actions/runs/47108030604) | `pull_request` | `4c88437` | [4m42s](https://github.com/InfoScout-X/Tzs/actions/runs/47108030604/job/144258951830) pass | [7m13s](https://github.com/InfoScout-X/Tzs/actions/runs/47108030604/job/144258951520) pass | 双绿 |
+| [47113575553](https://github.com/InfoScout-X/Tzs/actions/runs/47113575553) | `pull_request`（分支最终头） | 文档提交 | [4m20s](https://github.com/InfoScout-X/Tzs/actions/runs/47113575553/job/144278570410) pass | [6m16s](https://github.com/InfoScout-X/Tzs/actions/runs/47113575553/job/144278569983) pass | **双绿** |
+| [47112009452](https://github.com/InfoScout-X/Tzs/actions/runs/47112009452) | `pull_request` | 文档提交 | [4m16s](https://github.com/InfoScout-X/Tzs/actions/runs/47112009452/job/144273112176) pass | [6m43s](https://github.com/InfoScout-X/Tzs/actions/runs/47112009452/job/144273112792) pass | 双绿 |
+| [47108030604](https://github.com/InfoScout-X/Tzs/actions/runs/47108030604) | `pull_request` | **`4c88437`（发行件 SHA）** | [4m42s](https://github.com/InfoScout-X/Tzs/actions/runs/47108030604/job/144258951830) pass | [7m13s](https://github.com/InfoScout-X/Tzs/actions/runs/47108030604/job/144258951520) pass | 双绿 |
 | [47066760021](https://github.com/InfoScout-X/Tzs/actions/runs/47066760021) | `push`（基线） | `260ecb1` | 4m21s pass | 7m27s pass | 双绿 |
 | [47107035877](https://github.com/InfoScout-X/Tzs/actions/runs/47107035877) | `pull_request`（首次） | `f0b299c` | 失败（TS6133） | skipped | 红，已由 `4c88437` 修复 |
 
 跳过项：仅有 Ubuntu 侧的 `Prepare Windows runner storage`（Windows-only 步骤），属于设计内跳过，不是覆盖缺口。
 
-**§12.4 第 5 项（双平台门禁各 ≤12 分钟）：通过**（最终头 4m16s / 6m43s）。
+**§12.4 第 5 项（双平台门禁各 ≤12 分钟）：通过**。四次双绿运行的最慢一次为 Ubuntu 4m42s / Windows 7m13s，仍远低于 12 分钟预算。
 
 ### 4.3 Schema v11 历史兼容
 
