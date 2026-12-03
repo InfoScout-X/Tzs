@@ -36,30 +36,29 @@ function renderFailure(container: HTMLElement, error: unknown): void {
 }
 
 /**
- * Release the rows the first screen did not need, after the first paint.
+ * Release the rows the first screen did not need, on the first gesture.
  *
  * Deferred rows are created behind the first screen: nothing they own renders
- * until a slot or a route asks for it, so a release that starts at idle is
- * already in place before the first click. The gesture listeners catch the case
- * where the import is still running when the user reaches the feature.
+ * until a slot or a route asks for it. Releasing at idle instead of on a gesture
+ * would pull them back before the user does anything, which is why the release
+ * waits for `pointerdown`/`keydown` — every deferred entry is reached through one
+ * of those, so a gesture always precedes its first use. `focusin` is deliberately
+ * absent: the window emits it on its own when it gains focus at startup.
  * @param ctx - the page Context, used for the logger.
  * @param modules - the module system whose entries hold the deferred tier.
  */
 function scheduleDeferredRelease(ctx: Context, modules: ClientModuleLoader): void {
   const release = (): void => {
-    for (const type of ['pointerdown', 'keydown', 'focusin'] as const) {
+    for (const type of ['pointerdown', 'keydown'] as const) {
       globalThis.removeEventListener(type, release, true)
     }
     void modules.entries.releaseDeferred().catch((error: unknown) => {
       ctx.logger.warn('deferred client entries failed: %s', error instanceof Error ? error.message : String(error))
     })
   }
-  for (const type of ['pointerdown', 'keydown', 'focusin'] as const) {
+  for (const type of ['pointerdown', 'keydown'] as const) {
     globalThis.addEventListener(type, release, { capture: true, once: true, passive: true })
   }
-  // `requestIdleCallback` is absent in some embedded engines; a task is a fine substitute.
-  const schedule = globalThis.requestIdleCallback ?? ((callback: () => void) => { setTimeout(callback, 0) })
-  schedule(() => { release() })
 }
 
 /**
