@@ -60,3 +60,17 @@ node --import tsx --input-type=module -e 'import{spawnSync}from''node:child_proc
 3. 50 MiB 测量直接通过分页包的归档读入口。现有 Host 通过 SQLite 快照和明文桥接，未把 `.jsonl.zst` 直接接入 HTTP，也不据此宣称 Host 的 50 MiB 明文/SQLite 请求已放行。
 4. 未做 V8 堆快照或长期留存压力验证；已通过强制 GC 后保留堆增量及预览回归。
 5. 未复测其他系统上的耗时与内存，不把本次 Windows 数据推定为跨平台结果。
+
+## 后续整改：真实 Host SQLite / Electron
+
+Host 已改成从持久化快照直接分页，不生成临时 JSONL。新的 Host 用例用 SQLite 持久化服务写入 1,000 条长会话消息，再启动真实 Host。样本头部一条接近 2 MiB（正文 2 MiB 减 4 KiB），49 条约 1 MiB，其余约 1 KiB。索引和正文两套游标逐项检查 1,000 个序号、首尾正文、每页预算，以及匿名请求拒绝。先前报告里的“50 MiB 只验证读取器”是第一次验收的历史状态，不再适用于本次 Host 补测。
+
+- 带分支的装载样本：约 52.12 MiB（UTF-8 JSON 事件有效载荷，不含 SQLite 页及索引开销，SQLite 配置无压缩）。实测最大索引 32,757 B、正文 92,632 B；10 页左右索引 HTTP 遍历一次 306.4 ms。此时间包含逐页网络回环和 JSON 解析，不是此前独立归档索引耗时。
+- Windows 分层回归（在原命令基础上加 `packages/orchestration/api/tests/v03-routes.spec.ts`）：退出 0，51/51，0 跳过。归档复测索引 104.7 ms、采样 RSS 增量 17,534,976 B、最大响应 461,469 B。
+- `pnpm run build:desktop-electron` 退出 0，构建实际 Main/Preload、Web SPA 及打包用 Host 入口；不等同于真实交互验收。
+
+```powershell
+node --max-old-space-size=2048 node_modules/vitest/vitest.mjs run --config vitest.e2e.config.ts apps/desktop-host/tests/v03-host-api.e2e.spec.ts --pool=threads --maxWorkers=1 --disableConsoleIntercept
+```
+
+整改后的边界见 [S34 手册补充](../runbooks/S34-SESSION-HISTORY.md)。M22 完整签收还需要明确记录 Electron 交互、真实模型缓存指标及 PR 双平台 CI；不从模拟提供者数据推断真实 KV 命中。

@@ -2,12 +2,16 @@
 import { execFile, spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
 import { AmeMemoryStore } from '@tzs/ame-memory'
-import { V03_ERROR_CODES } from '@tzs/contracts'
+import { V03_ERROR_CODES, type PagedSessionPage } from '@tzs/contracts'
+import { Context } from '@tzs/cordis'
+import { createUserMessage } from '@tzs/llm/message'
+import { SESSION_FORMAT_VERSION, SessionId, SessionSeq, type SessionEvent } from '@tzs/session'
+import * as sqlitePersistence from '@tzs/session-persistence-sqlite'
 import { launchSecretArgument } from '@tzs/desktop-ipc'
 import { createMessagesProvider } from '@tzs/llm-providers'
 import { sessionLayout } from '@tzs/turn-checkpoint'
@@ -298,3 +302,108 @@ it('O: CLI status reads the live Host store without taking the callback listener
     await host.close()
   }
 })
+
+it('V: serves a 50 MiB SQLite history across authenticated Host cursors', async () => {
+  const { state, workspace } = await scratch()
+  let modelCalls = 0
+  const provider = await startLoopbackServer((_request, response) => {
+    modelCalls++
+    sendMessages(response, [textFrame('fixture')])
+  })
+  onTestFinished(() => provider.close())
+  const env = messageEnv(provider.origin)
+  const first = await startHost(state, { env })
+  const { sessionId } = await json(await first.call('/sessions', 'POST', {
+    workspaceDir: workspace, modelId: 'fixture',
+    provider: createMessagesProvider({ baseUrl: provider.origin, apiKey: 'loopback-fixture-key', models: [] }).id,
+  }), 201)
+  const id = SessionId(String(sessionId))
+  await json(await first.call('/sessions/' + id + '/messages', 'POST', { text: 'M22 fixture setup' }), 202)
+  await expect.poll(async () => (await json(await first.call('/sessions/' + id)))['turnState'], { timeout: 15_000 }).toBe('idle')
+  const baselineCalls = modelCalls
+  expect(baselineCalls).toBeGreaterThan(0)
+  await first.stop()
+  const ctx = new Context()
+  const count = 1000
+  const MiB = 1024 * 1024
+  let eventBytes = 0
+  let firstSeq = 0
+  try {
+    await ctx.plugin(sqlitePersistence, { root: join(state, 'sessions'), compression: 'none', frameEvents: 16 })
+    const stored = await ctx.sessionPersistence.stat(id)
+    firstSeq = stored?.eventCount ?? 0
+    await using handle = stored === undefined ? await ctx.sessionPersistence.create({
+      id, version: SESSION_FORMAT_VERSION, createdAt: Date.now(), cwd: workspace,
+      isSeeded: false, delegationDepth: 0, ownerKind: 'direct',
+    }) : await ctx.sessionPersistence.open(id, 'write')
+    const time = Date.now()
+    for (let start = 0; start < count; start += 16) {
+      const rows: SessionEvent[] = []
+      for (let n = start; n < Math.min(count, start + 16); n++) {
+        const seq = SessionSeq(firstSeq + n)
+        const marker = 'M22 record ' + n + ':'
+        const size = n === 0 ? 2 * MiB - 4096 : n <= 49 ? MiB : 1024
+        const row = { type: 'user/message', seq, time: time + n, surfaceOp: 'append',
+          ...(n === 1 || n === 2 ? { sourceEventSeqs: [SessionSeq(firstSeq)] } : {}),
+          data: createUserMessage({ content: [{ type: 'text', text: marker + 'X'.repeat(size - marker.length) }], source: { kind: 'user' } }),
+        } as const
+        eventBytes += Buffer.byteLength(JSON.stringify(row))
+        rows.push(row)
+      }
+      await handle.append(rows)
+    }
+    await handle.flush()
+  } finally {
+    await ctx.fiber.dispose()
+  }
+  expect(eventBytes).toBeGreaterThanOrEqual(50 * MiB)
+  const host = await startHost(state, { env })
+  const route = '/sessions/' + id
+  const anonymous = await fetch(host.url + '/api/v1' + route + '/index', { headers: { 'x-tzs-request': '1' } })
+  expect(anonymous.status).toBe(401)
+  const expected = Array.from({ length: count }, (_, n) => firstSeq + n)
+  let maxIndexBytes = 0, maxPageBytes = 0
+  const indexStart = performance.now()
+  for (const kind of ['index', 'full'] as const) {
+    const seen: number[] = []
+    let cursor: string | null = null
+    do {
+      const params = new URLSearchParams({ limit: kind === 'index' ? '100' : '20' })
+      if (cursor !== null) params.set('cursor', cursor)
+      const response = await host.call(route + (kind === 'index' ? '/index?' : '/pages?') + params)
+      const body = await response.text()
+      expect(response.status, body.slice(0, 512)).toBe(200)
+      const bytes = Buffer.byteLength(body)
+      if (kind === 'index') maxIndexBytes = Math.max(maxIndexBytes, bytes)
+      else maxPageBytes = Math.max(maxPageBytes, bytes)
+      const page = JSON.parse(body) as PagedSessionPage
+      expect(page.kind).toBe(kind)
+      expect(page.items.length).toBeGreaterThan(0)
+      for (const item of page.items) {
+        if (item.seq < firstSeq) continue
+        seen.push(item.seq)
+        const prefix = 'M22 record ' + (item.seq - firstSeq) + ':X'
+        expect(item.preview.startsWith(prefix)).toBe(true)
+        if ('parts' in item) expect(item.parts[0]).toMatchObject({ kind: 'text', text: expect.stringContaining(prefix) })
+      }
+      if (page.nextCursor !== null) {
+        expect(page.nextCursor).toBe(String(page.items.at(-1)!.seq))
+        expect(Number(page.nextCursor)).toBeGreaterThan(cursor === null ? -1 : Number(cursor))
+      }
+      cursor = page.nextCursor
+    } while (cursor !== null)
+    expect(seen).toEqual(expected)
+    if (kind === 'index') console.info('S34 Host index traversal ms: ' + (performance.now() - indexStart).toFixed(1))
+  }
+  expect(maxIndexBytes).toBeLessThanOrEqual(512 * 1024)
+  expect(maxPageBytes).toBeLessThanOrEqual(128 * 1024)
+  expect((await readdir(state)).filter(name => name.startsWith('.paged-session-'))).toEqual([])
+  console.info('S34 Host M22 ' + JSON.stringify({ eventBytes, count, maxIndexBytes, maxPageBytes }))
+  if (process.env['TZS_M22_ELECTRON'] !== undefined) {
+    await host.stop()
+    const { probeElectron } = await import('./s34-electron-probe.ts')
+    await probeElectron({ state, root, id, env, firstSeq })
+    expect(modelCalls - baselineCalls).toBe(0)
+    console.info('S34 Electron model calls during history/map/fork: ' + (modelCalls - baselineCalls))
+  }
+}, 180_000)

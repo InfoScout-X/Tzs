@@ -44,7 +44,7 @@ export interface V03ManagementPort {
     redo(sessionId: string, checkpointId: string): Promise<RollbackOutcome>
   }
   readonly history: {
-    index(sessionId: string, includeInternal: boolean): Promise<readonly PagedSessionIndexEntry[]>
+    index(sessionId: string, includeInternal: boolean, after: number, limit: number): Promise<readonly PagedSessionIndexEntry[]>
     page(sessionId: string, input: SessionPageInput): Promise<Extract<PagedSessionPage, { kind: 'full' }>>
   }
   readonly llm?: {
@@ -152,9 +152,7 @@ function sessionId(segment: string | undefined): string {
   return invalidParams('sessionId', 'Invalid session identifier')
 }
 
-function indexPage(entries: readonly PagedSessionIndexEntry[], query: URLSearchParams): PagedSessionPage {
-  const after = query.has('cursor') ? integer('cursor', query.get('cursor')) : -1
-  const limit = query.has('limit') ? integer('limit', query.get('limit'), 1, 1000) : 1000
+function indexPage(entries: readonly PagedSessionIndexEntry[], after: number, limit: number): PagedSessionPage {
   const items: PagedSessionIndexEntry[] = []
   const limitBytes = PAGED_SESSION_BUDGET.maxResponseBytes
   let bytes = Buffer.byteLength(JSON.stringify({ kind: 'index', items, nextCursor: String(Number.MAX_SAFE_INTEGER) }))
@@ -216,7 +214,11 @@ export async function routeV03(
   try {
     if (group === 'sessions') {
       const id = sessionId(name)
-      if (third === 'index') return reply(indexPage(await host.history.index(id, query.get('includeInternal') === '1'), query))
+      if (third === 'index') {
+        const after = query.has('cursor') ? integer('cursor', query.get('cursor')) : -1
+        const limit = query.has('limit') ? integer('limit', query.get('limit'), 1, 1000) : 1000
+        return reply(indexPage(await host.history.index(id, query.get('includeInternal') === '1', after, limit), after, limit))
+      }
       if (third === 'pages' || third === 'full') {
         const page = await host.history.page(id, pageInput(query))
         if (Buffer.byteLength(JSON.stringify(page)) > PAGED_SESSION_BUDGET.maxResponseBytes

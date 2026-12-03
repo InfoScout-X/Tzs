@@ -52,6 +52,25 @@ it('reads native rows and valid EOF records, hides injected user events, and sto
   await expect(readSessionPage(live, { limit: 21 })).rejects.toMatchObject({ code: 'invalid-params' })
 })
 
+it('seeks native sources and stops after lookahead without losing tool results', async () => {
+  const events = [user(0, 'before'), user(1, 'injected', 'runtime-context'),
+    assistant(2, [{ type: 'tool-call', id: 'a', name: 'lookup', arguments: '{}' }]),
+    user(3, 'next'), { seq: 4, type: 'tool/result', data: { message: { toolCallId: 'a', content: [text('result')] } } },
+    user(5, 'must not be read'),
+  ]
+  const read: number[] = []
+  const seek = vi.fn(async function* (offset: number) {
+    for (const event of events.slice(offset)) { read.push(event.seq); yield event }
+  })
+  expect(await readSessionIndex(seek, { after: 0, maxEntries: 2 })).toMatchObject([{ seq: 2 }, { seq: 3 }])
+  expect(seek).toHaveBeenLastCalledWith(1)
+  expect(read.splice(0)).toEqual([1, 2, 3])
+  const page = await readSessionPage(seek, { cursor: '1', limit: 1 })
+  expect(seek).toHaveBeenLastCalledWith(2)
+  expect(read).toEqual([2, 3, 4])
+  expect(page).toMatchObject({ nextCursor: '2', items: [{ seq: 2, parts: [{ kind: 'tool', toolName: 'lookup', result: 'result' }] }] })
+})
+
 it('reads concatenated frames around skippable data, split UTF-8, and an incomplete final frame', async () => {
   const { archive } = await fixture()
   const first = Buffer.from(line(user(1, '跨帧😀')))

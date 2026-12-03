@@ -114,7 +114,7 @@ import { resolveSessionOwnerKind, SessionId, SessionStore, type SessionEvent } f
 import * as sessionPersistenceSqlite from '@tzs/session-persistence-sqlite'
 import { SessionProjectionRegistry } from '@tzs/session-projection'
 import SqliteSessionQueryEngine from '@tzs/session-query-sqlite'
-import { readSessionIndex, readSessionPage } from '@tzs/session-paged-reader'
+import { readSessionIndex, readSessionPage, type SessionEventSource } from '@tzs/session-paged-reader'
 import { readTurns, sessionLayout, type TurnCheckpointRecorder } from '@tzs/turn-checkpoint'
 import SessionTitleService, { foldSessionTitle, normalizeSessionTitle } from '@tzs/session-title'
 import * as filesystemSkills from '@tzs/skill-filesystem'
@@ -137,7 +137,7 @@ import {
   type CodingAgentLlmPort,
 } from '@tzs/worker-runtime'
 import { ATTACHMENT_PATH_PREFIX, readSessionFile } from './attachment-read.ts'
-import { checkpointPaths, rollbackWithConflicts, withSessionJournal } from './session-v03.ts'
+import { checkpointPaths, rollbackWithConflicts, sessionEventSource } from './session-v03.ts'
 import type { ByokRuntime } from './byok-runtime.ts'
 import type { TaintRuntime } from './taint-runtime.ts'
 import type { CuaRuntime } from './cua-runtime.ts'
@@ -1038,15 +1038,15 @@ export class DirectChatService {
   }
 
   v03History(): V03ManagementPort['history'] {
-    const read = async <T>(sessionId: string, project: (path: string) => Promise<T>): Promise<T> => {
+    const source = async (sessionId: string): Promise<SessionEventSource> => {
       this.requireLiveSession(sessionId)
       const id = SessionId(sessionId)
       const scope = await this.rpcHistoryScope({ kind: 'session', sessionId: id }, AbortSignal.timeout(25_000))
-      return withSessionJournal(scope.runtime.sessionPersistence, this.options.stateDir, id, scope.signal, project)
+      return sessionEventSource(scope.runtime.sessionPersistence, this.options.stateDir, id, scope.signal)
     }
     return {
-      index: (id, includeInternal) => read(id, path => readSessionIndex(path, { includeInternal })),
-      page: (id, options) => read(id, path => readSessionPage(path, { ...options, responseByteLimit: 128 * 1024 })),
+      index: async (id, includeInternal, after, limit) => readSessionIndex(await source(id), { includeInternal, after, maxEntries: limit + 1 }),
+      page: async (id, options) => readSessionPage(await source(id), { ...options, responseByteLimit: 128 * 1024 }),
     }
   }
 
