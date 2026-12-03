@@ -12,7 +12,7 @@
 | 被测实现 | `packages/platform/state-backup/**`、`apps/cli/src/commands/backup.ts`（基线原样，未改动） |
 | 结论 | M19 / 样例 S 的「真实换机凭据重密封」缺口**已在本机两个真实 Windows 用户的 SID 边界上闭合**；同时暴露 3 项实现缺口（见 §8），其中 1 项影响 R20 的「原态保留」语义 |
 
-本文件只登记可核对的加密产物 hash、观察到的状态与脱敏结果。所有状态目录、口令与密钥均为本次验收专用的测试材料，未触及任何真实用户状态、R15 目录、编排库或锁文件。
+本文件只登记可核对的加密产物 hash、观察到的状态与脱敏结果。所有状态目录、口令与密钥均为本次验收专用的测试材料，未触及任何真实用户状态、R15 目录、编排库或锁文件。测试口令与测试 apiKey 在正文中一律写作 `<S31_FIXTURE_PASSPHRASE>` / `<S31_FIXTURE_API_KEY>`，不落明文。归档本体、各状态目录与全部探测报告保留在 `D:\s31-qa\`，可随时复核 hash；其中只含本次测试凭据，无真实用户数据。
 
 ## 1. 环境：两个真实 Windows 用户（不是模拟）
 
@@ -47,7 +47,7 @@ memory\ame.sqlite-wal/-shm     autoloop.sqlite-wal/-shm
 ```
 
 ```
-$env:TZS_BACKUP_PASSPHRASE='s31-cross-user-passphrase'
+$env:TZS_BACKUP_PASSPHRASE='<S31_FIXTURE_PASSPHRASE>'
 node D:\s31-qa\bin\tzs-s31.mjs backup D:\s31-qa\out\state-A.tzs-backup `
      --state-dir D:\s31-qa\src-home --json
 BACKUP_EXIT=0   ("ok": true, "sealedCredentialCount": 1)
@@ -81,8 +81,8 @@ manifest 内逐文件摘要（与还原后目标侧逐字节一致，见 §3）�
 明文零暴露核对（对容器全字节 UTF-8 扫描）：
 
 ```
-contains passphrase ("s31-cross-user-passphrase") : False
-contains api key    ("s31-cross-user-api-key")    : False
+contains passphrase ("<S31_FIXTURE_PASSPHRASE>") : False
+contains api key    ("<S31_FIXTURE_API_KEY>")    : False
 contains "C:/previous-machine"                    : False
 contains "src-home"                               : False
 ```
@@ -144,7 +144,7 @@ foreignEnvelope: { "opened": false, "code": "OS_SEAL_DECRYPT_FAILED",
 
 ```
 modelCall: {
-  "httpAuthorizationSeen": "Bearer s31-cross-user-api-key",
+  "httpAuthorizationSeen": "Bearer <S31_FIXTURE_API_KEY>",
   "streamedText": "s31-ok",
   "ok": true
 }
