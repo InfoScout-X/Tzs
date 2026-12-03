@@ -23,11 +23,13 @@ import {
   app,
   BrowserWindow,
   crashReporter,
+  globalShortcut,
   Menu,
   Tray,
   dialog,
   ipcMain,
   nativeImage,
+  safeStorage,
   shell,
 } from 'electron'
 import { parseShortcutDefinitions, parseShortcutEdit } from '@tzs/client-shortcuts/src/configuration.ts'
@@ -56,6 +58,25 @@ import {
   type RecoveryPageKind,
 } from '../src/crash-recovery.ts'
 import {
+  createSealedCredentialChannels,
+  SEALED_CREDENTIAL_CHANNELS,
+  type SenderIdentity,
+} from '../src/safe-storage-bridge.ts'
+import {
+  createBootProbe,
+  type BootAttemptMark,
+  type BootFailureOutcome,
+  type BootProbe,
+} from '../src/boot-guard-probe.ts'
+import {
+  createCuaKillSwitch,
+  CUA_ACTIVITY_CHANNEL,
+  requestHostCuaKill,
+  type CuaKillSwitch,
+} from '../src/cua-kill-switch.ts'
+import { checkTitlebarLayout, WINDOWS_TITLEBAR_HEIGHT } from '../src/titlebar-layout.ts'
+import { createUpdateBootGuard } from '@tzs/updater/src/boot-guard.ts'
+import {
   attachQaCapture,
   qaCaptureDir,
   qaKeyRecorder,
@@ -63,7 +84,6 @@ import {
   type QaExternalSetup,
 } from './qa-capture.ts'
 
-const WINDOWS_TITLEBAR_HEIGHT = 40
 const MAX_CRASH_LOG_BYTES = 2 * 1024 * 1024
 const MAX_MINIDUMPS = 10
 const HOST_PROBE_TIMEOUT_MS = 1_500
@@ -126,6 +146,11 @@ let pendingProbe: ReturnType<typeof setTimeout> | undefined
 let recoveryPage: { window: BrowserWindow; kind: RecoveryPageKind; route: string } | undefined
 let manualReopenRoute: string | undefined
 let initialWindowPending = true
+let bootProbe: BootProbe | undefined
+let killSwitch: CuaKillSwitch | undefined
+let rollbackRelaunched = false
+/** Renderers that declared an active CUA session; the `Esc` accelerator lives only while this is non-empty. */
+const cuaActiveWindows = new Set<number>()
 
 function diagnosticsDir(): string {
   return join(app.getPath('userData'), 'crash-recovery')
@@ -260,6 +285,85 @@ function resolveStateDir(): string {
 }
 
 /**
+ * Durable mark for one in-flight boot (S26).
+ *
+ * The launch that dies before the handshake cannot report itself; the next
+ * launch sees this file and counts the lost attempt, which is what bounds a
+ * crash loop to `MAX_BOOT_ATTEMPTS` instead of an unlimited restart cycle.
+ */
+function createBootAttemptMark(): BootAttemptMark {
+  const file = join(resolveStateDir(), 'updater', 'boot-in-flight')
+  return {
+    read: () => existsSync(file),
+    write: () => {
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, new Date().toISOString(), 'utf8')
+    },
+    clear: () => { rmSync(file, { force: true }) },
+  }
+}
+
+/**
+ * Count one Host failure against the update probe.
+ *
+ * The Supervisor retries the same build in-process, so every failed start is
+ * counted: the second consecutive one is the crash loop the guard exists for.
+ * A rollback is not retried by that supervisor — the app relaunches instead.
+ */
+async function noteBootFailure(): Promise<void> {
+  if (bootProbe === undefined || quitting) return
+  const outcome = await bootProbe.noteFailure().catch(() => ({}))
+  if (outcome.rolledBackTo !== undefined) handleBootRollback(outcome)
+}
+
+/** Record the rollback, then restart once into the restored slot. */
+function handleBootRollback(outcome: BootFailureOutcome): void {
+  recordCrash({ kind: 'host', processType: 'Host', reason: 'update-rollback', action: 'update-rollback' })
+  if (quitting || rollbackRelaunched) return
+  rollbackRelaunched = true
+  const disabled = outcome.disabledVersion ?? 'The failed build'
+  const restored = outcome.rolledBackTo ?? 'the previous slot'
+  void dialog.showMessageBox({
+    type: 'warning',
+    title: 'Tzs recovered from a failed update',
+    message: `Slot ${restored} was restored automatically.`,
+    detail: `${disabled} failed to stay up twice, so it will not be started again. Tzs restarts now.`,
+    buttons: ['Restart now'],
+  }).catch(() => undefined)
+  quitting = true
+  void supervisor?.stop().finally(() => {
+    app.relaunch()
+    app.quit()
+  })
+}
+
+/**
+ * Own the `Esc` accelerator: it exists only while some window reports an active
+ * CUA session, so ordinary typing is never intercepted between sessions.
+ */
+function syncCuaKillSwitch(): void {
+  const switchBoard = killSwitch
+  if (switchBoard === undefined) return
+  if (cuaActiveWindows.size > 0 && !quitting) {
+    if (!switchBoard.arm()) recordCrash({ kind: 'main', processType: 'Main', reason: 'cua-hotkey-unavailable' })
+    return
+  }
+  switchBoard.disarm()
+}
+
+/** Fire the Host kill; the token stays in this closure and out of the log. */
+async function triggerCuaKill(): Promise<void> {
+  const connection = managedHost
+  if (connection === undefined) return
+  try {
+    await requestHostCuaKill(connection)
+  } catch (error) {
+    recordCrash({ kind: 'main', processType: 'Main', reason: 'cua-kill-failed' })
+    console.warn('CUA kill request failed:', error instanceof Error ? error.message : 'unknown error')
+  }
+}
+
+/**
  * Durable shortcut preference file owned by the Shell (`userData/keybindings.json`).
  *
  * The Client documents this path in its preference copy and never sees it: only
@@ -346,12 +450,18 @@ function createSupervisor(): HostSupervisor {
     },
     hooks: {
       onReady: (ready) => {
-        if (!quitting) void activateHost(ready).catch(showHostFailure)
+        if (quitting) return
+        void activateHost(ready).then(() => {
+          // Handshake done: the stability window decides whether this build is promoted.
+          if (!quitting && managedHost?.origin === new URL(ready.url).origin) bootProbe?.noteReady()
+        }).catch(showHostFailure)
       },
       onExit: (code) => {
         const hadHost = managedHost !== undefined
         lastHostExit = code
         managedHost = undefined
+        // An exit before promotion is a boot failure; after promotion it is a plain crash.
+        void noteBootFailure()
         if (quitting || supervisor?.state === 'stopping') return
         const attempt = supervisor?.restarts ?? 0
         if (hadHost && attempt < MAX_RESTARTS && code !== 0) {
@@ -701,6 +811,8 @@ function createDesktopWindow(route = '/tickets', recovering = false): string {
   })
 
   win.on('closed', () => {
+    // A controlled Esc must not outlive the page that armed it (S33).
+    if (cuaActiveWindows.delete(win.webContents.id)) syncCuaKillSwitch()
     windowsById.delete(descriptor.id)
     registry?.closeWindow(descriptor.id)
     if (quitting || recoveringWindows.has(descriptor.id)) return
@@ -932,6 +1044,40 @@ function registerIpcHandlers(): void {
     if (active === true) recordingWindows.add(event.sender.id)
     else recordingWindows.delete(event.sender.id)
   })
+
+  /**
+   * Which Shell page is allowed to touch the OS keychain.
+   *
+   * A window created by this Shell, its main frame, on the current Host origin.
+   * Subframes, windows this Shell did not create, and pages on a foreign origin
+   * are refused before `safeStorage` is reached.
+   */
+  const isTrustedSender = (sender: SenderIdentity): boolean => {
+    const connection = managedHost
+    if (connection === undefined || !sender.isMainFrame || sender.url === '') return false
+    for (const win of windowsById.values()) {
+      if (win.isDestroyed() || win.webContents.id !== sender.windowId) continue
+      return windowRoute(sender.url, connection.origin) !== undefined
+    }
+    return false
+  }
+  const sealed = createSealedCredentialChannels({ storage: safeStorage, isTrustedSender })
+
+  const sealedSender = (event: Electron.IpcMainInvokeEvent): SenderIdentity => ({
+    windowId: event.sender.id,
+    url: event.senderFrame?.url ?? '',
+    isMainFrame: event.senderFrame === event.sender.mainFrame,
+  })
+
+  ipcMain.handle(SEALED_CREDENTIAL_CHANNELS.status, (event) => sealed.status(sealedSender(event)))
+  ipcMain.handle(SEALED_CREDENTIAL_CHANNELS.seal, (event, request: unknown) => sealed.seal(sealedSender(event), request))
+  ipcMain.handle(SEALED_CREDENTIAL_CHANNELS.unseal, (event, request: unknown) => sealed.unseal(sealedSender(event), request))
+
+  ipcMain.handle(CUA_ACTIVITY_CHANNEL, (event, active: unknown) => {
+    if (active === true) cuaActiveWindows.add(event.sender.id)
+    else cuaActiveWindows.delete(event.sender.id)
+    syncCuaKillSwitch()
+  })
 }
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock()
@@ -969,6 +1115,8 @@ if (!gotSingleInstanceLock) {
 
   app.on('before-quit', (event) => {
     quitting = true
+    killSwitch?.dispose()
+    bootProbe?.dispose()
     if (supervisor === undefined || shutdownComplete) return
     event.preventDefault()
     if (shutdown !== undefined) return
@@ -983,11 +1131,32 @@ if (!gotSingleInstanceLock) {
     })
   })
 
-  void app.whenReady().then(() => {
+  void app.whenReady().then(async () => {
     if (quitting) return
+    // The layout constants and the overlay are one contract; drift here hides clicks under the drag band.
+    for (const problem of checkTitlebarLayout()) console.warn('Titlebar layout:', problem)
     Menu.setApplicationMenu(null)
     registerIpcHandlers()
     setupTray()
+    killSwitch = createCuaKillSwitch({
+      shortcuts: globalShortcut,
+      kill: triggerCuaKill,
+      onError: () => { recordCrash({ kind: 'main', processType: 'Main', reason: 'cua-kill-failed' }) },
+    })
+    bootProbe = createBootProbe({
+      guard: createUpdateBootGuard({
+        stateDir: resolveStateDir(),
+        onRollback: (event) => { console.warn('Update rollback:', event.disabledVersion) },
+      }),
+      mark: createBootAttemptMark(),
+    })
+    // Judge the previous launch before the Host starts, so a lost boot is counted first.
+    const start = await bootProbe.arm()
+    if (quitting) return
+    if (start.kind === 'rolled-back') {
+      handleBootRollback(start)
+      return
+    }
     supervisor = createSupervisor()
     supervisor.start()
   }).catch(showHostFailure)
