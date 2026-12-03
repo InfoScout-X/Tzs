@@ -9,6 +9,10 @@
  *
  * Requires the desktop artifacts (`bundle-desktop-electron.ts`) and `TZS_ELECTRON_PATH`.
  * Set `TZS_S29_EVIDENCE_DIR` to keep screenshots and the report on disk.
+ *
+ * Not part of `pnpm test:e2e`: CI has no Electron runtime, so this file is collected only by
+ * `pnpm test:desktop` (`vitest.desktop.config.ts`) and fails loudly when the runtime or the
+ * built artifacts are absent.
  */
 
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
@@ -30,6 +34,7 @@ const EVIDENCE_DIR = process.env['TZS_S29_EVIDENCE_DIR']
 
 const SCOPE = 'workspace:fixture'
 const FOREIGN_SCOPE = 'workspace:foreign'
+const PAGED_SCOPE = 'workspace:paged'
 const INSPECTOR = 'section[aria-label="记忆检查器"]'
 const HISTORY = `${INSPECTOR} section[aria-label="记忆变更记录"]`
 const OLD_AT = '2020-01-01T00:00:00.000Z'
@@ -167,8 +172,14 @@ function seed(stateDir: string): void {
     create('mem-pinned', SCOPE, 'webhook pinned canonical decision.', 'sess-pinned')
     create('mem-recent', SCOPE, 'webhook recently accessed decision.', 'sess-recent')
     create('mem-foreign', FOREIGN_SCOPE, 'webhook foreign workspace decision.', 'sess-foreign')
-    store.run('UPDATE memory_entry SET created_at = ?, updated_at = ?, last_accessed_at = NULL, decay_score = 0 WHERE scope IN (?, ?)',
-      OLD_AT, OLD_AT, SCOPE, FOREIGN_SCOPE)
+    // 250 more rows in a second scope, where only the 201st carries the marker. Page one holds 25,
+    // so this is the reference case for "a match past the last page must still be found".
+    for (let index = 0; index < 250; index += 1) {
+      create(`paged-${String(index).padStart(3, '0')}`, PAGED_SCOPE,
+        `paged batch ${String(index)}${index === 200 ? ' needle-zeta' : ''}`, `paged-${String(index)}`)
+    }
+    store.run('UPDATE memory_entry SET created_at = ?, updated_at = ?, last_accessed_at = NULL, decay_score = 0 WHERE scope IN (?, ?, ?)',
+      OLD_AT, OLD_AT, SCOPE, FOREIGN_SCOPE, PAGED_SCOPE)
     store.run('UPDATE memory_entry SET pinned = 1 WHERE id = ?', 'mem-pinned')
     store.run('UPDATE memory_entry SET last_accessed_at = ? WHERE id = ?', new Date().toISOString(), 'mem-recent')
   } finally {
@@ -297,6 +308,45 @@ describe('S29 desktop: Memory Inspector against the real Host and SQLite file', 
       expect(await session.eval<string[]>(
         `[...document.querySelectorAll('${INSPECTOR} article p')].map(node => node.textContent)`,
       )).toEqual(['webhook batch 90 records the retry policy decision.'])
+
+      // 2b. Same question where the answer is only on row 201 of a 250-row scope: the pane must
+      // return it through the Host's cursor instead of stopping at the first loaded page.
+      // The filter is kept across a scope switch, so clear it first or the paged scope loads empty.
+      expect(await type(session, `${INSPECTOR} input:not([required])`, '')).toBe('ok')
+      await new Promise<void>(done => setTimeout(done, 500))
+      expect(await type(session, 'dialog[open] input[required]', PAGED_SCOPE)).toBe('ok')
+      await new Promise<void>(done => setTimeout(done, 200))
+      await session.eval<string>(`document.querySelector('dialog[open] button[type=submit]').click()`)
+      await new Promise<void>(done => setTimeout(done, 3000))
+      const pagedLoaded = await session.eval<{ rows: number; header: string | null }>(`(() => {
+        const root = document.querySelector(${JSON.stringify(INSPECTOR)})
+        return {
+          rows: root.querySelectorAll('article').length,
+          header: [...root.querySelectorAll('span')].map(node => node.textContent.trim()).find(text => text.includes('活跃')) ?? null,
+        }
+      })()`)
+      expect(pagedLoaded.header).toBe('活跃 250 · 归档 0')
+      expect(pagedLoaded.rows).toBeGreaterThan(0)
+      expect(await type(session, `${INSPECTOR} input:not([required])`, 'needle-zeta')).toBe('ok')
+      await new Promise<void>(done => setTimeout(done, 2000))
+      const pastLastPage = await session.eval<string[]>(
+        `[...document.querySelectorAll('${INSPECTOR} article p')].map(node => node.textContent)`,
+      )
+      expect(pastLastPage).toEqual(['paged batch 200 needle-zeta'])
+      await session.screenshot('s29-02b-paged-hit')
+      // A genuine absence still says so, rather than looking like a truncated page.
+      expect(await type(session, `${INSPECTOR} input:not([required])`, 'needle-absent')).toBe('ok')
+      await new Promise<void>(done => setTimeout(done, 1500))
+      expect(await session.eval<string>(`(document.querySelector(${JSON.stringify(INSPECTOR)})?.textContent ?? '')`))
+        .toContain('当前没有匹配条目。')
+      expect(await type(session, `${INSPECTOR} input:not([required])`, '')).toBe('ok')
+      await new Promise<void>(done => setTimeout(done, 1000))
+
+      // Back to the primary scope for the mutation half of the flow.
+      expect(await type(session, 'dialog[open] input[required]', SCOPE)).toBe('ok')
+      await new Promise<void>(done => setTimeout(done, 200))
+      await session.eval<string>(`document.querySelector('dialog[open] button[type=submit]').click()`)
+      await new Promise<void>(done => setTimeout(done, 3000))
       expect(await type(session, `${INSPECTOR} input:not([required])`, 'batch 7 records')).toBe('ok')
       await new Promise<void>(done => setTimeout(done, 1500))
 
@@ -379,6 +429,7 @@ describe('S29 desktop: Memory Inspector against the real Host and SQLite file', 
       report['firstLaunchReport'] = {
         loaded, filteredRows: filtered.length, pinnedRow,
         historySteps: history.order.length, pinDiff, merge, afterUndo,
+        paged: { loaded: pagedLoaded, pastLastPage, absentNotice: true },
       }
     } finally {
       await shutdown(session, first)

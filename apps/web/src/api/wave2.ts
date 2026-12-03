@@ -191,8 +191,8 @@ export class Wave2HostApi {
     return this.client.post(`${sessionPath(sessionId)}/checkpoints/redo`, { checkpointId })
   }
 
-  memoryEntries(scope: string, signal?: AbortSignal, memoryId?: string, cursor?: string): Promise<MemoryEntries> {
-    return this.client.get(`${memoryPath}entries?${new URLSearchParams({ scope, limit: '25', ...(memoryId === undefined ? {} : { memoryId }), ...(cursor === undefined ? {} : { cursor }) })}`, signal)
+  memoryEntries(scope: string, signal?: AbortSignal, memoryId?: string, cursor?: string, query?: string): Promise<MemoryEntries> {
+    return this.client.get(`${memoryPath}entries?${new URLSearchParams({ scope, limit: '25', ...(memoryId === undefined ? {} : { memoryId }), ...(cursor === undefined ? {} : { cursor }), ...(query === undefined ? {} : { q: query }) })}`, signal)
   }
   memoryStats(scope: string, signal?: AbortSignal): Promise<MemoryStats> {
     return this.client.get(`${memoryPath}stats?${new URLSearchParams({ scope })}`, signal)

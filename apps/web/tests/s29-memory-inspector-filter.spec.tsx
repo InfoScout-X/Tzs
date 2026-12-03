@@ -1,18 +1,19 @@
-// reuse-exempt: S29 组件测试，验证检索跨页而非只过滤首屏。
+// reuse-exempt: S29 组件测试，验证检索走 Host 而不是只过滤首屏。
 // @vitest-environment jsdom
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { TzsHostClient } from '../src/api/host-client.ts'
+import type { MemoryEntries } from '../src/api/wave2.ts'
 import { MemoryInspector } from '../src/views/MemoryInspector.tsx'
 
 const api = new TzsHostClient({ origin: 'https://host.test', token: '' }).wave2
 let element: HTMLDivElement
 let root: Root
 
-const row = (index: number) => ({
-  id: `mem-old-${String(index).padStart(3, '0')}`,
-  scope: 'workspace:fixture',
+const row = (index: number, scope = 'workspace:fixture') => ({
+  id: `mem-${String(index).padStart(3, '0')}`,
+  scope,
   excerpt: `webhook batch ${String(index)} records the retry policy decision.`,
   pinned: false,
   decayScore: 0,
@@ -40,21 +41,111 @@ const type = async (input: HTMLInputElement, value: string) => {
   })
 }
 
-it('finds a match that lives past the first page instead of filtering only the loaded rows', async () => {
-  const firstPage = Array.from({ length: 25 }, (_, index) => row(index))
-  const list = vi.spyOn(api, 'memoryEntries').mockImplementation(async (_scope, _signal, _memoryId, cursor) =>
-    cursor === undefined ? { items: firstPage, nextCursor: 'page-2' } : { items: [row(90)], nextCursor: null })
-  vi.spyOn(api, 'memoryStats').mockResolvedValue({ active: 101, archived: 0 })
+const load = async (scope: string) => {
+  await type(element.querySelector<HTMLInputElement>('form input')!, scope)
+  await act(async () => (element.querySelector('button[type=submit]') as HTMLButtonElement).click())
+}
+
+const search = (text: string) => type(element.querySelector<HTMLInputElement>('input:not([required])')!, text)
+const excerpts = () => [...element.querySelectorAll('article p')].map(node => node.textContent)
+
+it('queries the scope on the Host so a match past the first page still shows up', async () => {
+  const list = vi.spyOn(api, 'memoryEntries').mockImplementation(async (_scope, _signal, _memoryId, _cursor, query) =>
+    query === undefined
+      ? { items: Array.from({ length: 25 }, (_, index) => row(index)), nextCursor: 'page-2' }
+      : { items: [row(201)], nextCursor: null })
+  vi.spyOn(api, 'memoryStats').mockResolvedValue({ active: 205, archived: 0 })
 
   await act(async () => root.render(<MemoryInspector api={api} zh={false} />))
-  const scopeInput = element.querySelector<HTMLInputElement>('form input')!
-  await type(scopeInput, 'workspace:fixture')
-  await act(async () => (element.querySelector('button[type=submit]') as HTMLButtonElement).click())
+  await load('workspace:fixture')
   expect(element.querySelectorAll('article')).toHaveLength(25)
 
-  await type(element.querySelector<HTMLInputElement>('input:not([required])')!, 'batch 90 records')
+  await search('batch 201 records')
+  await vi.waitFor(() => expect(excerpts()).toEqual(['webhook batch 201 records the retry policy decision.']))
+  // The match was never on a loaded page: the Host answered the query.
+  expect(list.mock.calls.at(-1)?.[4]).toBe('batch 201 records')
+  expect(list.mock.calls.every(([, , , cursor]) => cursor === undefined)).toBe(true)
+})
+
+it('keeps pin, retention, archive state and history reachable on a searched row', async () => {
+  vi.spyOn(api, 'memoryEntries').mockImplementation(async (_scope, _signal, _memoryId, _cursor, query) =>
+    query === undefined
+      ? { items: [], nextCursor: null }
+      : { items: [{ ...row(7), pinned: true, decayScore: 1, version: 2 }, row(9, 'workspace:foreign')], nextCursor: null })
+  vi.spyOn(api, 'memoryStats').mockResolvedValue({ active: 2, archived: 0 })
+
+  await act(async () => root.render(<MemoryInspector api={api} zh={false} />))
+  await load('workspace:fixture')
+  await search('batch')
   await vi.waitFor(() => expect(element.querySelectorAll('article')).toHaveLength(1))
-  expect(element.textContent).toContain('webhook batch 90 records the retry policy decision.')
-  // Page 2 was reached through the cursor, not by widening the first request.
-  expect(list.mock.calls.map(([, , , cursor]) => cursor)).toEqual([undefined, undefined, 'page-2'])
+  const article = element.querySelector('article')!
+  expect(article.textContent).toContain('active · v2')
+  expect(article.querySelector('progress')?.getAttribute('value')).toBe('1')
+  expect(article.textContent).toContain('Unpin')
+  expect(article.textContent).toContain('History')
+  // A same-named row from another scope never leaks in.
+  expect(element.textContent).not.toContain('webhook batch 9 records')
+})
+
+it('shows the empty notice for a query with no match anywhere in the scope', async () => {
+  vi.spyOn(api, 'memoryEntries').mockImplementation(async (_scope, _signal, _memoryId, _cursor, query) =>
+    query === undefined ? { items: [row(1)], nextCursor: null } : { items: [], nextCursor: null })
+  vi.spyOn(api, 'memoryStats').mockResolvedValue({ active: 1, archived: 0 })
+
+  await act(async () => root.render(<MemoryInspector api={api} zh={false} />))
+  await load('workspace:fixture')
+  await search('nothing matches this')
+  await vi.waitFor(() => expect(element.textContent).toContain('No matching entries.'))
+})
+
+it('ignores a late answer from a query that has already been replaced', async () => {
+  const pending: (() => void)[] = []
+  vi.spyOn(api, 'memoryEntries').mockImplementation((_scope, _signal, _memoryId, _cursor, query) => {
+    if (query === undefined) return Promise.resolve({ items: [row(0)], nextCursor: null })
+    return new Promise<MemoryEntries>(resolve => {
+      pending.push(() => resolve({ items: [row(query.length)], nextCursor: null }))
+      pending.push(() => resolve({ items: [], nextCursor: null }))
+    })
+  })
+  vi.spyOn(api, 'memoryStats').mockResolvedValue({ active: 1, archived: 0 })
+
+  await act(async () => root.render(<MemoryInspector api={api} zh={false} />))
+  await load('workspace:fixture')
+  await search('stale needles')
+  await search('fresh')
+  // Answer the newest query first, then the stale one; the stale answer must not win.
+  await act(async () => { pending[2]?.(); pending[3]?.() })
+  await act(async () => { pending[0]?.(); pending[1]?.() })
+  await vi.waitFor(() => expect(excerpts()).toEqual(['webhook batch 5 records the retry policy decision.']))
+})
+
+it('reports a failed query instead of an empty result', async () => {
+  vi.spyOn(api, 'memoryEntries').mockImplementation(async (_scope, _signal, _memoryId, _cursor, query) => {
+    if (query === undefined) return { items: [row(1)], nextCursor: null }
+    throw new Error('host unavailable')
+  })
+  vi.spyOn(api, 'memoryStats').mockResolvedValue({ active: 1, archived: 0 })
+
+  await act(async () => root.render(<MemoryInspector api={api} zh={false} />))
+  await load('workspace:fixture')
+  await search('boom')
+  await vi.waitFor(() => expect(element.querySelector('[role=alert]')?.textContent).toBe('Could not search memories.'))
+  expect(element.textContent).not.toContain('No matching entries.')
+})
+
+it('re-runs the query under the new scope when the scope changes', async () => {
+  const list = vi.spyOn(api, 'memoryEntries').mockImplementation(async (scope, _signal, _memoryId, _cursor, query) =>
+    query === undefined ? { items: [row(1, scope)], nextCursor: null } : { items: [row(2, scope)], nextCursor: null })
+  vi.spyOn(api, 'memoryStats').mockResolvedValue({ active: 1, archived: 0 })
+
+  await act(async () => root.render(<MemoryInspector api={api} zh={false} />))
+  await load('workspace:fixture')
+  await search('batch')
+  await vi.waitFor(() => expect(element.querySelectorAll('article')).toHaveLength(1))
+  expect(element.textContent).toContain('webhook batch 2 records')
+  await load('workspace:other')
+  await vi.waitFor(() => expect(list.mock.calls.at(-1)?.[0]).toBe('workspace:other'))
+  expect(list.mock.calls.at(-1)?.[4]).toBe('batch')
+  // Rows of the previous scope are gone immediately, not after the new answer lands.
+  expect(element.textContent).not.toContain('webhook batch 1 records')
 })

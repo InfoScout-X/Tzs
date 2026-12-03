@@ -15,6 +15,7 @@
     "test:contract": "vitest run --config vitest.contract.config.ts",
     "test:conformance": "vitest run --config vitest.conformance.config.ts",
     "test:e2e": "vitest run --config vitest.e2e.config.ts",
+    "test:desktop": "vitest run --config vitest.desktop.config.ts",
     "gen:third-party-notices": "tsx scripts/gen-third-party-notices.ts",
     "verify:cordis-api": "tsx scripts/gen-cordis-api.ts --check",
     "verify:persistence-format": "tsx scripts/gen-persistence-format.ts --check",
