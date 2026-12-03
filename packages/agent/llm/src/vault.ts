@@ -10,7 +10,7 @@ import { mkdir, readdir, readFile, rm } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { z } from 'zod'
 import { withFileLock, writeFileAtomic } from '@tzs/atomic-write'
-import { utcNow } from '@tzs/contracts'
+import { utcNow, V03_ERROR_CODES, type OsSealBackend, type OsSealPolicyMode, type SealedCredentialEnvelope } from '@tzs/contracts'
 import { TzsError } from '@tzs/error'
 import { REDACTION_PLACEHOLDER, redactUnknown } from '@tzs/outbound-guard'
 import { isEnoent } from './utils.ts'
@@ -26,6 +26,8 @@ const ENCRYPTED_BACKUP_FORMAT = 'tzs-vault-encrypted/v1' as const
 const SCRYPT_KEY_BYTES = 32
 const AES_GCM_IV_BYTES = 12
 const SCRYPT_SALT_BYTES = 16
+const SEAL_FORMAT = 'tzs-os-sealed/v1'
+const SEAL_FIELDS = ['backend', 'keyScope', 'payloadBase64', 'sealedAt'] as const
 
 /** Machine-routable error codes thrown by {@link CredentialVault}. */
 export type CredentialVaultErrorCode =
@@ -33,6 +35,8 @@ export type CredentialVaultErrorCode =
   | 'ACCOUNT_DISMISSED'
   | 'INVALID_CREDENTIAL_RECORD'
   | 'INVALID_BACKUP_PAYLOAD'
+  | typeof V03_ERROR_CODES.E18
+  | typeof V03_ERROR_CODES.E19
 
 /** Domain error raised by {@link CredentialVault} operations. */
 export class CredentialVaultError extends TzsError {
@@ -44,6 +48,41 @@ export class CredentialVaultError extends TzsError {
   }
 }
 
+function osSealUnavailable(): CredentialVaultError {
+  return new CredentialVaultError(V03_ERROR_CODES.E18, 'OS credential sealing is unavailable')
+}
+
+function osSealDecryptFailed(): CredentialVaultError {
+  return new CredentialVaultError(V03_ERROR_CODES.E19, 'OS credential decryption failed')
+}
+
+function claimsSealedData(data: Readonly<Record<string, unknown>>): boolean {
+  return (typeof data['format'] === 'string' && data['format'].startsWith('tzs-os-sealed/'))
+    || ((data['backend'] === 'electron-safe-storage' || data['backend'] === 'win32-dpapi')
+      && SEAL_FIELDS.every(field => Object.hasOwn(data, field)))
+}
+
+function parseSealedData(data: unknown): SealedCredentialEnvelope {
+  const envelope = SealedDataSchema.safeParse(data)
+  if (!envelope.success) throw osSealDecryptFailed()
+  const bytes = Buffer.from(envelope.data.payloadBase64, 'base64')
+  try {
+    if (bytes.toString('base64') !== envelope.data.payloadBase64) throw osSealDecryptFailed()
+  } finally {
+    bytes.fill(0)
+  }
+  return envelope.data
+}
+
+const SealedDataSchema = z.strictObject({
+  format: z.literal(SEAL_FORMAT),
+  backend: z.enum(['electron-safe-storage', 'win32-dpapi']),
+  keyScope: z.string().refine(value => value.trim() !== ''),
+  payloadBase64: z.string().min(1),
+  sealedAt: z.iso.datetime({ precision: 0 }).or(z.iso.datetime({ precision: 3 })),
+})
+
+const CredentialDataSchema = z.record(z.string(), z.unknown())
 const StoredCredentialSchema = z.object({
   schemaVersion: z.literal(1),
   accountId: z.string().min(1),
@@ -51,7 +90,7 @@ const StoredCredentialSchema = z.object({
   label: z.string().optional(),
   createdAt: z.string().min(1),
   updatedAt: z.string().min(1),
-  data: z.record(z.string(), z.unknown()),
+  data: CredentialDataSchema,
 })
 
 const DismissedEntrySchema = z.object({
@@ -163,6 +202,11 @@ export interface CredentialVaultOptions {
   readonly baseDir: string
   /** Optional clock for deterministic timestamps in tests. */
   readonly now?: () => number
+  /** Configured vaults default to strict writes. */
+  readonly sealer?: OsSealBackend
+  readonly sealPolicyMode?: OsSealPolicyMode
+  /** Called when an explicit warn-plaintext write falls back. */
+  readonly onSealWarning?: (code: typeof V03_ERROR_CODES.E18) => void
 }
 
 /**
@@ -277,10 +321,12 @@ export function redactCredentialDiagnostics<T>(value: T): T {
 export class CredentialVault {
   readonly baseDir: string
   private readonly now: () => number
+  private readonly sealing: Pick<CredentialVaultOptions, 'sealer' | 'sealPolicyMode' | 'onSealWarning'>
 
   constructor(options: CredentialVaultOptions) {
     this.baseDir = resolve(options.baseDir)
     this.now = options.now ?? Date.now
+    this.sealing = options
   }
 
   private resolveAccountPath(accountId: string): string {
@@ -410,6 +456,22 @@ export class CredentialVault {
    */
   async get(accountId: string): Promise<StoredCredential | undefined> {
     const filePath = this.resolveAccountPath(accountId)
+    const record = await this.readAccount(filePath, accountId)
+    if (!record) return undefined
+    if (claimsSealedData(record.data)) return this.unsealAccount(record)
+    const sealer = await this.availableSealer()
+    if (!sealer) return record
+
+    return withFileLock(filePath, async () => {
+      const current = await this.readAccount(filePath, accountId)
+      if (!current) return undefined
+      if (claimsSealedData(current.data)) return this.unsealAccount(current)
+      await this.writeAccount(filePath, await this.sealAccount(current, sealer))
+      return current
+    }, { waitMs: 5_000 })
+  }
+
+  private async readAccount(filePath: string, accountId: string): Promise<StoredCredential | undefined> {
     let raw: string
     try {
       raw = await readFile(filePath, 'utf8')
@@ -422,11 +484,10 @@ export class CredentialVault {
     let parsed: unknown
     try {
       parsed = JSON.parse(raw)
-    } catch (error) {
+    } catch {
       throw new CredentialVaultError(
         'INVALID_CREDENTIAL_RECORD',
         `Malformed JSON in credential file for account ${accountId}`,
-        { cause: error },
       )
     }
     const result = StoredCredentialSchema.safeParse(parsed)
@@ -445,6 +506,63 @@ export class CredentialVault {
       updatedAt: result.data.updatedAt,
       data: result.data.data,
     }
+  }
+
+  private async availableSealer(): Promise<OsSealBackend | undefined> {
+    const sealer = this.sealing.sealer
+    try {
+      if (sealer && sealer.kind !== 'unavailable' && await sealer.isAvailable()) return sealer
+    } catch {
+      // Backend failures can carry credential material.
+    }
+    return undefined
+  }
+
+  private async unsealAccount(record: StoredCredential): Promise<StoredCredential> {
+    const envelope = parseSealedData(record.data)
+    const sealer = await this.availableSealer()
+    if (!sealer) throw osSealUnavailable()
+    if (sealer.kind !== envelope.backend) throw osSealDecryptFailed()
+    try {
+      const data = CredentialDataSchema.parse(JSON.parse(await sealer.unseal(JSON.stringify(envelope))))
+      return { ...record, data }
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === V03_ERROR_CODES.E18) throw osSealUnavailable()
+      throw osSealDecryptFailed()
+    }
+  }
+
+  private async sealAccount(record: StoredCredential, sealer: OsSealBackend): Promise<StoredCredential<SealedCredentialEnvelope>> {
+    try {
+      const data = parseSealedData(JSON.parse(await sealer.seal(JSON.stringify(record.data))))
+      if (data.backend === sealer.kind) return { ...record, data }
+    } catch {
+      // Discard backend and JSON errors before crossing the vault boundary.
+    }
+    throw osSealUnavailable()
+  }
+
+  private async prepareWrite(record: StoredCredential, existing?: StoredCredential): Promise<StoredCredential<unknown>> {
+    if (!this.sealing.sealer) {
+      if (existing && claimsSealedData(existing.data)) throw osSealUnavailable()
+      if (claimsSealedData(record.data)) throw osSealDecryptFailed()
+      return record
+    }
+    const sealer = await this.availableSealer()
+    if (sealer) return this.sealAccount(record, sealer)
+    if (this.sealing.sealPolicyMode !== 'warn-plaintext') throw osSealUnavailable()
+    if (claimsSealedData(record.data)) throw osSealDecryptFailed()
+    if (this.sealing.onSealWarning) this.sealing.onSealWarning(V03_ERROR_CODES.E18)
+    else process.emitWarning('OS credential sealing is unavailable; storing plaintext', { code: V03_ERROR_CODES.E18 })
+    return record
+  }
+
+  private async writeAccount(filePath: string, record: StoredCredential<unknown>): Promise<void> {
+    await writeFileAtomic(
+      filePath,
+      `${JSON.stringify(record, null, 2)}\n`,
+      { mode: CREDENTIAL_FILE_MODE, dirMode: VAULT_DIR_MODE },
+    )
   }
 
   /**
@@ -508,17 +626,15 @@ export class CredentialVault {
     return await withFileLock(
       filePath,
       async () => {
-        if (await this.isDismissed(input.accountId)) {
-          if (options?.allowResurrect !== true) {
-            throw new CredentialVaultError(
-              'ACCOUNT_DISMISSED',
-              `Account ${input.accountId} was dismissed and will not be resurrected without explicit override`,
-            )
-          }
-          await this.clearDismissed(input.accountId)
+        const dismissed = await this.isDismissed(input.accountId)
+        if (dismissed && options?.allowResurrect !== true) {
+          throw new CredentialVaultError(
+            'ACCOUNT_DISMISSED',
+            `Account ${input.accountId} was dismissed and will not be resurrected without explicit override`,
+          )
         }
 
-        const existing = await this.get(input.accountId)
+        const existing = await this.readAccount(filePath, input.accountId)
         const timestamp = utcNow(this.now)
         const record: StoredCredential = {
           schemaVersion: 1,
@@ -530,11 +646,8 @@ export class CredentialVault {
           data: { ...input.data },
         }
 
-        await writeFileAtomic(
-          filePath,
-          `${JSON.stringify(record, null, 2)}\n`,
-          { mode: CREDENTIAL_FILE_MODE, dirMode: VAULT_DIR_MODE },
-        )
+        await this.writeAccount(filePath, await this.prepareWrite(record, existing))
+        if (dismissed) await this.clearDismissed(input.accountId)
         return record
       },
       { waitMs: 5_000 },
@@ -582,7 +695,7 @@ export class CredentialVault {
     return await withFileLock(
       filePath,
       async () => {
-        const existed = (await this.get(accountId)) !== undefined
+        const existed = (await this.readAccount(filePath, accountId)) !== undefined
         await rm(filePath, { force: true })
 
         if (options?.tombstone !== false) {
@@ -608,6 +721,13 @@ export class CredentialVault {
    * @returns Structured backup object.
    */
   async exportBackup(): Promise<CredentialVaultBackup> {
+    if (this.sealing.sealer) {
+      throw new CredentialVaultError('INVALID_BACKUP_PAYLOAD', 'OS-backed vault backups require passphrase encryption')
+    }
+    return this.backupSnapshot()
+  }
+
+  private async backupSnapshot(): Promise<CredentialVaultBackup> {
     const [accounts, ledger] = await Promise.all([
       this.list(),
       this.readDismissedLedger(),
@@ -648,12 +768,8 @@ export class CredentialVault {
     if (typeof input === 'string') {
       try {
         rawParsed = JSON.parse(input)
-      } catch (error) {
-        throw new CredentialVaultError(
-          'INVALID_BACKUP_PAYLOAD',
-          'Backup JSON could not be parsed',
-          { cause: error },
-        )
+      } catch {
+        throw new CredentialVaultError('INVALID_BACKUP_PAYLOAD', 'Backup JSON could not be parsed')
       }
     }
 
@@ -693,49 +809,24 @@ export class CredentialVault {
       })
     }
 
-    const dismissedSet = new Set(Object.keys((await this.readDismissedLedger()).dismissed))
-    const imported: string[] = []
-    const skippedDismissed: string[] = []
-    const skippedExisting: string[] = []
-
+    const result = { imported: [] as string[], skippedDismissed: [] as string[], skippedExisting: [] as string[] }
+    if (parsed.data.accounts.length > 0) await this.ensureBaseDir()
     for (const account of parsed.data.accounts) {
-      const dismissed = dismissedSet.has(account.accountId)
-      if (dismissed && respectDismissed) {
-        skippedDismissed.push(account.accountId)
-        continue
-      }
-      const existing = await this.get(account.accountId)
-      if (existing !== undefined && !overwrite) {
-        skippedExisting.push(account.accountId)
-        continue
-      }
-      if (dismissed && !respectDismissed) {
-        await this.clearDismissed(account.accountId)
-        dismissedSet.delete(account.accountId)
-      }
-      const filePath = this.resolveAccountPath(account.accountId)
-      const record: StoredCredential = {
-        schemaVersion: 1,
-        accountId: account.accountId,
-        provider: account.provider,
-        ...(account.label === undefined ? {} : { label: account.label }),
-        createdAt: account.createdAt,
-        updatedAt: account.updatedAt,
-        data: account.data,
-      }
-      await writeFileAtomic(
-        filePath,
-        `${JSON.stringify(record, null, 2)}\n`,
-        { mode: CREDENTIAL_FILE_MODE, dirMode: VAULT_DIR_MODE },
-      )
-      imported.push(account.accountId)
+      const { accountId, label, ...fields } = account
+      const filePath = this.resolveAccountPath(accountId)
+      const outcome = await withFileLock(filePath, async () => {
+        const dismissed = await this.isDismissed(accountId)
+        if (dismissed && respectDismissed) return 'skippedDismissed'
+        const existing = await this.readAccount(filePath, accountId)
+        if (existing !== undefined && !overwrite) return 'skippedExisting'
+        const record = { ...fields, accountId, ...(label === undefined ? {} : { label }) }
+        await this.writeAccount(filePath, await this.prepareWrite(record, existing))
+        if (dismissed) await this.clearDismissed(accountId)
+        return 'imported'
+      }, { waitMs: 5_000 })
+      result[outcome].push(accountId)
     }
-
-    return {
-      imported,
-      skippedDismissed,
-      skippedExisting,
-    }
+    return result
   }
 
   /**
@@ -752,21 +843,24 @@ export class CredentialVault {
         'Backup encryption passphrase must be a non-empty string',
       )
     }
-    const plaintext = await this.exportBackupJson()
+    const plaintext = `${JSON.stringify(await this.backupSnapshot(), null, 2)}\n`
     const salt = randomBytes(SCRYPT_SALT_BYTES)
     const iv = randomBytes(AES_GCM_IV_BYTES)
     const key = scryptSync(passphrase, salt, SCRYPT_KEY_BYTES)
-    const cipher = createCipheriv('aes-256-gcm', key, iv)
-    const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()])
-    const tag = cipher.getAuthTag()
-    return {
-      format: ENCRYPTED_BACKUP_FORMAT,
-      kdf: 'scrypt',
-      cipher: 'aes-256-gcm',
-      salt: salt.toString('base64'),
-      iv: iv.toString('base64'),
-      tag: tag.toString('base64'),
-      ciphertext: encrypted.toString('base64'),
+    try {
+      const cipher = createCipheriv('aes-256-gcm', key, iv)
+      const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()])
+      return {
+        format: ENCRYPTED_BACKUP_FORMAT,
+        kdf: 'scrypt',
+        cipher: 'aes-256-gcm',
+        salt: salt.toString('base64'),
+        iv: iv.toString('base64'),
+        tag: cipher.getAuthTag().toString('base64'),
+        ciphertext: encrypted.toString('base64'),
+      }
+    } finally {
+      key.fill(0)
     }
   }
 
@@ -811,21 +905,32 @@ export class CredentialVault {
       )
     }
     let plaintext: string
+    let key: Buffer | undefined
+    let chunk: Buffer | undefined
+    let tail: Buffer | undefined
+    let bytes: Buffer | undefined
     try {
       const salt = Buffer.from(parsed.data.salt, 'base64')
       const iv = Buffer.from(parsed.data.iv, 'base64')
       const tag = Buffer.from(parsed.data.tag, 'base64')
       const ciphertext = Buffer.from(parsed.data.ciphertext, 'base64')
-      const key = scryptSync(passphrase, salt, SCRYPT_KEY_BYTES)
+      key = scryptSync(passphrase, salt, SCRYPT_KEY_BYTES)
       const decipher = createDecipheriv('aes-256-gcm', key, iv)
       decipher.setAuthTag(tag)
-      plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8')
-    } catch (error) {
+      chunk = decipher.update(ciphertext)
+      tail = decipher.final()
+      bytes = Buffer.concat([chunk, tail])
+      plaintext = bytes.toString('utf8')
+    } catch {
       throw new CredentialVaultError(
         'INVALID_BACKUP_PAYLOAD',
         'Encrypted backup could not be decrypted (wrong passphrase or tampered ciphertext)',
-        { cause: error },
       )
+    } finally {
+      key?.fill(0)
+      chunk?.fill(0)
+      tail?.fill(0)
+      bytes?.fill(0)
     }
     return await this.importBackup(plaintext, options)
   }

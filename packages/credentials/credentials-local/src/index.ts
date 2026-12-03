@@ -56,6 +56,19 @@ import type {
   ResolvedCredential,
 } from '@tzs/credentials'
 import type { LaunchEnvironmentEntry } from '@tzs/launch-environment'
+import {
+  availableLocalSealer,
+  isSealedValue,
+  localDecryptFailed,
+  localSealUnavailable,
+  sealValue,
+  unsealValue,
+  SEAL_UNAVAILABLE,
+  type LocalSealBackend,
+  type LocalSealPolicyMode,
+} from './os-seal.ts'
+
+export type { LocalSealBackend, LocalSealPolicyMode } from './os-seal.ts'
 
 /** Basename of the credentials document inside the harness home. */
 export const CREDENTIALS_FILENAME = '.credentials.yaml'
@@ -70,6 +83,9 @@ export interface Config {
   watch?: boolean
   /** Watcher write-settle window in milliseconds; defaults to 100. */
   debounceMs?: number
+  /** Programmatically injected OS backend for managed credentials. */
+  sealer?: LocalSealBackend
+  sealPolicyMode?: LocalSealPolicyMode
 }
 
 /** Fully resolved provider parameters; defaulting happens here, never inline. */
@@ -176,6 +192,10 @@ export interface CredentialsDocument {
   ignoredKeys: string[]
 }
 
+type StoredCredentialsDocument = Omit<CredentialsDocument, 'records'> & {
+  records: Map<string, CredentialRecord | string>
+}
+
 /**
  * Parse one credentials document. Inside `refs` and `records` everything is
  * rejected rather than skipped — a key that is not addressable, a wrong-typed
@@ -190,6 +210,11 @@ export interface CredentialsDocument {
  * @returns the parsed references, records, and ignored top-level keys.
  */
 export function parseCredentialsDocument(text: string, filename: string): CredentialsDocument {
+  const { refs, records, ignoredKeys } = parseDocumentEntries(text, filename)
+  return { refs, records: parseRecords(records, filename, parseRecord), ignoredKeys }
+}
+
+function parseDocumentEntries(text: string, filename: string): Omit<CredentialsDocument, 'records'> & { records: unknown } {
   // `prettyErrors` is on only for `linePos`; `error.message` is never used,
   // because the parser quotes the offending source line and in this document
   // that line is a secret. Only the code and position leave this function, and
@@ -208,7 +233,7 @@ export function parseCredentialsDocument(text: string, filename: string): Creden
   const keys = Object.keys(fields)
   // An empty (or comment-only) document is the empty store and needs no
   // version: there is nothing in it a later layout could have meant.
-  if (keys.length === 0) return { refs: new Map(), records: new Map(), ignoredKeys: [] }
+  if (keys.length === 0) return { refs: new Map(), records: undefined, ignoredKeys: [] }
   if (!('version' in fields)) {
     throw new Error(
       `credentials-local: ${filename} uses the pre-release flat layout. Add \`version: ${DOCUMENT_VERSION}\``
@@ -218,13 +243,12 @@ export function parseCredentialsDocument(text: string, filename: string): Creden
   }
   if (fields['version'] !== DOCUMENT_VERSION) {
     throw new Error(
-      `credentials-local: ${filename} declares version ${JSON.stringify(fields['version'])};`
-      + ` this build reads version ${DOCUMENT_VERSION}`,
+      `credentials-local: ${filename} declares an unsupported version; this build reads version ${DOCUMENT_VERSION}`,
     )
   }
   return {
     refs: parseRefs(fields['refs'], filename),
-    records: parseRecords(fields['records'], filename),
+    records: fields['records'],
     ignoredKeys: keys.filter(key => key !== 'version' && key !== 'refs' && key !== 'records'),
   }
 }
@@ -290,11 +314,15 @@ function parseRefs(section: unknown, filename: string): Map<string, string> {
 }
 
 /** Admit a `records` section: `<scope>/<id>` keys over tagged record mappings. */
-function parseRecords(section: unknown, filename: string): Map<string, CredentialRecord> {
-  const entries = new Map<string, CredentialRecord>()
+function parseRecords<T>(
+  section: unknown,
+  filename: string,
+  parse: (key: string, value: unknown, filename: string) => T,
+): Map<string, T> {
+  const entries = new Map<string, T>()
   for (const [key, value] of Object.entries(asSection(section, 'records', filename))) {
     parseCredentialKey(key)
-    entries.set(key, parseRecord(key, value, filename))
+    entries.set(key, parse(key, value, filename))
   }
   return entries
 }
@@ -460,7 +488,7 @@ function renderRef(text: string | undefined, ref: CredentialRef, value: string |
  * @param record - the new record, or `undefined` to delete it.
  * @returns the text to persist.
  */
-function renderRecord(text: string | undefined, key: CredentialKey, record: CredentialRecord | undefined): string {
+function renderRecord(text: string | undefined, key: CredentialKey, record: CredentialRecord | string | undefined): string {
   const document = mutableDocument(text)
   if (record === undefined) deleteSectionEntry(document, 'records', key)
   else document.setIn(['records', key], record)
@@ -534,6 +562,8 @@ export class LocalCredentialProvider extends CredentialProvider {
     dshHome: z.string(),
     watch: z.boolean().default(true),
     debounceMs: z.number().min(0).default(100),
+    sealer: z.any<LocalSealBackend>(),
+    sealPolicyMode: z.union(['strict', 'warn-plaintext'] as const),
   })
 
   private readonly spec: ResolvedSpec
@@ -543,6 +573,10 @@ export class LocalCredentialProvider extends CredentialProvider {
    * which is also the self-write suppression.
    */
   private text: string | undefined
+  /** Editable layout, even while an old flat document awaits a secure rewrite. */
+  private editText: string | undefined
+  private legacyRefs = new Set<string>()
+  private legacyRecords = new Set<string>()
   /** Parsed reference snapshot; replaced wholesale on every reload. */
   private values = new Map<string, string>()
   /** Parsed record snapshot; replaced wholesale on every reload. */
@@ -591,7 +625,7 @@ export class LocalCredentialProvider extends CredentialProvider {
       this.closed = true
       await this.operations
     }
-    await this.loadInitial()
+    await this.reconcileFromDisk(false, true)
     if (!this.spec.watch) return
     const watcher = chokidarWatch(await canonicalizeWatchPath(this.spec.filename), {
       ignoreInitial: true,
@@ -703,7 +737,7 @@ export class LocalCredentialProvider extends CredentialProvider {
         // Read-modify-write: `mutate` must decide against the record as it
         // stands now, not as this process last saw it — another process may
         // have rotated it since.
-        await this.reconcileFromDisk()
+        await this.reconcileFromDisk(true)
         const current = this.records.get(key)
         const next = await mutate(current)
         if (next === undefined) return current
@@ -712,10 +746,14 @@ export class LocalCredentialProvider extends CredentialProvider {
         // next boot rejects, and a value refused here has not been stored.
         if (next.kind === 'grant') assertJsonValue(`record "${key}" payload`, next.payload, new Set())
         else assertStorableApiKey(key, next)
-        const nextText = renderRecord(this.text, key, next)
+        const sealer = await this.sealerForWrite('records', key, true)
+        const stored = sealer ? await sealValue(sealer, JSON.stringify(next)) : next
+        const nextText = renderRecord(this.editText, key, stored)
         // 0600: a document holding secrets is never world-readable.
         await writeFileAtomic(this.spec.filename, nextText, { mode: 0o600, dirMode: 0o700 })
-        this.text = nextText
+        this.text = this.editText = nextText
+        if (this.config.sealer && !sealer) this.legacyRecords.add(key)
+        else this.legacyRecords.delete(key)
         this.records.set(key, next)
         // After the commit, on the same terms as a reference write.
         this.notifyRecordUpdated(key)
@@ -732,11 +770,13 @@ export class LocalCredentialProvider extends CredentialProvider {
       }
       await mkdir(dirname(this.spec.filename), { recursive: true, mode: 0o700 })
       await withFileLock(this.spec.filename, async () => {
-        await this.reconcileFromDisk()
+        await this.reconcileFromDisk(true)
         if (!this.records.has(key)) return
-        const nextText = renderRecord(this.text, key, undefined)
+        await this.sealerForWrite('records', key, false)
+        const nextText = renderRecord(this.editText, key, undefined)
         await writeFileAtomic(this.spec.filename, nextText, { mode: 0o600, dirMode: 0o700 })
-        this.text = nextText
+        this.text = this.editText = nextText
+        this.legacyRecords.delete(key)
         this.records.delete(key)
         this.notifyRecordUpdated(key)
       }, { waitMs: DOCUMENT_LOCK_WAIT_MS })
@@ -773,13 +813,21 @@ export class LocalCredentialProvider extends CredentialProvider {
         // observed yet — an external edit still inside the watcher debounce
         // window, a change the watcher missed, or another process's write —
         // so the line edit below can never resurrect a stale document.
-        await this.reconcileFromDisk()
+        await this.reconcileFromDisk(true)
         const existing = this.values.get(ref)
         if (value === undefined && existing === undefined) return
-        const nextText = renderRef(this.text, ref, value)
+        const sealer = await this.sealerForWrite('refs', ref, value !== undefined)
+        let stored = value
+        if (value !== undefined) {
+          if (sealer) stored = await sealValue(sealer, value)
+          else if (isSealedValue(value)) throw localDecryptFailed()
+        }
+        const nextText = renderRef(this.editText, ref, stored)
         // 0600: a document holding secrets is never world-readable.
         await writeFileAtomic(this.spec.filename, nextText, { mode: 0o600, dirMode: 0o700 })
-        this.text = nextText
+        this.text = this.editText = nextText
+        if (this.config.sealer && value !== undefined && !sealer) this.legacyRefs.add(ref)
+        else this.legacyRefs.delete(ref)
         if (value === undefined) this.values.delete(ref)
         else this.values.set(ref, value)
         // After the commit: a broken observer must never make the durable
@@ -789,68 +837,46 @@ export class LocalCredentialProvider extends CredentialProvider {
     })
   }
 
-  /**
-   * Boot read: an absent file is an empty store; an invalid one fails the
-   * plugin's activation, because a credentials document that exists but
-   * cannot be trusted must never be treated as "no credentials stored". The
-   * one exception is the recognized pre-release flat layout, which is
-   * upgraded in place first — a key stored by an earlier build must survive
-   * the layout change without a hand edit.
-   */
-  private async loadInitial(): Promise<void> {
-    await assertOwnerOnly(this.spec.filename)
-    let text: string
-    try {
-      text = await readFile(this.spec.filename, 'utf8')
-    } catch (error) {
-      if (!isENOENT(error)) throw error
-      return
+  private async sealerForWrite(
+    section: 'refs' | 'records',
+    key: string,
+    addsValue: boolean,
+  ): Promise<LocalSealBackend | undefined> {
+    if (!this.config.sealer) return undefined
+    const replaced = section === 'refs' ? this.legacyRefs.has(key) : this.legacyRecords.has(key)
+    const carriesPlaintext = this.legacyRefs.size + this.legacyRecords.size > Number(replaced)
+    if (!carriesPlaintext && !addsValue) return undefined
+    const sealer = addsValue ? await availableLocalSealer(this.config.sealer) : undefined
+    if (sealer && !carriesPlaintext) return sealer
+    if (this.config.sealPolicyMode !== 'warn-plaintext') throw localSealUnavailable()
+    this.ctx.logger.warn('%s: OS credential sealing is unavailable; storing plaintext', SEAL_UNAVAILABLE)
+    return sealer
+  }
+
+  private async openDocument(stored: StoredCredentialsDocument): Promise<CredentialsDocument> {
+    const refs = new Map<string, string>()
+    const records = new Map<string, CredentialRecord>()
+    for (const [key, value] of stored.refs) {
+      const decoded = isSealedValue(value) ? await unsealValue(this.config.sealer, value) : value
+      if (!decoded) throw localDecryptFailed()
+      refs.set(key, decoded)
     }
-    if (renderFlatLayoutMigration(text) !== undefined) text = await this.migrateFlatDocument()
-    const document = parseCredentialsDocument(text, this.spec.filename)
-    this.warnIgnoredKeys(document)
-    this.values = document.refs
-    this.records = document.records
-    this.text = text
+    for (const [key, value] of stored.records) {
+      if (typeof value !== 'string') {
+        records.set(key, value)
+        continue
+      }
+      const decoded = await unsealValue(this.config.sealer, value)
+      try {
+        records.set(key, parseRecord(key, JSON.parse(decoded), this.spec.filename))
+      } catch {
+        throw localDecryptFailed()
+      }
+    }
+    return { refs, records, ignoredKeys: stored.ignoredKeys }
   }
 
-  /**
-   * One-shot upgrade of the recognized pre-release flat layout, before the
-   * watcher exists. The rewrite runs under the document's writer lock and
-   * re-reads first — a concurrent boot may have migrated already — and
-   * whatever the re-read finds that is not the flat layout is returned
-   * untouched for the ordinary parse. Values are carried verbatim; only the
-   * enclosing layout changes. Remove with the pre-release stance at the
-   * first tagged release.
-   * @returns the document text this boot should parse.
-   */
-  private async migrateFlatDocument(): Promise<string> {
-    return withFileLock(this.spec.filename, async () => {
-      const current = await readFile(this.spec.filename, 'utf8')
-      const migrated = renderFlatLayoutMigration(current)
-      /* v8 ignore next 2 -- the losing side of the cross-process migration race:
-         another boot rewrote the document between the unlocked recognize and
-         this lock. That interleaving cannot be scheduled deterministically
-         through a whole boot (migration.spec drives it best-effort); the
-         decision itself is the recognizer's covered versioned-document decline. */
-      if (migrated === undefined) return current
-      // 0600: a document holding secrets is never world-readable.
-      await writeFileAtomic(this.spec.filename, migrated, { mode: 0o600, dirMode: 0o700 })
-      this.ctx.logger.info(
-        'credentials-local: migrated %s to the version %d layout; values are unchanged',
-        this.spec.filename,
-        DOCUMENT_VERSION,
-      )
-      return migrated
-    }, { waitMs: DOCUMENT_LOCK_WAIT_MS })
-  }
-
-  /**
-   * Re-read the document after a watcher event. Unchanged content (including
-   * this provider's own writes) is a no-op; an unreadable document keeps the
-   * last good snapshot and warns — a live hot-reload must never take the
-   * process down.
-   */
+  /** A watcher failure keeps the last good snapshot. */
   private async refresh(): Promise<void> {
     if (this.closed) return
     try {
@@ -861,32 +887,63 @@ export class LocalCredentialProvider extends CredentialProvider {
     }
   }
 
-  /**
-   * Compare the on-disk text against the cache and publish any difference
-   * into the seam. Absence publishes the empty store; an unreadable or
-   * invalid document throws, so each caller picks its policy — a reload warns
-   * and keeps the last good snapshot, a write fails loud rather than
-   * overwriting a document it could not understand.
-   */
-  private async reconcileFromDisk(): Promise<void> {
-    // Re-checked on every reload and before every write: an external editor or
-    // a restored backup can loosen the mode after boot.
+  private async reconcileFromDisk(locked = false, initial = false): Promise<void> {
     await assertOwnerOnly(this.spec.filename)
     let text: string | undefined
     try {
       text = await readFile(this.spec.filename, 'utf8')
     } catch (error) {
       if (!isENOENT(error)) throw error
-      text = undefined
     }
-    if (text === this.text || this.isClosed()) return
-    const next = text === undefined
-      ? { refs: new Map<string, string>(), records: new Map<string, CredentialRecord>(), ignoredKeys: [] }
-      : parseCredentialsDocument(text, this.spec.filename)
+    if (this.isClosed() || (text === this.text && this.legacyRefs.size + this.legacyRecords.size === 0)) return
+
+    const flat = text !== undefined && (initial || this.config.sealer) ? renderFlatLayoutMigration(text) : undefined
+    let editText = flat ?? text
+    const entries = parseDocumentEntries(editText ?? '', this.spec.filename)
+    const stored: StoredCredentialsDocument = {
+      ...entries,
+      records: parseRecords(entries.records, this.spec.filename, (key, value, filename) =>
+        isSealedValue(value) ? value : parseRecord(key, value, filename)),
+    }
+    const next = await this.openDocument(stored)
+    const legacyRefs = new Set<string>()
+    const legacyRecords = new Set<string>()
+    if (this.config.sealer) {
+      for (const [key, value] of stored.refs) if (!isSealedValue(value)) legacyRefs.add(key)
+      for (const [key, value] of stored.records) if (typeof value !== 'string') legacyRecords.add(key)
+    }
+    const sealer = legacyRefs.size + legacyRecords.size > 0 ? await availableLocalSealer(this.config.sealer) : undefined
+    if (sealer || (flat !== undefined && !this.config.sealer)) {
+      if (!locked) {
+        return withFileLock(this.spec.filename, () => this.reconcileFromDisk(true, initial), { waitMs: DOCUMENT_LOCK_WAIT_MS })
+      }
+      if (sealer) {
+        const document = mutableDocument(editText)
+        for (const [key, value] of stored.refs) {
+          if (legacyRefs.has(key)) document.setIn(['refs', key], await sealValue(sealer, value))
+        }
+        for (const [key, value] of stored.records) {
+          if (legacyRecords.has(key)) document.setIn(['records', key], await sealValue(sealer, JSON.stringify(value)))
+        }
+        editText = document.toString()
+        legacyRefs.clear()
+        legacyRecords.clear()
+      }
+      if (editText === undefined) throw new Error('credentials-local: no document to migrate')
+      await writeFileAtomic(this.spec.filename, editText, { mode: 0o600, dirMode: 0o700 })
+      text = editText
+      if (flat !== undefined) {
+        this.ctx.logger.info('credentials-local: migrated %s to the version %d layout', this.spec.filename, DOCUMENT_VERSION)
+      }
+    }
+    if (this.isClosed()) return
     this.warnIgnoredKeys(next)
-    const changedRefs = this.changedRefs(this.values, next.refs)
-    const changedRecords = this.changedRecords(this.records, next.records)
+    const changedRefs = initial ? [] : this.changedRefs(this.values, next.refs)
+    const changedRecords = initial ? [] : this.changedRecords(this.records, next.records)
     this.text = text
+    this.editText = editText
+    this.legacyRefs = legacyRefs
+    this.legacyRecords = legacyRecords
     this.values = next.refs
     this.records = next.records
     for (const ref of changedRefs) this.notifyUpdated(ref)
