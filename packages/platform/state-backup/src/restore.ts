@@ -29,7 +29,7 @@ import {
   resolveInside,
   sqliteSidecars,
 } from './paths.ts'
-import { resealCredentials } from './seal.ts'
+import { resealCredentialFile } from './seal.ts'
 import { isDatabaseInUse, readDatabaseHealth, readSchemaVersion, STATE_FILE_MODE } from './sqlite.ts'
 import type { StateRestoreCallOptions } from './types.ts'
 
@@ -277,10 +277,10 @@ export async function restoreStateBackup(
   // is attacker-reachable data once the file leaves the machine.
   assertArchivePaths(
     manifest.files.map((file) => file.path),
-    credentials === null ? [] : [credentials.fileName],
+    credentials.map((file) => file.fileName),
   )
   for (const file of manifest.files) resolveInside(targetStateDir, file.path)
-  if (credentials !== null) resolveInside(targetStateDir, credentials.fileName)
+  for (const file of credentials) resolveInside(targetStateDir, file.fileName)
 
   const stamp = archiveStamp()
   const stagedDir = join(targetStateDir, `restore-new-${stamp}`)
@@ -313,7 +313,7 @@ export async function restoreStateBackup(
       if (!missingWorkspaces.includes(missing)) missingWorkspaces.push(missing)
     }
 
-    if (credentials !== null) {
+    if (credentials.length > 0) {
       const backend = options.targetSealBackend
       if (backend === undefined) {
         // Dropping credentials silently would lose the user's logins; refusing is recoverable.
@@ -321,12 +321,14 @@ export async function restoreStateBackup(
           'this archive carries credentials that must be re-sealed; no sealing backend was provided',
         )
       }
-      const storePath = resolveInside(stagedDir, credentials.fileName)
-      await writeFileAtomic(storePath, await resealCredentials(credentials, backend), {
-        mode: STATE_FILE_MODE,
-        dirMode: 0o700,
-      })
-      staged.push({ relativePath: credentials.fileName, stagedPath: storePath })
+      for (const file of credentials) {
+        const storePath = resolveInside(stagedDir, file.fileName)
+        await writeFileAtomic(storePath, await resealCredentialFile(file, backend), {
+          mode: STATE_FILE_MODE,
+          dirMode: 0o700,
+        })
+        staged.push({ relativePath: file.fileName, stagedPath: storePath })
+      }
     }
 
     // Only now — every archive check passed — probe the target for a live writer and for a

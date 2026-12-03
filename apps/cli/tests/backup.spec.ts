@@ -115,6 +115,25 @@ describe('tzs backup', () => {
     expect(result.stderr).not.toContain(PASSPHRASE)
   })
 
+  it('refuses a --credentials path that leaves the state directory', async () => {
+    const result = await runMain([
+      'backup',
+      '--out',
+      archive,
+      '--state-dir',
+      stateDir,
+      '--credentials',
+      '../escaped',
+      '--json',
+    ])
+
+    expect(result.code).toBe(1)
+    expect(jsonOf(result)['code']).toBe(V03_ERROR_CODES.E29)
+    // The flag reaches the collector: the path is rejected as unsafe, not ignored.
+    expect(String(jsonOf(result)['error'])).toContain('unsafe')
+    expect(existsSync(archive)).toBe(false)
+  })
+
   it('reports an empty state directory as E29', async () => {
     const empty = await scratch.create('empty-state')
 

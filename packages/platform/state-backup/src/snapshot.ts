@@ -14,20 +14,23 @@
 import type { StateBackupManifest } from '@tzs/contracts'
 import { utcNow } from '@tzs/contracts'
 import { writeFileAtomic } from '@tzs/atomic-write'
-import { chmod, lstat, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { packArchive, type ArchivedCredentials } from './archive.ts'
+import { packArchive, type ArchivedCredentialFile } from './archive.ts'
 import { BACKUP_FORMAT, encryptContainer } from './crypto.ts'
 import { StateBackupError } from './errors.ts'
 import { sha256File } from './hash.ts'
 import { assertArchivePaths, collectStateInventory, lstatInside, resolveInside } from './paths.ts'
-import { unsealCredentials } from './seal.ts'
+import { unsealCredentialFile } from './seal.ts'
 import { copyDatabaseOnline, readDatabaseHealth, STATE_FILE_MODE } from './sqlite.ts'
 import type { StateBackupExportOptions, StateBackupExportResult } from './types.ts'
 
 /** Default file inside the state directory that holds OS-sealed credentials. */
 const DEFAULT_CREDENTIALS_FILE = 'credentials.json'
+
+/** Credential records are JSON; a vault directory is read as every `.json` directly inside it. */
+const CREDENTIAL_SUFFIX = '.json'
 
 /**
  * Read a literal state file without following a link at any component.
@@ -45,19 +48,53 @@ async function readStateFile(stateDir: string, relativePath: string): Promise<Bu
 }
 
 /**
+ * List the credential files an export should carry, given one path flag.
+ *
+ * A path naming a directory is a vault: the Host keeps one sealed record per account
+ * (`llm/our-free-model/vault/<accountId>.json`), so pointing the flag at that directory has to
+ * pick up every record inside it or a restored machine would come back missing accounts.
+ * @param stateDir - absolute state directory.
+ * @param relativePath - path the export was pointed at.
+ * @returns forward-slashed paths of JSON files, sorted; empty when the path is absent.
+ * @throws StateBackupError when the path is not a file or a directory below `stateDir`.
+ */
+async function expandCredentialPath(stateDir: string, relativePath: string): Promise<string[]> {
+  const info = await lstatInside(stateDir, relativePath)
+  if (info === undefined) return []
+  if (info.isFile()) return [relativePath]
+  if (!info.isDirectory()) {
+    throw new StateBackupError(`credentials path ${JSON.stringify(relativePath)} is not a file or a directory`)
+  }
+  const names = await readdir(resolveInside(stateDir, relativePath))
+  const files: string[] = []
+  for (const name of names.sort()) {
+    if (!name.endsWith(CREDENTIAL_SUFFIX)) continue
+    const child = `${relativePath}/${name}`
+    // `lstatInside` rejects a link at any component, so a planted record cannot be read here.
+    if ((await lstatInside(stateDir, child))?.isFile() === true) files.push(child)
+  }
+  return files
+}
+
+/**
  * Unwrap this machine's sealed credentials for the archive.
- * @returns the plaintext entries, or null when the export was not given a seal backend or the
- * store does not exist yet.
+ * @returns one template per credential file, or empty when the export was not given a seal
+ * backend or the path holds no sealed records.
  */
 async function collectCredentials(
   stateDir: string,
   options: StateBackupExportOptions,
-): Promise<ArchivedCredentials | null> {
+): Promise<ArchivedCredentialFile[]> {
   const backend = options.sourceSealBackend
-  if (backend === undefined) return null
-  const fileName = options.credentialsFileName ?? DEFAULT_CREDENTIALS_FILE
-  if ((await lstatInside(stateDir, fileName))?.isFile() !== true) return null
-  return unsealCredentials(fileName, (await readStateFile(stateDir, fileName)).toString('utf8'), backend)
+  if (backend === undefined) return []
+  const paths = await expandCredentialPath(stateDir, options.credentialsFileName ?? DEFAULT_CREDENTIALS_FILE)
+  const credentials: ArchivedCredentialFile[] = []
+  for (const fileName of paths) {
+    const text = (await readStateFile(stateDir, fileName)).toString('utf8')
+    const file = await unsealCredentialFile(fileName, text, backend)
+    if (file !== null) credentials.push(file)
+  }
+  return credentials
 }
 
 /**
@@ -116,7 +153,7 @@ export async function createStateBackup(options: StateBackupExportOptions): Prom
     const credentials = await collectCredentials(stateDir, options)
     assertArchivePaths(
       files.map((file) => file.path),
-      credentials === null ? [] : [credentials.fileName],
+      credentials.map((file) => file.fileName),
     )
     const manifest: StateBackupManifest = {
       format: BACKUP_FORMAT,
@@ -129,7 +166,11 @@ export async function createStateBackup(options: StateBackupExportOptions): Prom
     for (const file of manifest.files) bodies.push(await readFile(resolveInside(staging, file.path)))
 
     await writeArchive(outputPath, encryptContainer(packArchive({ manifest, credentials, bodies }), options.passphrase))
-    return { outputPath, manifest, sealedCredentialCount: credentials?.entries.length ?? 0 }
+    return {
+      outputPath,
+      manifest,
+      sealedCredentialCount: credentials.reduce((total, file) => total + file.slots.length, 0),
+    }
   } finally {
     // Whether the export succeeded or threw, no plaintext state or credential stays on disk.
     await rm(staging, { recursive: true, force: true })

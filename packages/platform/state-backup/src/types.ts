@@ -28,7 +28,12 @@ export interface StateBackupExportOptions {
    * because an OS-sealed envelope is bound to the machine that produced it.
    */
   readonly sourceSealBackend?: OsSealBackend
-  /** Sealed credential store file name inside the state directory; defaults to `credentials.json`. */
+  /**
+   * Sealed credential path inside the state directory; defaults to `credentials.json`.
+   *
+   * A file is taken as one store. A directory is taken as a vault and every `.json` record in
+   * it travels, which is what the Host actually writes: `llm/our-free-model/vault/<accountId>.json`.
+   */
   readonly credentialsFileName?: string
 }
 

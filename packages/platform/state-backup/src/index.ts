@@ -23,6 +23,7 @@ export { createStateBackup } from './snapshot.ts'
 export { restoreStateBackup } from './restore.ts'
 export { StateBackupError, StateSealUnavailableError } from './errors.ts'
 export { BACKUP_FORMAT } from './crypto.ts'
+export { SLOT_KEY, type ArchivedCredentialFile } from './archive.ts'
 export { assertArchivePaths, assertSafeRelativePath, detectMissingWorkspaces, remapPaths, resolveInside } from './paths.ts'
 export type { RemapPathsOptions, RemapPathsResult } from './paths.ts'
 export type {

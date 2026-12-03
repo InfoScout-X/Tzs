@@ -19,20 +19,27 @@
 import type { StateBackupManifest } from '@tzs/contracts'
 import { StateBackupError } from './errors.ts'
 
-/** Credentials unwrapped on the source machine, carried in the encrypted header. */
-export interface ArchivedCredentials {
-  /** File name inside the state directory that held the sealed envelopes. */
+/** Key that marks where a sealed envelope sat in a credential template. */
+export const SLOT_KEY = '$slot'
+
+/** Key the earlier single-store writer used to wrap a flat credential map. */
+const LEGACY_CONTAINER_KEY = 'credentials'
+
+/** One credential file unwrapped on the source machine, carried in the encrypted header. */
+export interface ArchivedCredentialFile {
+  /** Path inside the state directory that held the sealed envelopes. */
   readonly fileName: string
-  /** Envelope name to plaintext. Plaintext exists only inside this container. */
-  readonly entries: readonly { readonly name: string; readonly plaintextUtf8: string }[]
-  /** Whether the source store used the `{ credentials: { ... } }` wrapper. */
-  readonly wrapped: boolean
+  /** The file with every envelope replaced by a slot marker, as JSON text. */
+  readonly template: string
+  /** Slot path to plaintext. Plaintext exists only inside this container. */
+  readonly slots: readonly { readonly name: string; readonly plaintextUtf8: string }[]
 }
 
 /** The payload the container encrypts. */
 export interface ArchivePayload {
   readonly manifest: StateBackupManifest
-  readonly credentials: ArchivedCredentials | null
+  /** Credential files to re-seal; empty when the export carried none. */
+  readonly credentials: readonly ArchivedCredentialFile[]
   /** File bodies in `manifest.files` order. */
   readonly bodies: readonly Buffer[]
 }
@@ -113,14 +120,17 @@ function readManifest(value: unknown): StateBackupManifest {
   }
 }
 
-function readCredentials(value: unknown): ArchivedCredentials | null {
-  if (value === null || value === undefined) return null
+function readCredentialFile(value: unknown): ArchivedCredentialFile | null {
   const record = asRecord(value)
-  if (record === undefined) malformed('backup credentials are not an object')
+  if (record === undefined) malformed('backup credentials carry a file that is not an object')
   const fileName = record.fileName
   if (typeof fileName !== 'string' || fileName === '') malformed('backup credentials carry no file name')
-  if (!Array.isArray(record.entries)) malformed('backup credentials carry no entries')
-  const entries = record.entries.map((item) => {
+  const template = record.template
+  if (typeof template !== 'string' || template === '') {
+    malformed(`backup credential file ${JSON.stringify(fileName)} carries no template`)
+  }
+  if (!Array.isArray(record.slots)) malformed('backup credentials carry no entries')
+  const slots = record.slots.map((item) => {
     const entry = asRecord(item)
     if (entry === undefined) malformed('backup credentials carry an entry that is not an object')
     const name = entry.name
@@ -131,8 +141,59 @@ function readCredentials(value: unknown): ArchivedCredentials | null {
     }
     return { name, plaintextUtf8 }
   })
-  // Absent means the writer predates the flag, which only ever wrote the flat shape.
-  return entries.length === 0 ? null : { fileName, entries, wrapped: record.wrapped === true }
+  return slots.length === 0 ? null : { fileName, template, slots }
+}
+
+/**
+ * Read one credential file written by the earlier single-store writer: `{fileName, entries, wrapped}`.
+ *
+ * Archives made before this writer existed are already on disk, so the flat store is folded back
+ * into a template with one slot per entry rather than rejected.
+ */
+function readLegacyCredentialFile(record: Record<string, unknown>): ArchivedCredentialFile | null {
+  const fileName = record.fileName
+  if (typeof fileName !== 'string' || fileName === '') malformed('backup credentials carry no file name')
+  if (!Array.isArray(record.entries)) malformed('backup credentials carry no entries')
+  const slots: { name: string; plaintextUtf8: string }[] = []
+  const store: Record<string, unknown> = {}
+  for (const item of record.entries) {
+    const entry = asRecord(item)
+    if (entry === undefined) malformed('backup credentials carry an entry that is not an object')
+    const name = entry.name
+    const plaintextUtf8 = entry.plaintextUtf8
+    if (typeof name !== 'string' || name === '') malformed('backup credentials carry an entry with no name')
+    if (typeof plaintextUtf8 !== 'string') {
+      malformed(`backup credential ${JSON.stringify(name)} carries no plaintext`)
+    }
+    slots.push({ name, plaintextUtf8 })
+    store[name] = { [SLOT_KEY]: name }
+  }
+  if (slots.length === 0) return null
+  const template = record.wrapped === true ? { [LEGACY_CONTAINER_KEY]: store } : store
+  return { fileName, template: JSON.stringify(template), slots }
+}
+
+/** Read one credential file entry in either shape: the current template one, or the earlier flat one. */
+function readAnyCredentialFile(value: unknown): ArchivedCredentialFile | null {
+  const record = asRecord(value)
+  if (record === undefined) malformed('backup credentials carry a file that is not an object')
+  return record.template === undefined ? readLegacyCredentialFile(record) : readCredentialFile(record)
+}
+
+/** Read the credential list. Absent or empty means the export carried no credentials. */
+function readCredentials(value: unknown): ArchivedCredentialFile[] {
+  if (value === null || value === undefined) return []
+  // A whole header can be the old single store rather than a list of them.
+  const items = Array.isArray(value) ? value : [value]
+  if (!Array.isArray(value) && asRecord(value)?.entries === undefined) {
+    malformed('backup credentials are not a list')
+  }
+  const credentials: ArchivedCredentialFile[] = []
+  for (const item of items) {
+    const file = readAnyCredentialFile(item)
+    if (file !== null) credentials.push(file)
+  }
+  return credentials
 }
 
 /**
