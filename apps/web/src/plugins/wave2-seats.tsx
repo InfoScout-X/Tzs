@@ -1,5 +1,6 @@
 // 复用形态: F2 | 来源: packages/client/ui-settings-models/src/client/slot-contract.ts:29
 import React, { useCallback, useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import type { Context } from '@tzs/cordis'
 import type {} from '../../../../packages/client/ui-settings-models/src/client/slot-contract.ts'
 import type {} from '../../../../packages/api/session-controller/src/client/index.ts'
@@ -31,11 +32,12 @@ function SeatDialog({ label, children }: { readonly label: string; readonly chil
       dialog.current?.showModal()
       setOpen(true)
     }}>{label}</button>
-    <dialog ref={dialog} className="tzs-wave2-dialog" aria-label={label}
+    {/* A sidebar row's action strip is display:none unless hovered. Keep its dialog out of that strip. */}
+    {createPortal(<dialog ref={dialog} className="tzs-wave2-dialog" aria-label={label}
       onClick={event => event.stopPropagation()} onClose={() => setOpen(false)}>
       {open && children(close)}
       <button type="button" onClick={close}>{document.documentElement.lang.startsWith('zh') ? '关闭' : 'Close'}</button>
-    </dialog>
+    </dialog>, document.body)}
   </>
 }
 

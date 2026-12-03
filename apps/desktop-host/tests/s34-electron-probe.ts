@@ -16,6 +16,7 @@ export async function probeElectron({ state, root, id, env, firstSeq }: {
   const child = spawn(executable, [
     join(root, 'apps', 'desktop', 'dist-electron', 'main.cjs'),
     '--user-data-dir=' + profile, '--remote-debugging-port=0',
+    '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows',
   ], {
     cwd: root,
     env: { ...process.env, ...env, TZS_STATE_DIR: state, TZS_DISABLE_GPU: '1' },
@@ -56,7 +57,7 @@ export async function probeElectron({ state, root, id, env, firstSeq }: {
     let commandId = 0
     const call = async <T>(method: string, params: object): Promise<T> => new Promise((resolve, reject) => {
       const command = ++commandId
-      const timer = setTimeout(() => { socket?.removeEventListener('message', listener); reject(new Error('CDP ' + method + ' timed out')) }, 30_000)
+      const timer = setTimeout(() => { socket?.removeEventListener('message', listener); reject(new Error('CDP ' + method + ' timed out: ' + JSON.stringify(params).slice(0, 950))) }, 30_000)
       const listener = (event: MessageEvent) => {
         const message = JSON.parse(String(event.data)) as { id?: number; result: T; error?: unknown }
         if (message.id !== command) return
@@ -106,15 +107,18 @@ export async function probeElectron({ state, root, id, env, firstSeq }: {
       if (pageNumber === 10) await wait(async () => await evaluate<number>(`document.querySelectorAll(${JSON.stringify(history)}).length`) > 1000 ? true : undefined, 'final history page')
     }
     expect(await evaluate<number>(`document.querySelectorAll(${JSON.stringify(history)}).length`)).toBeGreaterThanOrEqual(1000)
+    const viewport = await evaluate<{ height: number; rows: number }>('({ height: document.querySelector("dialog.tzs-wave2-dialog[open]").clientHeight, rows: document.querySelectorAll(".tzs-wave2-row").length })')
+    console.info('S34 Electron viewport ' + JSON.stringify(viewport))
+    expect(viewport.height).toBeGreaterThan(0)
     let visited = 0
-    for (let start = 0; start < 1000; start += 50) {
+    for (let start = 0; start < 1000; start += 10) {
       visited += await evaluate<number>(`(async () => {
         const rows = [...document.querySelectorAll(${JSON.stringify(history)})].slice(-1000)
         let observed = 0
-        for (const row of rows.slice(${start}, ${start + 50})) {
-          row.scrollIntoView({block:'center'})
-          for (let retries = 0; retries < 5; retries++) {
-            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        for (const row of rows.slice(${start}, ${start + 10})) {
+          for (let retries = 0; retries < 12; retries++) {
+            row.scrollIntoView({block:'center', behavior:'instant'})
+            await new Promise(resolve => setTimeout(resolve, 32))
             const scroller = row.closest('dialog')
             const box = row.getBoundingClientRect(), bounds = scroller.getBoundingClientRect()
             if (box.top < bounds.bottom && box.bottom > bounds.top) { observed++; break }
@@ -132,7 +136,7 @@ export async function probeElectron({ state, root, id, env, firstSeq }: {
           fragments: performance.getEntriesByType('resource').filter(r => r.name.includes('/pages?')).length,
         }
       })()`)
-      return result.offscreenEmpty > 0 ? result : undefined
+      return result.offscreenEmpty > 900 ? result : undefined
     }, 'stable offscreen placeholders').catch(async (error: unknown) => {
       console.info('S34 reclaimed diagnostic ' + JSON.stringify({ visited, counts: await evaluate('Array.from(document.querySelectorAll(".tzs-viewport-message")).reduce((s,r)=>(s[r.style.height ? "height" : r.querySelector(".tzs-viewport-preview") ? "preview" : "mounted"]++,s), { height: 0, preview: 0, mounted: 0 })') }))
       throw error
