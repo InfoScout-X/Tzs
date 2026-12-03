@@ -1,0 +1,45 @@
+# S33 原生 Windows 验收：M21 / 黄金样例 U
+
+**状态：部分通过，不签收 M21。** 本记录区分真窗、模拟驱动、真实 Host 路由与物理急停。采样日期：2026-12-03；隔离分支 `qa/v03-s33-native-cua`，基线 `260ecb1727677df69a3da19b66b19323292c4cbc`（当次 `origin/main`）。依据：TZS-SPEC-34 S33、R22、§7 M21/U；实施手册 S33.1–S33.2、SYS-28。未改生产实现、锁文件或受保护原生目录。
+
+## 实机与标定
+
+- Windows 11 Pro 10.0.22621（Build 22621），交互会话 1，Node 24.22.3。内置驱动为该基线的 `Win32UiaDriver`（Windows PowerShell、系统 UIAutomationClient 和 Win32 SendInput），不使用外置 CLI。Intel UHD Graphics 驱动 32.0.101.6790；NVIDIA RTX 4060 Laptop GPU 驱动 32.0.15.9186。系统也装有虚拟显示驱动，未将它算作第二块实屏。
+- WMI 枚举两块标为 Active 的面板（AUO75AC、HKC2423），但 `Screen.AllScreens` 和驱动的 `EnumDisplayMonitors` 在此次交互桌面都只得到一个输出。窗口实际 DPI 为 120（125%），物理桌面 `1920 × 1080`，逻辑桌面 `1536 × 864`，原点均为 `(0,0)`。WMI 的面板枚举不证明两屏处于扩展模式。
+- 独立 WPF 测试窗口：驱动读到按钮，UIA 物理边界 `(64,103,382,43)`，中心点 `(255,125)` ↔ DIP `(204,100)`，往返完全一致。确认命中测试 HWND 后，控制器按逻辑坐标点击，收到窗口自身的按钮 Click 事件；按 UIA 引用输入合成字符串，收到预期 TextChanged 事件。只使用测试窗，不保存截图或表单内容。
+- WPF PasswordBox：整窗树里节点名称与 AutomationId 均脱敏；定向读取、写入、窗口截图均拒绝（`E31/password-control`）；没有 PasswordChanged 事件。另一个实际合成 HWND 不在白名单时读/写均拒绝（`E31/target-denied`）；合成黑名单标题即使显式列入也拒绝，未发生输入。未测真实密码、UAC 或锁屏。早期 WinForms 夹具未稳定暴露所需 Edit/IsPassword 节点，未计入通过；这一轮的真窗结论仅覆盖已验证的 WPF 提供程序。
+
+## 分层结果
+
+| 层 | 结果 | 边界 |
+| --- | --- | --- |
+| 真窗 / Win32 UIA | 单屏读树、DPI 往返、点击与输入、WPF 密码框和白名单拒止通过 | 125% 一屏；未验第二个不同缩放的实际输出，SYS-28 实机跨屏未签收 |
+| 模拟驱动 / Shell 单测 | 32/32，0 skip | 覆盖合成 100%/150% 和负原点；模拟急停断言 <100 ms、活动动作取消及队列清空；不是物理键盘时延 |
+| S28 + S33 / Host E2E | 3/3，0 skip | 真实 taint mod 的 web、mcp、feishu、external-file 标记进入桌面工具：4/4 要求审批，拒批后无分派；工作区普通读写未误杀。真实子进程 Host 控制路由接受桥接 POST；快捷键回调用替身，没有物理按键 |
+| S22 安装候选 / Electron | 44.7.0；一次性 user-data 与 Host state，真实本地渲染器暴露 `dshDesktop.cua.setActive`，true/false IPC 都能返回 | 未注入按键。空闲候选的真实认证急停路由返回 HTTP 503，没有启用 CUA 控制器；不能算有队列联动，不能算全局快捷键已生效 |
+| 物理 Esc / 真实队列 | **未执行，0 个时延样本** | 没有可人工按键的试次，也没有候选内处于激活状态的受控队列。没有 <100 ms 或“急停后零分派”的物理证据 |
+
+S22 候选 `Tzs.exe` SHA-256 `2529b494f4123f152bce346051f7bd855ef95006424a561953cf17c49a3d1ba8`；同包 `dist-electron/main.cjs` SHA-256 `3898dbf42c32f2ae29343dd45636dc8df16458b66afe8629a080bdd0c885ae2c`。源码核对：候选 Shell 启动自己的 Host 时未传入 CUA 白名单和显式启用参数；Host 仅有白名单时才创建控制器；Renderer 的活动桥存在，但普通生产 UI 未找到调用者。不能把“IPC 返回”当作“R22 已贯通”，也不能为测量而默认开启桌面动作。
+
+## 复测命令与结果
+
+从隔离工作树根目录执行。仅 opt-in 探针会显示自己的测试窗，可能需要人工激活标题栏；它不抢占非测试窗口的输入，不注入 Esc。若两屏可用，它逐个将夹具定位到屏幕内，要求按钮位于该屏的驱动物理范围内。
+
+```powershell
+pnpm install --frozen-lockfile --offline
+pnpm run build
+$env:TZS_S33_NATIVE = '1'
+node --import tsx packages/execution/desktop-cua/tests/s33-native-window.manual.ts
+Remove-Item Env:TZS_S33_NATIVE
+node --max-old-space-size=2048 node_modules/vitest/vitest.mjs run packages/execution/desktop-cua/tests apps/desktop/tests/cua-kill-switch.spec.ts --pool=threads --maxWorkers=1
+node --max-old-space-size=2048 node_modules/vitest/vitest.mjs run --config vitest.e2e.config.ts apps/desktop-host/tests/v03-security-cua.e2e.spec.ts --pool=threads --maxWorkers=1
+node node_modules/typescript/bin/tsc -p tsconfig.host.json
+```
+
+上述安装、正式构建、原生探针、单测、Host E2E 和 Host 类型检查均记录到退出码 0。早期只跑 bundler 的构建尝试因缺少 TypeScript 产物退出 1，改用正式构建顺序后通过。候选 smoke 的第一次探测在 Renderer 尚未就绪时退出 1；等待 preload 就绪后探测退出 0，此处只代表 smoke 命令通过，HTTP 503 原样保留。
+
+## 签收前仍需完成
+
+1. Windows 显示设置使用“扩展这些显示器”，在同一交互会话以 100% 和 150% 两块实际输出重跑探针，保存每屏 DPI、原点、物理/DIP 坐标和按钮、文本事件。仅有两条 WMI 面板记录不能代替。
+2. 准备具备可信激活顺序的 S22 测试候选：仅使用受控白名单与一次性 Profile，使真正的 OS 快捷键注册成功成为动作队列允许分派的前置条件。不改默认禁用、不加入其他应用。候选的真实 Host 应先能接受认证急停请求，再开始试次。
+3. 在焦点留给自建窗口、已有活动与后续排队动作时，由现场人员逐次按物理 Esc。用同一 QPC 时基记录 Windows 非注入 Esc keydown、Electron/Host 的止发点和动作分派序号；逐次验证差值 <100 ms、之后无后续排队动作执行。人工动作与模拟用例分别归档后才签收 M21/U。
