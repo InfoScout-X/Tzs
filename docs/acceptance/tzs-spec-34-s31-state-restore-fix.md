@@ -390,6 +390,8 @@ Ubuntu 侧逐文件计数：`state-backup-s31.spec.ts` **21 tests**、`apps/cli/
 
 **无后端负例确实在 Ubuntu 上执行**：`resolveOsSealBackend()` 在 Linux 上返回 `UnavailableSealBackend`，`isAvailable()` 为 false，所以 `backup.spec.ts:404` 的 `if (await backend.isAvailable()) return` 不会提前返回，`E18` + 「归档未写出」的断言真实跑过。Windows 上该用例提前返回——这是设计如此，不是伪造通过。
 
+本文件的提交 `c5364ea` 由 run `47123684325` 验证，双平台同样 success。分支最终头 `c5364ea`，PR #36 `state: OPEN` / `mergeable: MERGEABLE`。
+
 ### 10.8 结论
 
 | 阻塞 | 状态 | 证据 |
