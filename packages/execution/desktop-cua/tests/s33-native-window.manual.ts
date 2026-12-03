@@ -66,7 +66,7 @@ function Position-Fixture {
 }
 $form.Add_SourceInitialized({ Position-Fixture })
 $timer = [Windows.Threading.DispatcherTimer]::new()
-$timer.Interval = [TimeSpan]::FromSeconds(90)
+$timer.Interval = [TimeSpan]::FromSeconds(180)
 $timer.Add_Tick({ $form.Close() })
 $form.Add_Loaded({
   $null = [S33Fixture]::ShowWindow($interop.Handle, 5)
@@ -214,10 +214,11 @@ async function exercise(mode: 'plain' | 'password' | 'unlisted' | 'blacklist'): 
         const logical = physicalToLogical(physical, native.displays)
         const back = logicalToPhysical(logical, native.displays)
         assert.ok(Math.abs(back.x - physical.x) < 0.001 && Math.abs(back.y - physical.y) < 0.001)
+        console.log(JSON.stringify({ phase, screen: moved.screen, windowDpi: moved.windowDpi, displays: native.displays, physical, logical }))
         let aimed = await driver.observe(target, signal, physical)
         if (aimed.foregroundHandle !== windowHandle) {
           console.log('Click the title bar of the S33 Fixture plain window to give it focus.')
-          const deadline = Date.now() + 20_000
+          const deadline = Date.now() + 60_000
           do {
             await delay(250)
             aimed = await driver.observe(target, AbortSignal.timeout(5_000), physical)

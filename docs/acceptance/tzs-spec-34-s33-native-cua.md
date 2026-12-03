@@ -12,11 +12,18 @@
 - 同窗复测：上一轮先分别建窗；本轮保持同一 HWND 与 PID，移动后重新读树、点按钮、输入另一条合成文本。仍只有一块 125% 输出，实际做的是同屏平移：UIA 中心从像素 (255,125) / DIP (204,100) 移至 (375,125) / (300,100)，两个点与夹具自身 WPF PointToScreen 结果各相差 1 px。驱动比例与 Win32 窗口 DPI（120）一致，两轮真实点击和输入均成功。此结果不是跨屏证据。
 - 增加独立固定坐标期望：左侧副屏负坐标、上方错位、共享边界及显示器空隙。参考 [Electron screen API](https://github.com/electron/electron/blob/main/docs/api/screen.md)、[Chromium ScreenWin 测试](https://github.com/chromium/chromium/blob/main/ui/display/win/screen_win_unittest.cc) 和 [微软 WPF DPI 样例](https://github.com/microsoft/Windows-classic-samples/tree/main/Samples/PerMonitorDPIAware) 的验证思路，未复制第三方代码或引入依赖。
 
+### 扩展双屏实测（同为 125%）
+
+启用 Windows 扩展后，WinForms 与原生驱动都枚举到两块输出。主屏 DISPLAY2 物理范围 (0,0,2560,1600)，逻辑 (0,0,2048,1280)；右侧 DISPLAY1 物理范围 (2560,0,1920,1080)，逻辑 (2048,0,1536,864)。两屏实测窗口 DPI 都为 120。
+
+- 同一 HWND、同一进程：主屏 UIA 中心 (255,125) ↔ DIP (204,100)，右屏 (2815,125) ↔ DIP (2252,100)。两个坐标都和 WPF 独立屏幕坐标相差 1 px。两屏都收到本窗按钮 Click 和合成输入 TextChanged。
+- 同一命令再次验证 WPF PasswordBox、白名单外和合成黑名单拒止，退出码 0，actualScreensExercised=2，sameWindowCrossScreen=true，mixed100And150=false。此前尝试出现一次拒止和一次前台焦点超时；保留产品的前台门禁，不自动重放点击。
+- 此处只结清实际扩展拓扑与同缩放跨屏，不结清异构 DPI 或物理 Esc。
 ## 分层结果
 
 | 层 | 结果 | 边界 |
 | --- | --- | --- |
-| 真窗 / Win32 UIA | 单屏读树、DPI 往返、点击与输入、WPF 密码框和白名单拒止通过 | 125% 一屏；未验第二个不同缩放的实际输出，SYS-28 实机跨屏未签收 |
+| 真窗 / Win32 UIA | 单屏读树、DPI 往返、点击与输入、WPF 密码框和白名单拒止通过 | 125%/125% 双屏同窗通过；100%/150% 尚未验，SYS-28 未签收 |
 | 模拟驱动 / Shell 单测 | 33/33，0 skip | 覆盖合成 100%/150% 和负原点；模拟急停断言 <100 ms、活动动作取消及队列清空；不是物理键盘时延 |
 | S28 + S33 / Host E2E | 3/3，0 skip | 真实 taint mod 的 web、mcp、feishu、external-file 标记进入桌面工具：4/4 要求审批，拒批后无分派；工作区普通读写未误杀。真实子进程 Host 控制路由接受桥接 POST；快捷键回调用替身，没有物理按键 |
 | S22 安装候选 / Electron | 44.7.0；一次性 user-data 与 Host state，真实本地渲染器暴露 `dshDesktop.cua.setActive`，true/false IPC 都能返回 | 未注入按键。空闲候选的真实认证急停路由返回 HTTP 503，没有启用 CUA 控制器；不能算有队列联动，不能算全局快捷键已生效 |
