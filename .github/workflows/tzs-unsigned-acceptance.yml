@@ -160,6 +160,12 @@ jobs:
           $probe | Set-Content -Encoding utf8NoBOM $probePath
           node $probePath $entry $root
           exit $LASTEXITCODE
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: qa-harness
+          persist-credentials: false
+          sparse-checkout: .github/qa
       - name: Verify native Direct Chat image attachment
         shell: pwsh
         run: |
@@ -168,7 +174,7 @@ jobs:
           $install = Get-ChildItem -LiteralPath $root -Directory -Filter 'install-*' |
             Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'Tzs.exe') } | Select-Object -First 1
           if (!$install) { throw 'Installed app missing' }
-          node .github/qa/s10-native-attachment.mjs (Join-Path $install.FullName 'Tzs.exe') $root
+          node qa-harness/.github/qa/s10-native-attachment.mjs (Join-Path $install.FullName 'Tzs.exe') $root
           exit $LASTEXITCODE
 
       - uses: actions/upload-artifact@v4
