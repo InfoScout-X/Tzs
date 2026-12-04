@@ -4,8 +4,8 @@
 
 - **候选提交：** `35f73ec2ad429e90f747bfdb48d4c157a9a88412`（分支 `fix/v03-s22-release-blockers`，[PR #38](https://github.com/InfoScout-X/Tzs/pull/38)）。前序候选为 [PR #35](https://github.com/InfoScout-X/Tzs/pull/35)（报告头 `f2ce648`，发行件 `4c88437`）。合并基线 `260ecb1727677df69a3da19b66b19323292c4cbc`。
 - **安装器：** `apps/desktop/dist/Tzs-Setup-0.2.0-x64.exe`，254,704,427 字节，SHA-256 `69d958599cec010de0fc62c6f7bd82cb7b4fc0a2d5c18e9eb4f5b4b5cd2c7b20`。
-- **结论：** 前序候选遗留的三项发行阻塞（打包载荷缺运行时资源、首启需手选目录、关窗驻留不成立）已修复，并在**同一安装包**上实测通过；§12.4 五项指标全部达标。S22 仍有**两项未闭环**：Authenticode 仍为 `NotSigned`（本机无代码签名证书与 `signtool`），以及「10 轮逐次覆盖安装 + 模型选择 + 界面就绪」的逐轮记录（§4 的 10/10 只覆盖安装器与载荷校验）。WorkBuddy 首次扫码 OAuth 已于 `2026-12-04T08:37` 在隔离窗口补证（账号 0→1、重启保留、输入区数字额度角标）。**因此该件是未签名测试候选，不是正式发行件。**
-- **口径：** 按 §12.5「缺外部依赖记阻塞。没有证据不能标通过」，签名与 10 轮逐轮记录两项不标通过，逐项列于 §9。
+- **结论：** 前序候选遗留的三项发行阻塞（打包载荷缺运行时资源、首启需手选目录、关窗驻留不成立）已修复，并在**同一安装包**上实测通过；§12.4 五项指标全部达标。S22 的两项未闭环中，**「10 轮逐次覆盖安装 + 模型选择 + 界面就绪」已补齐为 10/10**（§4.1，门槛 ≥9/10；包层、选择、界面就绪三段全成才计入，每轮绑定 `Tzs.exe` SHA-256 `2529b494…`）；WorkBuddy 首次扫码 OAuth 已于 `2026-12-04T08:37` 在隔离窗口补证（账号 0→1、重启保留、输入区数字额度角标）。**仍剩一项未闭环：Authenticode**——本机无代码签名证书、无已签对象、无时间戳链可验，属外部依赖缺失，记阻塞（§4.2、§9）。**因此该件是未签名测试候选，不是正式发行件。**
+- **口径：** 按 §12.5「缺外部依赖记阻塞。没有证据不能标通过」，签名一项不标通过，逐项列于 §9；10 轮逐轮记录本轮已带原始读数闭环，不再列为未完成。
 - 详细八步验收、五项指标原始读数与证据索引见 [`docs/acceptance/tzs-s22-release-v03.md`](../acceptance/tzs-s22-release-v03.md)。
 
 ## 2. 相对前序候选的改动
@@ -55,13 +55,39 @@
 
 安装逐次校验 8 项：退出码、`Tzs.exe` 存在、其 SHA-256 与 `SHA256SUMS.txt` 一致、应用版本 0.2.0、卸载器存在、注册表 `DisplayVersion`=0.2.0、随包 mod 存在、随包 bundle 存在——全部为真。
 
+### 4.1 §12.5 十轮逐次安装（含模型选择与界面就绪）
+
+在隔离工作树 `work\s22-final-acceptance`（HEAD `ca132af`，相对候选 `35f73ec` 为 docs-only）上，用同一安装器复跑 10 轮。每轮清残留进程、删上一轮安装目录与 profile、清三处 `Uninstall` 注册表键，再静默安装到独立目录；registry 固定 `https://registry.npmmirror.com/`，Node v24.22.3，win32 x64。三段判据：
+
+- **包层**：退出码 0、`Tzs.exe` 存在且 246,302,208 字节、SHA-256 等于 `SHA256SUMS.txt` 承诺值、版本 0.2.0、卸载器、`DisplayVersion`、随包 mod、随包 bundle。
+- **选择**：真实 CDP 鼠标手势解冻客户端延迟模块 → composer 模型座位出现 → 打开菜单读到 115 行与当前选中行 `workbuddy-global/hy4-preview` → 滚动入视口后点一行未选中项 → 菜单关闭 → `session/create` 新建会话 → `GET /api/v1/sessions/:id` 的 `{provider, modelId}` 与所选一致。
+- **界面就绪**：composer `contenteditable="true"`、模型座位存在、`#root` 有文本。
+
+结果：**10/10 通过**（门槛 ≥9）。安装 11.4–13.7 s/轮，整轮 17.5–20.2 s；Host 就绪 985–1,712 ms，座位就绪 259–577 ms，首屏就绪 1,740–2,343 ms。逐轮读数（包层 8 项、选择、界面就绪、四段耗时）与逐轮工件哈希见 `work/s22-final-acceptance-evidence/rounds.json` 与 `rounds.log`；表格与判据细节见 [`docs/acceptance/tzs-s22-release-v03.md`](../acceptance/tzs-s22-release-v03.md) §4.1。
+
+**限制（观察项）**：点选后 composer 座位与 `session/projections` 的 `modelSelection.next` 仍显示旧模型，重启应用后才更新（`asOfSeq` 0→2）。选择本身已落盘，故判据取「新会话继承 provider/modelId」。
+
+### 4.2 Authenticode、签名链与时间戳核验
+
+`signtool`（Windows SDK 10.0.22621 x64，version `4.00 (WinBuild.160101.0800)`，**不在 PATH**）与 `Get-AuthenticodeSignature` 逐项核验，读数 `work/s22-final-acceptance-evidence/signing-verification.json`（`2026-12-04T09:08:46+08:00`，机器「神威」/ Administrator / Windows 10.0.22621 / PowerShell 7.7.0）：
+
+| 核验项 | 读数 |
+| --- | --- |
+| 代码签名证书（`cert:` 递归 `-CodeSigningCert`） | `codeSigningTotal = 0` |
+| `CurrentUser\My` / `LocalMachine\My` | 2 / 0（自签 GUID 证书与 `CN=localhost` 服务器身份验证证书，均非代码签名 EKU） |
+| 安装器 / `Tzs.exe` 的 `Get-AuthenticodeSignature` | 均 `NotSigned`，`SignerCertificate = null` |
+| `signtool verify /pa /v`（两件） | 退出码 1，`SignTool Error: No signature found.` |
+| 时间戳 | `TimeStamperCertificate = null`；RFC3161 端点 HEAD 返回 404 |
+
+签发环境（证书、签名主机、RFC3161 时间戳源）在本环境完全缺失，是**外部阻塞**：没有可签对象，因此没有「签名后产物 SHA-256」可记，只记录待签工件哈希（见 §1）。签核后须用 `signtool sign /fd sha256 /tr <RFC3161> /td sha256 /a` 重签、`signtool verify /pa /all /v` 复核，并用签名后哈希重新绑定 §4.1 的 10 轮记录——签名改字节，读数不可跨签名前后混用。
+
 ## 5. §12.3 八步验收
 
 | 步 | 判据 | 结果 | 依据 |
 | --- | --- | --- | --- |
-| 1 干净机安装 | 安装成功、版本一致 | 通过 | 10/10 安装；应用与注册表版本 0.2.0 |
+| 1 干净机安装 | 安装成功、版本一致 | 通过 | 10/10 安装（§4.1）；应用与注册表版本 0.2.0 |
 | 2 首启无 DSH、无需手选目录 | 自动建工作区并可输入提交 | 通过 | 首屏可交互 2,430 ms；自动创建 `<隔离 HOME>\Documents\deepseek-harness\default-workspace`；提交成功；重开恢复会话 |
-| 3 插件带来模型标签 | 标签可见 | 通过 | `projectionState:"ready"`，DOM 渲染 `Deepseek-V4-Flash medium`；槽位注册表为空，记为观察项 |
+| 3 插件带来模型标签 | 标签可见 | 通过 | `projectionState:"ready"`，DOM 渲染 `Deepseek-V4-Flash medium`；10 轮里模型座位稳定出现并可点选（§4.1）；槽位注册表为空，记为观察项 |
 | 4 WorkBuddy 额度角标 | 角标可见 | 通过（首次扫码已补证） | 账号池 0→23；插件 v5.18.2 active；角标 `WB CN · 1,237 · 1 新模型`；隔离窗口首次扫码 0→1 账号、重启保留、输入区数字额度角标 |
 | 5 长会话 `/compact` | token 真实下降且三标记留存 | 通过 | 18 轮、末轮 input 12,284；`compaction` 12,288→7,981（35.05%）；账本 +19 行、失败 0；三标记全命中 |
 | 6 `/ponytail off` | 系统提示段消失 | 通过 | 3,089 → 239 字符，缩减 2,850，标题段清空 |
@@ -127,8 +153,9 @@
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
-| Authenticode | **NotSigned — S22 未闭环 1/2** | `Cert:\CurrentUser\My` 与 `Cert:\LocalMachine\My` 的 CodeSigningCert 均为 0；`signtool` 不存在。未签名件不得覆盖生产安装，不得称正式发行件 |
-| 10 轮逐次覆盖安装 + 模型选择 + 界面就绪 | **未做 — S22 未闭环 2/2** | §4 的 10/10 是安装器退出码、版本与载荷校验的 10 次连装，不是带模型选择与界面就绪判据的逐轮记录 |
+| Authenticode | **NotSigned — S22 唯一未闭环项** | `cert:` 递归 `-CodeSigningCert` 为 0；`CurrentUser\My` 两张证书均非代码签名 EKU；两产物 `NotSigned`、无 `SignerCertificate`、无 `TimeStamperCertificate`；`signtool verify /pa /v` 退出 1；RFC3161 端点 HEAD 404。签发环境缺失属外部阻塞（§4.2）。未签名件不得覆盖生产安装，不得称正式发行件 |
+| 10 轮逐次覆盖安装 + 模型选择 + 界面就绪 | 已闭环 — 10/10 | §4.1：三段全成才计入，门槛 ≥9/10 实测 10/10，逐轮绑定 `Tzs.exe` 哈希 `2529b494…`；读数 `rounds.json` / `rounds.log` |
+| 模型座位点选后不即时刷新 | 观察项 | 点选后座位与 `modelSelection.next` 仍为旧模型，重启后更新（`asOfSeq` 0→2）；选择已落盘，§4.1 取新会话继承值判定 |
 | WorkBuddy 首次扫码 OAuth | 已补证 | `2026-12-04T08:37` 隔离窗口实测：账号 0→1、重启保留、输入区数字额度角标（`docs/acceptance/tzs-s22-release-v03.md` §5.4） |
 | 回退策略 | 已知限制 | AME schema v1 读不了 v2 库；回退必须带状态快照还原 |
 | `tzs-base` 反向验证 | 未做 | 载荷存在且在候选上 `bundles.failed = 0`，但未做「删目录应报错」的反向断言 |
