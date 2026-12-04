@@ -64,7 +64,7 @@ const WINDOWS_DRIVE = /^[A-Za-z]:/
 /** Device names Windows resolves before the filesystem, so `nul.json` would not be a file. */
 const RESERVED_DEVICE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i
 /** SQLite sidecars are swapped with their database, never carried as entries of their own. */
-const SIDECAR_SUFFIXES = ['-wal', '-shm'] as const
+const SIDECAR_SUFFIXES = ['-wal', '-shm', '-journal'] as const
 
 function unsafe(relativePath: string, why: string): never {
   throw new StateBackupError(`backup entry ${JSON.stringify(relativePath)} is unsafe: ${why}`)
@@ -427,5 +427,5 @@ export function isSqlitePath(relativePath: string): boolean {
 
 /** SQLite sidecar files that must travel with their database, and be swapped with it. */
 export function sqliteSidecars(relativePath: string): string[] {
-  return isSqlitePath(relativePath) ? [`${relativePath}-wal`, `${relativePath}-shm`] : []
+  return isSqlitePath(relativePath) ? SIDECAR_SUFFIXES.map(suffix => relativePath + suffix) : []
 }

@@ -60,6 +60,8 @@ export interface StateRestoreCallOptions extends StateRestoreOptions {
 
 /** Fault-injection hooks used by tests; production callers omit them. */
 export interface StateRestoreFaults {
+  /** Test hook: runs under the restore lock, before the final occupancy check. */
+  readonly beforeRecheck?: () => void | Promise<void>
   /** Awaited before each staged file is moved into place; throwing aborts the swap. */
   readonly beforePlace?: (relativePath: string) => Promise<void> | void
 }

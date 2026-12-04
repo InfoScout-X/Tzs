@@ -1,7 +1,9 @@
 // reuse-exempt: Exercises the built CLI against isolated state and Session v4 fixtures.
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
+import { createInterface } from 'node:readline'
 import { expect, it, onTestFinished } from 'vitest'
 import { V03_ERROR_CODES } from '@tzs/contracts'
 import { resolveOsSealBackend } from '@tzs/credentials-os-seal'
@@ -119,6 +121,115 @@ it('S: backs up, refuses a busy database and invalid archives, then remaps and r
     const restored = JSON.stringify(JSON.parse(raw).fixture)
     expect(JSON.parse(restored).payloadBase64).not.toBe(JSON.parse(sealed).payloadBase64)
     expect(await backend.unseal(restored)).toBe(credential)
+  }
+})
+
+
+/** A real independent SQLite writer; no Tzs directory lock is held. */
+async function startSqliteWriter(path: string, mode: string) {
+  const script = `
+    const { DatabaseSync } = require('node:sqlite')
+    const db = new DatabaseSync(process.argv[1])
+    db.exec('PRAGMA journal_mode=' + process.argv[2])
+    db.exec("UPDATE notes SET label = 'committed target'")
+    const input = require('node:readline').createInterface({ input: process.stdin })
+    input.on('line', command => {
+      if (command === 'lock') db.exec("BEGIN IMMEDIATE; UPDATE notes SET label = 'uncommitted'")
+      else if (command === 'unlock') db.exec('ROLLBACK')
+      else throw new Error('Unexpected fixture command')
+      console.log(command)
+    })
+    input.on('close', () => { db.close() })
+    console.log('ready')
+  `
+  const child = spawn(process.execPath, ['-e', script, path, mode], {
+    stdio: ['pipe', 'pipe', 'inherit'],
+    windowsHide: true,
+  })
+  const messages = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
+  const exited = new Promise<void>((done) => { child.once('close', () => { done() }) })
+  const stop = async () => {
+    if (!child.stdin.writableEnded) child.stdin.end()
+    const timer = setTimeout(() => { child.kill() }, 5_000)
+    try { await exited } finally { clearTimeout(timer) }
+  }
+  onTestFinished(stop)
+  const expectMessage = async (expected: string) => {
+    const { value } = await messages.next()
+    expect(value).toBe(expected)
+  }
+  const send = async (command: 'lock' | 'unlock') => {
+    child.stdin.write(command + '\n')
+    await expectMessage(command)
+  }
+  await expectMessage('ready')
+  return { send, stop }
+}
+
+/** Includes every extant sidecar, not only the main DB. */
+async function sqliteHashes(dir: string): Promise<Record<string, string>> {
+  const files = (await readdir(dir)).filter(name => name.startsWith('agent-runs.sqlite')).sort()
+  return Object.fromEntries(await Promise.all(files.map(async name => [
+    name, createHash('sha256').update(await readFile(join(dir, name))).digest('hex'),
+  ] as const)))
+}
+
+it.each(['DELETE', 'WAL'])('S31: restore refuses a separate %s writer and preserves DB and sidecars', async mode => {
+  const dir = await scratch('s31-cli-lock')
+  const source = join(dir, 'source')
+  const target = join(dir, 'target')
+  const archive = join(dir, 'state.tzs-backup')
+  const name = 'agent-runs.sqlite'
+  await Promise.all([source, target].map(path => mkdir(path)))
+  for (const state of [source, target]) {
+    const db = new DatabaseSync(join(state, name))
+    try {
+      db.exec('CREATE TABLE notes (label TEXT)')
+      db.prepare('INSERT INTO notes VALUES (?)').run(state === source ? 'source' : 'target')
+    } finally {
+      db.close()
+    }
+  }
+  const backedUp = await cli(['backup', archive, '--state-dir', source])
+  expect(backedUp.code, backedUp.stderr || backedUp.stdout).toBe(0)
+  const restore = ['restore', archive, '--target', target]
+  const writer = await startSqliteWriter(join(target, name), mode)
+  const compareWhileLocked = process.platform !== 'win32' || mode === 'DELETE'
+  try {
+    // Windows enforces byte-range locks on the WAL shared-memory file. Hash it
+    // before BEGIN and after ROLLBACK, without closing the connection (close
+    // could checkpoint and hide a change). Other cases hash during the lock.
+    if (!compareWhileLocked) {
+      // Prime SQLite's own WAL read mark; the no-restore cycle can update it.
+      await writer.send('lock')
+      await writer.send('unlock')
+    }
+    const idleWriter = compareWhileLocked ? undefined : await sqliteHashes(target)
+    await writer.send('lock')
+    const before = idleWriter ?? await sqliteHashes(target)
+    expect(Object.keys(before)).toEqual(mode === 'DELETE'
+      ? [name, name + '-journal']
+      : [name, name + '-shm', name + '-wal'])
+    const refused = await cli(restore)
+    expect((await readdir(target)).sort()).toEqual(Object.keys(before))
+    if (!compareWhileLocked) await writer.send('unlock')
+    const after = await sqliteHashes(target)
+    expect(refused.code, JSON.stringify({ stdout: refused.stdout, before, after })).toBe(1)
+    expect(jsonOf(refused)).toMatchObject({ ok: false, code: V03_ERROR_CODES.E29 })
+    expect(after).toStrictEqual(before)
+  } finally {
+    await writer.stop()
+  }
+
+  const idle = await sqliteHashes(target)
+  const restored = await cli(restore)
+  expect(restored.code, restored.stderr || restored.stdout).toBe(0)
+  expect(await sqliteHashes(String(jsonOf(restored)['safetyDir']))).toStrictEqual(idle)
+  const db = new DatabaseSync(join(target, name), { readOnly: true })
+  try {
+    expect(db.prepare('SELECT label FROM notes').get()).toEqual({ label: 'source' })
+  } finally {
+    db.close()
   }
 })
 

@@ -30,7 +30,7 @@ import {
   sqliteSidecars,
 } from './paths.ts'
 import { resealCredentials } from './seal.ts'
-import { isDatabaseInUse, readDatabaseHealth, readSchemaVersion, STATE_FILE_MODE } from './sqlite.ts'
+import { probeDatabaseForRestore, readDatabaseHealth, STATE_FILE_MODE } from './sqlite.ts'
 import type { StateRestoreCallOptions } from './types.ts'
 
 /** How long a second restore waits for the one already swapping files to finish. */
@@ -60,8 +60,9 @@ async function pathExists(path: string): Promise<boolean> {
   try {
     await lstat(path)
     return true
-  } catch {
-    return false
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+    throw error
   }
 }
 
@@ -153,146 +154,78 @@ async function stageArchive(
   return staged
 }
 
-/**
- * The bytes of every target database the archive would replace, captured before anything reads
- * them.
- *
- * Opening a WAL database read-write and closing that last write-locking connection is what makes
- * SQLite merge the log: the `-wal` disappears and the main file is rewritten. The restore's own
- * preflight and schema check both do exactly that, on a target that is still the user's, before
- * any safety copy exists. Capturing first lets every read-only step be undone, so the target
- * looks untouched unless the swap actually starts.
- */
-type CapturedTargetDatabases = readonly {
+/** One target's exact pre-probe state; a close may checkpoint an idle SQLite WAL. */
+type CapturedTargetDatabase = readonly {
   readonly path: string
   readonly bytes: Buffer | undefined
   readonly atime: Date | undefined
   readonly mtime: Date | undefined
 }[]
 
-/** Read one database and its sidecars, or nothing when a sidecar is absent. */
-async function captureTargetDatabase(path: string): Promise<CapturedTargetDatabases> {
-  const captured: { path: string; bytes: Buffer | undefined; atime: Date | undefined; mtime: Date | undefined }[] = []
-  for (const candidate of [path, `${path}-wal`, `${path}-shm`]) {
-    let bytes: Buffer | undefined
-    let atime: Date | undefined
-    let mtime: Date | undefined
+async function captureTargetDatabase(path: string): Promise<CapturedTargetDatabase> {
+  const captured = []
+  for (const candidate of [path, ...sqliteSidecars(path)]) {
     try {
-      bytes = await readFile(candidate)
       const info = await lstat(candidate)
-      atime = info.atime
-      mtime = info.mtime
-    } catch {
-      // Missing, or held open by another process on Windows. Either way there is nothing to
-      // put back for this file, and the probe is what reports the lock.
-      bytes = undefined
+      const bytes = await readFile(candidate)
+      captured.push({ path: candidate, bytes, atime: info.atime, mtime: info.mtime })
+    } catch (error) {
+      // An unreadable file (e.g. a Windows sharing violation) is not an absent file.
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      captured.push({ path: candidate, bytes: undefined, atime: undefined, mtime: undefined })
     }
-    captured.push({ path: candidate, bytes, atime, mtime })
   }
   return captured
 }
 
-async function captureTargetDatabases(
-  targetStateDir: string,
-  manifest: StateBackupManifest,
-): Promise<CapturedTargetDatabases> {
-  const captured: { path: string; bytes: Buffer | undefined; atime: Date | undefined; mtime: Date | undefined }[] = []
-  for (const file of manifest.files) {
-    if (!isSqlitePath(file.path)) continue
-    const path = resolveInside(targetStateDir, file.path)
-    if (!(await pathExists(path))) continue
-    captured.push(...(await captureTargetDatabase(path)))
-  }
-  return captured
-}
-
-/** Put every captured database back exactly as it was, including which sidecars existed. */
-async function restoreTargetDatabases(captured: CapturedTargetDatabases): Promise<void> {
+async function putBackProbeBytes(captured: CapturedTargetDatabase): Promise<void> {
   for (const { path, bytes, atime, mtime } of captured) {
     if (bytes === undefined) {
       await removeIfPresent(path)
       continue
     }
-    // Only rewrite what the probe actually changed: on a database with no log to merge there is
-    // nothing to undo, and a needless write would leave an mtime that `utimes` cannot restore to
-    // the sub-millisecond value the filesystem reported.
-    const current = await readFile(path).catch(() => undefined)
-    if (current !== undefined && current.equals(bytes)) continue
+    const current = await readFile(path).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error
+      return undefined
+    })
+    if (current?.equals(bytes)) continue
     await writeFileAtomic(path, bytes, { mode: STATE_FILE_MODE, dirMode: 0o700 })
     if (atime !== undefined && mtime !== undefined) await utimes(path, atime, mtime)
   }
 }
 
-/**
- * Probe one target database for a live writer, then put its bytes back before returning.
- *
- * Done per file rather than once for the whole inventory: a busy database later in the manifest
- * throws, and an earlier idle one must not be left checkpointed just because the loop stopped
- * where it did. The busy database itself is never written back — SQLite left it untouched, and
- * Windows refuses to rename over a file another process still holds.
- * @returns true when another process holds the database.
- */
-async function probeTargetDatabase(path: string): Promise<boolean> {
-  const captured = await captureTargetDatabase(path)
-  const busy = isDatabaseInUse(path)
-  if (!busy) await restoreTargetDatabases(captured)
-  return busy
+function inUse(relativePath: string, cause?: unknown): StateBackupError {
+  return new StateBackupError(
+    `cannot restore: ${relativePath} is in use by another process or could not be opened safely; close it and retry`,
+    { cause },
+  )
 }
 
 /**
- * Refuse the restore while a process still has any database the archive would replace open.
- *
- * The probe takes a write lock because that is the only portable way to see a concurrent writer;
- * a held database refuses the lock, so the check itself changes nothing there. On an idle one the
- * probe checkpoints, which {@link probeTargetDatabase} undoes before the next file is probed.
- *
- * Runs after everything else has been validated so a corrupt archive never probes a live host,
- * and again inside the swap lock, because the gap between this call and the first `moveAside`
- * is exactly when a Host can start.
- * @param targetStateDir - directory about to be replaced.
- * @param manifest - archive inventory; every `.sqlite` it lists is probed, whether or not the
- * target inventory would have found it.
- * @throws StateBackupError (E29) when any of them is locked; nothing has been modified.
+ * Check each target under an exclusive SQLite transaction. A busy verdict never writes
+ * captured bytes back. For an idle target, preserve its state immediately, before any
+ * schema refusal or wait for the restore lock. The recheck therefore cannot write a stale
+ * snapshot over a connection that opened after preflight.
  */
-async function assertTargetIdle(targetStateDir: string, manifest: StateBackupManifest): Promise<void> {
-  for (const file of manifest.files) {
-    if (!isSqlitePath(file.path)) continue
-    const path = resolveInside(targetStateDir, file.path)
-    if (!(await pathExists(path))) continue
-    if (await probeTargetDatabase(path)) throw inUse(file.path)
-  }
-}
-
-function inUse(relativePath: string): StateBackupError {
-  return new StateBackupError(`cannot restore: ${relativePath} is in use by another process; close it and retry`)
-}
-
-/**
- * Refuse to overwrite a database whose schema is not the one the archive was written with.
- *
- * A host running a newer schema holds migrations the archive knows nothing about; writing the
- * archive over it would silently drop whatever those migrations added. A host running an older
- * schema is just as bad in the other direction: the code on this machine would then read
- * columns that are not there.
- * @param targetStateDir - directory about to be replaced.
- * @param staged - entries whose staged schema version was verified.
- * @throws StateBackupError when an existing host database disagrees with the archive.
- */
-async function assertHostSchema(targetStateDir: string, staged: readonly StagedEntry[]): Promise<void> {
+async function assertTargetReady(targetStateDir: string, staged: readonly StagedEntry[]): Promise<void> {
   for (const entry of staged) {
     if (entry.schemaVersion === undefined) continue
-    const target = resolveInside(targetStateDir, entry.relativePath)
-    if (!(await pathExists(target))) continue
-    const host = readSchemaVersion(target)
-    if (host === undefined) continue
-    if (host > entry.schemaVersion) {
+    const path = resolveInside(targetStateDir, entry.relativePath)
+    let captured: CapturedTargetDatabase
+    try {
+      captured = await captureTargetDatabase(path)
+    } catch (error) {
+      throw inUse(entry.relativePath, error)
+    }
+    if (captured[0]?.bytes === undefined) continue
+    const probe = probeDatabaseForRestore(path)
+    if (probe.busy) throw inUse(entry.relativePath)
+    await putBackProbeBytes(captured)
+
+    const host = probe.schemaVersion
+    if (host !== undefined && host !== entry.schemaVersion) {
       throw new StateBackupError(
         `refusing to restore ${entry.relativePath}: the archive holds schema ${entry.schemaVersion} but this machine already runs ${host}`,
-      )
-    }
-    if (host < entry.schemaVersion) {
-      throw new StateBackupError(
-        `refusing to restore ${entry.relativePath}: the archive holds schema ${entry.schemaVersion} but this machine runs ${host}`,
       )
     }
   }
@@ -437,43 +370,24 @@ export async function restoreStateBackup(
       }
     }
 
-    // Only now — every archive check passed — touch the target. The idle probe puts each
-    // database back itself; the schema check below opens them too, so capture afterwards.
+    const replaced = staged.map((entry) => entry.relativePath)
+    await assertTargetsUnlinked(targetStateDir, replaced)
+    await assertTargetReady(targetStateDir, staged)
+
     const moved: string[] = []
     const placed: string[] = []
-    let originalsRestored = false
-    let captured: CapturedTargetDatabases = []
-    const restoreOriginals = async (): Promise<void> => {
-      if (originalsRestored) return
-      originalsRestored = true
-      await restoreTargetDatabases(captured)
-    }
-
     try {
-      await assertTargetIdle(targetStateDir, manifest)
-      captured = await captureTargetDatabases(targetStateDir, manifest)
-      await assertHostSchema(targetStateDir, staged)
-      await assertTargetsUnlinked(
-        targetStateDir,
-        staged.map((entry) => entry.relativePath),
-      )
-
-      const replaced = new Set(staged.map((entry) => entry.relativePath))
-      try {
-        await mkdir(targetStateDir, { recursive: true, mode: 0o700 })
-        // One restore at a time per state directory: a second one interleaving its safety
-        // directory with this one would make the rollback move the wrong bytes.
-        await withFileLock(
-          join(targetStateDir, 'state-backup-restore'),
-          async () => {
-            // Re-probe under the lock: a Host that opened between the preflight and here would
-            // otherwise have its database replaced while it holds the old pages.
-            await assertTargetIdle(targetStateDir, manifest)
-            // Undo the checkpoints those checks caused before the safety copy is taken, so it
-            // holds the state the user actually had — logs included.
-            await restoreOriginals()
-            await mkdir(safetyDir, { recursive: true, mode: 0o700 })
-            // Originals first, sidecars included: a stale -wal beside a fresh database is corruption.
+      await withFileLock(
+        join(targetStateDir, 'state-backup-restore'),
+        async () => {
+          await options.faults?.beforeRecheck?.()
+          // Keep the recheck next to the swap. The Tzs CLI also holds the Host's directory
+          // lock. A process that ignores it can still open the DB after SQLite releases
+          // the probe lock (Windows cannot swap the file while that handle is open).
+          await assertTargetsUnlinked(targetStateDir, replaced)
+          await assertTargetReady(targetStateDir, staged)
+          await mkdir(safetyDir, { recursive: true, mode: 0o700 })
+          try {
             for (const relativePath of replaced) {
               for (const candidate of [relativePath, ...sqliteSidecars(relativePath)]) {
                 if (await moveAside(resolveInside(targetStateDir, candidate), resolveInside(safetyDir, candidate))) {
@@ -487,28 +401,23 @@ export async function restoreStateBackup(
               placed.push(entry.relativePath)
               await removeIfPresent(entry.stagedPath)
             }
-          },
-          { waitMs: SWAP_LOCK_WAIT_MS },
-        )
-      } catch (error) {
-        // Put the originals back before reporting: a half-swapped state directory is worse
-        // than a restore that failed cleanly.
-        const report = await rollbackSwap(targetStateDir, safetyDir, placed, moved)
-        if (report.failures.length > 0) {
-          throw new StateBackupError(
-            `restore failed and ${String(report.failures.length)} file(s) could not be rolled back; the originals are kept in ${safetyDir}`,
-          )
-        }
-        throw error instanceof StateBackupError
-          ? error
-          : new StateBackupError('restore failed and the previous state was rolled back', { cause: error })
-      }
+          } catch (error) {
+            // Do not let another restore enter while the originals are being put back.
+            const report = await rollbackSwap(targetStateDir, safetyDir, placed, moved)
+            if (report.failures.length > 0) {
+              throw new StateBackupError(
+                `restore failed and ${String(report.failures.length)} file(s) could not be rolled back; the originals are kept in ${safetyDir}`,
+              )
+            }
+            throw new StateBackupError('restore failed and the previous state was rolled back', { cause: error })
+          }
+        },
+        { waitMs: SWAP_LOCK_WAIT_MS },
+      )
     } catch (error) {
-      // A refusal before the swap must not leave a checkpoint behind: that is the whole point of
-      // capturing. After the swap started this is a no-op, so a failed rollback is never papered
-      // over with older bytes.
-      await restoreOriginals()
-      throw error
+      throw error instanceof StateBackupError
+        ? error
+        : new StateBackupError('restore could not safely proceed', { cause: error })
     }
 
     return { restoredFiles: placed, safetyDir, missingWorkspaces }

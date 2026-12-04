@@ -409,4 +409,33 @@ R20、M19 / 黄金样例 S 的前一轮结论（§8）在本轮复测中依然�
 - **desktop / updater 系 e2e**：需要全量 `pnpm run build`，本工作树未做，本地未跑；CI 会跑。
 - **测试材料**：`D:\s31-qa\{src-yaml,dst-yaml,src-legacy,dst-legacy,out4}` 与 `bin\tzs-fix2.mjs`、`bin\tzs-origin-main.mjs` 保留为证据，只含合成凭据。主机上遗留弱口令测试账户 `qa_s31_probe2` 需手动回收。
 
+## 11. 独立写锁回归：DELETE 与 WAL
 
+基线 PR #36 为 `c79ce8c`。在 Ubuntu（WSL2，Node v24.22.3）重跑原始对照：主线的真实 CLI 在独立进程持有 DELETE 模式 `BEGIN IMMEDIATE` 时退出 **1 / BACKUP_IN_USE_OR_CORRUPT（E29）**，主库哈希不变；旧 PR CLI 退出 **0** 并替换主库。两者备份均退出 **0**。独立进程只持 SQLite 锁，不持 Tzs 目录锁。
+
+### 11.1 修复与边界
+
+- DELETE 日志模式下，先设置 `locking_mode=EXCLUSIVE` 再做普通 SELECT 仍可能与另一连接的 RESERVED 写锁共存。改为零等待 `BEGIN EXCLUSIVE`，在同一事务内读取 schema、回滚并关闭。按 SQLite 主错误码识别 BUSY/LOCKED；Windows 共享冲突等无法安全读取也报 E29，而不是把文件当作不存在。
+- 每个空闲库只还原自身探针可能造成的 checkpoint，比较后才恢复发生变化的字节。忙库绝不回写。恢复锁内、文件开始移动前再检查路径、锁和 schema，未跨锁保存一份旧字节快照。新增回归：在两次检查间提交一条记录再持锁，返回 E29 且该条提交仍在。
+- `-journal` 与 `-wal`、`-shm` 一并保留、移入安全区、随失败回滚；回滚在恢复锁内完成。CLI 仍持 Host 用的目录锁。不遵守目录锁的外部进程若恰在最终 SQLite 探针释放后才打开，复检不能消除这一窗口；开始恢复前应关闭任何外部 SQLite 客户端。
+
+### 11.2 双平台隔离实测
+
+下表逐文件比较**完整 SHA-256 及文件存在性**，表内为便于阅读的前 12 位，DB 指合成 `agent-runs.sqlite`。写锁用独立 Node 子进程，CLI 用另一进程真实执行。Windows WAL 共享内存侧车的锁区不能在事务持有时读完整；先空跑同一事务预热读标记，再比较第二次 BEGIN 前与 ROLLBACK 后的字节，连接全程未关闭或 checkpoint。其余占用用例在持锁时直接比较。部分落位故障由库的 `beforePlace` 在库文件安装后注入。
+
+| 平台 | 场景 | 退出 / 错误 | SHA-256 前 | SHA-256 后 |
+| --- | --- | --- | --- | --- |
+| Windows | 修复后 CLI / DELETE | 1 / E29 | DB=`d720e2a714c0`，DB-journal=`d203b8ec7986` | 与前相同 |
+| Windows | 修复后 CLI / WAL | 1 / E29 | DB=`ef4b9d9da631`，DB-shm=`69b21b67a527`，DB-wal=`227cfe1c9bfe` | 与前相同 |
+| Windows | 部分落位故障注入 / DELETE | 库调用拒绝 / E29 | DB=`d720e2a714c0`，DB-journal=`f38ebc9b02b8` | 与前相同 |
+| Windows | 部分落位故障注入 / WAL | 库调用拒绝 / E29 | DB=`ef4b9d9da631`，DB-shm=`5be8f0abda8e`，DB-wal=`584934c7c04c` | 与前相同 |
+| Ubuntu（WSL2） | 旧 PR CLI / DELETE | 0 / 无 | DB=`d720e2a714c0`，DB-journal=`a8f652561b8b` | DB=`ae669302eb8d`，DB-journal=`a8f652561b8b` |
+| Ubuntu（WSL2） | 修复后 CLI / DELETE | 1 / E29 | DB=`d720e2a714c0`，DB-journal=`c9bf075d5d2e` | 与前相同 |
+| Ubuntu（WSL2） | 修复后 CLI / WAL | 1 / E29 | DB=`ef4b9d9da631`，DB-shm=`1270781a2d8b`，DB-wal=`4dd2c32bcd0f` | 与前相同 |
+| Ubuntu（WSL2） | 部分落位故障注入 / DELETE | 库调用拒绝 / E29 | DB=`d720e2a714c0`，DB-journal=`2b07acefb68c` | 与前相同 |
+| Ubuntu（WSL2） | 部分落位故障注入 / WAL | 库调用拒绝 / E29 | DB=`ef4b9d9da631`，DB-shm=`bd6ee6efdc95`，DB-wal=`7ea6cf02bd5c` | 与前相同 |
+
+- Ubuntu 旧 PR DELETE 主库的完整 SHA-256：`d720e2a714c0764d01f6feefb6a6cf1b1891a24bb64715bacdac6599e1476e00` → `ae669302eb8de897de0ebb66f014835d3422395040593ebb6c2000fd083faad0`。
+- 修复后两平台的 DELETE/WAL 空闲库恢复均退出 **0**，源合成行可读，安全区和恢复前目标逐文件哈希一致；两平台合成对照脚本均退出 **0**。
+- Windows：`node node_modules/vitest/vitest.mjs run packages/platform/state-backup/tests apps/cli/tests/backup.spec.ts packages/credentials/credentials-os-seal/tests --pool=threads --maxWorkers=1`，**66/66**，退出 **0**；`node node_modules/vitest/vitest.mjs run --config vitest.e2e.config.ts apps/cli/tests/v03-maintenance.e2e.spec.ts --pool=threads --maxWorkers=1`，**5/5**，退出 **0**。本地 CLI 用当前源码构建。Ubuntu 本地用同一源码构建的 CLI 与恢复库执行隔离对照；仓库 Vitest 两平台结果以 PR #36 当前 HEAD 的 CI 为准。
+- 旧归档兼容、schema 保留、凭据覆盖仍跑原回归。Windows 本轮复跑了当前用户 DPAPI 相关用例；历史跨 SID 的实机用例和证据仍保留于 §10，本轮未创建新 SID 或重做跨 SID。所有本轮写入均在合成临时状态目录内。

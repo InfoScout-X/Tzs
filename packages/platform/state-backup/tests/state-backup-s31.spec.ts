@@ -17,6 +17,7 @@
 import type { OsSealBackend, SealedCredentialEnvelope } from '@tzs/contracts'
 import { V03_ERROR_CODES } from '@tzs/contracts'
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -206,6 +207,47 @@ describe('restore keeps the target untouched when it gives up', () => {
     }
   })
 
+
+  it('refuses a writer that starts after preflight without replaying obsolete target bytes', async () => {
+    const root = await scratchDir('recheck')
+    const source = join(root, 'source')
+    const target = join(root, 'target')
+    const database = join(target, 'orchestrator.sqlite')
+    await seedOrchestrator(source, 11, 3)
+    await seedOrchestrator(target, 11, 1)
+    const archive = join(root, 'state.tzs-backup')
+    await createStateBackup({ stateDir: source, outputPath: archive, passphrase: PASSPHRASE })
+
+    const writer = new DatabaseSync(database)
+    let locked = false
+    try {
+      const restore = restoreStateBackup(archive, {
+        targetStateDir: target,
+        passphrase: PASSPHRASE,
+        faults: {
+          beforeRecheck: () => {
+            writer.exec("INSERT INTO notes (body) VALUES ('committed after preflight'); BEGIN IMMEDIATE")
+            locked = true
+          },
+        },
+      })
+      await expect(restore).rejects.toMatchObject({ code: V03_ERROR_CODES.E29, message: expect.stringContaining('in use') })
+      expect(locked).toBe(true)
+      writer.exec('ROLLBACK')
+    } finally {
+      writer.close()
+    }
+
+    const reopened = new DatabaseSync(database, { readOnly: true })
+    try {
+      expect(reopened.prepare('SELECT body FROM notes ORDER BY id').all())
+        .toEqual([{ body: 'note-0' }, { body: 'committed after preflight' }])
+    } finally {
+      reopened.close()
+    }
+    expect((await readdir(target)).filter(name => name.startsWith('restore-'))).toEqual([])
+  })
+
   it('leaves an idle target that still has a -wal byte-identical, sidecar included', async () => {
     // The leftover state after a crash or a killed Host: a main file with an unmerged `-wal`
     // beside it and no live connection. Probing it takes a write lock, and closing the last
@@ -255,7 +297,7 @@ describe('restore keeps the target untouched when it gives up', () => {
     expect(await digestTree(target)).toEqual(before)
   })
 
-  it('rolls back to byte-identical originals when a file fails after part of the swap landed', async () => {
+  it.each(['DELETE', 'WAL'])('rolls back the %s database and sidecars after a partial swap', async mode => {
     const root = await scratchDir('swap')
     const source = join(root, 'source')
     const target = join(root, 'target')
@@ -265,25 +307,41 @@ describe('restore keeps the target untouched when it gives up', () => {
     const archive = join(root, 'state.tzs-backup')
     await createStateBackup({ stateDir: source, outputPath: archive, passphrase: PASSPHRASE })
 
-    // A target that already has state, sidecars included, so a rollback has something to restore.
-    await seedOrchestrator(target, 11, 1)
+
+    await mkdir(target, { recursive: true })
+    // Leave actual crash sidecars: an open DELETE journal or committed WAL and its index.
+    const script = `
+      const db = new (require('node:sqlite').DatabaseSync)(process.argv[1])
+      db.exec('PRAGMA journal_mode=' + process.argv[2] + '; PRAGMA wal_autocheckpoint=0')
+      db.exec("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT); INSERT INTO kv VALUES ('store.schema', '11')")
+      db.exec("CREATE TABLE notes (body TEXT); INSERT INTO notes VALUES ('target')")
+      if (process.argv[2] === 'DELETE') db.exec("BEGIN IMMEDIATE; UPDATE notes SET body = 'not committed'")
+      process.exit(0)
+    `
+    execFileSync(process.execPath, ['-e', script, join(target, 'orchestrator.sqlite'), mode], { windowsHide: true })
     await writeFile(join(target, 'config.json'), JSON.stringify({ workspace: '/target' }))
     const before = await digestTree(target)
+    let sawReplacement = false
+    const sidecars = mode === 'DELETE' ? ['-journal'] : ['-wal', '-shm']
+    for (const suffix of sidecars) expect(before['orchestrator.sqlite' + suffix]).toBeDefined()
 
     const error = await restoreStateBackup(archive, {
       targetStateDir: target,
       passphrase: PASSPHRASE,
       targetSealBackend: fakeBackend('TARGET'),
       faults: {
-        beforePlace: (relativePath) => {
-          // Let the database land, then fail on the next file: a partially applied swap.
-          if (relativePath === 'config.json') throw new Error('EACCES: permission denied, rename')
+        beforePlace: async (relativePath) => {
+          if (relativePath !== 'config.json') return
+          const installed = sha256Hex(await readFile(join(target, 'orchestrator.sqlite')))
+          sawReplacement = installed !== before['orchestrator.sqlite']?.split(':')[0]
+          throw new Error('EACCES: permission denied, rename')
         },
       },
     }).catch((thrown: unknown) => thrown)
 
     expect(error).toBeInstanceOf(StateBackupError)
     expect((error as StateBackupError).message).toContain('rolled back')
+    expect(sawReplacement).toBe(true)
     expect(await digestTree(target)).toEqual(before)
     expect(await readdir(target)).not.toContain('restore-new-')
     expect(await readdir(target)).not.toContain('restore-before-')

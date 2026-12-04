@@ -91,29 +91,6 @@ export function readDatabaseHealth(path: string): DatabaseHealth {
 }
 
 /**
- * Read a database's declared schema version without the table-count check
- * {@link readDatabaseHealth} runs: the restore compares the archive's version against a host
- * database that may be older, empty, or damaged, and every one of those outcomes is a
- * comparison, not a failure.
- * @param path - database file that may or may not exist.
- * @returns the declared version, or undefined when the file cannot be read at all.
- */
-export function readSchemaVersion(path: string): number | undefined {
-  let database: DatabaseSync | undefined
-  try {
-    // Deliberately not {@link isDatabaseInUse}'s exclusive lock: the host may legitimately be
-    // mid-write, and a busy verdict here would silently skip the schema guard. A plain read
-    // in WAL mode leaves `-wal` and the main file untouched.
-    database = new DatabaseSync(path)
-    return declaredSchemaVersion(database, firstValue(database.prepare('PRAGMA user_version').get()))
-  } catch {
-    return undefined
-  } finally {
-    database?.close()
-  }
-}
-
-/**
  * The schema generation a database actually declares, from whichever source owns it.
  *
  * The orchestration store keeps its version in `kv` under `store.schema` and leaves
@@ -137,35 +114,37 @@ function declaredSchemaVersion(database: DatabaseSync, pragmaVersion: unknown): 
   return typeof pragmaVersion === 'number' ? pragmaVersion : 0
 }
 
+/** Result of the exclusive restore probe, including schema read under the same lock. */
+type RestoreProbe = { readonly busy: true } | { readonly busy: false; readonly schemaVersion?: number }
+
 /**
- * Probe whether anything else holds the database: an open Host, or a second connection.
- *
- * The probe takes `locking_mode = EXCLUSIVE` and then *reads*. That mode is what makes a
- * plain read acquire the write lock, so a concurrent writer surfaces as `SQLITE_BUSY`, and
- * no `BEGIN` means SQLite never runs the commit/rollback that checkpoints and deletes
- * `-wal`. Replacing the transaction with a read is the whole reason the restore preflight
- * leaves the target byte-identical; the earlier `BEGIN EXCLUSIVE`/`ROLLBACK` pair either
- * way checkpointed (measured: `-wal` gone, main file 4096 → 8192 bytes).
- *
- * The lock is held only for the duration of one statement, so it narrows but cannot close
- * the window between this probe and the swap — {@link restoreStateBackup} re-probes inside
- * its own file lock for that.
- * @param path - database path that may or may not exist.
- * @returns true when another connection holds a write lock.
+ * Start a real write transaction, with no application writes. In rollback-journal mode
+ * an exclusive-locking SELECT still coexists with BEGIN IMMEDIATE (a RESERVED lock).
+ * In WAL mode exclusive locking also detects connections using the shared WAL index.
+ * @param path - existing target database.
+ * @returns Busy, or the schema read while holding the exclusive transaction.
  */
-export function isDatabaseInUse(path: string): boolean {
+export function probeDatabaseForRestore(path: string): RestoreProbe {
   let database: DatabaseSync | undefined
   try {
     database = new DatabaseSync(path)
-    database.exec('PRAGMA busy_timeout = 0; PRAGMA locking_mode = EXCLUSIVE;')
-    // Any read takes the exclusive lock; sqlite_master exists in every database.
-    database.prepare('SELECT COUNT(*) FROM sqlite_master').get()
-    return false
+    database.exec('PRAGMA busy_timeout = 0; PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE;')
+    const schemaVersion = declaredSchemaVersion(
+      database, firstValue(database.prepare('PRAGMA user_version').get()),
+    )
+    database.exec('ROLLBACK')
+    return { busy: false, schemaVersion }
   } catch (error) {
-    // A database SQLite cannot read at all is not "in use"; the restore may be exactly the
-    // repair it needs, so only a lock verdict refuses.
-    return /locked|busy/i.test(String(error))
+    // Node exposes SQLite's extended result code. Use the base code so variants such as
+    // SQLITE_BUSY_RECOVERY are treated the same and do not depend on message wording.
+    const code = (error as { errcode?: number }).errcode
+    const primary = code === undefined ? undefined : code & 0xff
+    if (primary === 5 || primary === 6) return { busy: true }
+    // A genuinely unreadable SQLite format can still be repaired from a valid archive.
+    if (primary === 11 || primary === 26) return { busy: false }
+    throw new StateBackupError(`could not safely probe ${path}`, { cause: error })
   } finally {
+    // Close can checkpoint an idle WAL. The caller preserves the exact pre-probe bytes.
     database?.close()
   }
 }

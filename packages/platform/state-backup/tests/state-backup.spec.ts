@@ -174,7 +174,7 @@ describe('state backup', () => {
     const target = join(await scratchDir('locked'), 'state')
     await mkdir(target, { recursive: true })
     const idle = new DatabaseSync(join(target, 'orchestrator.sqlite'))
-    idle.exec('CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)')
+    idle.exec('PRAGMA user_version=7; CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)')
     idle.close()
     // The second database of the archive is the busy one: every `.sqlite` it lists is probed.
     const holder = new DatabaseSync(join(target, 'autoloop.sqlite'))
