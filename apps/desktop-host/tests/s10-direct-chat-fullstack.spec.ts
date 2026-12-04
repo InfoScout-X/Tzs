@@ -717,6 +717,42 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
     expect(harness.requests).toHaveLength(0)
   })
 
+  it('lists and executes native /help through the authenticated desktop gateway without calling a model', async () => {
+    const harness = await makeHarness(async function* () {
+      yield { type: 'finish', finishReason: 'stop' }
+    }, true)
+    cleanups.push(harness.cleanup)
+    const { sessionId } = await harness.directChat.port.createSession({ workspaceDir: harness.workspaceDir })
+    const request = (method: string, args: object) => ({
+      type: 'client-request', rpcId: method, method, payload: { args },
+    })
+    const invoke = (method: string, args: object) => apiJson(harness, 'POST', '/api/' + method, request(method, args))
+    const refused = await fetch(harness.baseUrl + '/api/commands/list', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-tzs-request': '1' },
+      body: JSON.stringify(request('commands/list', { agentId: sessionId })),
+    })
+    expect(refused.status).toBe(401)
+    const listed = await invoke('commands/list', { agentId: sessionId })
+    expect(listed.status).toBe(200)
+    expect(listed.data).toMatchObject({
+      result: { ok: true, value: expect.arrayContaining([{ name: 'help', description: 'Show available commands' }]) },
+    })
+    expect((await invoke('commands/list', { agentId: 'unknown-session' })).data)
+      .toMatchObject({ result: { ok: false, error: { code: 'session/not-found' } } })
+    const outcome = await invoke('commands/execute', { agentId: sessionId, line: '/help', submittedAttachments: [] })
+    expect(outcome.status).toBe(200)
+    expect(outcome.data).toMatchObject({
+      result: { ok: true, value: { result: { kind: 'success', text: expect.stringContaining('/help') } } },
+    })
+    const history = await invoke('session/events', { request: { address: { kind: 'session', sessionId } } })
+    expect(history.data).toMatchObject({ result: { ok: true, value: { records: expect.arrayContaining([
+      expect.objectContaining({ event: expect.objectContaining({ type: 'command/run' }) }),
+      expect.objectContaining({ event: expect.objectContaining({ type: 'command/done' }) }),
+    ]) } } })
+    expect(harness.requests).toHaveLength(0)
+  })
+
   it('serializes Direct Chat renames and gives each result its native journal cursor', async () => {
     const harness = await makeHarness(async function* () {
       yield { type: 'finish', finishReason: 'stop' }

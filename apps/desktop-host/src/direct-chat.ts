@@ -63,7 +63,7 @@ import * as clientConnection from '@tzs/client-connection'
 import type { ConnectionFetchHandler } from '@tzs/client-connection'
 import FileUploads from '@tzs/client-file-upload'
 import type { EncodedFileUploadRequest, FileUploadValue } from '@tzs/client-file-upload/types'
-import CommandRuntime from '@tzs/commands'
+import CommandRuntime, { type CommandDescriptor, type CommandExecution, type CommandSubmitAttachment } from '@tzs/commands'
 import type {
   ApprovalOutcome,
   AttachmentContentView,
@@ -1229,6 +1229,29 @@ export class DirectChatService {
       rejectNotFound({ kind: 'session', sessionId: agent.session.id })
     }
     return runtime.fileUploads.upload(agent, request, AbortSignal.any([signal, live.historyLifetime.signal]))
+  }
+
+  async rpcCommandList(agent: Agent): Promise<readonly CommandDescriptor[]> {
+    const { runtime } = await this.rpcCommandScope(agent)
+    return runtime.commands.list(agent)
+  }
+
+  async rpcCommandExecute(
+    agent: Agent, line: string, attachments: readonly CommandSubmitAttachment[], signal: AbortSignal,
+  ): Promise<CommandExecution | undefined> {
+    const { runtime, control } = await this.rpcCommandScope(agent, signal)
+    return runtime.commands.execute(agent, line, attachments, control)
+  }
+
+  private async rpcCommandScope(agent: Agent, signal?: AbortSignal) {
+    signal?.throwIfAborted()
+    const runtime = await this.ensureCordisContext()
+    const sessionId = agent.session.id
+    const owner = this.sessions.get(sessionId)
+    if (owner === undefined || owner.deleting || owner.handle?.agent !== agent) rejectNotFound({ kind: 'session', sessionId })
+    const control = signal === undefined ? owner.historyLifetime.signal : AbortSignal.any([signal, owner.historyLifetime.signal])
+    control.throwIfAborted()
+    return { runtime, control }
   }
 
   async rpcFileReferences(agent: Agent, query: string, signal: AbortSignal): Promise<FileReferenceCandidate[]> {
@@ -3457,6 +3480,16 @@ export class DirectChatService {
         await ctx.plugin(nativeToolExecutor)
         await ctx.plugin(TokenMeter)
         await ctx.plugin(CommandRuntime)
+        ctx.commands.register({
+          name: 'help',
+          description: 'Show available commands',
+          handler: ({ agent }) => ({
+            kind: 'success',
+            text: ['Available Direct Chat slash commands:', ...ctx.commands.list(agent).map(command =>
+              '- `/' + command.name + '` — ' + command.description,
+            )].join('\n'),
+          }),
+        })
         await ctx.plugin(AgentRegistry)
         await ctx.plugin(AgentLoop)
         await this.options.configureContext?.(ctx)
