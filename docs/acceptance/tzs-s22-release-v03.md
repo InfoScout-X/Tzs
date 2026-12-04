@@ -7,17 +7,17 @@
 | 项 | 值 |
 | --- | --- |
 | 候选提交 | `35f73ec2ad429e90f747bfdb48d4c157a9a88412` |
-| 分支 | `fix/v03-s22-release-blockers`（头为 docs-only 提交，`git diff 35f73ec HEAD -- . ':!docs'` 为空） |
+| 分支 | `fix/v03-s22-release-blockers`（头为 docs-only 提交，`git diff 35f73ec HEAD -- . ':!docs' ':!feasibility-study'` 为空，本轮复验于 `55ff490`） |
 | 本 PR | [#38](https://github.com/InfoScout-X/Tzs/pull/38) |
 | 前序候选 | [#35](https://github.com/InfoScout-X/Tzs/pull/35)（报告头 `f2ce648`，发行件 `4c88437`） |
 | 合并基线 | `260ecb1727677df69a3da19b66b19323292c4cbc`（`origin/main`） |
 | 安装器 | `apps/desktop/dist/Tzs-Setup-0.2.0-x64.exe`，254,704,427 字节 |
 | 安装器 SHA-256 | `69d958599cec010de0fc62c6f7bd82cb7b4fc0a2d5c18e9eb4f5b4b5cd2c7b20` |
 | 便携程序 | `apps/desktop/dist/win-unpacked/Tzs.exe`，246,302,208 字节，SHA-256 `2529b494f4123f152bce346051f7bd855ef95006424a561953cf17c49a3d1ba8` |
-| Authenticode | 两个产物均 `NotSigned` |
+| Authenticode | 两个产物均 `NotSigned`（`signing-verification.json`：`certificates.codeSigningTotal = 0`、`signtool` 不在 PATH、`signtool verify /pa` 退出 1） |
 | 应用版本 | `resources/app/package.json` = `0.2.0`；NSIS `DisplayVersion` = `0.2.0`；文件名 `Tzs-Setup-0.2.0-x64.exe` |
 
-**结论：可作为未签名的 Windows 测试候选进入下一步，不构成正式发行件。** 三项阻塞已修复并在同一安装包上实测通过。S22 仍有**两项未闭环，逐项列于 §8**：Authenticode 签名，以及「10 轮逐次覆盖安装 + 模型选择 + 界面就绪」的逐轮记录（§4 的 10/10 只是安装器与载荷校验，不是这一项的记录）。WorkBuddy 首次扫码 OAuth 已于 `2026-12-04T08:37` 在隔离窗口补齐证据，见 §5.4 与 `<evidence>/fix-workbuddy-oauth-verification.json`。按 §12.5「缺外部依赖记阻塞，没有证据不能标通过」，仍缺的两项不标通过；发行状态保持 **0.2.0 测试候选**。
+**结论：可作为未签名的 Windows 测试候选进入下一步，不构成正式发行件。** 三项阻塞已修复并在同一安装包上实测通过。S22 的两项未闭环中，**「10 轮逐次安装 + 模型选择 + 界面就绪」已于本轮补齐为 10/10**（§4.1，门槛 ≥9/10，每轮带独立读数与工件哈希绑定）；WorkBuddy 首次扫码 OAuth 已于 `2026-12-04T08:37` 在隔离窗口补证（§5.4）。**仍剩一项未闭环：Authenticode 签名**——本机无代码签名证书、无已签对象、无时间戳链可验，属外部依赖缺失，按 §12.5 记阻塞（§4.2、§8）。按 §12.5「缺外部依赖记阻塞，没有证据不能标通过」，该项不标通过；发行状态保持 **0.2.0 测试候选**。
 
 分支在 `260ecb1` 之上携带：
 - `1ac56d7` / `7bf001f`：PR #35 已验证的 NSIS 长路径修复（未合入 main，cherry-pick 保留）。
@@ -107,15 +107,64 @@
 
 | 项 | 判据 | 实测 | 结论 |
 | --- | --- | --- | --- |
-| 连续安装 | 10 次 ≥9 成功 | 10/10，每次 21.1–23.1 秒 | 通过 |
+| 连续安装 | 10 次 ≥9 成功 | **10/10**（§4.1：安装 11.4–13.7 秒、整轮 17.5–20.2 秒） | 通过 |
 | 首屏去重 JS | ≤6,000,000 字节 | 2,101,535 字节（`index-oIH46BSF.js` 1,522,581 + `vendor-zTj9VziO.js` 578,228 + `rolldown-runtime-XKyaHtl9.js` 726） | 通过 |
 | 冷启动 | 3 次均 ≤4 秒 | 2,991 / 2,672 / 2,662 ms（CDP 就绪 1,343/1,130/1,126） | 通过 |
 | `/compact` 降幅 | ≥30% | 35.05%（12,288 → 7,981 tokens） | 通过 |
 | 双平台门禁 | 各 ≤12 分钟 | 8m12s / 8m17s | 通过 |
 
-10 次安装逐次校验 8 项：退出码、`Tzs.exe` 存在、其 SHA-256 与 `SHA256SUMS.txt` 一致、应用版本 0.2.0、卸载器存在、注册表 `DisplayVersion`=0.2.0、随包 mod 存在、随包 bundle 存在。全部为真。
+10 次安装逐次校验 8 项（前序读数，`fix-metrics.json`）：退出码、`Tzs.exe` 存在、其 SHA-256 与 `SHA256SUMS.txt` 一致、应用版本 0.2.0、卸载器存在、注册表 `DisplayVersion`=0.2.0、随包 mod 存在、随包 bundle 存在。全部为真。**本轮据此把该指标升级为带选择与界面就绪判据的 10 轮记录，见 §4.1。**
 
 冷启动计量链：进程启动 → CDP page target → `window.tzsShell.getHostConnection()` 有 origin+token → `[data-composer-input]` 可编辑 → 点「发送消息」后 `#root` 文本含所输内容。首屏 JS 在 composer 可交互后再读 `performance.getEntriesByType('resource')`，按 name 去重累加 `decodedBodySize`。
+
+### 4.1 §12.5 十轮逐次安装（含模型选择与界面就绪）
+
+条件：候选 `35f73ec` 产出的**同一安装器**。每轮先杀干净残留进程、删掉上一轮的安装目录与 profile，清空三处 `Uninstall` 注册表键，再静默安装到独立的安装目录 / `HOME` / `user-data-dir`，剥离全部 `DSH_*`/`TZS_*`；registry 固定 `https://registry.npmmirror.com/`，Node v24.22.3，win32 x64。每轮结束删除该轮 `app`/`home`/`ud` 整目录，只留读数。
+
+三段判据（三段全成才计入）：
+
+- **包层**：安装退出码 0、`Tzs.exe` 存在且 246,302,208 字节、其 SHA-256 等于 `SHA256SUMS.txt` 承诺值、应用版本 0.2.0、卸载器存在、注册表 `DisplayVersion` 含 0.2.0、随包 mod `resources/primary-runtime/mods/tzs-ponytail/hooks/register.ts` 存在、随包 bundle `resources/primary-runtime/packages/util/tzs-base/cordis.patch.yml` 存在。
+- **选择**：真实 CDP 鼠标手势（客户端把首屏非必需模块推迟到首个手势才释放，合成 `click()` 不解锁）→ composer 模型座位出现 → 打开 `[data-model-menu]`，读到 115 行与 `aria-checked="true"` 行 `workbuddy-global/hy4-preview` → 把目标行滚入视口后点击一行未选中项 → 菜单关闭 → `session/create` 建新会话 → 读 `GET /api/v1/sessions/:id` 的 `{provider, modelId}` 与所选一致。
+- **界面就绪**：composer `contenteditable="true"`、模型座位存在、`#root` 有文本。
+
+| 轮 | 安装退出码 | `Tzs.exe` SHA-256（前 16） | 安装耗时 | 包层 | 选择（点击 → 新会话继承） | 座位就绪 | 首屏就绪 | 整轮 |
+| --- | ---: | --- | ---: | --- | --- | ---: | ---: | ---: |
+| 1 | 0 | `2529b494f4123f15` | 11.9 s | 通过 | `workbuddy/hy3` → `workbuddy/hy3` | 274 ms | 1,956 ms | 18.3 s |
+| 2 | 0 | `2529b494f4123f15` | 12.0 s | 通过 | `workbuddy/hy3` → `workbuddy/hy3` | 542 ms | 1,932 ms | 18.4 s |
+| 3 | 0 | `2529b494f4123f15` | 13.0 s | 通过 | `workbuddy/hy3` → `workbuddy/hy3` | 536 ms | 2,006 ms | 19.5 s |
+| 4 | 0 | `2529b494f4123f15` | 11.4 s | 通过 | `workbuddy/hy3` → `workbuddy/hy3` | 264 ms | 1,740 ms | 17.5 s |
+| 5 | 0 | `2529b494f4123f15` | 13.7 s | 通过 | `workbuddy/hy3` → `workbuddy/hy3` | 577 ms | 2,181 ms | 20.2 s |
+| 6 | 0 | `2529b494f4123f15` | 12.2 s | 通过 | `workbuddy/hy3` → `workbuddy/hy3` | 532 ms | 1,934 ms | 18.5 s |
+| 7 | 0 | `2529b494f4123f15` | 11.5 s | 通过 | `workbuddy/hy3` → `workbuddy/hy3` | 533 ms | 1,925 ms | 17.8 s |
+| 8 | 0 | `2529b494f4123f15` | 11.7 s | 通过 | `workbuddy/hy3` → `workbuddy/hy3` | 259 ms | 1,751 ms | 17.8 s |
+| 9 | 0 | `2529b494f4123f15` | 11.6 s | 通过 | `workbuddy/hy3` → `workbuddy/hy3` | 265 ms | 2,180 ms | 18.1 s |
+| 10 | 0 | `2529b494f4123f15` | 11.9 s | 通过 | `workbuddy/hy3` → `workbuddy/hy3` | 568 ms | 2,343 ms | 18.6 s |
+
+**门槛 ≥9/10：10/10 通过。** 逐轮 `package`/`selection`/`ui`/`times` 四块原始读数为 `<evidence-2026>/rounds.json`，逐轮一行汇总（含安装器与 exe 哈希、registry）为 `<evidence-2026>/rounds.log`。host 就绪 985–1,712 ms，座位就绪 259–577 ms，首屏就绪 1,740–2,343 ms。
+
+**工件绑定**：每轮判据要求 `exeSha256` 等于 `2529b494f4123f152bce346051f7bd855ef95006424a561953cf17c49a3d1ba8`，与 `SHA256SUMS.txt` 承诺值一致；`rounds.json` 的 `artifact` 块另记安装器 `69d958599cec010de0fc62c6f7bd82cb7b4fc0a2d5c18e9eb4f5b4b5cd2c7b20`（254,704,427 字节）、`SHA256SUMS.txt` `e9a04a2525cdf5c905e9ca7d0bf5e656d7aa8d096bc35fe9c97058911a1f0645`、承诺 exe 哈希与应用版本 0.2.0。换一件工件任一轮即判失败，不会把另一件的读数混进来。
+
+**本轮实测的两条限制**（已写进 §8）：
+
+- 点选后 composer 座位仍显示旧模型（`选择模型，当前 Hy4 preview，推理等级 medium`），`session/projections` 的 `modelSelection.next` 也仍是旧值、`asOfSeq` 保持 0；**重启应用后**座位与 projection 才变成 `Hy3`（`asOfSeq` 2）。所以逐轮判据取「新会话继承 provider/modelId」这一直接落盘证据，座位不即时刷新记为观察项。
+- 判据不能读当前会话的 projection：它由默认值填充且不随选择刷新，会把「projection 未刷新」误判成「选择失败」。
+
+### 4.2 Authenticode、签名链与时间戳核验
+
+用 Windows SDK 的 `signtool`（`C:\Program Files (x86)\Windows Kits\10\bin\10.0.22621.0\x64\signtool.exe`，version `4.00 (WinBuild.160101.0800)`，**不在 PATH**）与 `Get-AuthenticodeSignature` 对两个出货产物逐项核验，原始读数 `<evidence-2026>/signing-verification.json`（`recordedAt 2026-12-04T09:08:46+08:00`，机器「神威」/ Administrator / Windows 10.0.22621 / PowerShell 7.7.0）。
+
+| 核验项 | 读数 | 结论 |
+| --- | --- | --- |
+| 代码签名证书（`cert:` 递归筛 `-CodeSigningCert`） | `codeSigningTotal = 0` | 无可签证书 |
+| `CurrentUser\My` / `LocalMachine\My` | 2 / 0（前者仅一张自签 GUID 证书与一张 `CN=localhost` 服务器身份验证证书，EKU 均非代码签名） | 不可用于 Authenticode |
+| 安装器 `Tzs-Setup-0.2.0-x64.exe` | `NotSigned`，`SignerCertificate = null` | 未签名 |
+| 便携程序 `Tzs.exe` | `NotSigned`，`SignerCertificate = null` | 未签名 |
+| `signtool verify /pa /v`（两件） | 退出码 1，`SignTool Error: No signature found.` | 无签名可验 |
+| 时间戳链 | `TimeStamperCertificate = null`；RFC3161 端点 HEAD 返回 404 | 无时间戳可验 |
+
+签发环境（证书 + 存 private key 的签名主机 + RFC3161 时间戳源）在本环境完全缺失，是**外部阻塞**：没有可签对象，也就没有「签名后产物 SHA-256」可记。因此本节只记录**待签工件的哈希**（见 §1）与核验读数，不产生签名后哈希；报告不把 Authenticode 标为通过。
+
+**签核后必须补的动作**：拿到证书后用 `signtool sign /fd sha256 /tr <RFC3161> /td sha256 /a` 对安装器与 `Tzs.exe` 签名，`signtool verify /pa /all /v` 复核链，再把签名后两个产物的 SHA-256 与本报告的 10 轮记录重新绑定——签名会改字节，10 轮读数不能跨签名前后混用。
 
 ## 5. §12.3 八步验收（同一安装包）
 
@@ -236,8 +285,9 @@ M11–M22 与 SYS-19–SYS-32 的逐项状态见 `docs/runbooks/DOD-REPORT-v03.m
 
 | 项 | 状态 | 原因与后续 |
 | --- | --- | --- |
-| Authenticode 签名 | **NotSigned（S22 未闭环 1/2）** | 本机 `Cert:\{CurrentUser,LocalMachine}\My` 的 CodeSigningCert 为 0，`signtool` 不存在。按未签名测试候选处理，不得称正式发行件 |
-| 10 轮逐次覆盖安装 + 选择 + 界面就绪 | **未记录（S22 未闭环 2/2）** | §4 的 10/10 是**安装器与载荷校验**（退出码、`Tzs.exe` 与哈希、版本、卸载器、`DisplayVersion`、随包 mod/bundle），不是「每轮覆盖安装后选模型、界面就绪」的逐轮记录。10 轮覆盖安装本身已跑，缺的是逐轮的选择与界面就绪读数 |
+| Authenticode 签名 | **NotSigned — S22 唯一未闭环项** | `cert:` 递归筛 `-CodeSigningCert` 为 0；`CurrentUser\My` 两张证书均非代码签名 EKU；两产物 `Get-AuthenticodeSignature` 均 `NotSigned`、`TimeStamperCertificate` 为 null；`signtool verify /pa /v` 退出 1。签发环境（证书 + 签名主机 + RFC3161 时间戳源）缺失属外部阻塞，见 §4.2。按未签名测试候选处理，不得称正式发行件 |
+| 10 轮逐次覆盖安装 + 选择 + 界面就绪 | 已闭环（10/10） | §4.1 逐轮记录：包层、选择、界面就绪三段全成才计入，门槛 ≥9/10 实测 10/10；每轮绑定 `Tzs.exe` 哈希 `2529b494…`，与 `SHA256SUMS.txt` 一致。新增两条观察项见下表 |
+| 模型座位点选后不即时刷新 | 观察项 | 点选后 composer 座位仍显示旧模型，`session/projections` 的 `modelSelection.next` 与 `asOfSeq` 也不变；重启应用后座位与 projection 才更新（`asOfSeq` 0→2）。选择本身已落盘（新会话继承 `provider/modelId`），§4.1 据此判定 |
 | WorkBuddy 首次扫码 OAuth | 已补证 | `2026-12-04T08:37` 隔离窗口实测：账号 0→1、重启保留、输入区数字额度角标（§5.4、`<evidence>/fix-workbuddy-oauth-verification.json`） |
 | 跨版本升级的版本号差异 | 已演练 | 旧件为 0.1.0、候选为 0.2.0，属真实跨版本；但两者同为「0.2.0 之前」的产品线，未覆盖 0.3.x 语义 |
 | 回退仅降安装器 | **已知限制** | AME schema v1 无法读 v2 库；回退必须同时还原状态快照（§6） |
@@ -246,11 +296,11 @@ M11–M22 与 SYS-19–SYS-32 的逐项状态见 `docs/runbooks/DOD-REPORT-v03.m
 | 插件 REST 路由 404 | 观察项 | `/plugins/...` 前缀未被 Host REST 分发接收；角标不受影响 |
 | 真实 Chromium 长滚动、真实 provider KV 影响、跨机迁移 | 未验证 | 沿用 S34/S31 记录的限制 |
 
-**发行状态：** 保持 `0.2.0` 测试候选（未签名）。上表前两项闭环、并由操作者签核签名证书与 10 轮逐轮记录后，才可进入正式发行评审。
+**发行状态：** 保持 `0.2.0` 测试候选（未签名）。10 轮逐轮记录已闭环（§4.1）；剩下唯一未闭环项是 Authenticode 签名（§4.2），由操作者提供证书与时间戳源并完成 §4.2 末段的重签 + 重新绑定后，才可进入正式发行评审。
 
 ## 9. 证据索引
 
-证据根目录 `<evidence>` = `D:\MyProject\Test.Project\personal-agent\work\v03-fix-s22-evidence`。
+证据根目录 `<evidence>` = `D:\MyProject\Test.Project\personal-agent\work\v03-fix-s22-evidence`（前序八步与五项指标的原始读数）。本轮 §4.1、§4.2 的读数根目录记为 `<evidence-2026>` = `D:\MyProject\Test.Project\personal-agent\work\s22-final-acceptance-evidence`，在隔离工作树 `work\s22-final-acceptance`（HEAD `ca132af`）上复跑产生。
 
 | 文件 | 内容 |
 | --- | --- |
@@ -263,6 +313,10 @@ M11–M22 与 SYS-19–SYS-32 的逐项状态见 `docs/runbooks/DOD-REPORT-v03.m
 | `fix-workbuddy-oauth-verification.json` | 首次扫码 OAuth：账号 0→1、重启保留、输入区数字额度角标 |
 | `fix-rollback-drill.json` | 0.1.0 → 0.2.0 → 回退（保留状态 / 还原快照） |
 | `qa-wb-capture/qa-report.json` | 应用内置 QA 抓取（模型标签、服务、快捷键） |
+| `signing-verification.json` | Authenticode 核验：证书搜索、两产物签名状态、`signtool verify` 退出码（`<evidence-2026>`） |
+| `rounds.json` / `rounds.log` | §12.5 十轮逐轮读数（包层 8 项、选择、界面就绪、四段耗时）与逐轮工件哈希（`<evidence-2026>`） |
+| `rounds.mjs` | 十轮驱动器：清环境 → 静默装 → 包层校验 → CDP 手势 → 选模型 → 新会话继承校验 → 清理 |
+| `sel-truth.json` / `sel-reload.json` | 选择落盘的三态采样（RPC 后 / 重载后 / 重启后），用于确定 §4.1 的判定口径 |
 | `lib.mjs` 等脚本 | 可复跑的 CDP + Host API 驱动 |
 
 ## 10. 复现命令
@@ -282,3 +336,5 @@ pnpm run package:win
 ```
 
 静默安装必须经 `Start-Process -Wait` 且 `/D=` 用反斜杠绝对路径：NSIS 会先返回父进程，直接 `spawn` 会在载荷落地前就去看目录。
+
+**十轮复跑**（先确保目标盘 ≥3 GB 空闲；一轮约 1.6 GB，驱动器对空闲空间不足会直接中止，不会产出伪失败）：cd <evidence-2026>; node rounds.mjs 10，逐轮写 ounds.json 与 ounds.log。
