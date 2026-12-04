@@ -73,7 +73,9 @@ export async function readRoster(ctx: ClientContext): Promise<RosterRead> {
   // Agent presets are optional: without that service every session uses the
   // Host composition, so callers receive the same empty roster as a mounted
   // service with no configured roots.
-  if (result.error.code === 'gateway/invocation-unavailable') return { ok: true, value: EMPTY_ROSTER }
+  if (result.error.code === 'gateway/invocation-unavailable' || result.error.code === 'gateway/service-unavailable') {
+    return { ok: true, value: EMPTY_ROSTER }
+  }
   return { ok: false, error: result.error.message }
 }
 

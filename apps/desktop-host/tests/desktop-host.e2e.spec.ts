@@ -438,7 +438,7 @@ describe('@tzs/desktop-host child-process E2E', () => {
     const presets = await rpc('agentPresets/list')
     expect(presets.status).toBe(200)
     expect(await presets.json()).toMatchObject({
-      result: { ok: false, error: { code: 'gateway/invocation-unavailable' } },
+      result: { ok: false, error: { code: 'gateway/service-unavailable' } },
     })
     host.child.send({ type: 'shutdown' })
     expect((await host.waitForExit()).code).toBe(0)
