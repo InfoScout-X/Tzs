@@ -360,7 +360,7 @@ describe('@tzs/desktop-host child-process E2E', () => {
     }
 
     const first = await launch()
-    const catalog = await first.rpc('permissionPresets/catalog', { request: {} })
+    const catalog = await first.rpc('permissionPresets/catalog', {})
     expect(catalog.status).toBe(200)
     expect(await catalog.json()).toMatchObject({
       result: { ok: true, value: {
@@ -391,7 +391,7 @@ describe('@tzs/desktop-host child-process E2E', () => {
     expect((await first.host.waitForExit()).code).toBe(0)
 
     const reopened = await launch()
-    const after = await (await reopened.rpc('permissionPresets/catalog', { request: {} })).json()
+    const after = await (await reopened.rpc('permissionPresets/catalog', {})).json()
     expect(after).toMatchObject({ result: { ok: true, value: { defaultPreset: 'danger-full-access' } } })
     expect(await reopened.currentPreset(existing)).toBe('workspace-write')
     expect(await reopened.currentPreset(await reopened.create())).toBe('full-access')

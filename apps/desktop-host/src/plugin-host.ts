@@ -198,7 +198,6 @@ export class DesktopPluginHost {
     return this.loader.unload(id)
   }
 
-  /** Inspect live state of one plugin by id. */
   /** Translate the live setting to the existing Direct Chat policy, without loosening unknown bundles. */
   getDefaultDirectPermissionPreset(): 'read-only' | 'workspace-write' | 'full-access' {
     const permission = this.ctx?.get('permissionPresets')
@@ -209,6 +208,7 @@ export class DesktopPluginHost {
     return 'read-only'
   }
 
+  /** Inspect live state of one plugin by id. */
   getStatus(id: string): LoadedExternalPluginRecord | undefined {
     return this.loader?.getStatus(id)
   }
