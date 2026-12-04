@@ -7,7 +7,7 @@
 | 项 | 值 |
 | --- | --- |
 | 候选提交 | `35f73ec2ad429e90f747bfdb48d4c157a9a88412` |
-| 分支 | `fix/v03-s22-release-blockers` |
+| 分支 | `fix/v03-s22-release-blockers`（头为 docs-only 提交，`git diff 35f73ec HEAD -- . ':!docs'` 为空） |
 | 本 PR | [#38](https://github.com/InfoScout-X/Tzs/pull/38) |
 | 前序候选 | [#35](https://github.com/InfoScout-X/Tzs/pull/35)（报告头 `f2ce648`，发行件 `4c88437`） |
 | 合并基线 | `260ecb1727677df69a3da19b66b19323292c4cbc`（`origin/main`） |
