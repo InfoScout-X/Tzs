@@ -407,13 +407,28 @@ describe('S29 desktop: Memory Inspector against the real Host and SQLite file', 
         return {
           sourceRows: pane.querySelectorAll('p').length,
           summaries: pane.querySelectorAll('details summary').length,
-          excerpt: (pane.querySelector('strong')?.textContent ?? '').slice(0, 200),
+          excerpt: pane.querySelector('strong')?.textContent ?? '',
         }
       })()`)
       expect(merge.sourceRows).toBe(99)
       expect(merge.summaries).toBe(1)
       expect(merge.excerpt).toContain('webhook batch')
+      expect(merge.excerpt.match(/webhook batch/g)).toHaveLength(1)
       await session.screenshot('s29-05-merge-inspected')
+
+      // Full-text search can find a source that was de-indexed when it was consolidated.
+      await session.eval(`(() => {
+        const mode = document.querySelector('${INSPECTOR} select')
+        mode.value = 'full-text'
+        mode.dispatchEvent(new Event('change', { bubbles: true }))
+      })()`)
+      expect(await type(session, `${INSPECTOR} input:not([required])`, 'batch 90 records')).toBe('ok')
+      await expect.poll(() => session.eval<string>(`document.querySelector('${INSPECTOR}').textContent`), { timeout: 5000 })
+        .toContain('当前没有匹配条目。')
+      await session.eval(`document.querySelector('${INSPECTOR} input[type=checkbox]').click()`)
+      await expect.poll(() => session.eval<string[]>(`[...document.querySelectorAll('${INSPECTOR} article p')].map(node => node.textContent)`), { timeout: 5000 })
+        .toEqual(['webhook batch 90 records the retry policy decision.'])
+      await session.screenshot('s29-05b-full-text-archived')
 
       // 6. Undo: every original returns to active with consolidatedInto cleared, and the merge is archived.
       expect(await clickText(session, INSPECTOR, '撤销合并')).toBe('clicked')

@@ -1,6 +1,6 @@
 // 复用形态: F2 | 来源: packages/orchestration/contracts/src/v03-ports.ts:6
 import type {
-  MemoryConsolidationResult, PagedSessionIndexEntry, PagedSessionMessage, PagedSessionPage, ProviderHealthState,
+  MemoryConsolidationResult, MemoryHit, Page, PagedSessionIndexEntry, PagedSessionMessage, PagedSessionPage, ProviderHealthState,
   RollbackOutcome, TurnCheckpointManifest,
 } from '@tzs/contracts'
 import { byokProtocols, type ByokProtocol } from '../../../../packages/client/ui-settings-models/src/client/wave2-protocols.ts'
@@ -193,6 +193,12 @@ export class Wave2HostApi {
 
   memoryEntries(scope: string, signal?: AbortSignal, memoryId?: string, cursor?: string, query?: string): Promise<MemoryEntries> {
     return this.client.get(`${memoryPath}entries?${new URLSearchParams({ scope, limit: '25', ...(memoryId === undefined ? {} : { memoryId }), ...(cursor === undefined ? {} : { cursor }), ...(query === undefined ? {} : { q: query }) })}`, signal)
+  }
+  searchMemory(scope: string, query: string, includeArchived: boolean, signal?: AbortSignal, cursor?: string): Promise<Page<MemoryHit>> {
+    const params = new URLSearchParams({ scope, q: query, limit: '25' })
+    if (includeArchived) params.set('includeArchived', 'true')
+    if (cursor !== undefined) params.set('cursor', cursor)
+    return this.client.get(`${memoryPath}search?${params}`, signal)
   }
   memoryStats(scope: string, signal?: AbortSignal): Promise<MemoryStats> {
     return this.client.get(`${memoryPath}stats?${new URLSearchParams({ scope })}`, signal)

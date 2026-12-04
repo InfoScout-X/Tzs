@@ -149,3 +149,37 @@ it('re-runs the query under the new scope when the scope changes', async () => {
   // Rows of the previous scope are gone immediately, not after the new answer lands.
   expect(element.textContent).not.toContain('webhook batch 1 records')
 })
+
+it('offers independent full-text results with archived entries and cursor paging', async () => {
+  const list = vi.spyOn(api, 'memoryEntries').mockResolvedValue({ items: [], nextCursor: null })
+  vi.spyOn(api, 'memoryStats').mockResolvedValue({ active: 2, archived: 1 })
+  const fts = vi.spyOn(api, 'searchMemory').mockImplementation(async (_scope, _query, includeArchived, _signal, cursor) => ({
+    items: [{
+      memoryId: cursor === undefined ? 'mem-fts' : 'mem-archive',
+      type: 'fact',
+      status: cursor === undefined ? 'active' : 'archived',
+      excerpt: cursor === undefined ? 'FTS match' : 'Archived match',
+      evidenceRefs: [],
+      version: 1,
+    }],
+    nextCursor: includeArchived && cursor === undefined ? 'second-page' : null,
+  }))
+
+  await act(async () => root.render(<MemoryInspector api={api} zh={false} />))
+  await load('workspace:fixture')
+  await act(async () => {
+    const mode = element.querySelector('select')!
+    mode.value = 'full-text'
+    mode.dispatchEvent(new Event('change', { bubbles: true }))
+    element.querySelector<HTMLInputElement>('input[type=checkbox]')!.click()
+  })
+  await search('retry-policy')
+  expect(excerpts()).toEqual(['FTS match'])
+  expect(fts).toHaveBeenCalledWith('workspace:fixture', 'retry-policy', true, expect.any(AbortSignal), undefined)
+  expect(list.mock.calls.every(([, , , , query]) => query === undefined)).toBe(true)
+
+  const more = [...element.querySelectorAll('button')].find(button => button.textContent === 'Load more')
+  await act(async () => more!.click())
+  expect(fts).toHaveBeenLastCalledWith('workspace:fixture', 'retry-policy', true, undefined, 'second-page')
+  expect(excerpts()).toEqual(['FTS match', 'Archived match'])
+})

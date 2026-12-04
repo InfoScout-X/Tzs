@@ -12,6 +12,7 @@ import { V03_ERROR_CODES, type MemoryDecayPolicy } from '@tzs/contracts'
 import {
   AmeMemoryStore,
   MemoryConsolidationConflictError,
+  defaultConsolidationSummary,
   isDecayEligible,
   type MemoryConsolidationResult,
   type MemoryEntry,
@@ -207,7 +208,8 @@ describe('@tzs/ame-memory decay and reversible consolidation', () => {
             // Same value per (entity, attribute): differing values would legitimately conflict
             // instead of aging out, and `betarecent` must join the same group as `beta`.
             valueText: spec.entity === null ? null : `${spec.entity}-value`,
-            excerpt: `${spec.prefix}webhook batch ${String(index)} records the retry policy decision.`,
+            excerpt: `${spec.prefix}webhook batch ${String(index)} records the retry policy decision.`
+              + (spec.prefix === 'alpha' && index === 0 ? ' 停机期间暂停 webhook 重试，恢复后再处理。' : ''),
             evidenceRefs: [
               { sessionId: 'sess-shared', seqRange: [1, 4] },
               { sessionId: `sess-${spec.prefix}`, seqRange: [index + 1, index + 2] },
@@ -275,6 +277,7 @@ describe('@tzs/ame-memory decay and reversible consolidation', () => {
   it('merges every decayed group into one refined entry and only grows the row count', () => {
     const seeded = seed(createStore())
     const store = seeded.store
+    const distinct = '停机期间暂停 webhook 重试，恢复后再处理。'
     store.recomputeDecayScores({ policy: POLICY })
 
     expect(store.search({ q: 'alphawebhook' }).items).toHaveLength(20)
@@ -317,10 +320,15 @@ describe('@tzs/ame-memory decay and reversible consolidation', () => {
     const alphaMerged = must(store.getMemory(alphaResult.consolidatedEntryId))
     expect(alphaMerged.evidenceRefs).toHaveLength(21)
     expect(alphaMerged.evidenceRefs[0]).toEqual({ sessionId: 'sess-shared', seqRange: [1, 4] })
+    expect(alphaMerged.excerpt.match(/alphawebhook batch/g)).toHaveLength(1)
+    expect(alphaMerged.excerpt).toContain(distinct)
 
     // FTS5 returns the refined entry only: the originals are archived, not duplicated.
     const hits = store.search({ q: 'alphawebhook' })
     expect(hits.items.map(item => item.memoryId)).toEqual([alphaResult.consolidatedEntryId])
+    const includingArchived = store.search({ q: 'alphawebhook', scope: alphaMerged.scope, includeArchived: true })
+    expect(includingArchived.items.filter(item => item.status === 'archived').map(item => item.memoryId))
+      .toEqual(expect.arrayContaining([...alphaResult.archivedEntryIds]))
     const betaMerged = must(store.getMemory(must(results.find(result => result.archivedEntryIds.includes('mem-beta-0'))).consolidatedEntryId))
     expect(store.search({ q: 'betawebhook' }).items.map(item => item.memoryId)).toEqual([betaMerged.id])
     expect(betaMerged.evidenceRefs).toContainEqual({ sessionId: 'sess-beta', seqRange: [1, 2] })
@@ -328,6 +336,36 @@ describe('@tzs/ame-memory decay and reversible consolidation', () => {
     // Nothing decayed is left to fold on a second sweep.
     expect(store.consolidateDecayedMemories({ policy: POLICY, actor: 'agent-s29' })).toEqual([])
     expect(countRows(store)).toBe(105)
+  })
+
+  it('retains distinct numeric facts and preserves a whole sentence with a trailing exception', () => {
+    const { store, alphaIds } = seed(createStore())
+    const original = must(store.getMemory(must(alphaIds[0])))
+    const makeExcerpt = (excerpt: string): MemoryEntry => ({ ...original, excerpt })
+    const first = '监控间隔应 ≤ 5 秒。'
+    const second = '监控间隔应 ≥ 5 秒。'
+    const long = 'After ' + 'the maintenance procedure '.repeat(25) + 'never retry this operation on a failed checksum.'
+
+    expect(defaultConsolidationSummary([makeExcerpt(first), makeExcerpt(second)]).excerpt)
+      .toBe(`${first} ${second}`)
+    expect(defaultConsolidationSummary([makeExcerpt(long)]).excerpt).toBe(long)
+  })
+
+  it('keeps all originals when the summarizer fails after an earlier group', () => {
+    const { store } = seed(createStore())
+    store.recomputeDecayScores({ policy: POLICY })
+    let calls = 0
+    expect(() => store.consolidateDecayedMemories({
+      policy: POLICY,
+      actor: 'agent-s29',
+      summarize: entries => {
+        if (++calls === 2) throw new Error('summary interrupted')
+        return defaultConsolidationSummary(entries)
+      },
+    })).toThrow('summary interrupted')
+    expect(countRows(store)).toBe(100)
+    expect(store.listMemories({ status: 'archived' })).toHaveLength(5)
+    expect(store.listMemories({ consolidatedInto: null })).toHaveLength(100)
   })
 
   it('replays an idempotency key without creating duplicate entries', () => {

@@ -3,8 +3,7 @@
  *
  * Queries with 3 or more Unicode code points run against the `memory_fts` FTS5 trigram
  * index; queries with 1–2 code points fall back to `LIKE ? ESCAPE '\'` because trigrams
- * cannot index substrings shorter than 3 characters. Scope filtering and archive exclusion
- * are enforced strictly in SQL.
+ * cannot index substrings shorter than 3 characters. Archived entries can be included explicitly.
  * @module @tzs/ame-memory/search
  */
 
@@ -38,6 +37,7 @@ export interface MemorySearchParams {
   readonly scopes?: readonly string[]
   readonly limit?: number | undefined
   readonly cursor?: string | undefined
+  readonly includeArchived?: boolean
 }
 
 /** Diagnostic search result exposing both the wire response and the SQL path executed. */
@@ -53,6 +53,7 @@ export interface MemorySearchHandlerInput {
   readonly scope?: string
   readonly limit?: number
   readonly cursor?: string
+  readonly includeArchived?: boolean
 }
 
 /** Narrow port interface compatible with `@tzs/api` `MemorySearchHandler`. */
@@ -135,26 +136,28 @@ export function searchMemoryWithDiagnostics(
   }
 
   const engine: MemorySearchEngine = resolved.trigram ? 'fts5-trigram' : 'like'
-  const whereClauses: string[] = ["m.status != 'archived'"]
+  const whereClauses: string[] = params.includeArchived ? [] : ["m.status != 'archived'"]
   const sqlParams: SqlParam[] = []
 
-  let baseSql: string
-  if (resolved.trigram) {
-    baseSql = `SELECT m.id, m.type, m.status, m.excerpt, m.evidence_refs, m.version, m.created_at
-      FROM memory_fts
-      JOIN memory_entry m ON m.id = memory_fts.memory_id`
-    whereClauses.unshift('memory_fts MATCH ?')
+  let from = 'memory_entry m'
+  if (resolved.trigram && !params.includeArchived) {
+    from = 'memory_fts JOIN memory_entry m ON m.id = memory_fts.memory_id'
+    whereClauses.push('memory_fts MATCH ?')
     sqlParams.push(buildFtsTrigramQuery(resolved.q))
   } else {
     const pattern = buildLikePattern(resolved.q)
-    baseSql = `SELECT m.id, m.type, m.status, m.excerpt, m.evidence_refs, m.version, m.created_at
-      FROM memory_entry m`
-    whereClauses.unshift(
-      `(m.excerpt LIKE ? ESCAPE '\\'
-        OR COALESCE(m.entity, '') LIKE ? ESCAPE '\\'
-        OR COALESCE(m.attribute, '') LIKE ? ESCAPE '\\'
-        OR COALESCE(m.value_text, '') LIKE ? ESCAPE '\\')`,
-    )
+    const like = `(m.excerpt LIKE ? ESCAPE '\\'
+      OR COALESCE(m.entity, '') LIKE ? ESCAPE '\\'
+      OR COALESCE(m.attribute, '') LIKE ? ESCAPE '\\'
+      OR COALESCE(m.value_text, '') LIKE ? ESCAPE '\\')`
+    if (resolved.trigram) {
+      // Earlier consolidations removed archived sources from FTS. Search those rows directly.
+      whereClauses.push(`(m.id IN (SELECT memory_id FROM memory_fts WHERE memory_fts MATCH ?)
+        OR (m.status = 'archived' AND ${like}))`)
+      sqlParams.push(buildFtsTrigramQuery(resolved.q))
+    } else {
+      whereClauses.push(like)
+    }
     sqlParams.push(pattern, pattern, pattern, pattern)
   }
 
@@ -173,7 +176,8 @@ export function searchMemoryWithDiagnostics(
     sqlParams.push(cursor.at, cursor.at, cursor.id)
   }
 
-  const sql = `${baseSql}
+  const sql = `SELECT m.id, m.type, m.status, m.excerpt, m.evidence_refs, m.version, m.created_at
+    FROM ${from}
     WHERE ${whereClauses.join(' AND ')}
     ORDER BY m.created_at DESC, m.id ASC
     LIMIT ?`
@@ -223,5 +227,6 @@ export function createMemorySearchHandler(store: MemorySearchable): MemorySearch
       ...(query.scope === undefined ? {} : { scope: query.scope }),
       ...(query.limit === undefined ? {} : { limit: query.limit }),
       ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
+      ...(query.includeArchived === undefined ? {} : { includeArchived: query.includeArchived }),
     })
 }

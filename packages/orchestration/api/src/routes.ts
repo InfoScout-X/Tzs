@@ -95,6 +95,8 @@ export interface MemorySearchInput {
   readonly trigram: boolean
   readonly scope?: string
   readonly limit?: number
+  readonly cursor?: string
+  readonly includeArchived?: boolean
 }
 
 /** Optional `§8.9 GET /memory/search` backend port. */
@@ -1770,6 +1772,9 @@ export class Api {
     requirePrincipal(call, TICKET_READ_PRINCIPALS)
     const query = parseRequest<MemorySearchQueryValue>(MemorySearchQuery, queryObject(call.query))
     const resolved = resolveSearchQuery(query.q)
+    if (query.includeArchived && !query.scope?.trim()) {
+      throw new ApiError('invalid-params', 'Archived memory search requires a scope', { field: 'scope' })
+    }
     if (this.deps.memorySearch === undefined) {
       throw new ApiError('internal', 'Memory search is not configured on this host')
     }
@@ -1778,6 +1783,8 @@ export class Api {
       trigram: resolved.trigram,
       ...(query.scope === undefined ? {} : { scope: query.scope }),
       ...(query.limit === undefined ? {} : { limit: query.limit }),
+      ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
+      ...(query.includeArchived === undefined ? {} : { includeArchived: query.includeArchived }),
     }
     return { status: 200, body: await this.deps.memorySearch(input) }
   }

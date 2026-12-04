@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
 import { AmeMemoryStore } from '@tzs/ame-memory'
+import type { MemoryHit, Page as SearchPage } from '@tzs/contracts'
 import { launchSecretArgument } from '@tzs/desktop-ipc'
 
 const root = resolve(import.meta.dirname, '../../..')
@@ -154,6 +155,31 @@ it('S29 retrieval: a Host-side query pages through every match in the scope', as
   await json(await host.call('/memory/archive', 'POST', { scope: SCOPE, memoryId: 'mem-042' }))
   const archived = await json(await host.call('/memory/entries?' + new URLSearchParams({ scope: SCOPE, q: 'batch 42 ' }).toString())) as unknown as Page
   expect(archived.items).toMatchObject([{ id: 'mem-042', status: 'archived' }])
+
+  // Full-text search also matches structured fields that the excerpt filter never sees.
+  expect(await walk(host.call, 'retry-policy')).toEqual([])
+  const search = async (query: string, cursor?: string, includeArchived = false, limit = 1) => {
+    const params = new URLSearchParams({ scope: SCOPE, q: query, limit: String(limit) })
+    if (cursor !== undefined) params.set('cursor', cursor)
+    if (includeArchived) params.set('includeArchived', 'true')
+    return await json(await host.call('/memory/search?' + params)) as unknown as SearchPage<MemoryHit>
+  }
+  const indexed = await search('retry-policy')
+  expect(indexed.items).toMatchObject([{ memoryId: 'mem-000' }])
+  expect(indexed.nextCursor).not.toBeNull()
+  expect((await search('retry-policy', indexed.nextCursor!)).items).toMatchObject([{ memoryId: 'mem-001' }])
+  const indexedIds: string[] = []
+  let cursor: string | undefined
+  for (let page = 0; page < 4; page += 1) {
+    const indexedPage = await search('retry-policy', cursor, true, 100)
+    indexedIds.push(...indexedPage.items.map(item => item.memoryId))
+    if (indexedPage.nextCursor === null) break
+    cursor = indexedPage.nextCursor
+  }
+  expect(indexedIds).toEqual(all)
+  expect((await search('batch 42 records')).items).toEqual([])
+  expect((await search('batch 42 records', undefined, true)).items).toMatchObject([{ memoryId: 'mem-042', status: 'archived' }])
+  expect((await host.call('/memory/search?q=retry&includeArchived=true')).status).toBe(400)
 
   // A blank query is rejected instead of being treated as "everything".
   expect((await host.call('/memory/entries?' + new URLSearchParams({ scope: SCOPE, q: ' ' }).toString())).status).toBe(400)

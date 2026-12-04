@@ -199,12 +199,12 @@ D1（首轮已修，本轮重做为 Host 侧查询）检索只作用于已加载
   回归：apps/desktop-host/tests/s29-memory-retrieval.e2e.spec.ts（9 组断言，含第 201 条命中、真无匹配、
   首末页双命中、外域隔离、归档来源可检回、通配符转义、空白 q 400）；
   apps/web/tests/s29-memory-inspector-filter.spec.tsx（6 例，含迟到响应、失败提示、切作用域重查、外域同名不串）。
-D2（未修，仅记录，超出本轮写名单的必要性）面板没有把检索做成独立 FTS 入口
+D2（本轮发现，第三轮修复）面板没有把检索做成独立 FTS 入口
   Host 已有 GET /memory/search（packages/orchestration/api/src/routes.ts:1234 → searchMemory，桌面宿主在
   apps/desktop-host/src/index.ts:779 注入 createMemorySearchHandler），但该路由无 cursor 因而无法分页，
   且过滤掉 archived；apps/web/src/api/wave2.ts 仍无 memorySearch 方法。
   建议交收官组：给该路由补 cursor 与 includeArchived，再让面板提供独立的 FTS 检索框（与当前"作用域内筛选"并存）。
-D3（未修，仅记录）合并摘要拼接未做语义压缩
+D3（本轮发现，第三轮修复）合并摘要拼接未做语义压缩
   consolidation-engine.ts 的 defaultConsolidationSummary 以 " | " 拼接去重摘要，99 条合并后条目文本长达数千字符
   （截断上限 MAX_EXCERPT_LENGTH=4000）。功能可用、可逆，但不是"精华条目"的语义提炼。属 S29.2 范围外实现细节。
 D4（记录，非 S29 缺陷）空目录冷构建不可复现
@@ -255,6 +255,15 @@ typecheck 修复说明：新增桌面用例初版放在 apps/desktop/tests/，�
   夹具用 decay_score=0 + 2020 时间戳直接构造"已衰减"状态。
 - Ubuntu 实机未跑：本轮桌面证据只来自 Windows 的 Electron 44.7.0；Ubuntu runner 无 Electron，
   因此实机结论的跨平台部分仅由默认车道的 Host 侧回归（s29-memory-retrieval.e2e.spec.ts）背书。
-- D2/D3/D4 未修。D1 的 200 行截断已消除（改为 Host 侧 SQL 过滤 + 游标），但 LIKE 未走 FTS 索引。
+- D1 的 200 行截断已消除，第二轮的摘要筛选使用 Host 侧 LIKE 和游标。D2、D3 的结果见第三轮。D4 为空目录构建记录。
 - 未改 shared Host 路由的既有语义：memory/entries 只新增可选 q 形参，未改既有参数含义、未动会话分页契约
   （sessionFragment/sessionFragments、history.index、indexPage 与 S34 PR #29 的交集处已逐个核对，保持原样）。
+
+## 第三轮 · 独立全文检索与抽取式合并摘要
+
+- 记忆检查器新增「全文检索」和「包含归档」，保留摘要筛选。全文使用现有 `GET /api/v1/memory/search`，支持游标分页，按创建时间降序、同时间 ID 升序排列。启用归档检索时必须指定作用域，作用域在 SQL 层过滤。默认排除归档，三字符及以上使用既有 FTS5，短查询沿用 LIKE。
+- 旧归档中被移出 FTS 的条目按指定作用域回查原文及结构化字段，兼容已有数据库。桌面可从命中行打开版本历史。
+- 合并摘要在本地提取代表性原句，折叠只差批次编号的重复描述，保留原句中的数字与比较符。常规预算为四句、480 个 UTF-16 代码单元。只有候选原句都超出短预算时才保留排名第一的完整句子，以保住句尾条件。合并条目仍关联全部原始证据，现有事务负责归档、索引更新和撤回。
+- 回归覆盖结构化字段命中、251 条跨页完整读取、归档开关、拒绝无作用域的归档检索、比较符保留及摘要中途中断时整批回滚。Windows Electron 夹具使用 100 条记忆，其中 99 条低热度记忆合并、一条固定条目保留。归档检索命中原第 90 批，撤回后全部原条目恢复。
+
+文档和测试随 PR #31 交付。真实窗口证据来自重新构建的 Electron 与 Desktop Host，并使用一次性测试库。
