@@ -55,8 +55,9 @@ import type {
   SkillListRequest, SkillListValue,
 } from '@tzs/api-session-controller/types'
 import type {
-  WorkspaceBaseline, WorkspaceCreateValue, WorkspaceFollowFrame,
+  WorkspaceBaseline, WorkspaceCreateValue, WorkspaceFollowFrame, WorkspaceValue,
 } from '@tzs/api-workspace-controller/types'
+import { defaultWorkspaceDirectory } from '@tzs/api-workspace-controller/default-directory'
 import LocalAttachmentStore from '@tzs/attachment-local'
 import * as clientConnection from '@tzs/client-connection'
 import type { ConnectionFetchHandler } from '@tzs/client-connection'
@@ -406,6 +407,12 @@ export interface DirectChatServiceOptions {
    * hook bridge. Absent means no rules slot is mounted and no batch is sent.
    */
   readonly ponytail?: PonytailPort
+  /**
+   * Documents directory for first-use Workspace placement. The desktop shell
+   * reports `app.getPath('documents')`; absent means the Host asks the
+   * platform, which spawns PowerShell on win32.
+   */
+  readonly documentsDirectory?: string
 }
 
 /**
@@ -673,6 +680,8 @@ export class DirectChatService {
   private readonly sessions = new Map<string, LiveDirectSession>()
   /** Open `workspace.follow` generations; the Desktop registry has no domain events. */
   private readonly workspaceFollowers = new Set<(frame: WorkspaceFollowFrame) => void>()
+  /** Coalesces concurrent first-use calls so one profile creates one Workspace. */
+  private defaultWorkspaceInFlight: Promise<WorkspaceValue | undefined> | undefined
   private readonly pendingForks = new Map<string, PersistedDirectSession>()
   private readonly terminals = new Map<string, LiveTerminalSession>()
   private readonly browserSessions = new Map<string, LiveBrowserSession>()
@@ -889,6 +898,15 @@ export class DirectChatService {
   }
 
   // ---------------------------------------------------------------- sessions
+
+  /** Sessions holding live work, for the window-close decision (§12.3 step 7). */
+  countActiveSessions(): number {
+    let count = 0
+    for (const session of this.sessions.values()) {
+      if (session.running || session.followupQueue.length > 0) count += 1
+    }
+    return count
+  }
 
   listSessionMetadata(signal: AbortSignal): readonly SessionSummary[] {
     signal.throwIfAborted()
@@ -1697,6 +1715,55 @@ export class DirectChatService {
         createdAt: workspace.addedAt, updatedAt: workspace.lastUsedAt, sessionIds,
       },
     }
+  }
+
+  /**
+   * Create or reuse the first-use Workspace, the Desktop equivalent of
+   * `WorkspaceController.initializeDefault`.
+   *
+   * The Desktop registry is path-keyed (`AgentRunStore.listWorkspaces`) rather
+   * than domain-backed, so the eligibility rule is restated here instead of
+   * delegating to `packages/platform/workspace`: a profile that already carries
+   * a Workspace or a Session never gets a second one. The directory name is
+   * fixed (`DEFAULT_WORKSPACE_DIRECTORY`), so the second launch of a profile
+   * whose registry survived finds the same row instead of a new one.
+   * @param signal - request cancellation, forwarded to the Documents lookup.
+   * @returns the durable Workspace, or undefined when initialization is ineligible.
+   */
+  async initializeRpcDefaultWorkspace(signal: AbortSignal): Promise<WorkspaceValue | undefined> {
+    this.assertRunning()
+    signal.throwIfAborted()
+    if (this.defaultWorkspaceInFlight !== undefined) return await this.defaultWorkspaceInFlight
+    if (this.sessions.size > 0 || this.options.runStore.listWorkspaces().length > 0) return undefined
+    const pending = (async (): Promise<WorkspaceValue | undefined> => {
+      let directory: string
+      try {
+        directory = await defaultWorkspaceDirectory(this.options.documentsDirectory, signal)
+      } catch (error) {
+        if (signal.aborted) throw error
+        throw new RemoteError('workspace/documents-unavailable', 'The system Documents directory is unavailable', {}, { cause: error })
+      }
+      signal.throwIfAborted()
+      try {
+        mkdirSync(directory, { recursive: true })
+      } catch (error) {
+        throw new RemoteError('gateway/internal', 'The default Workspace directory could not be created', { directory }, { cause: error })
+      }
+      const { workspace } = await this.registerRpcWorkspace(directory)
+      return this.publishDefaultWorkspace(workspace)
+    })()
+    this.defaultWorkspaceInFlight = pending
+    try {
+      return await pending
+    } finally {
+      this.defaultWorkspaceInFlight = undefined
+    }
+  }
+
+  /** Report a freshly created first-use Workspace to open `workspace.follow` generations. */
+  private publishDefaultWorkspace(workspace: WorkspaceCreateValue['workspace']): WorkspaceValue {
+    this.publishWorkspace(workspace.path)
+    return { workspace }
   }
 
   /**

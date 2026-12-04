@@ -149,6 +149,9 @@ export async function bundleDesktopHost(): Promise<string> {
   copyKoffiNativeAddon()
   const runtimeModules = join(OUT_DIR, 'node_modules')
   copyRuntimePackage('sharp', resolve(REPO_ROOT, 'packages/execution/attachment-local/package.json'), runtimeModules)
+  // `mods/tzs-taint-guard` imports this by value, so it has to exist on disk next to the runtime
+  // bundle; the recursive copy also brings its own `@tzs/*` dependencies.
+  copyRuntimePackage('@tzs/taint-guard', resolve(REPO_ROOT, 'packages/security/taint-guard/package.json'), runtimeModules)
   // External plugins written against the legacy foreign scope import those names; the compat alias hook rewrites
   // them to `@tzs/*` and resolves from disk, so the runtime needs real `@tzs/*` packages beside index.mjs.
   // esbuild inlines the Host's own copy, but nothing on disk satisfies the alias for plugin code.

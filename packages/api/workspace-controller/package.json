@@ -32,6 +32,10 @@
       "types": "./lib/types/default-workspace.d.ts",
       "default": "./lib/types/default-workspace.js"
     },
+    "./default-directory": {
+      "types": "./lib/types/default-directory.d.ts",
+      "default": "./lib/types/default-directory.js"
+    },
     "./typert": {
       "types": "./lib/typert.host.d.ts",
       "default": "./lib/typert.host.js"
