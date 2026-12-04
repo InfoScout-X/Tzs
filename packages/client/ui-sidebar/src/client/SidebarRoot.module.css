@@ -870,6 +870,11 @@
   width: auto;
 }
 
+.collapsed .footerActions {
+  flex-direction: column;
+  align-items: center;
+}
+
 @media (prefers-reduced-motion: reduce) {
   :global([data-animating]:not([data-dragging])) .root,
   .wide,

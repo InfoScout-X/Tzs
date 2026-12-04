@@ -1172,6 +1172,7 @@ html[data-windows-titlebar] #root :is(button, a[href], input, select, textarea, 
 }
 
 .tzs-superagent > :is(header, details, form, .tzs-superagent-status, .tzs-superagent-error) {
+  box-sizing: border-box;
   width: 100%;
   max-width: 760px;
   margin-inline: auto;
@@ -1194,6 +1195,7 @@ html[data-windows-titlebar] #root :is(button, a[href], input, select, textarea, 
 .tzs-superagent-list p { margin-top: 8px; color: var(--dsw-alias-label-secondary); }
 .tzs-superagent-field { display: grid; gap: 8px; min-width: 0; }
 .tzs-superagent-field textarea {
+  box-sizing: border-box;
   width: 100%;
   padding: 10px 12px;
   resize: vertical;

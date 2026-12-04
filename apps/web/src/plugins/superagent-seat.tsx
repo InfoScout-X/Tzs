@@ -1,7 +1,7 @@
 // 复用形态: F2 | 来源: apps/web/src/shell/AppShell.tsx:606
 import { lazy, Suspense, useEffect, useState } from 'react'
 import type { Context } from '@tzs/cordis'
-import { Button, IconChevronDownOutlineRegular, IconFolderOpenOutlineRegular, Menu, Tag } from '@tzs/client-ui-primitives'
+import { Button, IconChevronDownOutlineRegular, IconFolderOpenOutlineRegular, IconLayersOutlineRegular, Menu, Tag } from '@tzs/client-ui-primitives'
 import type { MainPanelId } from '../../../../packages/client/ui-layout/src/client/index.ts'
 import type {} from '../../../../packages/client/ui-sidebar/src/client/contract/slots.ts'
 import {
@@ -35,7 +35,9 @@ export function mountSuperAgentSeat(ctx: Context, connection: HostConnection): v
     name: 'sidebar.footer.action', id: PANEL,
   }, function SuperAgentSwitch({ wide }: { readonly wide: boolean } = { wide: true }) {
     return <Button className="tzs-superagent-launcher" size={wide ? 'md' : 'sm'}
-      aria-label="SuperAgent" onClick={() => changeMode('superagent')}>SuperAgent</Button>
+      aria-label="SuperAgent" data-icon-only={wide ? undefined : ''}
+      icon={<IconLayersOutlineRegular size={16} aria-hidden="true" />}
+      onClick={() => changeMode('superagent')}>{wide && 'SuperAgent'}</Button>
   }))
   ctx.effect(() => {
     let active = true
