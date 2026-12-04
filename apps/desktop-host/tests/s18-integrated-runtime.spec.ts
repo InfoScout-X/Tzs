@@ -21,7 +21,7 @@ import { initProfile } from '@tzs/app-boot'
 import LocalAttachmentStore from '@tzs/attachment-local'
 import { BundleInstaller } from '@tzs/compat'
 import { Context } from '@tzs/cordis'
-import { LlmService, createUserMessage, type LlmRequest, type ModelDescriptor } from '@tzs/llm'
+import { CONTEXT_WINDOW_EXCEEDED_CODE, LlmError, LlmService, createUserMessage, type LlmRequest, type ModelDescriptor } from '@tzs/llm'
 import { Session, SessionId } from '@tzs/session'
 import { AgentRunStore, ReactLoopWorkerAdapter } from '@tzs/worker-runtime'
 import { ContextRuntime } from '../src/context-runtime.ts'
@@ -116,6 +116,7 @@ interface Fixture {
 
 interface BootOptions {
   readonly attachments?: boolean
+  readonly workerOverflow?: boolean
 }
 
 /** Boot the production shape: one `LlmService` owned by the LLM tree, shared with both
@@ -147,6 +148,7 @@ async function boot(options: BootOptions = {}): Promise<Fixture> {
   }
   const llm = llmContext.llm
   const llmRequests: LlmRequest[] = []
+  let turnRequests = 0
   llm.registerProvider({
     id: model.provider,
     displayName: model.displayName,
@@ -156,6 +158,11 @@ async function boot(options: BootOptions = {}): Promise<Fixture> {
     complete: async () => { throw new Error('Expected a streamed request') },
     async * stream(request) {
       llmRequests.push(request)
+      if (request.purpose !== 'compaction') turnRequests += 1
+      if (options.workerOverflow === true && request.purpose !== 'compaction' && turnRequests === 2) {
+        yield { type: 'error', error: new LlmError('Fixture exceeded context window', CONTEXT_WINDOW_EXCEEDED_CODE) }
+        return
+      }
       yield {
         type: 'text-delta',
         text: request.purpose === 'compaction'
@@ -167,7 +174,7 @@ async function boot(options: BootOptions = {}): Promise<Fixture> {
             evidenceRefs: ['source-1'],
             tokenCount: 40,
           })
-          : 'Recorded.',
+          : options.workerOverflow === true && turnRequests === 1 ? 'OLD-WORKER-CONTEXT ' + 'Synthetic history detail. '.repeat(600) : 'Recorded.',
       }
       yield {
         type: 'finish',
@@ -246,14 +253,13 @@ async function boot(options: BootOptions = {}): Promise<Fixture> {
   }
 }
 
-async function launchWorker(fixture: Fixture): Promise<string> {
-  const id = randomUUID()
+async function launchWorker(fixture: Fixture, id: string = randomUUID(), attempt = 1, adapter = fixture.workerAdapter): Promise<string> {
   const originId = randomUUID()
   const timestamp = new Date().toISOString()
   const workerId = `worker-${id}`
   fixture.runStore.setTicketConfig({ ticketId: id, workspaceDir: fixture.workspace, provider: model.provider, modelId: model.id })
-  const result = await fixture.workerAdapter.launchTurn({
-    ticketId: id, sessionId: workerId, attempt: 1, assignmentId: randomUUID(), leaseEpoch: 1,
+  const result = await adapter.launchTurn({
+    ticketId: id, sessionId: workerId, attempt, assignmentId: randomUUID(), leaseEpoch: 1,
     inputs: [], toolSurface: [],
     ticket: {
       id, title: 'Integrated worker turn', decisionId: randomUUID(),
@@ -343,6 +349,43 @@ it('S18.6 reports both modes side by side over one ledger and survives a restart
     expect(after.ledgerReady).toBe(true)
   } finally {
     restarted.close()
+  }
+})
+
+it('S18.4 recovers a real Worker turn from provider overflow and records one checkpoint', async () => {
+  const fixture = await boot({ workerOverflow: true })
+  const ticketId = randomUUID()
+  await launchWorker(fixture, ticketId)
+  const workerId = await launchWorker(fixture, ticketId, 2)
+  const requests = fixture.llmRequests.filter(request => request.purpose !== 'compaction')
+  expect(requests).toHaveLength(3)
+  expect(JSON.stringify(requests[1]?.messages)).toContain('OLD-WORKER-CONTEXT')
+  expect(JSON.stringify(requests[2]?.messages)).toContain('REQUIREMENT-173')
+  expect(JSON.stringify(requests[2]?.messages)).not.toContain('OLD-WORKER-CONTEXT')
+  const summaries = fixture.llmRequests.filter(request => request.purpose === 'compaction')
+  expect(summaries.length).toBeGreaterThan(0)
+  expect(summaries.every(request => request.reasoningEffort === undefined)).toBe(true)
+  // Reopen the actual Worker adapter on the same durable session, not the live in-memory agent.
+  await fixture.workerAdapter.dispose()
+  const reopened = new ReactLoopWorkerAdapter({
+    stateDir: fixture.stateDir, runStore: fixture.runStore,
+    llm: fixture.llmContext.llm, llmService: fixture.llmContext.llm, memory: fixture.memory,
+    contextForge: fixture.runtime.forge, configureContext: fixture.runtime.configure('worker'),
+  })
+  restores.push(() => reopened.dispose())
+  await launchWorker(fixture, ticketId, 3, reopened)
+  expect(fixture.llmRequests.filter(request => request.purpose === 'compaction')).toHaveLength(summaries.length)
+  expect(JSON.stringify(fixture.llmRequests.at(-1)?.messages)).toContain('REQUIREMENT-173')
+  expect(JSON.stringify(fixture.llmRequests.at(-1)?.messages)).not.toContain('OLD-WORKER-CONTEXT')
+  const health = (await fixture.health())['context'] as ContextHealthView
+  expect(health.byMode.worker).toMatchObject({ compactionSucceeded: 1, compactionFailed: 0 })
+  expect(health.byMode.direct).toMatchObject({ requests: 0, compactionSucceeded: 0 })
+  const db = new DatabaseSync(join(fixture.stateDir, 'context-ledger.sqlite'))
+  try {
+    const rows = db.prepare("SELECT build_id FROM context_selection_ledger WHERE session_id = ? AND build_id LIKE 'checkpoint:%'").all(workerId)
+    expect(rows).toHaveLength(1)
+  } finally {
+    db.close()
   }
 })
 

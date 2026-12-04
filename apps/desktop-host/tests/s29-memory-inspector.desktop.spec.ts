@@ -27,9 +27,10 @@ import { AmeMemoryStore } from '@tzs/ame-memory'
 const REPO_ROOT = resolve(import.meta.dirname, '../../..')
 const MAIN_CJS = resolve(REPO_ROOT, 'apps/desktop/dist-electron/main.cjs')
 const WEB_DIST = resolve(REPO_ROOT, 'apps/web/dist')
-const ELECTRON_EXE = process.env['TZS_ELECTRON_PATH'] === undefined
+const PACKAGED_EXE = process.env['TZS_QA_PACKAGED_EXE']
+const ELECTRON_EXE = PACKAGED_EXE ?? (process.env['TZS_ELECTRON_PATH'] === undefined
   ? undefined
-  : join(process.env['TZS_ELECTRON_PATH'], 'electron.exe')
+  : join(process.env['TZS_ELECTRON_PATH'], 'electron.exe'))
 const EVIDENCE_DIR = process.env['TZS_S29_EVIDENCE_DIR']
 
 const SCOPE = 'workspace:fixture'
@@ -126,7 +127,7 @@ function launch(stateDir: string, port: number): ChildProcess {
   // `requestSingleInstanceLock` is keyed on the user-data dir (main.ts:1084), so a relaunch that
   // reuses it would find the previous window's lock and quit before any BrowserWindow exists.
   const child = spawn(ELECTRON_EXE, [
-    MAIN_CJS,
+    ...(PACKAGED_EXE === undefined ? [MAIN_CJS] : []),
     `--remote-debugging-port=${String(port)}`,
     `--user-data-dir=${join(stateDir, 'userdata', String(port))}`,
   ], { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
@@ -243,10 +244,10 @@ function type(session: Session, selector: string, value: string): Promise<string
 describe('S29 desktop: Memory Inspector against the real Host and SQLite file', () => {
   it('searches, pins, diffs, consolidates, and undoes through the window, then survives a restart', async () => {
     if (ELECTRON_EXE === undefined || !existsSync(ELECTRON_EXE)) {
-      throw new Error('Set TZS_ELECTRON_PATH to a directory holding electron.exe before running S29 desktop acceptance.')
+      throw new Error('Set TZS_ELECTRON_PATH to a directory holding electron.exe or TZS_QA_PACKAGED_EXE to the extracted Tzs.exe.')
     }
     for (const [label, path] of [['main.cjs', MAIN_CJS], ['apps/web/dist', WEB_DIST]] as const) {
-      if (!existsSync(path)) throw new Error(`Missing ${label} at ${path}. Run pnpm run build:desktop-electron first.`)
+      if (PACKAGED_EXE === undefined && !existsSync(path)) throw new Error(`Missing ${label} at ${path}. Run pnpm run build:desktop-electron first.`)
     }
 
     const workDir = mkdtempSync(join(tmpdir(), 'tzs-s29-desktop-'))

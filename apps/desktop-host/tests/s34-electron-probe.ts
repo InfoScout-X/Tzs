@@ -6,20 +6,22 @@ import { dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { expect } from 'vitest'
 
-export async function probeElectron({ state, root, id, env, firstSeq }: {
-  state: string; root: string; id: string; env: NodeJS.ProcessEnv; firstSeq: number
+export async function probeElectron({ state, root, id, env, firstSeq, packagedExe }: {
+  state: string; root: string; id: string; env: NodeJS.ProcessEnv; firstSeq: number; packagedExe?: string
 }): Promise<void> {
-  const executable = process.env['TZS_M22_ELECTRON']
+  const executable = packagedExe ?? process.env['TZS_M22_ELECTRON']
   if (executable === undefined) throw new Error('Missing Electron executable')
   const profile = join(dirname(state), 'electron-profile')
   await mkdir(profile)
+  const childEnv: NodeJS.ProcessEnv = { ...process.env, ...env, TZS_STATE_DIR: state, TZS_DISABLE_GPU: '1' }
+  delete childEnv['ELECTRON_RUN_AS_NODE']
   const child = spawn(executable, [
-    join(root, 'apps', 'desktop', 'dist-electron', 'main.cjs'),
+    ...(packagedExe === undefined ? [join(root, 'apps', 'desktop', 'dist-electron', 'main.cjs')] : []),
     '--user-data-dir=' + profile, '--remote-debugging-port=0',
     '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows',
   ], {
     cwd: root,
-    env: { ...process.env, ...env, TZS_STATE_DIR: state, TZS_DISABLE_GPU: '1' },
+    env: childEnv,
     stdio: ['ignore', 'ignore', 'pipe'],
     windowsHide: true,
   })

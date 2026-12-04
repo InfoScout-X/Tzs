@@ -1602,7 +1602,8 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
   const ledger = props.useConfigLedger(snapshot => snapshot)
   // What is open; a package that leaves the list (uninstalled) drops back to the cards.
   const view = props.useStore(state => state.view), { setView, setTab } = props.actions
-  const tabs = props.usePluginTabs(snapshot => snapshot)
+  const contributedTabs = props.usePluginTabs(snapshot => snapshot)
+  const tabs = props.desktopExternalCatalog === true ? [] : contributedTabs
   const bundleDetails = props.useBundleDetails(snapshot => snapshot)
   const language = props.useLocale(snapshot => snapshot.active)
   const selectedTab = props.useStore(state => state.tab)
@@ -1755,7 +1756,7 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
                       <span className={css.toolbarLabel}>{t('refresh')}</span>
                     </Button>
                   </Tooltip>
-                  {state.install.requestId === undefined
+                  {props.desktopExternalCatalog === true ? null : state.install.requestId === undefined
                     ? <AddPluginMenu t={t} disabled={!loaded} openInstall={props.openInstall} renderSlot={renderSlot} />
                     : (
                       <Tooltip label={t('installViewTask')} side="bottom" delayMs={500} focusDelayMs={500} portal disabled={!loaded}>
@@ -1859,7 +1860,7 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
               renderFactory={props.renderFactorySlot}
               renderSlot={renderSlot}
               inMore={backToMore}
-              detail={(
+              detail={props.desktopExternalCatalog === true ? null : (
                 <BundleDetailSection name={openPkg.name} version={openPkg.version} fromNpm={openPkg.availability === 'missing'}
                   language={language} details={bundleDetails} t={t}
                   load={props.loadDetail} retry={props.retryDetail} image={props.detailImage} />

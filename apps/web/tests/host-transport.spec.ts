@@ -8,7 +8,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createHostTransport } from '../src/api/host-transport.ts'
+import { createHostTransport, installHostTransport } from '../src/api/host-transport.ts'
 
 const ORIGIN = 'http://127.0.0.1:45678'
 const TOKEN = 'synthetic-token-0000000000000000'
@@ -37,6 +37,33 @@ afterEach(() => {
 })
 
 describe('host transport credential binding', () => {
+  it('installs the credentialed raw attachment carrier before the modular Client starts', async () => {
+    const carrier = vi.fn(async (_input: string | URL, _init?: RequestInit) => new Response('{}'))
+    vi.stubGlobal('fetch', carrier)
+    vi.stubGlobal('window', { tzsShell: { getHostConnection: async () => CONNECTION } })
+    vi.stubGlobal('__DSH_TRANSPORT__', undefined)
+    vi.stubGlobal('__DSH_FILE_UPLOAD__', undefined)
+    try {
+      await expect(installHostTransport()).resolves.toEqual(CONNECTION)
+      const body = new Blob([Uint8Array.of(1, 2, 3)])
+      const signal = new AbortController().signal
+      const upload = globalThis.__DSH_FILE_UPLOAD__!.fetch
+      await upload('api/session/uploadFileBinary?sessionId=fixture', {
+        method: 'POST', body, signal, headers: { 'content-type': 'application/octet-stream' },
+      })
+      const [url, init] = carrier.mock.calls[0]!
+      expect(url).toBe(ORIGIN + '/api/session/uploadFileBinary?sessionId=fixture')
+      expect(init).toMatchObject({ method: 'POST', body, signal, redirect: 'error' })
+      const headers = new Headers(init?.headers)
+      expect(headers.get('authorization')).toBe('Bearer ' + TOKEN)
+      expect(headers.get('x-tzs-request')).toBe('1')
+      expect(headers.get('content-type')).toBe('application/octet-stream')
+      await expect(upload('https://elsewhere.example/api/session/uploadFileBinary')).rejects.toThrow(/refused fetch/)
+      expect(carrier).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
   it('stamps both headers on a relative path', async () => {
     const seen: { url: string; headers: Headers }[] = []
     globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {

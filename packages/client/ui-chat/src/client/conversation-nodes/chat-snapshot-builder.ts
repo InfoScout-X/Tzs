@@ -1232,7 +1232,9 @@ function locationIdentity(location: ConversationLocation): string {
 export const chatViewDefinition: ConversationViewDefinition<ChatConversationViewNode, ChatSnapshot> = {
   target: 'chat',
   create: () => new ChatSnapshotBuilder(),
-  isActive: snapshot => snapshot.order.some(key => snapshot.nodes.get(key)?.kind !== 'command'),
+  // Order already excludes hidden receipts. A visible local command is enough
+  // to show Chat, even when no model turn has started.
+  isActive: snapshot => snapshot.order.length > 0,
 }
 
 /**

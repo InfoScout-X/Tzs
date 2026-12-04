@@ -1352,6 +1352,12 @@ export class Api {
       if (second !== undefined && third === 'messages' && fourth === undefined && call.method === 'POST') {
         return this.sendDirectMessage(call, safeDecodeSegment(second, 'sessionId'))
       }
+      if (second !== undefined && third === 'interactions' && fourth === undefined && call.method === 'GET') {
+        requirePrincipal(call, HUMAN_PRINCIPALS)
+        const directChat = this.requireDirectChat()
+        if (directChat.getPendingInteractions === undefined) throw new ApiError('not-found')
+        return { status: 200, body: directChat.getPendingInteractions(safeDecodeSegment(second, 'sessionId')) }
+      }
       if (second !== undefined && third === 'cancel' && fourth === undefined && call.method === 'POST') {
         return this.cancelDirectTurn(call, safeDecodeSegment(second, 'sessionId'))
       }

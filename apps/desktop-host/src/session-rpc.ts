@@ -25,6 +25,8 @@ import { TYPERT as workspaceDescriptors } from '@tzs/api-workspace-controller/ty
 import { TYPERT as uploadDescriptors } from '@tzs/client-file-upload/typert'
 import type { EncodedFileUploadRequest, FileUploadValue } from '@tzs/client-file-upload/types'
 import type { Agent } from '@tzs/agent'
+import type { CommandDescriptor, CommandExecution, CommandSubmitAttachment } from '@tzs/commands/types'
+import { TYPERT as commandDescriptors } from '@tzs/commands/typert'
 import type { Context } from '@tzs/cordis'
 import type { FileReferenceCandidate } from '@tzs/file-reference/types'
 import { TypertRemoteService } from '@tzs/typert-protocol'
@@ -36,6 +38,7 @@ const WORKSPACE_SERVICE = 'desktopWorkspaceRpc'
 const FILE_UPLOAD_SERVICE = 'desktopFileUploadsRpc'
 const FILE_REFERENCE_SERVICE = 'desktopFileReferencesRpc'
 const SKILL_SERVICE = 'desktopSessionSkillsRpc'
+const COMMAND_SERVICE = 'desktopSessionCommandsRpc'
 const METHODS = new Set([
   'list', 'create', 'rename', 'cancel', 'selectModel', 'modelCatalog',
   'events', 'page', 'observeEvent', 'projections', 'observeProjections', 'follow', 'state', 'observeState', 'wait', 'attachment',
@@ -199,6 +202,22 @@ class DesktopSessionSkillsRpc extends TypertRemoteService {
   }
 }
 
+class DesktopSessionCommandsRpc extends TypertRemoteService {
+  constructor(ctx: Context, private readonly sessions: DirectChatService) {
+    super(ctx, COMMAND_SERVICE, { namespace: 'commands' })
+  }
+
+  list(agent: Agent): Promise<readonly CommandDescriptor[]> {
+    return this.sessions.rpcCommandList(agent)
+  }
+
+  execute(
+    agent: Agent, line: string, submittedAttachments: readonly CommandSubmitAttachment[], signal: AbortSignal,
+  ): Promise<CommandExecution | undefined> {
+    return this.sessions.rpcCommandExecute(agent, line, submittedAttachments, signal)
+  }
+}
+
 export async function mountDesktopSessionRpc(ctx: Context, sessions: DirectChatService): Promise<void> {
   const origin = validateTypertManifest('@tzs/api-session-controller', sessionDescriptors)
   const invocations = origin.invocations
@@ -234,6 +253,18 @@ export async function mountDesktopSessionRpc(ctx: Context, sessions: DirectChatS
   if (upload === undefined) throw new Error('Desktop file upload descriptor is missing')
   invocations.push({ ...upload, service: FILE_UPLOAD_SERVICE })
 
+  // The gateway owns the transport, but the Direct Chat owner has the live
+  // command registry. Reuse the native descriptors, including its Session lookup
+  // and authorization, rather than exporting the gateway's separate registry.
+  const commandInvocations = validateTypertManifest('@tzs/commands', commandDescriptors).invocations
+  for (const method of ['list', 'execute'] as const) {
+    const descriptor = commandInvocations.find(entry =>
+      entry.service === 'commands' && entry.namespace === 'commands' && entry.method === method,
+    )
+    if (descriptor === undefined) throw new Error(`Desktop commands ${method} descriptor is missing`)
+    invocations.push({ ...descriptor, service: COMMAND_SERVICE })
+  }
+
   await ctx.plugin({
     name: 'desktop-session-rpc',
     inject: ['typert', 'remoteAccess'],
@@ -243,6 +274,7 @@ export async function mountDesktopSessionRpc(ctx: Context, sessions: DirectChatS
       new DesktopFileUploadsRpc(scope, sessions)
       new DesktopFileReferencesRpc(scope, sessions)
       new DesktopSessionSkillsRpc(scope, sessions)
+      new DesktopSessionCommandsRpc(scope, sessions)
       scope.typert.lookups.configure('agent', id => sessions.resolveRpcAgent(id))
       scope.typert.register({
         package: '@tzs/desktop-host', face: 'host', schemas: [],

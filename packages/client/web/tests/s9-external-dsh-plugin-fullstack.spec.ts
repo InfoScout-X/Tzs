@@ -12,11 +12,17 @@ import {
   TzsSlotService,
 } from '../src/index.ts'
 
-const DESKTOP_HOST_ENTRY = resolve(import.meta.dirname, '../../../../apps/desktop-host/lib/index.js')
-const LOCAL_OFM_PLUGIN_DIR =
-  'D:\\DeepSeek_Harness_tools\\plugins\\dsh-our-free-model-main\\dsh-our-free-model-main'
-const LOCAL_BILI_PLUGIN_DIR =
-  'D:\\DeepSeek_Harness_tools\\plugins\\billion-context-master\\billion-context-master'
+const DESKTOP_HOST_ENTRY = process.env.TZS_QA_PACKAGED_HOST_ENTRY ?? resolve(import.meta.dirname, '../../../../apps/desktop-host/lib/index.js')
+const OFM_PLUGIN_DIR = process.env.TZS_S9_OFM_PLUGIN_DIR
+const BILI_PLUGIN_DIR = process.env.TZS_S9_BILI_PLUGIN_DIR
+const REQUIRE_REAL_PLUGINS = process.env.TZS_S9_REQUIRE_REAL_PLUGINS === '1'
+
+function requirePluginArtifact(dir: string | undefined, variable: string, entry: string): string {
+  if (dir === undefined || dir.trim() === '') throw new Error(variable + ' must point to the explicit plugin artifact')
+  const root = resolve(dir)
+  if (!existsSync(join(root, entry))) throw new Error(variable + ': required plugin artifact is missing: ' + entry)
+  return root
+}
 
 async function launchHost(
   stateDir: string,
@@ -449,11 +455,11 @@ window.__ModuleLoader__.load({
     expect(entry?.enabled).toBe(false)
   })
 
-  it(
+  it.skipIf(!REQUIRE_REAL_PLUGINS && OFM_PLUGIN_DIR === undefined)(
     'Golden Sample L2a: activates real external dsh-our-free-model Host + Client full-stack and unloads cleanly',
     { timeout: 30_000 },
     async () => {
-      if (!existsSync(join(LOCAL_OFM_PLUGIN_DIR, 'index.js'))) return
+      const pluginDir = requirePluginArtifact(OFM_PLUGIN_DIR, 'TZS_S9_OFM_PLUGIN_DIR', 'index.js')
 
       const root = mkdtempSync(join(tmpdir(), 'tzs-s9-ofm-l2-'))
       const stateDir = join(root, 'state')
@@ -471,7 +477,7 @@ window.__ModuleLoader__.load({
       const regRes = await fetch(`${host.origin}/api/v1/plugins/register-local`, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ path: LOCAL_OFM_PLUGIN_DIR }),
+        body: JSON.stringify({ path: pluginDir }),
       })
       expect(regRes.status).toBe(201)
       const reg = (await regRes.json()) as {
@@ -535,11 +541,11 @@ window.__ModuleLoader__.load({
     },
   )
 
-  it(
+  it.skipIf(!REQUIRE_REAL_PLUGINS && BILI_PLUGIN_DIR === undefined)(
     'Golden Sample L2b: activates real external billion-context Host + Client full-stack and unloads cleanly',
     { timeout: 30_000 },
     async () => {
-      if (!existsSync(join(LOCAL_BILI_PLUGIN_DIR, 'dist/agent/dsh-native.js'))) return
+      const pluginDir = requirePluginArtifact(BILI_PLUGIN_DIR, 'TZS_S9_BILI_PLUGIN_DIR', 'dist/agent/dsh-native.js')
 
       const root = mkdtempSync(join(tmpdir(), 'tzs-s9-bili-l2-'))
       const stateDir = join(root, 'state')
@@ -557,7 +563,7 @@ window.__ModuleLoader__.load({
       const regRes = await fetch(`${host.origin}/api/v1/plugins/register-local`, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ path: LOCAL_BILI_PLUGIN_DIR }),
+        body: JSON.stringify({ path: pluginDir }),
       })
       expect(regRes.status).toBe(201)
       const reg = (await regRes.json()) as {

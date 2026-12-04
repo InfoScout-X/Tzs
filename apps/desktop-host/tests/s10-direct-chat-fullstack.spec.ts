@@ -717,6 +717,42 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
     expect(harness.requests).toHaveLength(0)
   })
 
+  it('lists and executes native /help through the authenticated desktop gateway without calling a model', async () => {
+    const harness = await makeHarness(async function* () {
+      yield { type: 'finish', finishReason: 'stop' }
+    }, true)
+    cleanups.push(harness.cleanup)
+    const { sessionId } = await harness.directChat.port.createSession({ workspaceDir: harness.workspaceDir })
+    const request = (method: string, args: object) => ({
+      type: 'client-request', rpcId: method, method, payload: { args },
+    })
+    const invoke = (method: string, args: object) => apiJson(harness, 'POST', '/api/' + method, request(method, args))
+    const refused = await fetch(harness.baseUrl + '/api/commands/list', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-tzs-request': '1' },
+      body: JSON.stringify(request('commands/list', { agentId: sessionId })),
+    })
+    expect(refused.status).toBe(401)
+    const listed = await invoke('commands/list', { agentId: sessionId })
+    expect(listed.status).toBe(200)
+    expect(listed.data).toMatchObject({
+      result: { ok: true, value: expect.arrayContaining([{ name: 'help', description: 'Show available commands' }]) },
+    })
+    expect((await invoke('commands/list', { agentId: 'unknown-session' })).data)
+      .toMatchObject({ result: { ok: false, error: { code: 'session/not-found' } } })
+    const outcome = await invoke('commands/execute', { agentId: sessionId, line: '/help', submittedAttachments: [] })
+    expect(outcome.status).toBe(200)
+    expect(outcome.data).toMatchObject({
+      result: { ok: true, value: { result: { kind: 'success', text: expect.stringContaining('/help') } } },
+    })
+    const history = await invoke('session/events', { request: { address: { kind: 'session', sessionId } } })
+    expect(history.data).toMatchObject({ result: { ok: true, value: { records: expect.arrayContaining([
+      expect.objectContaining({ event: expect.objectContaining({ type: 'command/run' }) }),
+      expect.objectContaining({ event: expect.objectContaining({ type: 'command/done' }) }),
+    ]) } } })
+    expect(harness.requests).toHaveLength(0)
+  })
+
   it('serializes Direct Chat renames and gives each result its native journal cursor', async () => {
     const harness = await makeHarness(async function* () {
       yield { type: 'finish', finishReason: 'stop' }
@@ -898,6 +934,52 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
         ],
       } },
     }])
+  })
+
+  it('adds bounded workspace file excerpts to a native prompt without rewriting the user message', async () => {
+    const harness = await makeHarness(async function* () {
+      yield { type: 'text-delta', text: 'Reviewed the fixture' }
+      yield { type: 'finish', finishReason: 'stop' }
+    }, true)
+    cleanups.push(harness.cleanup)
+    const outside = join(harness.tmpDir, 'outside-reference')
+    mkdirSync(outside)
+    writeFileSync(join(outside, 'story.txt'), 'OUTSIDE_REFERENCE_MUST_NOT_REACH_MODEL')
+    symlinkSync(outside, join(harness.workspaceDir, 'link-reference'), process.platform === 'win32' ? 'junction' : 'dir')
+    writeFileSync(join(harness.workspaceDir, 'quoted note.txt'), 'S10_WORKSPACE_PREVIEW\n' + 'x'.repeat(16 * 1024) + 'TRUNCATED_REFERENCE_TAIL')
+    const { sessionId } = await harness.directChat.port.createSession({ workspaceDir: harness.workspaceDir })
+    const text = 'Look at @"quoted note.txt", @link-reference/story.txt, and @session:ignored.'
+    const request: SessionPromptRequest = {
+      sessionId: SessionId(sessionId), requestId: 'file-reference-review' as SessionPromptRequest['requestId'],
+      mode: 'queue', content: [{ type: 'text', text }],
+    }
+    const call = (method: string, args: unknown) => apiJson(
+      harness, 'POST', '/api/session/' + method, {
+        type: 'client-request', rpcId: method, method: 'session/' + method, payload: { args },
+      },
+    )
+    expect((await call('prompt', { request })).data).toMatchObject({
+      result: { ok: true, value: { accepted: true } },
+    })
+    expect((await call('wait', { request: { sessionId } })).data).toMatchObject({
+      result: { ok: true, value: { reason: 'idle' } },
+    })
+    expect(harness.requests).toHaveLength(1)
+    const sentContext = JSON.stringify(harness.requests[0]?.messages)
+    expect(sentContext).toContain('S10_WORKSPACE_PREVIEW')
+    expect(sentContext).not.toContain('TRUNCATED_REFERENCE_TAIL')
+    expect(sentContext).not.toContain('OUTSIDE_REFERENCE_MUST_NOT_REACH_MODEL')
+    const journal = await harness.directChat.rpcEvents({ address: { kind: 'session', sessionId: SessionId(sessionId) } },
+      new AbortController().signal)
+    const messages = journal.records.flatMap(row => row.event.type === 'user/message' ? [row.event.data] : [])
+    expect(messages).toContainEqual(expect.objectContaining({
+      source: expect.objectContaining({ kind: 'user', rpcId: request.requestId }),
+      content: [{ type: 'text', text }],
+    }))
+    expect(messages).toContainEqual(expect.objectContaining({
+      source: expect.objectContaining({ kind: 'workspace-file-reference' }),
+      content: [{ type: 'text', text: expect.stringMatching(/quoted note\.txt.*"truncated":true/u) }],
+    }))
   })
 
   it('edits and removes native inbox entries and retains queued work across cancellation and restart', async () => {
@@ -1475,6 +1557,20 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
       reason: 'input-required', state: { pendingInput: ['approval'] },
     } } })
     const approvalId = awaitingApproval.pendingApprovals[0]!.approvalId
+    const interactionPath = `/api/v1/sessions/${encodeURIComponent(sid)}/interactions`
+    expect((await fetch(`${harness.baseUrl}${interactionPath}`, {
+      headers: { 'x-tzs-request': '1' },
+    })).status).toBe(401)
+    expect((await apiJson(harness, 'GET', interactionPath)).data).toEqual({
+      sessionId: sid, pendingApprovals: awaitingApproval.pendingApprovals, pendingQuestions: [],
+    })
+    const other = await apiJson<DirectSessionDetailView>(harness, 'POST', '/api/v1/sessions', {
+      workspaceDir: harness.workspaceDir, permissionPreset: 'workspace-write',
+    })
+    expect((await apiJson(harness, 'POST',
+      `/api/v1/sessions/${encodeURIComponent(other.data.sessionId)}/approvals/${encodeURIComponent(approvalId)}`,
+      { outcome: 'approve-once' },
+    )).status).toBe(404)
     const approveRes = await apiJson<{ outcome: string }>(
       harness,
       'POST',
@@ -1492,6 +1588,9 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
     )
     expect((await readState()).data).toMatchObject({ result: { ok: true, value: { pendingInput: ['question'] } } })
     const questionId = awaitingQuestion.pendingQuestions[0]!.questionId
+    expect((await apiJson(harness, 'GET', interactionPath)).data).toEqual({
+      sessionId: sid, pendingApprovals: [], pendingQuestions: awaitingQuestion.pendingQuestions,
+    })
     const answerRes = await apiJson<{ answered: true }>(
       harness,
       'POST',
@@ -1512,6 +1611,9 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
     await ssePromise
 
     expect(completed.title).not.toBe('New Chat')
+    expect((await apiJson(harness, 'GET', interactionPath)).data).toEqual({
+      sessionId: sid, pendingApprovals: [], pendingQuestions: [],
+    })
     expect(completed.events.some((e) => e.kind === 'text-delta')).toBe(true)
     expect(completed.events.some((e) => e.kind === 'reasoning-delta')).toBe(true)
     expect(completed.events.some((e) => e.kind === 'approval-resolved')).toBe(true)
