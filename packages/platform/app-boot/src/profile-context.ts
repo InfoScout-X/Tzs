@@ -19,6 +19,8 @@ export interface ProfileContext {
   readonly dir: string
   readonly patchPath: string
   readonly installAnchor: string
+  /** Resolve an application-shipped bundle consistently on startup and profile reload. */
+  readonly resolveBundle?: (packageName: string) => string | undefined
   readonly cwd: string
   readonly home: string
   /** Bundle packages used to start this process, before any persisted edits. */
@@ -65,7 +67,7 @@ export function resolveTelemetryPatch(disabledEnv: string | undefined, hasRow: b
  * @returns Bundle patches in application order.
  */
 export function readBundlePatches(binName: string, context: ProfileContext, initialProfile?: Profile): PatchOptions[] {
-  const profile = initialProfile ?? loadProfileDirectory(binName, context.dir, context.installAnchor, { userLayer: false })
+  const profile = initialProfile ?? loadProfileDirectory(binName, context.dir, context.installAnchor, { userLayer: false, resolveBundle: context.resolveBundle })
   return profile.layers.flatMap(layer => layer.patches)
 }
 

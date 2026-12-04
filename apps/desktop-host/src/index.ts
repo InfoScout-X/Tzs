@@ -780,6 +780,7 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
       memory: activeMemory,
       contextForge: activeContextRuntime.forge,
       configureContext: activeContextRuntime.configure('direct'),
+      defaultPermissionPreset: () => activePluginHost.getDefaultDirectPermissionPreset(),
       ponytail,
       checkpoints,
       taint,

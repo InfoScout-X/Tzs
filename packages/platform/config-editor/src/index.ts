@@ -95,7 +95,9 @@ export class ConfigEditor extends Service {
         await reconcileProfilePatches(this.ownerContext[Context.root], beforePatches, 'tzs')
         if (!this.entries().includes(entry)) throw new Error('Configuration entry changed during reload')
         const current = structuredClone((entry.options.config ?? {}) as Record<string, unknown>)
-        const inherited = this.inherited(entry, loadProfileDirectory('tzs', this.ownerContext.profileContext.dir, this.ownerContext.profileContext.installAnchor))
+        const profile = this.ownerContext.profileContext
+        const loaded = loadProfileDirectory('tzs', profile.dir, profile.installAnchor, { resolveBundle: profile.resolveBundle })
+        const inherited = this.inherited(entry, loaded)
         const next = change(current, inherited)
         const fiber = entry.fiber
         if (fiber.state !== FiberState.ACTIVE) throw new Error('Configuration plugin is no longer active')
@@ -130,8 +132,6 @@ export class ConfigEditor extends Service {
           expression.tag = 'tag:yaml.org,2002:js'
           return expression
         } })
-        const profile = this.ownerContext.profileContext
-        const loaded = loadProfileDirectory('tzs', profile.dir, profile.installAnchor)
         const patches = readProfilePatches('tzs', profile, { ...loaded, patches: parseEntryYaml(String(document)) as PatchOptions[] })
         const effective = flatten(composeEntries([patches])).find(row => row.id === entry.options.id)
         if (!isDeepStrictEqual(effective?.config ?? {}, next)) {

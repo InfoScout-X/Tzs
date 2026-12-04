@@ -229,6 +229,18 @@ export class PermissionPresetService extends TypertRemoteService {
       throw new Error('permission: composed sandbox and approval defaults match no preset; configure defaultPreset explicitly')
     }
     this.resolve(defaultPreset)
+    // Validate a volatile edit before ConfigEditor writes the profile patch.
+    const owner = ctx.fiber
+    ctx.on('internal/config', (fiber, next) => {
+      const raw: unknown = next()
+      if (fiber !== owner) return raw
+      const candidate = PermissionPresetService.Config(raw as Record<string, unknown>)
+      const preset = candidate.defaultPreset.get()
+      if (preset !== undefined && !Object.hasOwn(candidate.presets, preset)) {
+        throw new Error(`permission: unknown default preset "${preset}"`)
+      }
+      return raw
+    })
     this.defaultSettings = () => {
       const defaultPreset = config.defaultPreset.get() ?? inferredDefault
       if (!Object.hasOwn(this.presets, defaultPreset)) throw new Error(`permission: unknown default preset "${defaultPreset}"`)

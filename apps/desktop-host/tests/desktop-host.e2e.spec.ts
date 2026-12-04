@@ -332,6 +332,73 @@ describe('@tzs/desktop-host child-process E2E', () => {
     expect((await host.waitForExit()).code).toBe(0)
   })
 
+  it('serves the permission catalog and persists valid new-session defaults through the desktop RPC', async () => {
+    const stateDir = makeScratchDir()
+    const workspaceDir = join(stateDir, 'workspace')
+    mkdirSync(workspaceDir, { recursive: true })
+    const launch = async () => {
+      const host = spawnDesktopHost(['--state-dir', stateDir, launchSecretArgument(SECRET)])
+      await host.waitForMessage((msg) => isMessageType(msg, 'starting'))
+      host.child.send({ type: 'secret', secret: SECRET })
+      const { url, token } = await host.waitForMessage((msg) => isMessageType(msg, 'url')) as { url: string; token: string }
+      const rpc = (method: string, args: object) => apiFetch(url, token, '/api/' + method, {
+        method: 'POST',
+        body: JSON.stringify({ type: 'client-request', rpcId: method, method, payload: { args } }),
+      })
+      const create = async () => {
+        const response = await rpc('session/create', { request: { cwd: workspaceDir } })
+        const body = await response.json()
+        expect(body, JSON.stringify(body)).toMatchObject({ result: { ok: true, value: { sessionId: expect.any(String) } } })
+        return String(body.result.value.sessionId)
+      }
+      const currentPreset = async (id: string) => {
+        const response = await apiFetch(url, token, '/api/v1/sessions/' + id)
+        expect(response.status).toBe(200)
+        return (await response.json()).permissionPreset
+      }
+      return { host, rpc, create, currentPreset }
+    }
+
+    const first = await launch()
+    const catalog = await first.rpc('permissionPresets/catalog', {})
+    expect(catalog.status).toBe(200)
+    expect(await catalog.json()).toMatchObject({
+      result: { ok: true, value: {
+        defaultPreset: 'workspace-write',
+        defaultOptions: expect.arrayContaining([{ value: 'danger-full-access', name: expect.any(String), description: expect.any(String) }]),
+      } },
+    })
+    const existing = await first.create()
+    expect(await first.currentPreset(existing)).toBe('workspace-write')
+    const description = await (await first.rpc('settings/describe', {})).json()
+    const permission = description.result.value.namespaces.find((entry: { ns: string }) => entry.ns === 'permission')
+    expect(permission).toMatchObject({ revision: expect.any(Number) })
+    const update = (value: string, expectedRevision: number) => first.rpc('settings/mutate', {
+      ns: 'permission', ops: [{ op: 'set', path: ['defaultPreset'], value }], expectedRevision,
+    })
+    const accepted = await (await update('danger-full-access', permission.revision)).json()
+    expect(accepted, JSON.stringify(accepted)).toMatchObject({
+      result: { ok: true, value: { value: { defaultPreset: 'danger-full-access' }, revision: expect.any(Number) } },
+    })
+    const patch = join(stateDir, 'profiles', 'desktop', 'cordis.patch.yml')
+    const saved = readFileSync(patch, 'utf8')
+    const rejected = await (await update('not-a-preset', accepted.result.value.revision)).json()
+    expect(rejected, JSON.stringify(rejected)).toMatchObject({ result: { ok: false } })
+    expect(readFileSync(patch, 'utf8')).toBe(saved)
+    expect(await first.currentPreset(existing)).toBe('workspace-write')
+    expect(await first.currentPreset(await first.create())).toBe('full-access')
+    first.host.child.send({ type: 'shutdown' })
+    expect((await first.host.waitForExit()).code).toBe(0)
+
+    const reopened = await launch()
+    const after = await (await reopened.rpc('permissionPresets/catalog', {})).json()
+    expect(after).toMatchObject({ result: { ok: true, value: { defaultPreset: 'danger-full-access' } } })
+    expect(await reopened.currentPreset(existing)).toBe('workspace-write')
+    expect(await reopened.currentPreset(await reopened.create())).toBe('full-access')
+    reopened.host.child.send({ type: 'shutdown' })
+    expect((await reopened.host.waitForExit()).code).toBe(0)
+  })
+
   it('lists and renames the same persisted Direct Chat session across REST and Typert', async () => {
     const stateDir = makeScratchDir()
     const workspaceDir = join(stateDir, 'workspace')

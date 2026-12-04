@@ -397,6 +397,8 @@ export interface DirectChatServiceOptions {
   readonly llmService?: LlmService
   /** Mount optional host-owned runtime plugins on this session context. */
   readonly configureContext?: (context: Context) => Promise<void>
+  /** Reads the desktop-wide permission default only when creating a new session. */
+  readonly defaultPermissionPreset?: () => PermissionPreset
   readonly approvalTimeoutMs?: number
   readonly checkpoints?: TurnCheckpointRecorder
   readonly byok?: Pick<ByokRuntime, 'takeFailure'>
@@ -1971,7 +1973,7 @@ export class DirectChatService {
       provider,
       modelId,
       reasoningEffort: input.reasoningEffort ?? defaultConfig?.reasoningEffort,
-      permissionPreset: input.permissionPreset ?? 'workspace-write',
+      permissionPreset: input.permissionPreset ?? this.options.defaultPermissionPreset?.() ?? 'workspace-write',
       maxSteps: Math.max(1, Math.min(200, input.maxSteps ?? DEFAULT_DIRECT_CHAT_MAX_STEPS)),
       turnState: 'idle',
       messageCount: 0,

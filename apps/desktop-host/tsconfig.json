@@ -76,6 +76,13 @@
     { "path": "../../packages/typert/registry" },
     { "path": "../../packages/platform/typert-protocol" },
     { "path": "../../packages/typert/loader" },
+    { "path": "../../packages/shell/bash-sandbox" },
+    { "path": "../../packages/interaction/permission-presets" },
+    { "path": "../../packages/shell/pwsh-sandbox" },
+    { "path": "../../packages/sandbox/sandbox-local" },
+    { "path": "../../packages/sandbox/sandbox-policy" },
+    { "path": "../../packages/subprocess/subprocess-local" },
+    { "path": "../../packages/interaction/user-approval" },
     { "path": "../../packages/lsp/lsp-stdio" }
   ]
 }

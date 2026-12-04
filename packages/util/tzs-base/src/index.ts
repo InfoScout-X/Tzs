@@ -38,6 +38,15 @@ export const TZS_BASE_ROW_IDS = [
   'tzs-base:commands',
   'tzs-base:agents',
   'tzs-base:agent-loop',
+  // The permission rows carry bare ids: a settings namespace is published under its row id, and
+  // `ui-permission-presets` asks for `permission` verbatim.
+  'subprocess',
+  'sandbox',
+  'sandbox-policy',
+  'pwsh-sandbox',
+  'bash-sandbox',
+  'approval',
+  'permission',
   'tzs-base:typert',
   'tzs-base:remote-access',
   'tzs-base:session-persistence',
