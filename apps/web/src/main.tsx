@@ -15,6 +15,7 @@ import { bootClient } from '@tzs/client-web/src/boot-client.ts'
 import { mountClient } from '@tzs/client-web/src/mount.ts'
 import { installHostTransport } from './api/host-transport.ts'
 import { mountWave2Seats } from './plugins/wave2-seats.tsx'
+import { mountSuperAgentSeat } from './plugins/superagent-seat.tsx'
 import { mountHostClientPlugins } from './plugins/kernel-plugins.ts'
 import { mountIconSprite } from './brand/icon-sprite.ts'
 import { TzsBrandPlugin } from './brand/TzsBrand.tsx'
@@ -84,6 +85,7 @@ async function boot(container: HTMLElement): Promise<void> {
       await bootClient({ ctx, modules: prepared.modules, manifest: prepared.manifest })
       ctx.plugin(TzsBrandPlugin)
       mountWave2Seats(ctx, connection)
+      mountSuperAgentSeat(ctx, connection)
       await mountClient(ctx, container)
       // The Host leaves every row outside the first screen's closure out of the initial
       // batches; releasing them here (and again on the first gesture, so a slow import

@@ -8,8 +8,10 @@ import { asRecord } from './values.ts'
 
 const MiB = 1024 * 1024
 const chunkBytes = 64 * 1024
-// Amortize zlib/JS handoffs without increasing any frame, line, or total limit.
 const zstdChunkBytes = 256 * 1024
+// Stay below half Node's default Buffer pool so zlib's short-lived index chunks
+// can share pooled backing storage instead of each getting an external allocation.
+const zstdIndexChunkBytes = 4 * 1024 - 1
 // Retain enough bytes for a 280-unit preview even when every character is escaped.
 const indexStringBytes = 2048
 const jsonEscapes = [34, 47, 92, 98, 102, 110, 114, 116]
@@ -85,8 +87,8 @@ function* zstdFrames(data: Buffer): Generator<Buffer> {
   }
 }
 
-async function scanDecodedFrames(data: Buffer, consume: (chunk: Buffer) => void): Promise<void> {
-  const stream = createZstdDecompress({ chunkSize: zstdChunkBytes, params: { [constants.ZSTD_d_windowLogMax]: 23 } })
+async function scanDecodedFrames(data: Buffer, consume: (chunk: Buffer) => void, chunkSize: number): Promise<void> {
+  const stream = createZstdDecompress({ chunkSize, params: { [constants.ZSTD_d_windowLogMax]: 23 } })
   let rejectWrite: ((cause: Error) => void) | undefined
   let frameBytes = 0
   // The same decoder serves each frame. Consume output directly to avoid an iterator's
@@ -230,7 +232,7 @@ export async function scanSessionLog(path: string, visit: (event: unknown) => vo
       }
     }
     if (compressed) {
-      await scanDecodedFrames(await readPinned(file, snapshot.size), consumeChunk)
+      await scanDecodedFrames(await readPinned(file, snapshot.size), consumeChunk, previewOnly ? zstdIndexChunkBytes : zstdChunkBytes)
     } else {
       const chunks = file.createReadStream({ end: snapshot.size - 1, highWaterMark: chunkBytes, autoClose: false })
       for await (const chunk of chunks) consumeChunk(chunk as Buffer)
