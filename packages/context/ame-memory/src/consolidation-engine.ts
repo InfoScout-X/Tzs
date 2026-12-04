@@ -121,9 +121,45 @@ function latestAccess(entries: readonly MemoryEntry[]): string | null {
   return best
 }
 
+const sentenceSegments = new Intl.Segmenter('und', { granularity: 'sentence' })
+const wordSegments = new Intl.Segmenter('und', { granularity: 'word' })
+const SUMMARY_LENGTH = 480
+const SUMMARY_SENTENCES = 4
+
+function extractSummary(excerpts: readonly string[]): string {
+  const sentences = dedupe(excerpts.flatMap(excerpt =>
+    [...sentenceSegments.segment(excerpt)].map(({ segment }) => segment.trim()).filter(Boolean),
+  ))
+  const frequency = new Map<string, number>()
+  const candidates = sentences.map((text, index) => {
+    // Group equivalent batch annotations without discarding punctuation or comparison signs.
+    const topic = text.toLowerCase().replace(/(\bbatch\s+|批次\s*)\p{Nd}+(?![\p{L}\p{N}]|[.,]\p{Nd})/gu, '$1#')
+    const terms = new Set([...wordSegments.segment(topic)].filter(word => word.isWordLike).map(word => word.segment))
+    for (const term of terms) frequency.set(term, (frequency.get(term) ?? 0) + 1)
+    return { index, text, terms, topic }
+  })
+  const score = (terms: ReadonlySet<string>): number =>
+    [...terms].reduce((sum, term) => sum + Math.log1p(frequency.get(term) ?? 0), 0) / Math.max(terms.size, 1)
+  const ranked = candidates.map(candidate => ({ ...candidate, score: score(candidate.terms) }))
+    .sort((a, b) => b.score - a.score || a.index - b.index)
+  const topics = new Set<string>()
+  const selected: typeof ranked = []
+  let length = 0
+  for (const candidate of ranked) {
+    const nextLength = length + (selected.length === 0 ? 0 : 1) + candidate.text.length
+    if (nextLength > SUMMARY_LENGTH || topics.has(candidate.topic)) continue
+    selected.push(candidate)
+    topics.add(candidate.topic)
+    length = nextLength
+    if (selected.length === SUMMARY_SENTENCES) break
+  }
+  // A single long sentence may carry an exception or a negation at the end.
+  if (selected.length === 0) return ranked[0]?.text ?? ''
+  return selected.sort((a, b) => a.index - b.index).map(({ text }) => text).join(' ')
+}
+
 /**
- * Default merge summarizer: concatenates distinct excerpts in creation order and joins distinct
- * `valueText`s. Deterministic, allocation-only, and safe to run without any model call.
+ * Extract representative sentences about recurring topics while retaining the original evidence.
  * @param entries - decayed entries inside one consolidation group.
  * @returns refined excerpt plus an optional merged value.
  */
@@ -132,10 +168,7 @@ export function defaultConsolidationSummary(entries: readonly MemoryEntry[]): Co
     const byTime = compareText(left.createdAt, right.createdAt)
     return byTime === 0 ? compareText(left.id, right.id) : byTime
   })
-  const excerpts = dedupe(ordered.map(entry => entry.excerpt.trim()))
-  const joined = excerpts.join(' | ')
-  const excerpt =
-    joined.length <= MAX_EXCERPT_LENGTH ? joined : `${joined.slice(0, MAX_EXCERPT_LENGTH - 1).trimEnd()}…`
+  const excerpt = extractSummary(ordered.map(entry => entry.excerpt))
   const values = dedupe(
     ordered.map(entry => (entry.valueText === null ? '' : entry.valueText.trim())).filter(value => value.length > 0),
   )

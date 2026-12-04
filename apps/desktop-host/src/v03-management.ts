@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ApiError, invalidParams } from '@tzs/contracts'
-import { MEMORY_ENTRY_SELECT, rowToMemoryEntry, type AmeMemoryStore, type MemoryEntryRow } from '@tzs/ame-memory'
+import { buildLikePattern, MEMORY_ENTRY_SELECT, rowToMemoryEntry, type AmeMemoryStore, type MemoryEntryRow } from '@tzs/ame-memory'
 import type { V03ManagementPort } from '@tzs/api'
 import { buildDoctorBundle, runDoctorChecks } from '@tzs/doctor'
 
@@ -26,16 +26,24 @@ export function memoryManagement(store: AmeMemoryStore): V03ManagementPort['memo
     return entry
   }
   return {
-    entries(scope, limit, cursor, memoryId) {
+    entries(scope, limit, cursor, memoryId, query) {
       if (memoryId !== undefined) {
         return { items: [scopedEntry(scope, memoryId)], history: store.getMemoryTimeline(memoryId), nextCursor: null }
       }
       const pos = cursor === undefined ? undefined : after(cursor)
+      // Retrieval runs here, on the Host, so a match past the first page is still returned.
+      // `excerpt` only: the Inspector shows excerpts, and a row matching on entity or attribute
+      // alone would look like a bug next to its excerpt. Archived rows stay visible on purpose —
+      // a consolidation source must remain findable so it can be inspected and undone.
+      // shortcut: unindexed LIKE per page; add an FTS-backed path if a scope outgrows a few thousand rows.
+      const pattern = query === undefined ? undefined : buildLikePattern(query)
       const rows = store.all<MemoryEntryRow>(
         `SELECT ${MEMORY_ENTRY_SELECT} FROM memory_entry WHERE scope = ?
+          ${pattern === undefined ? '' : "AND excerpt LIKE ? ESCAPE '\\'"}
           ${pos === undefined ? '' : 'AND (created_at < ? OR (created_at = ? AND id > ?))'}
           ORDER BY created_at DESC, id ASC LIMIT ?`,
-        scope, ...(pos === undefined ? [] : [pos.at, pos.at, pos.id]), limit + 1,
+        scope, ...(pattern === undefined ? [] : [pattern]),
+        ...(pos === undefined ? [] : [pos.at, pos.at, pos.id]), limit + 1,
       )
       const items = rows.slice(0, limit).map(rowToMemoryEntry)
       const last = items.at(-1)

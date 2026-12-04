@@ -25,7 +25,11 @@ const browserIo = ['packages/agent/agent-loop/tests/s7-browser-use-and-lsp.spec.
 const archivePerformance = ['packages/session-query/session-paged-reader/tests/paged-reader.spec.ts']
 
 // Contract, conformance and e2e run under their own configs.
-const exclude = ['**/node_modules/**', '**/lib/**', '**/*.contract.spec.ts', '**/*.conformance.spec.ts', '**/*.e2e.spec.ts']
+// `*.desktop.spec.ts` needs a local Electron and its own config (vitest.desktop.config.ts); never run it here.
+const exclude = [
+  '**/node_modules/**', '**/lib/**', '**/*.contract.spec.ts', '**/*.conformance.spec.ts', '**/*.e2e.spec.ts',
+  '**/*.desktop.spec.ts',
+]
 
 export default defineConfig({
   plugins: [standardDecoratorPlugin(), tsconfigPaths({ projects: ['./tsconfig.base.json'] })],

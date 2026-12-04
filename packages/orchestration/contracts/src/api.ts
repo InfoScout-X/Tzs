@@ -120,6 +120,8 @@ export const MemorySearchQuery = z.strictObject({
   q: z.string().max(1_000).optional(),
   scope: z.string().min(1).max(200).optional(),
   limit: z.coerce.number().int().min(1).max(MAX_PAGE_LIMIT).optional(),
+  cursor: z.string().min(1).max(1024).optional(),
+  includeArchived: z.enum(['true', 'false']).transform(value => value === 'true').optional(),
 })
 
 /** Inferred query of `GET /memory/search`. */

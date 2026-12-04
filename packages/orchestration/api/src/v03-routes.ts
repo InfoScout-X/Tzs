@@ -61,7 +61,7 @@ export interface V03ManagementPort {
     mutate(input: AutoloopMutation, actor: Principal): unknown
   }
   readonly memory: {
-    entries(scope: string, limit: number, cursor?: string, memoryId?: string): unknown
+    entries(scope: string, limit: number, cursor?: string, memoryId?: string, query?: string): unknown
     stats(scope: string): unknown
     mutate(input: MemoryMutation, actor: Principal): unknown
   }
@@ -264,7 +264,9 @@ export async function routeV03(
       const selected = scope(query.get('scope'))
       if (name === 'stats') return reply(host.memory.stats(selected))
       const limit = integer('limit', query.get('limit') ?? '25', 1, 100)
-      return reply(host.memory.entries(selected, limit, query.get('cursor') ?? undefined, query.get('memoryId') ?? undefined))
+      const q = query.get('q') ?? undefined
+      return reply(host.memory.entries(selected, limit, query.get('cursor') ?? undefined, query.get('memoryId') ?? undefined,
+        q === undefined ? undefined : string('q', q, 1_000)))
     }
     if (group === 'diagnostics') return reply(await (method === 'POST' ? host.diagnostics.bundle() : host.diagnostics.checks()))
     host.killCua()

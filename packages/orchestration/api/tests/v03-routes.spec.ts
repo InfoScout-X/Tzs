@@ -118,7 +118,10 @@ describe('Wave 2 management routes', () => {
   it('requires a scope on memory reads and writes', async () => {
     expect((await call('memory/entries')).status).toBe(400)
     expect((await call('memory/entries?scope=one&limit=10')).status).toBe(200)
-    expect(services.memory.entries).toHaveBeenCalledWith('one', 10, undefined, undefined)
+    expect(services.memory.entries).toHaveBeenCalledWith('one', 10, undefined, undefined, undefined)
+    expect((await call('memory/entries?scope=one&q=retry')).status).toBe(200)
+    expect(services.memory.entries).toHaveBeenLastCalledWith('one', 25, undefined, undefined, 'retry')
+    expect((await call('memory/entries?scope=one&q=%20')).status).toBe(400)
     expect((await call('memory/stats?scope=one')).status).toBe(200)
     for (const action of ['pin', 'archive', 'rollback', 'consolidate']) {
       expect((await call('memory/' + action, 'POST', { memoryId: 'm1', pinned: true })).status).toBe(400)

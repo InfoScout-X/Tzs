@@ -1,14 +1,23 @@
 // 复用形态: F2 | 来源: apps/web/src/api/wave2.ts:176
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
+import type { MemoryHit, Page } from '@tzs/contracts'
 import type { MemoryEntries, MemoryStats, Wave2HostApi } from '../api/wave2.ts'
 
 const display = (value: unknown): string => typeof value === 'string' ? value : JSON.stringify(value) ?? '—'
+
+type SearchRow = MemoryEntries['items'][number] | (Pick<MemoryHit, 'status' | 'excerpt' | 'version'> & { readonly id: string })
+
+interface Found extends Page<SearchRow> {
+  readonly key: string
+}
 
 export function MemoryInspector({ api, zh }: { readonly api: Wave2HostApi; readonly zh: boolean }): React.ReactElement {
   const [draft, setDraft] = useState('')
   const [scope, setScope] = useState('')
   const [filter, setFilter] = useState('')
-  const [data, setData] = useState<MemoryEntries>()
+  const [fullText, setFullText] = useState(false)
+  const [includeArchived, setIncludeArchived] = useState(false)
+  const [loaded, setLoaded] = useState<Found>()
   const [stats, setStats] = useState<MemoryStats>()
   const [detail, setDetail] = useState<MemoryEntries>()
   const [selected, setSelected] = useState<string>()
@@ -18,13 +27,44 @@ export function MemoryInspector({ api, zh }: { readonly api: Wave2HostApi; reado
   const [message, setMessage] = useState('')
   const [merges, setMerges] = useState<Readonly<Record<string, readonly string[]>>>({})
   const [sourceRows, setSourceRows] = useState<MemoryEntries['items']>([])
+  const sequence = useRef(0)
+
+  const query = filter.trim()
+  const useFullText = fullText && query !== ''
+  const normalizedQuery = query.normalize('NFC')
+  const key = JSON.stringify([scope, useFullText ? normalizedQuery : normalizedQuery.toLowerCase(), useFullText, useFullText && includeArchived])
+  // Keep the plain call shape for an unfiltered load; the trailing arguments only appear when used.
+  const load = async (signal?: AbortSignal, cursor?: string): Promise<Page<SearchRow>> => {
+    if (useFullText) {
+      const page = await api.searchMemory(scope, query, includeArchived, signal, cursor)
+      return { ...page, items: page.items.map(({ memoryId, status, excerpt, version }) => ({ id: memoryId, status, excerpt, version })) }
+    }
+    return query === '' && cursor === undefined
+      ? api.memoryEntries(scope, signal)
+      : api.memoryEntries(scope, signal, undefined, cursor, query === '' ? undefined : query)
+  }
 
   useEffect(() => {
     if (!scope) return
     const abort = new AbortController()
-    void Promise.all([api.memoryEntries(scope, abort.signal), api.memoryStats(scope, abort.signal)]).then(([entries, totals]) => {
-      if (!abort.signal.aborted) { setData(entries); setStats(totals) }
-    }, () => { if (!abort.signal.aborted) setError(zh ? '无法加载记忆。' : 'Could not load memories.') })
+    const mine = sequence.current + 1
+    sequence.current = mine
+    setLoaded(undefined)
+    setError('')
+    void load(abort.signal).then(
+      entries => { if (!abort.signal.aborted && sequence.current === mine) setLoaded({ ...entries, key }) },
+      () => { if (!abort.signal.aborted && sequence.current === mine) setError(zh ? '无法检索记忆。' : 'Could not search memories.') },
+    )
+    return () => abort.abort()
+  }, [api, key, revision, zh])
+
+  useEffect(() => {
+    if (!scope) return
+    const abort = new AbortController()
+    void api.memoryStats(scope, abort.signal).then(
+      totals => { if (!abort.signal.aborted) setStats(totals) },
+      () => { if (!abort.signal.aborted) setError(zh ? '无法加载记忆。' : 'Could not load memories.') },
+    )
     return () => abort.abort()
   }, [api, scope, revision, zh])
 
@@ -55,12 +95,13 @@ export function MemoryInspector({ api, zh }: { readonly api: Wave2HostApi; reado
       setError(zh ? '记忆操作失败。' : 'Memory operation failed.')
     } finally { setBusy(false) }
   }
-  const entries = data?.items.filter(row => row.scope === scope && row.excerpt.toLowerCase().includes(filter.trim().toLowerCase())) ?? []
+  const shown = loaded?.key === key ? loaded : undefined
+  const entries = shown?.items.filter(row => !('scope' in row) || row.scope === scope) ?? []
   const selectedEntry = detail?.items.find(entry => entry.id === selected && entry.scope === scope)
-  const cursor = data?.nextCursor
+  const cursor = shown?.nextCursor ?? null
   const sources = selectedEntry === undefined ? [] : sourceRows.length > 0
     ? sourceRows.filter(source => source.scope === scope && source.consolidatedInto === selectedEntry.id)
-    : (data?.items ?? []).filter(source => source.consolidatedInto === selectedEntry.id)
+    : entries.filter(source => 'consolidatedInto' in source && source.consolidatedInto === selectedEntry.id)
 
   return <section className="tzs-settings-card tzs-wave2-panel" aria-label={zh ? '记忆检查器' : 'Memory inspector'}>
     <strong>{zh ? '记忆检查器' : 'Memory inspector'}</strong>
@@ -68,15 +109,20 @@ export function MemoryInspector({ api, zh }: { readonly api: Wave2HostApi; reado
       event.preventDefault()
       const value = draft.normalize('NFC').trim()
       if (!value) return
-      setData(undefined); setStats(undefined); setDetail(undefined); setSelected(undefined); setMerges({}); setSourceRows([])
+      setLoaded(undefined); setStats(undefined); setDetail(undefined); setSelected(undefined); setMerges({}); setSourceRows([])
       setError(''); setMessage(''); setScope(value); setRevision(current => current + 1)
     }}>
       <label>{zh ? '作用域' : 'Scope'} <input required value={draft} onChange={event => setDraft(event.target.value)} /></label>
       <button disabled={busy} type="submit">{zh ? '加载记忆' : 'Load memories'}</button>
     </form>
     {scope && <div className="tzs-wave2-controls">
-      <label>{zh ? '筛选已加载条目' : 'Filter loaded entries'} <input value={filter} onChange={event => setFilter(event.target.value)} /></label>
-      <button disabled={busy || data === undefined} type="button" onClick={() => void run(async () => {
+      <label>{zh ? '检索记忆' : 'Search memories'} <input value={filter} onChange={event => setFilter(event.target.value)} /></label>
+      <label>{zh ? '检索方式' : 'Search mode'} <select value={fullText ? 'full-text' : 'excerpt'} onChange={event => setFullText(event.target.value === 'full-text')}>
+        <option value="excerpt">{zh ? '摘要筛选' : 'Filter excerpts'}</option>
+        <option value="full-text">{zh ? '全文检索' : 'Full-text search'}</option>
+      </select></label>
+      {fullText && <label><input type="checkbox" checked={includeArchived} onChange={event => setIncludeArchived(event.target.checked)} /> {zh ? '包含归档' : 'Include archived'}</label>}
+      <button disabled={busy || shown === undefined} type="button" onClick={() => void run(async () => {
         const result = await api.consolidateMemory(scope)
         setMerges(previous => ({ ...previous, ...Object.fromEntries(result.map(item => [item.consolidatedEntryId, item.archivedEntryIds])) }))
         const ids = result.map(item => item.consolidatedEntryId)
@@ -91,26 +137,36 @@ export function MemoryInspector({ api, zh }: { readonly api: Wave2HostApi; reado
         setMerges(previous => Object.fromEntries(Object.entries(previous).filter(([item]) => item !== id)))
       })}>{zh ? '撤销合并' : 'Undo consolidation'}</button>
     </div>)}
-    {data !== undefined && entries.length === 0 && <p>{zh ? '当前没有匹配条目。' : 'No matching entries.'}</p>}
+    {shown !== undefined && entries.length === 0 && <p>{zh ? '当前没有匹配条目。' : 'No matching entries.'}</p>}
     {entries.map(row => <article key={row.id} className="tzs-wave2-row">
       <p>{row.excerpt}</p>
       <div className="tzs-wave2-controls">
         <span>{row.status} · v{row.version}</span>
-        <label>{zh ? '热度' : 'Retention'} <progress max={1} value={Math.max(0, Math.min(1, row.decayScore))} /></label>
-        <button disabled={busy || row.status === 'archived'} type="button"
-          onClick={() => void run(async () => { await api.pinMemory(scope, row.id, !row.pinned) })}>
-          {row.pinned ? (zh ? '取消固定' : 'Unpin') : (zh ? '固定' : 'Pin')}
-        </button>
-        <button disabled={busy || row.status === 'archived'} type="button"
-          onClick={() => void run(async () => { await api.archiveMemory(scope, row.id) })}>{zh ? '归档' : 'Archive'}</button>
+        {'decayScore' in row && <>
+          <label>{zh ? '热度' : 'Retention'} <progress max={1} value={Math.max(0, Math.min(1, row.decayScore))} /></label>
+          <button disabled={busy || row.status === 'archived'} type="button"
+            onClick={() => void run(async () => { await api.pinMemory(scope, row.id, !row.pinned) })}>
+            {row.pinned ? (zh ? '取消固定' : 'Unpin') : (zh ? '固定' : 'Pin')}
+          </button>
+          <button disabled={busy || row.status === 'archived'} type="button"
+            onClick={() => void run(async () => { await api.archiveMemory(scope, row.id) })}>{zh ? '归档' : 'Archive'}</button>
+        </>}
         <button disabled={busy} type="button" onClick={() => { if (selected !== row.id) { setDetail(undefined); setSelected(row.id) } }}>
           {zh ? '版本历史' : 'History'}
         </button>
       </div>
     </article>)}
     {cursor && <button type="button" disabled={busy} onClick={() => void run(async () => {
-      const next = await api.memoryEntries(scope, undefined, undefined, cursor)
-      setData(previous => ({ ...next, items: [...(previous?.items ?? []), ...next.items] }))
+      const mine = sequence.current
+      try {
+        const next = await load(undefined, cursor)
+        if (sequence.current !== mine) return
+        setLoaded(previous => previous?.key === key && previous.nextCursor === cursor
+          ? { ...next, key, items: [...previous.items, ...next.items] }
+          : previous)
+      } catch (failure) {
+        if (sequence.current === mine) throw failure
+      }
     }, false)}>{zh ? '加载更多' : 'Load more'}</button>}
     {selectedEntry && <section className="tzs-wave2-row" aria-label={zh ? '记忆变更记录' : 'Memory operation history'}>
       <strong>{selectedEntry.excerpt}</strong>
