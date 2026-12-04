@@ -448,12 +448,27 @@ const STATUS_TAG_KEYS = {
 
 /** A selected bundle the Host reports an error for is not running when none of its rows has a live entry. */
 function packageStatus(pkg: PackageView): PackageStatus {
+  if (pkg.enabled && pkg.desktop?.state === 'failed') return 'problem'
   if (pkg.enabled && pkg.error !== undefined && pkg.rows.every(row => row.entryId === undefined)) return 'not-running'
   if (pkg.error !== undefined || (pkg.enabled && pkg.rows.some(row => row.phase === 'failed'))) return 'problem'
   return pkg.enabled ? 'running' : 'disabled'
 }
 
-/** The danger tag a status carries. */
+/** Desktop cards distinguish a selected plugin from one the Host reports as running. */
+function DesktopStatus({ pkg, t }: { readonly pkg: PackageView; readonly t: Translate }): ReactNode {
+  if (pkg.desktop === undefined) return null
+  const state = pkg.desktop.state
+  if (state === 'failed' && pkg.enabled) return <Tag tone="danger">{t('statusProblem')}</Tag>
+  if (state === 'unloading') return <Tag tone="warning">{t('desktopStopping')}</Tag>
+  if (!pkg.enabled || state === 'disabled') return <Tag tone="neutral">{t('desktopOff')}</Tag>
+  if (state === 'active') return <Tag tone="success">{t('desktopActive')}</Tag>
+  if (state === 'host_loading' || state === 'client_mounting' || state === 'preflight_checking') {
+    return <Tag tone="warning">{t('desktopStarting')}</Tag>
+  }
+  return <Tag tone="neutral">{t('statusNotRunning')}</Tag>
+}
+
+/** The danger tag the profile status carries. */
 function StatusTag({ status, t }: { readonly status: PackageStatus; readonly t: Translate }): ReactNode {
   const key = STATUS_TAG_KEYS[status]
   return key === undefined ? null : <Tag className={css.statusTag} tone="danger">{t(key)}</Tag>
@@ -595,13 +610,15 @@ function PackageCard({ pkg, t, resolveText, busy, highlighted, newer, onOpen, on
         tags={(
           <>
             {beta ? <Tag className={css.statusTag} tone="info">{t('statusBeta')}</Tag> : null}
-            <StatusTag status={status} t={t} />
+            {pkg.desktop === undefined ? <StatusTag status={status} t={t} /> : <DesktopStatus pkg={pkg} t={t} />}
+            {pkg.desktop !== undefined && pkg.version !== undefined ? <Tag tone="quiet">{pkg.version}</Tag> : null}
             {pkg.availability === 'missing' ? <Tag className={css.statusTag}>{t(pkg.installed ? 'statusMissingFiles' : 'statusNotInstalled')}</Tag> : null}
             {updateAvailable(pkg) || newer !== undefined ? <Tag className={css.statusTag} tone="info">{t('statusUpdateAvailable')}</Tag> : null}
           </>
         )}
         description={description}
-        end={<EnableSwitch pkg={pkg} title={title} t={t} busy={busy} onSetEnabled={onSetEnabled} />}
+        end={pkg.desktop?.kind === 'builtin' ? <Tag>{t('desktopBuiltin')}</Tag> :
+          <EnableSwitch pkg={pkg} title={title} t={t} busy={busy} onSetEnabled={onSetEnabled} />}
       />
       <MetadataError error={pkg.meta?.error} t={t} />
       {/* The card names an incompatibility without its requirement list; the page lists them. */}
@@ -820,7 +837,8 @@ function PackageDetail({
                 </Button>
               )
               : null}
-            <EnableSwitch pkg={pkg} title={title} t={t} busy={busy} onSetEnabled={onSetEnabled} />
+            {pkg.desktop?.kind === 'builtin' ? <Tag>{t('desktopBuiltin')}</Tag> :
+              <EnableSwitch pkg={pkg} title={title} t={t} busy={busy} onSetEnabled={onSetEnabled} />}
           </div>
         )}
       />
@@ -829,7 +847,7 @@ function PackageDetail({
           <h3 className={css.detailTitle}>{title}</h3>
           {pkg.version === undefined ? null : <Tag className={css.versionTag} tone="neutral">{t('versionTag', { version: pkg.version })}</Tag>}
           {beta ? <Tag className={css.statusTag} tone="info">{t('statusBeta')}</Tag> : null}
-          <StatusTag status={status} t={t} />
+          {pkg.desktop === undefined ? <StatusTag status={status} t={t} /> : <DesktopStatus pkg={pkg} t={t} />}
           {pkg.availability === 'missing' ? <Tag className={css.statusTag}>{t(pkg.installed ? 'statusMissingFiles' : 'statusNotInstalled')}</Tag> : null}
           {updateAvailable(pkg) || newer !== undefined ? <Tag className={css.statusTag} tone="info">{t('statusUpdateAvailable')}</Tag> : null}
           {renderSlot('plugins.detail.badge', { subject })}
@@ -1612,6 +1630,19 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
   useEffect(() => { if (tab !== selectedTab) setTab(tab) }, [tab, selectedTab, setTab])
   const tabsId = useId()
   const [activation, setActivation] = useState<string | null>(null)
+  const [localPath, setLocalPath] = useState<string | null>(null)
+  const [desktopQuery, setDesktopQuery] = useState('')
+  const { syncDesktopInventory } = props
+  useEffect(() => {
+    if (syncDesktopInventory === undefined) return
+    const timer = setInterval(syncDesktopInventory, 5_000)
+    return () => clearInterval(timer)
+  }, [syncDesktopInventory])
+  const [localPickerBusy, setLocalPickerBusy] = useState(false)
+  const [localPickerFailed, setLocalPickerFailed] = useState(false)
+  const registeringLocal = state.busy.includes('desktop:register-local')
+  const registrationError = localPath !== null && state.notice?.kind === 'failed'
+    && state.notice.action === 'registerLocal' ? noticeText(state.notice, t) : null
   const [headerRef] = useState(props.createHeaderRef)
   useEffect(() => { ensure() }, [ensure])
   // Installation highlights visible cards without changing the user's current page.
@@ -1625,10 +1656,15 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
   }, [highlight, clearHighlight])
   const noticeLine = state.notice === null || state.notice.kind === 'refresh-failed' ? null : noticeText(state.notice, t)
 
-  const listed = state.packages.filter(pkg => !HIDDEN_BUNDLES.has(pkg.name)
+  const listed = state.packages.filter(pkg => (pkg.desktop !== undefined || !HIDDEN_BUNDLES.has(pkg.name))
     && (pkg.listedByDefault !== false || pkg.enabled || pkg.installed || rowsRunning(pkg))
     && (pkg.installed || pkg.official || pkg.error !== undefined))
-  const mine = listed.filter(pkg => !pkg.official)
+  const query = desktopQuery.trim().toLocaleLowerCase()
+  const matchesDesktopSearch = (pkg: PackageView): boolean => query === '' || [
+    pkg.name, packageText(pkg, resolveText).title, pkg.description ?? '',
+  ].some(value => value.toLocaleLowerCase().includes(query))
+  const builtins = listed.filter(pkg => pkg.desktop?.kind === 'builtin')
+  const mine = listed.filter(pkg => !pkg.official && pkg.desktop?.kind !== 'builtin')
   const official = listed.filter(pkg => pkg.official)
   // Both lists read one order over the eligible bundles: the main list holds the always-held ones plus the held-back
   // ones the profile enabled, and the More list holds the eligible ones, so enabling a bundle from the More list pins it
@@ -1756,7 +1792,11 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
                       <span className={css.toolbarLabel}>{t('refresh')}</span>
                     </Button>
                   </Tooltip>
-                  {props.desktopExternalCatalog === true ? null : state.install.requestId === undefined
+                  {props.desktopExternalCatalog === true
+                    ? <Button variant="primary" size="sm" className={css.addButton}
+                      icon={<IconPlusOutlineRegular size={13} />} disabled={!loaded || registeringLocal}
+                      onClick={() => { setLocalPickerFailed(false); props.dismissNotice(); setLocalPath('') }}>{t('addLocalPlugin')}</Button>
+                    : state.install.requestId === undefined
                     ? <AddPluginMenu t={t} disabled={!loaded} openInstall={props.openInstall} renderSlot={renderSlot} />
                     : (
                       <Tooltip label={t('installViewTask')} side="bottom" delayMs={500} focusDelayMs={500} portal disabled={!loaded}>
@@ -1810,7 +1850,7 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
             ) : null}
           </div>
         ) : null}
-        {state.notice === null || noticeLine === null
+        {state.notice === null || noticeLine === null || registrationError !== null
           ? null
           : (
             <Toast
@@ -1884,7 +1924,8 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
           ? <ItemDetail form={formFor(openItem.id)} item={openItem} t={t} renderSlot={renderSlot} onBack={() => { setView({ kind: 'list' }) }} />
           : null}
         {loaded && installedCards
-          ? basicCards.length === 0 && official.length === 0 && mine.length === 0 && state.status !== 'error'
+          ? basicCards.length === 0 && official.length === 0 && mine.length === 0 && builtins.length === 0
+            && props.desktopExternalCatalog !== true && state.status !== 'error'
             ? <div className={css.installedPanel} {...installedPanel}><p className={css.empty}>{t('empty')}</p></div>
             : (
               <div className={css.installedPanel} {...installedPanel}>
@@ -1894,9 +1935,15 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
                   </section>
                 ) : (
                   <>
-                    {renderGroup('basic', t('basicTitle'), basicCards)}
+                    {props.desktopExternalCatalog === true ? (
+                      <input type="search" className={css.desktopSearch} aria-label={t('desktopFind')}
+                        placeholder={t('desktopFind')} value={desktopQuery} onChange={event => setDesktopQuery(event.currentTarget.value)} />
+                    ) : null}
+                    {renderGroup('basic', t('basicTitle'), [...(query === '' ? basicCards : []), ...builtins.filter(matchesDesktopSearch).map(packageCard)])}
                     {renderGroup('extensions', t('extensionsTitle'), extensions.map(packageCard))}
-                    {renderGroup('bundles', t('bundlesTitle'), mine.map(packageCard))}
+                    {renderGroup('bundles', t('bundlesTitle'), mine.filter(matchesDesktopSearch).map(packageCard))}
+                    {props.desktopExternalCatalog === true && query !== '' && ![...builtins, ...mine].some(matchesDesktopSearch)
+                      ? <p className={css.empty} role="status">{t('desktopFindEmpty')}</p> : null}
                   </>
                 )}
                 {/* A failed package read trails the groups it left incomplete: right under the groups on a
@@ -1934,6 +1981,48 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
           onToggleOutput={props.toggleUpdateOutput}
         />
       )}
+      <Modal open={localPath !== null} title={t('addLocalPlugin')} closeLabel={t('cancel')} onClose={() => {
+        if (registeringLocal || localPickerBusy) return
+        props.dismissNotice()
+        setLocalPath(null)
+      }}>
+        <form className={css.localPluginForm} aria-busy={registeringLocal} onSubmit={event => {
+          event.preventDefault()
+          if (!localPath?.trim() || registeringLocal || localPickerBusy) return
+          setLocalPickerFailed(false)
+          void props.registerDesktopPlugin(localPath).then(installed => { if (installed) setLocalPath(null) })
+        }}>
+          <label className={css.installField}>
+            {t('localPluginDirectory')}
+            <input type="text" required data-modal-autofocus value={localPath ?? ''} aria-invalid={registrationError !== null}
+              disabled={registeringLocal || localPickerBusy} onChange={event => {
+                props.dismissNotice()
+                setLocalPickerFailed(false)
+                setLocalPath(event.currentTarget.value)
+              }} />
+          </label>
+          {localPickerFailed ? <p className={css.localPluginError} role="alert">{t('localPluginBrowseFailed')}</p> : null}
+          {registrationError !== null ? <p className={css.localPluginError} role="alert">{registrationError}</p> : null}
+          <div className={css.localPluginActions}>
+            {props.pickDesktopPluginDirectory === undefined ? null : (
+              <Button variant="outline" type="button" disabled={registeringLocal || localPickerBusy} onClick={() => {
+                const pick = props.pickDesktopPluginDirectory
+                if (pick === undefined) return
+                setLocalPickerBusy(true)
+                setLocalPickerFailed(false)
+                void pick().then(path => {
+                  if (path === null) return
+                  props.dismissNotice()
+                  setLocalPath(path)
+                }, () => setLocalPickerFailed(true)).finally(() => setLocalPickerBusy(false))
+              }}>{t('localPluginBrowse')}</Button>
+            )}
+            <Button variant="primary" type="submit" disabled={!localPath?.trim() || registeringLocal || localPickerBusy}>
+              {t(registeringLocal ? 'installingTitle' : 'installRun')}
+            </Button>
+          </div>
+        </form>
+      </Modal>
       <InstallDialog
         install={state.install}
         t={t}

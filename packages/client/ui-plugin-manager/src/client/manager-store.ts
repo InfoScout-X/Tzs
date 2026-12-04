@@ -57,7 +57,7 @@ export function bundleBusy(state: PluginManagerState, packageName: string): bool
 }
 
 /** The action a failed notice names. */
-export type FailedAction = 'enable' | 'disable' | 'uninstall' | 'rowEnable' | 'rowDisable'
+export type FailedAction = 'enable' | 'disable' | 'uninstall' | 'rowEnable' | 'rowDisable' | 'registerLocal'
 
 /** What the last action left to say, shown as a toast; `seq` tells one showing from the next. */
 export type ManagerNotice =
@@ -103,6 +103,7 @@ export interface PackageRow {
 /** One bundle as the page shows it: the Host's bundle joined with the entries its rows run as. */
 export interface PackageView {
   readonly name: string
+  readonly desktop?: { readonly kind: DesktopPluginSummary['kind']; readonly state?: string | undefined }
   /** Official catalog identity is independent of installation and selection. */
   readonly official: boolean
   /** Readable package location, separately from the profile dependency declaration. */
@@ -410,12 +411,16 @@ export interface PluginManagerState {
   readonly update: UpdateState | null
 }
 
-/** Read-only ownership metadata from Desktop's external plugin registry. */
-export interface DesktopExternalPlugin {
+/** Ownership and lifecycle metadata from Desktop's external plugin registry. */
+export interface DesktopPluginSummary {
   readonly id: string
+  readonly name: string
+  readonly kind: 'builtin' | 'external'
   readonly version: string
   readonly description: string
   readonly enabled: boolean
+  readonly state?: string | undefined
+  readonly lastError?: string | undefined
 }
 
 /** The registration-side face the tab's slot entry injects. */
@@ -450,7 +455,10 @@ export interface PluginManagerFace {
   ensure: () => void
   /** Read the Host again, then check every registry package for newer versions. */
   refresh: () => void
+  syncDesktopInventory?: () => void
   openInstall: () => void
+  pickDesktopPluginDirectory?: () => Promise<string | null>
+  registerDesktopPlugin: (path: string) => Promise<boolean>
   /**
    * Open the install dialog with a version the person confirmed elsewhere, such as a Discover entry, and start
    * checking it; the dialog shows no spec form. A hidden installation reopens instead. The registry is asked first for
@@ -761,6 +769,8 @@ export class PluginManagerController {
     configLedger: HostObservable<ConfigLedger>, pluginTabs: HostObservable<readonly PluginTab[]>, resolveText: PluginManagerFace['resolveText'],
   ): PluginManagerFace {
     const details = this.details
+    const catalog = this.ctx.get('desktopExternalPluginCatalog')
+    const pickDirectory = catalog?.pickDirectory
     return {
       resolveText,
       hooks: {
@@ -773,9 +783,24 @@ export class PluginManagerController {
       configForm: id => this.ctx.configForms.get(id),
       ensure: () => { if (this.getSnapshot().status === 'idle') void this.load() },
       refresh: () => { void this.refresh() },
+      ...(catalog === undefined ? {} : { syncDesktopInventory: () => {
+        if (this.getSnapshot().busy.length === 0 && this.inFlight === undefined) void this.load()
+      } }),
       openInstall: () => {
         this.ctx.get('productAnalytics')?.track('plugin_add_button_click', {})
         this.openDialog()
+      },
+      ...(pickDirectory === undefined ? {} : { pickDesktopPluginDirectory: pickDirectory }),
+      registerDesktopPlugin: async (path) => {
+        const desktop = this.ctx.get('desktopExternalPluginCatalog')
+        if (desktop === undefined || !path.trim()) return false
+        let installed = false
+        await this.run('desktop:register-local', { action: 'registerLocal' }, async () => {
+          const plugin = await desktop.registerLocal(path.trim())
+          installed = true
+          this.patch({ highlight: plugin.id })
+        })
+        return installed
       },
       installFrom: ({ spec, registry, title, version }) => {
         // A hidden installation reopens as it is; only one installation runs at a time.
@@ -835,11 +860,18 @@ export class PluginManagerController {
       clearHighlight: () => { if (this.getSnapshot().highlight !== null) this.patch({ highlight: null }) },
       setEnabled: (packageName, enabled) => {
         const pkg = this.getSnapshot().packages.find(pkg => pkg.name === packageName)
+        if (pkg?.desktop?.kind === 'builtin') return
         if (enabled && pkg?.availability === 'missing' && pkg.installTarget !== undefined) {
           this.openCatalogInstall(pkg, pkg.installTarget, true)
           return
         }
         void this.run(packageName, { packageName, action: enabled ? 'enable' : 'disable' }, async () => {
+          const desktop = this.ctx.get('desktopExternalPluginCatalog')
+          if (desktop !== undefined) {
+            await desktop.setEnabled(packageName, enabled)
+            this.trackToggle(packageName, enabled)
+            return
+          }
           const result = await this.ctx.remote.pluginManager.setBundleEnabled(packageName, enabled)
           this.applied(result, packageName)
           if (result.ok && (result.value.application === 'applied' || result.value.application === 'restart-required')) this.trackToggle(packageName, enabled)
@@ -1133,11 +1165,17 @@ export class PluginManagerController {
             this.patch({
               status: 'ready',
               refreshStatus: this.getSnapshot().refreshStatus === 'refreshing' ? 'refreshing' : 'idle',
-              packages: sortPackages(entries.map(entry => packageView({
-                name: entry.id, version: entry.version, description: entry.description,
-                installed: true, enabled: entry.enabled, availability: 'profile', official: false,
-                optional: false, removable: false, readOnlyReason: 'unaddressable', rows: [], overrides: [],
-              }, []))),
+              packages: sortPackages(entries.map(entry => ({
+                ...packageView({
+                  name: entry.id, version: entry.version, description: entry.description,
+                  meta: { title: entry.name || entry.id, description: entry.description },
+                  installed: true, enabled: entry.enabled, availability: entry.kind === 'builtin' ? 'installation' : 'profile',
+                  official: false, optional: false, removable: false, rows: [], overrides: [],
+                  // Unloading can retain the previous error; a stopped plugin must remain restartable.
+                  ...entry.enabled && entry.lastError ? { error: { code: 'operation-error', diagnostic: entry.lastError } } : {},
+                }, []),
+                desktop: { kind: entry.kind, state: entry.state },
+              }))),
             })
           } catch {
             if (generation !== this.generation) return

@@ -30,8 +30,7 @@ import { ExternalClientPluginManager, type ClientPluginLoadState } from './plugi
 const RESYNC_INTERVAL_MS = 5_000
 
 /**
- * Supply the modular Plugins page with Desktop's existing authenticated external registry.
- * The adapter never installs or mutates packages; configuration slots are owned by the plugins.
+ * Connect desktop plugin management to the Host's authenticated local registry. Configuration slots remain plugin-owned.
  */
 export function installDesktopPluginCatalog(ctx: Context, connection: HostConnection): void {
   const client = new TzsHostClient(connection)
@@ -39,12 +38,15 @@ export function installDesktopPluginCatalog(ctx: Context, connection: HostConnec
     const unsubscribe = window.tzsShell?.onHostChanged?.(next => client.updateConnection(next))
     return () => unsubscribe?.()
   }, 'desktop external plugin catalog connection')
+  const shell = window.tzsShell
   ctx.provide('desktopExternalPluginCatalog', {
+    ...(shell?.pickDirectory === undefined ? {} : { pickDirectory: () => shell.pickDirectory() }),
     async list() {
       const { items } = await client.get<{ readonly items: readonly PluginSummary[] }>('/api/v1/plugins')
-      return items.filter(item => item.kind === 'external').map(({ id, version, description, enabled }) =>
-        ({ id, version, description, enabled }))
+      return items
     },
+    registerLocal: path => client.post<PluginSummary>('/api/v1/plugins/register-local', { path }),
+    setEnabled: (id, enabled) => client.post<PluginSummary>('/api/v1/plugins/toggle', { id, enabled }),
   })
 }
 
