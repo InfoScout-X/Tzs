@@ -399,6 +399,9 @@ importers:
       '@tzs/autoloop-kernel':
         specifier: workspace:*
         version: link:../../packages/orchestration/autoloop-kernel
+      '@tzs/bash-sandbox':
+        specifier: workspace:*
+        version: link:../../packages/shell/bash-sandbox
       '@tzs/browser-use':
         specifier: workspace:*
         version: link:../../packages/browser-use/browser-use
@@ -504,6 +507,18 @@ importers:
       '@tzs/outbound-guard':
         specifier: workspace:*
         version: link:../../packages/platform/outbound-guard
+      '@tzs/permission-presets':
+        specifier: workspace:*
+        version: link:../../packages/interaction/permission-presets
+      '@tzs/pwsh-sandbox':
+        specifier: workspace:*
+        version: link:../../packages/shell/pwsh-sandbox
+      '@tzs/sandbox-local':
+        specifier: workspace:*
+        version: link:../../packages/sandbox/sandbox-local
+      '@tzs/sandbox-policy':
+        specifier: workspace:*
+        version: link:../../packages/sandbox/sandbox-policy
       '@tzs/session':
         specifier: workspace:*
         version: link:../../packages/session/session
@@ -540,6 +555,9 @@ importers:
       '@tzs/spill-policy':
         specifier: workspace:*
         version: link:../../packages/spill/spill-policy
+      '@tzs/subprocess-local':
+        specifier: workspace:*
+        version: link:../../packages/subprocess/subprocess-local
       '@tzs/system-prompt':
         specifier: workspace:*
         version: link:../../packages/agent/system-prompt
@@ -567,6 +585,9 @@ importers:
       '@tzs/typert-registry':
         specifier: workspace:*
         version: link:../../packages/typert/registry
+      '@tzs/user-approval':
+        specifier: workspace:*
+        version: link:../../packages/interaction/user-approval
       '@tzs/worker-runtime':
         specifier: workspace:*
         version: link:../../packages/orchestration/worker-runtime
@@ -12244,6 +12265,9 @@ importers:
       '@tzs/api-settings-controller':
         specifier: workspace:*
         version: link:../../api/settings-controller
+      '@tzs/bash-sandbox':
+        specifier: workspace:*
+        version: link:../../shell/bash-sandbox
       '@tzs/client-modules':
         specifier: workspace:*
         version: link:../../client/modules
@@ -12259,6 +12283,18 @@ importers:
       '@tzs/llm':
         specifier: workspace:*
         version: link:../../agent/llm
+      '@tzs/permission-presets':
+        specifier: workspace:*
+        version: link:../../interaction/permission-presets
+      '@tzs/pwsh-sandbox':
+        specifier: workspace:*
+        version: link:../../shell/pwsh-sandbox
+      '@tzs/sandbox-local':
+        specifier: workspace:*
+        version: link:../../sandbox/sandbox-local
+      '@tzs/sandbox-policy':
+        specifier: workspace:*
+        version: link:../../sandbox/sandbox-policy
       '@tzs/session':
         specifier: workspace:*
         version: link:../../session/session
@@ -12271,6 +12307,9 @@ importers:
       '@tzs/settings':
         specifier: workspace:*
         version: link:../../platform/settings
+      '@tzs/subprocess-local':
+        specifier: workspace:*
+        version: link:../../subprocess/subprocess-local
       '@tzs/system-prompt':
         specifier: workspace:*
         version: link:../../agent/system-prompt
@@ -12286,6 +12325,9 @@ importers:
       '@tzs/typert-registry':
         specifier: workspace:*
         version: link:../../typert/registry
+      '@tzs/user-approval':
+        specifier: workspace:*
+        version: link:../../interaction/user-approval
 
   packages/util/values:
     devDependencies:

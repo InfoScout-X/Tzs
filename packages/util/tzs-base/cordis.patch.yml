@@ -56,6 +56,42 @@
     - id: tzs-base:agent-loop
       name: '@tzs/agent-loop'
 
+    # ---- confinement and permission ------------------------------------------------------
+    # `permission` is the settings namespace the General settings row reads, so its row id is
+    # the bare namespace rather than a `tzs-base:` one: `SettingsForms` publishes the row id as
+    # the namespace, and `ui-permission-presets` looks up `permission` verbatim.
+    #
+    # The chain below it is what the preset service injects. It reads the mounted executor's
+    # `sandboxMode` and refuses to compose over an unconfined one, so each platform mounts the
+    # confining executor (`*-sandbox`) rather than `*-local`.
+    - id: subprocess
+      name: '@tzs/subprocess-local'
+
+    - id: sandbox
+      name: '@tzs/sandbox-local'
+
+    - id: sandbox-policy
+      name: '@tzs/sandbox-policy'
+      config:
+        mode: workspace-write
+        workspaceRoot: !!js process.cwd()
+
+    - id: pwsh-sandbox
+      name: '@tzs/pwsh-sandbox'
+      disabled: !!js process.platform !== 'win32'
+
+    - id: bash-sandbox
+      name: '@tzs/bash-sandbox'
+      disabled: !!js process.platform === 'win32'
+
+    - id: approval
+      name: '@tzs/user-approval'
+      config:
+        policy: ask
+
+    - id: permission
+      name: '@tzs/permission-presets'
+
     # ---- remote access, typing and persistence ------------------------------------------
     - id: tzs-base:typert
       name: '@tzs/typert-registry'

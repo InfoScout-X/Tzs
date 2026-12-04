@@ -49,6 +49,14 @@ import {
 } from '@tzs/compat'
 import { LlmService } from '@tzs/llm'
 import ConfigEditor from '@tzs/config-editor'
+import SandboxBashExecutor from '@tzs/bash-sandbox'
+import PermissionPresetService from '@tzs/permission-presets'
+import { TYPERT as permissionPresetsDescriptors } from '@tzs/permission-presets/typert'
+import SandboxPwshExecutor from '@tzs/pwsh-sandbox'
+import LocalSandboxProvider from '@tzs/sandbox-local'
+import SandboxPolicyService from '@tzs/sandbox-policy'
+import LocalSubprocessRuntime from '@tzs/subprocess-local'
+import ApprovalService from '@tzs/user-approval'
 import { ApiError } from '@tzs/contracts'
 import type { CredentialProvider } from '@tzs/credentials'
 import { SessionStore } from '@tzs/session'
@@ -191,6 +199,16 @@ export class DesktopPluginHost {
   }
 
   /** Inspect live state of one plugin by id. */
+  /** Translate the live setting to the existing Direct Chat policy, without loosening unknown bundles. */
+  getDefaultDirectPermissionPreset(): 'read-only' | 'workspace-write' | 'full-access' {
+    const permission = this.ctx?.get('permissionPresets')
+    if (permission === undefined) return 'workspace-write'
+    const preset = permission.resolve(permission.defaultPreset)
+    if (preset.sandbox === 'workspace-write' && preset.approval === 'ask') return 'workspace-write'
+    if (preset.sandbox === 'danger-full-access' && preset.approval === 'never') return 'full-access'
+    return 'read-only'
+  }
+
   getStatus(id: string): LoadedExternalPluginRecord | undefined {
     return this.loader?.getStatus(id)
   }
@@ -405,6 +423,18 @@ export class DesktopPluginHost {
         // and every embedding test. A selected, loadable `tzs-base` replaces all of it (§R1).
         await hostCtx.plugin(SessionStore)
         await hostCtx.plugin(SessionProjectionRegistry)
+        // The confinement chain. `PermissionPresetService` (further down) refuses to compose
+        // over an executor that does not confine, because every preset bundles a sandbox mode,
+        // and it reads that mode from `ctx.shell.sandboxMode` — so the platform's confining
+        // executor has to be mounted before it, over a `sandboxPolicy` that names its roots.
+        await hostCtx.plugin(LocalSubprocessRuntime)
+        await hostCtx.plugin(LocalSandboxProvider)
+        await hostCtx.plugin(SandboxPolicyService, {
+          mode: 'workspace-write',
+          workspaceRoot: resolve(this.stateDir),
+        })
+        await hostCtx.plugin(process.platform === 'win32' ? SandboxPwshExecutor : SandboxBashExecutor)
+        await hostCtx.plugin(ApprovalService, { policy: 'ask' })
         // shortcut: hosts that embed DesktopPluginHost without a shared runtime still boot a
         // private LlmService, which the management API cannot see; the desktop entry point
         // always passes one, so only embedding code can hit that split.
@@ -416,6 +446,10 @@ export class DesktopPluginHost {
         await hostCtx.plugin(CommandRuntime)
         await hostCtx.plugin(AgentRegistry)
         await hostCtx.plugin(AgentLoop)
+        // The permission presets Remote service. Mounted after the agent registry because it
+        // pins a preset onto every Agent at `agent/created`, and before the Gateway because the
+        // Gateway resolves receivers per call by looking the service up on this same tree.
+        await hostCtx.plugin(PermissionPresetService)
         await hostCtx.plugin(TypertRegistry)
         await hostCtx.plugin(RemoteAccessService)
         // `SessionStatusService` is a Remote service the Web client treats as a required
@@ -451,13 +485,19 @@ export class DesktopPluginHost {
       if (hostCtx.get('typert') === undefined || hostCtx.get('remoteAccess') === undefined
         || gateway === undefined || hostCtx.get('settings') === undefined
         || hostCtx.get('settingsController') === undefined || hostCtx.get('sessionStatus') === undefined
-        || hostCtx.get('sessionPersistence') === undefined) {
+        || hostCtx.get('sessionPersistence') === undefined || hostCtx.get('permissionPresets') === undefined) {
         await hostCtx.fiber.dispose()
         throw new Error('Desktop RPC services failed to activate')
       }
       hostCtx.typert.register(validateTypertManifest('@tzs/api-remote-access', remoteAccessDescriptors))
       hostCtx.typert.register(validateTypertManifest('@tzs/api-settings-controller', settingsDescriptors))
       hostCtx.typert.register(validateTypertManifest('@tzs/client-ui-session-status', sessionStatusDescriptors))
+      // `handleRpc` admits an `/api/<ns>/<method>` request only when `typert.local` already owns
+      // the endpoint, so a Remote service that merely sits on the tree stays unreachable (404)
+      // until its manifest is committed here. The three rows above are registered for the same
+      // reason; `permissionPresets` is the presets catalog the settings page and the composer
+      // both read.
+      hostCtx.typert.register(validateTypertManifest('@tzs/permission-presets', permissionPresetsDescriptors))
       this.rpcGateway = gateway as TypertGatewayService
       this.rpcPeer = new Peer(hostCtx, { principal: { kind: 'owner' } })
       await hostCtx.plugin({
