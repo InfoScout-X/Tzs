@@ -363,6 +363,9 @@ importers:
       '@tzs/agent-loop':
         specifier: workspace:*
         version: link:../../packages/agent/agent-loop
+      '@tzs/agent-preset-registry':
+        specifier: workspace:*
+        version: link:../../packages/preset/agent-preset-registry
       '@tzs/ame-memory':
         specifier: workspace:*
         version: link:../../packages/context/ame-memory

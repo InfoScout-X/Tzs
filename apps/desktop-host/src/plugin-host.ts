@@ -48,6 +48,8 @@ import {
   type LoadedExternalPluginRecord,
 } from '@tzs/compat'
 import { LlmService } from '@tzs/llm'
+import { TYPERT as llmDescriptors } from '@tzs/llm/typert'
+import { TYPERT as agentPresetDescriptors } from '@tzs/agent-preset-registry/typert'
 import ConfigEditor from '@tzs/config-editor'
 import SandboxBashExecutor from '@tzs/bash-sandbox'
 import PermissionPresetService from '@tzs/permission-presets'
@@ -502,6 +504,10 @@ export class DesktopPluginHost {
       // reason; `permissionPresets` is the presets catalog the settings page and the composer
       // both read.
       hostCtx.typert.register(validateTypertManifest('@tzs/permission-presets', permissionPresetsDescriptors))
+      hostCtx.typert.register(validateTypertManifest('@tzs/llm', llmDescriptors))
+      // The desktop uses its built-in Agent composition. Keep the optional registry's
+      // endpoints known to the Gateway so clients receive its typed unavailable result.
+      hostCtx.typert.register(validateTypertManifest('@tzs/agent-preset-registry', agentPresetDescriptors))
       this.rpcGateway = gateway as TypertGatewayService
       this.rpcPeer = new Peer(hostCtx, { principal: { kind: 'owner' } })
       await hostCtx.plugin({

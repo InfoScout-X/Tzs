@@ -16,7 +16,8 @@ import type { CanonicalEffort } from '@tzs/llm'
 import { redactUnknown } from '@tzs/outbound-guard'
 
 /** Current schema version of `agent-runs.sqlite`. */
-export const AGENT_RUNS_SCHEMA_VERSION = 1
+// Version 1 databases predate workspace_registry. Reapply the idempotent DDL on upgrade.
+export const AGENT_RUNS_SCHEMA_VERSION = 2
 const WORKSPACE_IDENTITY_KEY_PREFIX = 'workspace.identity/'
 
 /** Event categories emitted during a Coding Agent run. */

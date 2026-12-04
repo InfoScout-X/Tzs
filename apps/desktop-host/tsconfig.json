@@ -60,6 +60,7 @@
     { "path": "../../packages/browser-use/browser-use" },
     { "path": "../../packages/client/modules" },
     { "path": "../../packages/host/webserver" },
+    { "path": "../../packages/preset/agent-preset-registry" },
     { "path": "../../packages/api/gateway/tsconfig.host.json" },
     { "path": "../../packages/api/remotes/tsconfig.host.json" },
     { "path": "../../packages/api/remote-access/tsconfig.host.json" },

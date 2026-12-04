@@ -1159,3 +1159,48 @@ html[data-windows-titlebar] #root :is(button, a[href], input, select, textarea, 
 .tzs-session-map .tzs-session-map-node[data-branch='right'] { border-color: #258ac0; }
 .tzs-session-map .tzs-session-map-node[data-branch='shared'] { border-color: #22a366; }
 .tzs-session-map-node[aria-pressed='true'] { outline: 2px solid currentColor; }
+
+.tzs-superagent {
+  height: 100%;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: clamp(16px, 3vw, 32px);
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+}
+
+.tzs-superagent > :is(header, details, form, .tzs-superagent-status, .tzs-superagent-error) {
+  width: 100%;
+  max-width: 760px;
+  margin-inline: auto;
+}
+
+.tzs-superagent-header, .tzs-superagent-status, .tzs-superagent-workspaces, .tzs-superagent-list li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.tzs-superagent-header { justify-content: space-between; }
+.tzs-superagent h1, .tzs-superagent h2, .tzs-superagent p { margin: 0; }
+.tzs-superagent h1 { font-size: 24px; font-weight: 650; }
+.tzs-superagent h2 { font-size: 16px; font-weight: 600; }
+.tzs-superagent-new, .tzs-superagent-submit { align-self: flex-start; }
+.tzs-superagent-list summary { cursor: pointer; font-weight: 600; }
+.tzs-superagent-list ul { list-style: none; margin: 8px 0 0; padding: 0; }
+.tzs-superagent-list p { margin-top: 8px; color: var(--dsw-alias-label-secondary); }
+.tzs-superagent-field { display: grid; gap: 8px; min-width: 0; }
+.tzs-superagent-field textarea {
+  width: 100%;
+  padding: 10px 12px;
+  resize: vertical;
+  border: 1px solid var(--dsw-alias-settings-card-stroke);
+  border-radius: var(--dsw-radius-md);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.tzs-superagent-error { color: var(--dsw-alias-state-error-primary); overflow-wrap: anywhere; }

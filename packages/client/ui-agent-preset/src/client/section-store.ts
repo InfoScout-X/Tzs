@@ -3,7 +3,7 @@ import type { Context } from '@tzs/cordis'
 import type {} from '@tzs/api-remotes/client'
 import { createSnapshotStore, type SnapshotStore } from '@tzs/client-store'
 import type { AgentPresetRow } from '@tzs/agent-preset-registry/types'
-import { AGENT_PRESET_SETTINGS_NS, requiresCodingTools, writeDefaultPreset } from './settings-store.ts'
+import { AGENT_PRESET_SETTINGS_NS, readRoster, requiresCodingTools, writeDefaultPreset } from './settings-store.ts'
 
 /** The read-only composition viewer over one preset. */
 export interface PresetView {
@@ -45,8 +45,8 @@ export class AgentPresetSectionController {
   }
   private async readRoster(): Promise<void> {
     try {
-      const result = await this.ctx.remote.agentPresets.list()
-      if (!result.ok) throw new Error(result.error.message)
+      const result = await readRoster(this.ctx)
+      if (!result.ok) throw new Error(result.error)
       this.set({ status: 'ready', error: null, rows: result.value.presets })
     } catch (error) { this.set({ status: 'error', error: message(error) }) }
   }

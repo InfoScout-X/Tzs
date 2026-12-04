@@ -1,6 +1,7 @@
 // 复用形态: F2 | 来源: apps/web/src/shell/AppShell.tsx:606
 import { lazy, Suspense, useEffect, useState } from 'react'
 import type { Context } from '@tzs/cordis'
+import { Button, IconChevronDownOutlineRegular, IconFolderOpenOutlineRegular, Menu, Tag } from '@tzs/client-ui-primitives'
 import type { MainPanelId } from '../../../../packages/client/ui-layout/src/client/index.ts'
 import type {} from '../../../../packages/client/ui-sidebar/src/client/contract/slots.ts'
 import {
@@ -32,8 +33,9 @@ export function mountSuperAgentSeat(ctx: Context, connection: HostConnection): v
   ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: PANEL }, Workbench))
   ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
     name: 'sidebar.footer.action', id: PANEL,
-  }, function SuperAgentSwitch() {
-    return <button type="button" onClick={() => changeMode('superagent')}>SuperAgent</button>
+  }, function SuperAgentSwitch({ wide }: { readonly wide: boolean } = { wide: true }) {
+    return <Button className="tzs-superagent-launcher" size={wide ? 'md' : 'sm'}
+      aria-label="SuperAgent" onClick={() => changeMode('superagent')}>SuperAgent</Button>
   }))
   ctx.effect(() => {
     let active = true
@@ -52,98 +54,142 @@ export function mountSuperAgentSeat(ctx: Context, connection: HostConnection): v
     const [tickets, setTickets] = useState<readonly TicketSummary[]>([])
     const [workspaces, setWorkspaces] = useState<readonly WorkspaceRecord[]>([])
     const [workspace, setWorkspace] = useState('')
+    const [workspaceMenu, setWorkspaceMenu] = useState(false)
     const [text, setText] = useState('')
     const [status, setStatus] = useState<WorkbenchState>()
     const [loadError, setLoadError] = useState<string>()
     const [submitError, setSubmitError] = useState<string>()
     const [busy, setBusy] = useState(false)
+    const [picking, setPicking] = useState(false)
 
     useEffect(() => {
       let active = true
       let timer: ReturnType<typeof setTimeout> | undefined
       const refresh = async (): Promise<void> => {
         try {
-          const [list, state, directories] = await Promise.all([
+          const [list, state, directories] = await Promise.allSettled([
             client.get<{ readonly items: readonly TicketSummary[] }>('/api/v1/tickets?limit=50'),
             client.get<WorkbenchState>('/api/v1/state'),
             client.get<{ readonly items: readonly WorkspaceRecord[] }>('/api/v1/workspaces'),
           ])
           if (!active) return
-          setTickets(list.items)
-          setStatus(state)
-          setWorkspaces(directories.items)
-          setWorkspace(current => current || directories.items[0]?.path || '')
-          setLoadError(undefined)
-        } catch (error) {
-          if (active) setLoadError(String(error))
+          if (list.status === 'fulfilled') setTickets(list.value.items)
+          if (state.status === 'fulfilled') setStatus(state.value)
+          if (directories.status === 'fulfilled') {
+            const items = directories.value.items
+            setWorkspaces(items)
+            setWorkspace(current => items.some(item => item.path === current) ? current : items[0]?.path ?? '')
+          }
+          const unavailable = [
+            ...(list.status === 'rejected' ? [zh ? '工单' : 'Tickets'] : []),
+            ...(state.status === 'rejected' ? [zh ? '运行状态' : 'Status'] : []),
+            ...(directories.status === 'rejected' ? [zh ? '工作区' : 'Workspaces'] : []),
+          ]
+          setLoadError(unavailable.length === 0 ? undefined : zh
+            ? '暂时无法加载：' + unavailable.join('、')
+            : 'Temporarily unavailable: ' + unavailable.join(', '))
         } finally {
           if (active) timer = setTimeout(() => { void refresh() }, 3000)
         }
       }
       void refresh()
       return () => { active = false; clearTimeout(timer) }
-    }, [])
+    }, [zh])
 
     const showTicket = (next: string | null): void => {
       selectedTicket = next
       setTicket(next)
     }
 
+    const pickWorkspace = async (): Promise<void> => {
+      if (picking) return
+      setPicking(true)
+      setSubmitError(undefined)
+      try {
+        const path = await window.tzsShell?.pickDirectory()
+        if (!path) return
+        const directory = await client.post<WorkspaceRecord>('/api/v1/workspaces', { path })
+        setWorkspaces(current => [directory, ...current.filter(item => item.path !== directory.path)])
+        setWorkspace(directory.path)
+      } catch {
+        setSubmitError(zh ? '无法添加工作区，请检查目录是否可访问。' : 'Could not add the workspace. Check whether the folder is accessible.')
+      } finally {
+        setPicking(false)
+      }
+    }
+
     const submit = async (): Promise<void> => {
-      if (busy || !text.trim()) return
+      if (busy || picking || !workspace || !text.trim()) return
       setBusy(true)
       setSubmitError(undefined)
       try {
-        const directory = workspace || await window.tzsShell?.pickDirectory()
-        if (!directory) throw new Error(zh ? '请选择工作区目录' : 'Choose a workspace directory first')
-        if (!workspace) {
-          await client.post<WorkspaceRecord>('/api/v1/workspaces', { path: directory })
-          setWorkspace(directory)
-        }
-        const result = await client.post<{ readonly ticketId: string }>('/api/v1/tasks', { text: text.trim(), workspaceDir: directory })
+        const result = await client.post<{ readonly ticketId: string }>('/api/v1/tasks', { text: text.trim(), workspaceDir: workspace })
         setText('')
         showTicket(result.ticketId)
       } catch (error) {
-        setSubmitError(String(error))
+        setSubmitError(error instanceof Error ? error.message
+          : zh ? '工单提交失败，请重试。' : 'Could not submit the ticket. Try again.')
       } finally {
         setBusy(false)
       }
     }
 
-    return <section aria-label="SuperAgent" style={{ height: '100%', overflow: 'auto', padding: 16 }}>
-      <button type="button" onClick={() => changeMode('direct-chat')}>Direct Chat</button>
-      <h1>SuperAgent</h1>
-      {status !== undefined && <p role="status">
-        {zh ? '队列' : 'Queue'}: {status.queueDepth}
-        {' · '}{zh ? '执行' : 'Effects'}: {status.effects.pending} / {status.effects.running} / {status.effects.failed}
-        {' · '}{zh ? '待处理' : 'Attention'}: {tickets.filter(item => item.stage.stage === 'person').length}
-        {status.watchdog !== undefined && <> · Watchdog: {status.watchdog.status} ({status.watchdog.activeFindings})</>}
-      </p>}
-      {loadError !== undefined && <p role="alert">{loadError}</p>}
-      <details open={ticket === null}>
+    const workspaceLabel = zh ? '工作区' : 'Workspace'
+    const currentWorkspace = workspaces.find(item => item.path === workspace)
+    return <section aria-label="SuperAgent" className="tzs-superagent">
+      <header className="tzs-superagent-header">
+        <h1>SuperAgent</h1>
+        <Button variant="outline" size="sm" onClick={() => changeMode('direct-chat')}>Direct Chat</Button>
+      </header>
+      {status !== undefined && <div className="tzs-superagent-status" role="status">
+        <Tag tone="outline">{zh ? '队列' : 'Queue'} {status.queueDepth}</Tag>
+        <Tag tone="outline">{zh ? '执行中' : 'Running'} {status.effects.running}</Tag>
+        <Tag tone="outline">{zh ? '待处理' : 'Attention'} {tickets.filter(item => item.stage.stage === 'person').length}</Tag>
+        {status.effects.failed > 0 && <Tag tone="danger">{zh ? '失败' : 'Failed'} {status.effects.failed}</Tag>}
+        {status.watchdog !== undefined && status.watchdog.activeFindings > 0 &&
+          <Tag tone="warning">{zh ? '运行异常' : 'Watchdog findings'} {status.watchdog.activeFindings}</Tag>}
+      </div>}
+      {loadError !== undefined && <p className="tzs-superagent-error" role="alert">{loadError}</p>}
+      <details className="tzs-settings-card tzs-superagent-list" open={ticket === null}>
         <summary>{zh ? '工单列表' : 'Tickets'}</summary>
-        <ul>{tickets.map(item => <li key={item.ticketId}>
-          <button type="button" onClick={() => showTicket(item.ticketId)}>{item.title}</button>
-          {' · '}{item.stage.action ?? item.stage.stage}
-        </li>)}</ul>
+        {tickets.length === 0
+          ? !loadError && status && <p>{zh ? '暂无工单' : 'No tickets yet'}</p>
+          : <ul>{tickets.map(item => <li key={item.ticketId}>
+            <Button size="sm" aria-current={item.ticketId === ticket ? 'true' : undefined}
+              onClick={() => showTicket(item.ticketId)}>{item.title}</Button>
+            <Tag tone="outline">{item.stage.action ?? item.stage.stage}</Tag>
+          </li>)}</ul>}
       </details>
       {ticket !== null
-        ? <><button type="button" onClick={() => showTicket(null)}>{zh ? '新建工单' : 'New ticket'}</button>
+        ? <><Button className="tzs-superagent-new" variant="outline" onClick={() => showTicket(null)}>{zh ? '新建工单' : 'New ticket'}</Button>
           <Suspense fallback={<p role="status">{zh ? '正在加载工单' : 'Loading ticket'}</p>}>
             <TicketConversation key={ticket} ticketId={ticket} client={client} locale={locale} />
           </Suspense></>
-        : <form onSubmit={event => { event.preventDefault(); void submit() }}>
-          <label>{zh ? '工作区' : 'Workspace'}{' '}
-            <select value={workspace} onChange={event => setWorkspace(event.currentTarget.value)}>
-              <option value="">{zh ? '选择目录…' : 'Choose a directory…'}</option>
-              {workspaces.map(item => <option key={item.path} value={item.path}>{item.name}</option>)}
-            </select>
+        : <form className="tzs-settings-card tzs-superagent-form" onSubmit={event => { event.preventDefault(); void submit() }}>
+          <h2>{zh ? '新建工单' : 'New ticket'}</h2>
+          <div className="tzs-superagent-field">
+            <span>{workspaceLabel}</span>
+            <div className="tzs-superagent-workspaces">
+              {workspaces.length > 0 && <Menu open={workspaceMenu} portal minWidthFromAnchor
+                selectedId={workspace} items={workspaces.map(item => ({ id: item.path, label: item.name }))}
+                onClose={() => setWorkspaceMenu(false)} onSelect={id => { setWorkspace(id); setWorkspaceMenu(false) }}
+                anchor={<Button variant="outline" aria-haspopup="menu" aria-expanded={workspaceMenu}
+                  aria-label={currentWorkspace ? workspaceLabel + ': ' + currentWorkspace.name : workspaceLabel}
+                  onClick={() => setWorkspaceMenu(open => !open)}>{currentWorkspace?.name ?? workspaceLabel}
+                  <IconChevronDownOutlineRegular size={14} aria-hidden="true" /></Button>} />}
+              <Button variant={workspaces.length ? 'ghost' : 'outline'} disabled={picking || busy}
+                icon={<IconFolderOpenOutlineRegular size={16} aria-hidden="true" />} onClick={() => { void pickWorkspace() }}>
+                {zh ? '添加工作区…' : 'Add workspace…'}
+              </Button>
+            </div>
+          </div>
+          <label className="tzs-superagent-field">{zh ? '工单说明' : 'Task description'}
+            <textarea required rows={4} value={text} onChange={event => setText(event.currentTarget.value)} />
           </label>
-          <p><label>{zh ? '工单说明' : 'Task description'}{' '}
-            <textarea required value={text} onChange={event => setText(event.currentTarget.value)} />
-          </label></p>
-          <button type="submit" disabled={busy || !text.trim()}>{zh ? '提交工单' : 'Submit ticket'}</button>
-          {submitError !== undefined && <p role="alert">{submitError}</p>}
+          <Button className="tzs-superagent-submit" variant="primary" type="submit" disabled={busy || picking || !workspace || !text.trim()}>
+            {busy ? (zh ? '正在提交…' : 'Submitting…') : (zh ? '提交工单' : 'Submit ticket')}
+          </Button>
+          {submitError !== undefined && <p className="tzs-superagent-error" role="alert">{submitError}</p>}
         </form>}
     </section>
   }
