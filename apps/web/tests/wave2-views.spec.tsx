@@ -10,7 +10,7 @@ import { FailoverSettings } from '../src/views/FailoverSettings.tsx'
 import { MemoryInspector } from '../src/views/MemoryInspector.tsx'
 import { SessionMap } from '../src/views/SessionMap.tsx'
 import { getPrimitiveLabels } from '../src/components/primitive-labels.ts'
-import { HistorySessionReference, ViewportMessage } from '../src/views/ViewportHistory.tsx'
+import { HistorySessionReference, PagedHistory, ViewportMessage } from '../src/views/ViewportHistory.tsx'
 
 const api = new TzsHostClient({ origin: 'https://host.test', token: '' }).wave2
 let element: HTMLDivElement
@@ -181,4 +181,58 @@ it('locks the offscreen row height, aborts the request and ignores a jitter-only
   scroll.scrollTop = 142
   await act(async () => scroll.dispatchEvent(new Event('scroll')))
   expect(load).toHaveBeenCalledTimes(2)
+})
+
+it('unmounts offscreen message bodies in a 1,000-row paged history', async () => {
+  const observers = new Map<Element, IntersectionObserverCallback>()
+  vi.stubGlobal('IntersectionObserver', class {
+    #node?: Element
+    constructor(private readonly callback: IntersectionObserverCallback) {}
+    observe(node: Element) { this.#node = node; observers.set(node, this.callback) }
+    disconnect() { if (this.#node !== undefined) observers.delete(this.#node) }
+  })
+  const index = vi.spyOn(api, 'sessionIndex').mockImplementation(async (_id, cursor) => {
+    const start = cursor === undefined ? 0 : Number(cursor) + 1
+    return {
+      kind: 'index',
+      items: Array.from({ length: 100 }, (_, offset) => ({
+        seq: start + offset, kind: 'user/message', preview: 'Preview ' + (start + offset),
+      })),
+      nextCursor: start + 100 < 1000 ? String(start + 99) : null,
+    }
+  })
+  const message = (seq: number) => ({ seq, kind: 'user/message', preview: '',
+    parts: [{ kind: 'text' as const, text: 'Message body ' + seq }], truncated: false })
+  const fragment = vi.spyOn(api, 'sessionFragment').mockImplementation(async (_id, seq) => message(seq))
+  const batch = vi.spyOn(api, 'sessionFragments').mockImplementation(async (_id, seqs) => seqs.map(message))
+  await render(<div className="tzs-conv-stream">
+    <PagedHistory api={api} sessionId="s-1" labels={getPrimitiveLabels('en').markdown} zh={false} />
+  </div>)
+  for (let page = 1; page < 10; page++) await click('Load next page')
+  const rows = [...element.querySelectorAll<HTMLDivElement>('.tzs-viewport-message')]
+  expect(rows).toHaveLength(1000)
+  expect(index).toHaveBeenCalledTimes(10)
+  expect(fragment).not.toHaveBeenCalled()
+  const scroller = element.querySelector<HTMLDivElement>('.tzs-conv-stream')!
+  const visit = async (seq: number, isIntersecting: boolean) => {
+    const row = rows[seq]!
+    const observer = observers.get(row)
+    expect(observer).toBeDefined()
+    await act(async () => { observer?.([{ target: row, isIntersecting } as IntersectionObserverEntry], {} as IntersectionObserver) })
+    return row
+  }
+  for (const seq of [0, 500, 999]) {
+    scroller.scrollTop = seq * 100
+    const row = await visit(seq, true)
+    if (seq === 500) await visit(501, true)
+    await act(async () => new Promise(resolve => setTimeout(resolve, 75)))
+    expect(row.textContent).toContain('Message body ' + seq)
+    vi.spyOn(row, 'getBoundingClientRect').mockReturnValue({ height: 100 } as DOMRect)
+    scroller.scrollTop += 100
+    await visit(seq, false)
+    expect(row.textContent).toBe('')
+    expect(row.style.height).toBe('100px')
+  }
+  expect(fragment.mock.calls.map(([, seq]) => seq)).toEqual([0, 999])
+  expect(batch).toHaveBeenCalledExactlyOnceWith('s-1', [500, 501], expect.any(AbortSignal))
 })

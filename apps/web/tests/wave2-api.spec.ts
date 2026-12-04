@@ -97,3 +97,15 @@ it('writes provider settings through scoped RPC and stores the secret separately
     { method: 'credentials/set', args: { ref: 'TZS_BYOK_BRIDGE', value: 'fixture-key' } },
   ])
 })
+
+it('keeps a fragment batch query across Host byte-budget cursors', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(response({ kind: 'full', items: [{ seq: 2 }], nextCursor: '2' }))
+    .mockResolvedValueOnce(response({ kind: 'full', items: [{ seq: 5 }], nextCursor: null }))
+  vi.stubGlobal('fetch', fetch)
+  const signal = new AbortController().signal
+  expect(await client.wave2.sessionFragments('s-1', [2, 5], signal)).toEqual([{ seq: 2 }, { seq: 5 }])
+  const search = fetch.mock.calls.map(([url]) => new URL(String(url)).searchParams)
+  expect(search.map(query => [query.get('seqs'), query.get('limit'), query.get('cursor')]))
+    .toEqual([['2,5', '2', null], ['2,5', '2', '2']])
+})

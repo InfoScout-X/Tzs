@@ -52,6 +52,25 @@ it('reads native rows and valid EOF records, hides injected user events, and sto
   await expect(readSessionPage(live, { limit: 21 })).rejects.toMatchObject({ code: 'invalid-params' })
 })
 
+it('seeks native sources and stops after lookahead without losing tool results', async () => {
+  const events = [user(0, 'before'), user(1, 'injected', 'runtime-context'),
+    assistant(2, [{ type: 'tool-call', id: 'a', name: 'lookup', arguments: '{}' }]),
+    user(3, 'next'), { seq: 4, type: 'tool/result', data: { message: { toolCallId: 'a', content: [text('result')] } } },
+    user(5, 'must not be read'),
+  ]
+  const read: number[] = []
+  const seek = vi.fn(async function* (offset: number) {
+    for (const event of events.slice(offset)) { read.push(event.seq); yield event }
+  })
+  expect(await readSessionIndex(seek, { after: 0, maxEntries: 2 })).toMatchObject([{ seq: 2 }, { seq: 3 }])
+  expect(seek).toHaveBeenLastCalledWith(1)
+  expect(read.splice(0)).toEqual([1, 2, 3])
+  const page = await readSessionPage(seek, { cursor: '1', limit: 1 })
+  expect(seek).toHaveBeenLastCalledWith(2)
+  expect(read).toEqual([2, 3, 4])
+  expect(page).toMatchObject({ nextCursor: '2', items: [{ seq: 2, parts: [{ kind: 'tool', toolName: 'lookup', result: 'result' }] }] })
+})
+
 it('reads concatenated frames around skippable data, split UTF-8, and an incomplete final frame', async () => {
   const { archive } = await fixture()
   const first = Buffer.from(line(user(1, '跨帧😀')))
@@ -175,15 +194,21 @@ it('caps escaped JSON bytes for each page, message, text, tool field and process
   }
 })
 
-it('loads bounded large-line previews with limited RSS and rejects a 50 MiB decoded archive', async () => {
+it('indexes and cursor-pages a complete 50 MiB decoded archive within M22 budgets', async () => {
   const { archive } = await fixture()
-  const rowBytes = 2 * MiB
-  const archiveFrames = Array.from({ length: 25 }, (_, seq) => {
-    const prefixBytes = Buffer.byteLength(line(assistant(seq, [text('')])))
-    return zstdCompressSync(Buffer.from(line(assistant(seq, [text('X'.repeat(rowBytes - prefixBytes))]))))
+  const sequences = Array.from({ length: 49 }, (_, seq) => seq)
+  let decodedBytes = 0
+  const frames = sequences.map(seq => {
+    const marker = 'record-' + seq + ':'
+    const rowBytes = seq === 0 ? 2 * MiB : MiB
+    const prefixBytes = Buffer.byteLength(line(assistant(seq, [text(marker)])))
+    const row = Buffer.from(line(assistant(seq, [text(marker + 'X'.repeat(rowBytes - prefixBytes))])))
+    decodedBytes += row.length
+    return zstdCompressSync(row)
   })
-  expect(rowBytes * archiveFrames.length).toBe(50 * MiB)
-  await writeFile(archive, Buffer.concat(archiveFrames.slice(0, 16)))
+  expect(decodedBytes).toBe(50 * MiB)
+  const compressed = Buffer.concat(frames)
+  await writeFile(archive, compressed)
   // Measure the reader in a fresh process with source loaded synchronously before sampling.
   const { stdout } = await promisify(execFile)(process.execPath, [
     '--expose-gc', '--require', 'tsx/cjs', '--input-type=commonjs', '-e', `
@@ -208,18 +233,50 @@ it('loads bounded large-line previews with limited RSS and rejects a 50 MiB deco
     `, archive,
   ], { env: { ...process.env, TSX_TSCONFIG_PATH: resolve('tsconfig.base.json') } })
   const { index, elapsed, rssDelta, heapDelta } = JSON.parse(stdout) as {
-    index: { kind: string; preview: string }[]; elapsed: number; rssDelta: number; heapDelta: number
+    index: { seq: number; kind: string; preview: string }[]; elapsed: number; rssDelta: number; heapDelta: number
   }
-  expect(index).toHaveLength(16)
-  expect(index.every(item => item.kind === 'assistant/message')).toBe(true)
-  expect(index.every(item => item.preview === 'X'.repeat(280))).toBe(true)
+  expect(index).toEqual(sequences.map(seq => ({
+    seq, kind: 'assistant/message', preview: ('record-' + seq + ':' + 'X'.repeat(280)).slice(0, 280),
+  })))
   expect(detachSlicedString('😀'.repeat(100_000).slice(10, 60))).toBe('😀'.repeat(25))
-  console.info(`S34 large archive index 32 MiB: ${elapsed.toFixed(1)} ms, peak RSS delta ${(rssDelta / MiB).toFixed(1)} MiB, retained heap delta ${(heapDelta / MiB).toFixed(1)} MiB`)
+  const seen: number[] = []
+  let cursor: string | null = null
+  let maxResponseBytes = jsonBytes({ kind: 'index', items: index, nextCursor: null })
+  let pages = 0
+  do {
+    const page = await readSessionPage(archive, { cursor })
+    maxResponseBytes = Math.max(maxResponseBytes, jsonBytes(page))
+    pages += 1
+    expect(pages).toBeLessThanOrEqual(sequences.length)
+    expect(page.items.length).toBeGreaterThan(0)
+    for (const item of page.items) {
+      seen.push(item.seq)
+      expect(item.parts[0]).toEqual({ kind: 'text', text: expect.stringContaining('record-' + item.seq + ':X') })
+      expect(item.truncated).toBe(true)
+    }
+    if (page.nextCursor !== null) expect(page.nextCursor).toBe(String(page.items.at(-1)!.seq))
+    cursor = page.nextCursor
+  } while (cursor !== null)
+  expect(pages).toBeGreaterThan(1)
+  expect(seen).toEqual(sequences)
+  console.info('S34 M22 ' + JSON.stringify({ compressedBytes: compressed.length, decodedBytes, pages,
+    indexMs: Number(elapsed.toFixed(1)), rssDeltaBytes: rssDelta, retainedHeapDeltaBytes: heapDelta, maxResponseBytes }))
   expect(elapsed).toBeLessThan(500)
   expect(rssDelta).toBeLessThan(40 * MiB)
   expect(heapDelta).toBeLessThan(8 * MiB)
-  await writeFile(archive, Buffer.concat(archiveFrames))
-  await expect(readSessionIndex(archive)).rejects.toMatchObject({ limit: 'decoded' })
+  expect(maxResponseBytes).toBeLessThanOrEqual(512 * 1024)
+}, 30_000)
+
+it('still refuses oversized decoded archives and oversized plain logs', async () => {
+  const { live, archive } = await fixture()
+  const frame = zstdCompressSync(Buffer.alloc(8 * MiB, 10))
+  await writeFile(archive, Buffer.concat(Array.from({ length: 9 }, () => frame)))
+  await writeFile(live, '')
+  await truncate(live, 32 * MiB + 1)
+  for (const read of [readSessionIndex, readSessionPage]) {
+    await expect(read(archive)).rejects.toMatchObject({ code: 'SESSION_LOG_LIMIT', limit: 'decoded' })
+    await expect(read(live)).rejects.toMatchObject({ code: 'SESSION_LOG_LIMIT', limit: 'decoded' })
+  }
 })
 
 it('refuses oversized compression, a single frame with or without size, and oversized lines', async () => {

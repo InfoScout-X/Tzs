@@ -1,55 +1,37 @@
 // reuse-exempt: SQLite session journals are adapted to the read-only Wave 1 JSONL reader at the Host boundary.
-import { mkdtemp, open, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ApiError, V03_ERROR_CODES, type RollbackOutcome } from '@tzs/contracts'
 import type { Context } from '@tzs/cordis'
 import type { SessionId } from '@tzs/session'
-import { readSessionMetadata, SESSION_LOG_LIMITS } from '@tzs/session-paged-reader'
+import { readSessionMetadata, SESSION_LOG_LIMITS, type SessionEventSource } from '@tzs/session-paged-reader'
 import { BlobStore, readTurns, resolveWorkspacePath, sessionLayout, type TurnCheckpointRecorder } from '@tzs/turn-checkpoint'
 
-export async function withSessionJournal<T>(
-  persistence: Context['sessionPersistence'],
-  stateDir: string,
-  id: SessionId,
-  signal: AbortSignal,
-  read: (path: string) => Promise<T>,
-): Promise<T> {
-  const layout = sessionLayout(stateDir, id)
-  // SQLite owns the event log, while the paged reader's optional index sidecar
-  // lives beside the session's Host-side files and must still pass validation.
-  await readSessionMetadata(join(layout.sessionDir, 'session.meta.json'))
-  const directory = await mkdtemp(join(stateDir, '.paged-session-'))
-  const path = join(directory, 'session.jsonl')
-  try {
+export function sessionEventSource(
+  persistence: Context['sessionPersistence'], stateDir: string, id: SessionId, signal: AbortSignal,
+): SessionEventSource {
+  return async function* (start) {
+    const layout = sessionLayout(stateDir, id)
+    await readSessionMetadata(join(layout.sessionDir, 'session.meta.json'))
     const snapshot = await persistence.stat(id, { signal })
-    {
-      await using output = await open(path, 'wx', 0o600)
-      if (snapshot !== undefined) {
-        await using handle = await persistence.open(id, 'read', { signal })
-        let bytes = 0
-        let offset = 0
-        const end = snapshot.eventCount ?? Number.MAX_SAFE_INTEGER
-        while (offset < end) {
-          signal.throwIfAborted()
-          const { events } = await handle.read(offset, Math.min(16, end - offset), { signal })
-          if (events.length === 0) break
-          for (const event of events) {
-            const parentSeq = event.sourceEventSeqs?.at(-1)
-            const line = JSON.stringify(parentSeq === undefined ? event : { ...event, parentSeq }) + '\n'
-            const length = Buffer.byteLength(line)
-            bytes += length
-            if (length > SESSION_LOG_LIMITS.line || bytes > SESSION_LOG_LIMITS.decoded) {
-              throw new ApiError('budget-exceeded', 'Session history exceeds the bounded reader budget')
-            }
-            await output.writeFile(line)
-          }
-          offset += events.length
+    if (snapshot === undefined) return
+    const end = snapshot.eventCount ?? Number.MAX_SAFE_INTEGER
+    if (start >= end) return
+    await using handle = await persistence.open(id, 'read', { signal })
+    for (let offset = start; offset < end;) {
+      signal.throwIfAborted()
+      const { events } = await handle.read(offset, Math.min(16, end - offset), { signal })
+      if (events.length === 0) return
+      for (const event of events) {
+        signal.throwIfAborted()
+        const parentSeq = event.sourceEventSeqs?.at(-1)
+        const row = parentSeq === undefined ? event : { ...event, parentSeq }
+        if (Buffer.byteLength(JSON.stringify(row)) > SESSION_LOG_LIMITS.line) {
+          throw new ApiError('budget-exceeded', 'Session record exceeds the bounded reader budget')
         }
+        yield row
       }
+      offset += events.length
     }
-    return await read(path)
-  } finally {
-    await rm(directory, { recursive: true, force: true })
   }
 }
 

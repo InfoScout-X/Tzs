@@ -17,8 +17,12 @@ export { SESSION_LOG_LIMITS, SessionLogLimitError } from './log.ts'
 export { acquireSessionIndexLock, readSessionMetadata, writeSessionMetadata, type PagedSessionMetadata } from './metadata.ts'
 export { detachSlicedString } from './values.ts'
 
+export type SessionEventSource = (offset: number) => AsyncIterable<unknown>
+
 export interface SessionIndexOptions {
   readonly includeInternal?: boolean
+  readonly after?: number
+  readonly maxEntries?: number
   /** Explicit sidecar path, otherwise the log basename followed by .meta.json. */
   readonly metadataPath?: string
 }
@@ -35,13 +39,12 @@ const maxPageMessages = 20
 const maxSelectedSequences = 40
 
 async function scan(
-  path: string, options: SessionIndexOptions, visit: (event: unknown, row: ReturnType<typeof projectSessionRow>) => void,
-  previewOnly = false,
+  source: string | SessionEventSource, options: SessionIndexOptions,
+  visit: (event: unknown, row: ReturnType<typeof projectSessionRow>) => boolean | void,
+  previewOnly = false, offset = 0,
 ): Promise<void> {
-  const metadata = options.metadataPath ?? path.replace(/(?:\.jsonl(?:\.zst[d]?)?)?$/u, '.meta.json')
-  await readSessionMetadata(metadata)
   let previous = -1
-  await scanSessionLog(path, event => {
+  const project = (event: unknown) => {
     const row = projectSessionRow(event, options.includeInternal === true)
     if (row !== undefined) {
       if (row.entry.seq <= previous) {
@@ -49,20 +52,33 @@ async function scan(
       }
       previous = row.entry.seq
     }
-    visit(event, row)
-  }, previewOnly)
+    return visit(event, row)
+  }
+  if (typeof source !== 'string') {
+    for await (const event of source(offset)) if (project(event) === false) break
+    return
+  }
+  const metadata = options.metadataPath ?? source.replace(/(?:\.jsonl(?:\.zst[d]?)?)?$/u, '.meta.json')
+  await readSessionMetadata(metadata)
+  // File reads still validate the complete snapshot, including trailing frames.
+  await scanSessionLog(source, project, previewOnly)
 }
 
 /** Scan the bounded log for detached summaries only, without writing a cache on reads. */
-export async function readSessionIndex(path: string, options: SessionIndexOptions = {}): Promise<PagedSessionIndexEntry[]> {
+export async function readSessionIndex(source: string | SessionEventSource, options: SessionIndexOptions = {}): Promise<PagedSessionIndexEntry[]> {
   const entries: PagedSessionIndexEntry[] = []
-  await scan(path, options, (_event, row) => { if (row !== undefined) entries.push(row.entry) }, true)
+  const after = options.after ?? -1
+  const maxEntries = options.maxEntries ?? Number.MAX_SAFE_INTEGER
+  await scan(source, options, (_event, row) => {
+    if (row !== undefined && row.entry.seq > after && entries.length < maxEntries) entries.push(row.entry)
+    if (entries.length >= maxEntries) return false
+  }, true, Math.min(after + 1, Number.MAX_SAFE_INTEGER))
   return entries
 }
 
 /** Read selected messages in journal order. Cursors are exclusive sequence positions. */
 export async function readSessionPage(
-  path: string, options: SessionPageOptions = {},
+  source: string | SessionEventSource, options: SessionPageOptions = {},
 ): Promise<Extract<PagedSessionPage, { kind: 'full' }>> {
   const limit = options.limit ?? maxPageMessages
   if (!Number.isInteger(limit) || limit < 1 || limit > maxPageMessages) invalidParams('limit', 'Expected a limit from 1 to 20.')
@@ -80,12 +96,18 @@ export async function readSessionPage(
   const wanted = new Set<string>()
   const results = new Map<string, ReturnType<typeof boundedString>>()
   let more = false
-  await scan(path, options, (event, row) => {
+  const targets = options.seqs?.filter(seq => seq > after)
+  const start = targets === undefined
+    ? Math.min(after + 1, Number.MAX_SAFE_INTEGER) : Math.min(...targets, Number.MAX_SAFE_INTEGER)
+  const last = targets === undefined ? Number.MAX_SAFE_INTEGER : Math.max(...targets)
+  await scan(source, options, (event, row) => {
     if (wanted.size !== 0) collectToolResult(event, wanted, results)
-    if (row === undefined || row.entry.seq <= after || (selection !== undefined && !selection.has(row.entry.seq))) return
-    if (drafts.length === limit) more = true
-    else drafts.push(draftMessage(row, wanted))
-  })
+    if (row !== undefined && row.entry.seq > after && (selection === undefined || selection.has(row.entry.seq))) {
+      if (drafts.length === limit) more = true
+      else drafts.push(draftMessage(row, wanted))
+    }
+    if ((more || (row !== undefined && row.entry.seq >= last)) && wanted.size === results.size) return false
+  }, false, start)
 
   const items: PagedSessionMessage[] = []
   // Reserve the largest possible sequence cursor so the final envelope is bounded too.

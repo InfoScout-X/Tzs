@@ -1,5 +1,6 @@
 // 复用形态: F2 | 来源: packages/client/ui-settings-models/src/client/slot-contract.ts:29
 import React, { useCallback, useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import type { Context } from '@tzs/cordis'
 import type {} from '../../../../packages/client/ui-settings-models/src/client/slot-contract.ts'
 import type {} from '../../../../packages/api/session-controller/src/client/index.ts'
@@ -31,11 +32,12 @@ function SeatDialog({ label, children }: { readonly label: string; readonly chil
       dialog.current?.showModal()
       setOpen(true)
     }}>{label}</button>
-    <dialog ref={dialog} className="tzs-wave2-dialog" aria-label={label}
+    {/* A sidebar row's action strip is display:none unless hovered. Keep its dialog out of that strip. */}
+    {createPortal(<dialog ref={dialog} className="tzs-wave2-dialog" aria-label={label}
       onClick={event => event.stopPropagation()} onClose={() => setOpen(false)}>
       {open && children(close)}
       <button type="button" onClick={close}>{document.documentElement.lang.startsWith('zh') ? '关闭' : 'Close'}</button>
-    </dialog>
+    </dialog>, document.body)}
   </>
 }
 
@@ -115,11 +117,17 @@ export function mountWave2Seats(ctx: Context, connection: HostConnection): void 
         <button type="button" onClick={() => setPane('history')}>{zh ? '分页历史' : 'Paged history'}</button>
         <button type="button" onClick={() => setPane('checkpoints')}>{zh ? '时光倒流' : 'Workspace changes'}</button>
       </div>
-      {pane === 'map' && <SessionMap api={client.wave2} sessionId={sessionId} zh={zh} onContinued={child => {
-        const workspace = ctx.get('uiWorkspace')
-        workspace?.openSession(child as Parameters<NonNullable<typeof workspace>['openSession']>[0])
-        onContinue()
-      }} />}
+      {pane === 'map' && <SessionMap api={client.wave2} sessionId={sessionId} zh={zh}
+        fork={async seq => {
+          const sessions = ctx.get('sessions')
+          if (sessions === undefined) throw new Error('Session catalog unavailable')
+          return sessions.fork({ sessionId: sessionId as Parameters<typeof sessions.fork>[0]['sessionId'], atSeq: seq })
+        }} onContinued={child => {
+          const workspace = ctx.get('uiWorkspace')
+          if (workspace === undefined) throw new Error('Session navigation unavailable')
+          workspace.openSession(child as Parameters<typeof workspace.openSession>[0])
+          onContinue()
+        }} />}
       {pane === 'history' && <PagedHistory api={client.wave2} sessionId={sessionId} labels={labels.markdown} zh={zh} />}
       {pane === 'checkpoints' && checkpoints.filter(item => item.entries.length > 0).map(item => (
         <CheckpointControls key={item.checkpointId} api={client.wave2} checkpoint={item} zh={zh} />

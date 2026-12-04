@@ -1,7 +1,7 @@
 // 复用形态: F2 | 来源: packages/client/ui-conversation/src/client/viewport-visit.ts:2
 import React, { useEffect, useRef, useState } from 'react'
 import { MarkdownText, type MarkdownLabels } from '@tzs/client-ui-primitives'
-import type { PagedSessionIndexEntry } from '@tzs/contracts'
+import type { PagedSessionIndexEntry, PagedSessionMessage } from '@tzs/contracts'
 import { ViewportVisit } from '../../../../packages/client/ui-conversation/src/client/viewport-visit.ts'
 import { ConversationLru, RAW_CACHE_LIMIT, utf8Bytes } from '../../../../packages/client/ui-primitives/src/markdown/conversation-cache.ts'
 import type { Wave2HostApi } from '../api/wave2.ts'
@@ -97,10 +97,64 @@ export function ViewportMessage({ labels, text, preview, streaming, load }: {
   </div>
 }
 
-function HistoryRow({ entry, api, sessionId, reference, cache, labels }: {
+interface PendingFragment {
+  readonly seq: number
+  readonly signal: AbortSignal
+  readonly resolve: (message: PagedSessionMessage | undefined) => void
+  readonly reject: (error: unknown) => void
+}
+
+/** Coalesce nearby row visits without changing Host rate limits or response budgets. */
+class HistoryFragments {
+  #pending: PendingFragment[] = []
+  #timer: ReturnType<typeof setTimeout> | undefined
+
+  constructor(private readonly api: Wave2HostApi, private readonly sessionId: string) {}
+
+  get(seq: number, signal: AbortSignal): Promise<PagedSessionMessage | undefined> {
+    if (signal.aborted) return Promise.reject(signal.reason)
+    return new Promise((resolve, reject) => {
+      this.#pending.push({ seq, signal, resolve, reject })
+      this.#timer ??= setTimeout(() => { void this.flush() }, 64)
+    })
+  }
+
+  private async flush(): Promise<void> {
+    this.#timer = undefined
+    const pending = this.#pending.splice(0, 20)
+    if (this.#pending.length !== 0) this.#timer = setTimeout(() => { void this.flush() }, 64)
+    const active = pending.filter(item => {
+      if (!item.signal.aborted) return true
+      item.reject(item.signal.reason)
+      return false
+    })
+    if (active.length === 0) return
+    const controller = new AbortController()
+    const cancelIfUnused = () => {
+      if (active.every(item => item.signal.aborted)) controller.abort()
+    }
+    for (const item of active) item.signal.addEventListener('abort', cancelIfUnused)
+    try {
+      if (active.length === 1) {
+        const item = active[0]!
+        item.resolve(await this.api.sessionFragment(this.sessionId, item.seq, controller.signal))
+      } else {
+        const seqs = [...new Set(active.map(item => item.seq))]
+        const parts = await this.api.sessionFragments(this.sessionId, seqs, controller.signal)
+        const bySeq = new Map(parts.map(part => [part.seq, part]))
+        for (const item of active) item.resolve(bySeq.get(item.seq))
+      }
+    } catch (error: unknown) {
+      for (const item of active) item.reject(error)
+    } finally {
+      for (const item of active) item.signal.removeEventListener('abort', cancelIfUnused)
+    }
+  }
+}
+
+function HistoryRow({ entry, fragments, reference, cache, labels }: {
   readonly entry: PagedSessionIndexEntry
-  readonly api: Wave2HostApi
-  readonly sessionId: string
+  readonly fragments: HistoryFragments
   readonly reference: HistorySessionReference
   readonly cache: ConversationLru<number, string>
   readonly labels: MarkdownLabels
@@ -116,7 +170,7 @@ function HistoryRow({ entry, api, sessionId, reference, cache, labels }: {
     const resident = cache.get(entry.seq)
     if (resident !== undefined) return resident
     const cancelled = AbortSignal.any([signal, hold.signal])
-    const part = await api.sessionFragment(sessionId, entry.seq, cancelled)
+    const part = await fragments.get(entry.seq, cancelled)
     cancelled.throwIfAborted()
     if (part === undefined) return entry.preview
     const body = part.parts.map(item => item.kind === 'text' ? item.text
@@ -124,7 +178,7 @@ function HistoryRow({ entry, api, sessionId, reference, cache, labels }: {
     const bytes = utf8Bytes(body)
     cache.put(entry.seq, body, bytes, bytes)
     return body
-  }, [api, cache, entry, hold, sessionId])
+  }, [cache, entry, fragments, hold])
   return <article className="tzs-wave2-row">
     <small>#{entry.seq} {entry.kind}</small>
     <ViewportMessage labels={labels} preview={entry.preview} {...(hold === undefined ? {} : { load })} />
@@ -135,6 +189,7 @@ export function PagedHistory({ api, sessionId, labels, zh }: {
   readonly api: Wave2HostApi; readonly sessionId: string; readonly labels: MarkdownLabels; readonly zh: boolean
 }): React.ReactElement {
   const [resource] = useState(() => ({ cache: new ConversationLru<number, string>(RAW_CACHE_LIMIT), reference: new HistorySessionReference() }))
+  const fragments = React.useMemo(() => new HistoryFragments(api, sessionId), [api, sessionId])
   const [page, setPage] = useState<string>()
   const [data, setData] = useState<{ items: readonly PagedSessionIndexEntry[]; nextCursor: string | null }>()
   const [error, setError] = useState(false)
@@ -150,7 +205,7 @@ export function PagedHistory({ api, sessionId, labels, zh }: {
     return () => { abort.abort(); held.release() }
   }, [api, page, resource, sessionId])
   return <section className="tzs-wave2-panel" aria-label={zh ? '分页历史' : 'Paged history'}>
-    {data?.items.map(item => <HistoryRow key={item.seq} entry={item} api={api} sessionId={sessionId}
+    {data?.items.map(item => <HistoryRow key={item.seq} entry={item} fragments={fragments}
       reference={resource.reference} cache={resource.cache} labels={labels} />)}
     {data?.nextCursor && <button type="button" disabled={data.nextCursor === page} onClick={() => setPage(data.nextCursor ?? undefined)}>
       {zh ? '加载下一页' : 'Load next page'}
