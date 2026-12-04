@@ -9,9 +9,8 @@ import { asRecord } from './values.ts'
 const MiB = 1024 * 1024
 const chunkBytes = 64 * 1024
 const zstdChunkBytes = 256 * 1024
-// Stay below half Node's default Buffer pool so zlib's short-lived index chunks
-// can share pooled backing storage instead of each getting an external allocation.
-const zstdIndexChunkBytes = 4 * 1024 - 1
+// Bound transient decoder buffers without scheduling a native continuation for every 4 KiB.
+const zstdIndexChunkBytes = 16 * 1024
 // Retain enough bytes for a 280-unit preview even when every character is escaped.
 const indexStringBytes = 2048
 const jsonEscapes = [34, 47, 92, 98, 102, 110, 114, 116]
