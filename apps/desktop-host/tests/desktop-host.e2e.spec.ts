@@ -12,12 +12,14 @@ import { once } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, rmdirSync, writeFileSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
+import { DatabaseSync } from 'node:sqlite'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { AmeMemoryStore } from '@tzs/ame-memory'
 import { launchSecretArgument } from '@tzs/desktop-ipc'
 import { lockHeldBySomeone } from '@tzs/orchestration-store'
+import { AgentRunStore } from '@tzs/worker-runtime'
 import WebSocket from 'ws'
 
 const ROOT = resolve(import.meta.dirname, '../../..')
@@ -397,6 +399,54 @@ describe('@tzs/desktop-host child-process E2E', () => {
     expect(await reopened.currentPreset(await reopened.create())).toBe('full-access')
     reopened.host.child.send({ type: 'shutdown' })
     expect((await reopened.host.waitForExit()).code).toBe(0)
+  })
+
+  it('upgrades a legacy workspace database and serves settings through the desktop RPC', async () => {
+    const stateDir = makeScratchDir()
+    const dbPath = join(stateDir, 'agent-runs.sqlite')
+    const selected = { provider: 'workbuddy', modelId: 'hy4-preview' }
+    const store = new AgentRunStore(dbPath)
+    try {
+      store.setDefaultLlmConfig(selected)
+      store.db.exec('DROP TABLE workspace_registry; PRAGMA user_version = 1')
+    } finally { store.close() }
+
+    const host = spawnDesktopHost(['--state-dir', stateDir, launchSecretArgument(SECRET)])
+    await host.waitForMessage(msg => isMessageType(msg, 'starting'))
+    host.child.send({ type: 'secret', secret: SECRET })
+    const { url, token } = await host.waitForMessage(msg => isMessageType(msg, 'url')) as { url: string; token: string }
+    const rpc = (method: string) => apiFetch(url, token, '/api/' + method, {
+      method: 'POST',
+      body: JSON.stringify({ type: 'client-request', rpcId: method, method, payload: { args: {} } }),
+    })
+    const listing = await apiFetch(url, token, '/api/v1/workspaces')
+    expect(listing.status).toBe(200)
+    expect(await listing.json()).toMatchObject({ items: expect.any(Array) })
+    const created = await apiFetch(url, token, '/api/v1/workspaces', {
+      method: 'POST', body: JSON.stringify({ path: stateDir }),
+    })
+    expect(created.ok).toBe(true)
+
+    const providers = await rpc('llm/listProviders')
+    expect(providers.status).toBe(200)
+    expect(await providers.json()).toMatchObject({
+      result: { ok: true, value: expect.arrayContaining([expect.objectContaining({ id: 'workbuddy' })]) },
+    })
+    const configurable = await rpc('llm/listConfigurableProviders')
+    expect(configurable.status).toBe(200)
+    expect(await configurable.json()).toMatchObject({ result: { ok: true, value: expect.any(Array) } })
+    const presets = await rpc('agentPresets/list')
+    expect(presets.status).toBe(200)
+    expect(await presets.json()).toMatchObject({
+      result: { ok: false, error: { code: 'gateway/service-unavailable' } },
+    })
+    host.child.send({ type: 'shutdown' })
+    expect((await host.waitForExit()).code).toBe(0)
+    const upgraded = new DatabaseSync(dbPath, { readOnly: true })
+    try {
+      const row = upgraded.prepare("SELECT value FROM runtime_setting WHERE key = 'default_llm'").get()
+      expect(JSON.parse(String(row?.value))).toMatchObject(selected)
+    } finally { upgraded.close() }
   })
 
   it('lists and renames the same persisted Direct Chat session across REST and Typert', async () => {

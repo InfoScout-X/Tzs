@@ -31,6 +31,7 @@
   "dependencies": {
     "@tzs/agent": "workspace:*",
     "@tzs/agent-loop": "workspace:*",
+    "@tzs/agent-preset-registry": "workspace:*",
     "@tzs/ame-memory": "workspace:*",
     "@tzs/api": "workspace:*",
     "@tzs/api-gateway": "workspace:*",

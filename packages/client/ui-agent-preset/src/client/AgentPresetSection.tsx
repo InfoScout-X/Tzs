@@ -101,7 +101,7 @@ export function AgentPresetSection({
   return <section className={css.section}>
     <div className={css.sectionHeader}>
       <h2 className={css.title}>{t('nav')}</h2>
-      <p className={css.intro}>{t('sectionIntro')}</p>
+      <p className={css.intro}>{t(state.status === 'ready' && state.rows.length === 0 ? 'emptyRoster' : 'sectionIntro')}</p>
     </div>
     {state.error === null ? null : <p className={css.error} role="alert">{state.error}</p>}
     {([true, false] as const).map((builtIn) => {

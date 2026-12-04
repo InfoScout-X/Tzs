@@ -366,6 +366,7 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
   // step: whether the user already has a provider to talk to.
   const anyUsable = state.rows.some(providerUsable)
   const configured = state.rows.filter(row => row.configured)
+  const runtimeProviders = state.rows.filter(row => row.entry.active && row.entry.settingsNs === '')
   const configurable = state.rows.filter(row => state.namespaces.has(row.entry.settingsNs))
   const addable: AddableRow[] = state.rows.flatMap((row) => {
     const namespace = state.namespaces.get(row.entry.settingsNs)
@@ -414,7 +415,7 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
     <div className={styles['section']}>
       <div className={styles['sectionHeader']}>
         <h2 className={styles['title']}>{t('title')}</h2>
-        <p className={styles['intro']}>{t('intro')}</p>
+        <p className={styles['intro']}>{t(runtimeProviders.length > 0 && configurable.length === 0 ? 'runtimeIntro' : 'intro')}</p>
       </div>
       {!state.writable && state.status === 'ready' ? <p className={styles['notice']}>{t('readOnly')}</p> : null}
       {savedIdentity === undefined
@@ -425,6 +426,16 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
           </p>
         )}
       <ul className={styles['rows']}>
+        {runtimeProviders.map(({ entry }) => (
+          <li key={entry.provider} className={styles['rowCard']}>
+            <div className={styles['rowHead']}>
+              <span className={styles['rowIdentity']}>
+                <span className={styles['rowName']}>{entry.displayName}</span>
+                <span className={styles['rowTag']}>{t('runtimeProvider')}</span>
+              </span>
+            </div>
+          </li>
+        ))}
         {configured.map((row) => {
           const target = targetOf(row)
           const namespace = state.namespaces.get(target.settingsNs)

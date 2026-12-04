@@ -196,6 +196,14 @@ function ToolEventCard({
   )
 }
 
+// Run logs carry the redaction envelope; older senders may emit the payload directly.
+function conversationEvent(event: TicketRunEvent): TicketRunEvent {
+  const { redacted, value } = event.payload
+  return typeof redacted === 'boolean' && value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? { ...event, payload: value as Readonly<Record<string, unknown>> }
+    : event
+}
+
 export function ConversationView({
   client,
   ticketId,
@@ -233,7 +241,7 @@ export function ConversationView({
       onArtifactsLoaded?.(d.artifacts ?? [])
       if (log !== null) {
         setRunLog(log)
-        setEvents(log.events)
+        setEvents(log.events.map(conversationEvent))
         onRunLogLoaded?.(log)
       }
     } catch (error) {
@@ -249,7 +257,7 @@ export function ConversationView({
     void loadSnapshot()
 
     const unsubscribe = client.subscribeTicketEvents(ticketId, (evt) => {
-      setEvents((prev) => (prev.some((e) => e.seq === evt.seq) ? prev : [...prev, evt]))
+      setEvents((prev) => (prev.some((e) => e.seq === evt.seq) ? prev : [...prev, conversationEvent(evt)]))
       if (evt.kind === 'run-finished' || evt.kind === 'run-cancelled' || evt.kind === 'run-failed') {
         void loadSnapshot()
         onTicketMutated?.()
