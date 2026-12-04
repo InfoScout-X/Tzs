@@ -1139,9 +1139,24 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
       type: 'client-request', rpcId: 'model-pick', method: 'session/selectModel',
       payload: { args: { request: { sessionId, provider: 'workbuddy', model: 'hy4-preview', reasoningEffort } } },
     })
-    expect((await select('off')).data).toMatchObject({
-      result: { ok: true, value: { selected: { provider: 'workbuddy', model: 'hy4-preview', reasoningEffort: 'off' } } },
-    })
+    const request = { sessionId: SessionId(sessionId) }
+    const signal = AbortSignal.timeout(5_000)
+    const updates = harness.directChat.observeRpcProjections(request, signal)
+    const selected = { provider: 'workbuddy', model: 'hy4-preview', reasoningEffort: 'off' }
+    try {
+      await expect(updates.next()).resolves.toMatchObject({ value: { type: 'ready' } })
+      expect((await select('off')).data).toMatchObject({ result: { ok: true, value: { selected } } })
+      await expect(harness.directChat.rpcProjections(request, signal)).resolves.toMatchObject({
+        kind: 'sequenced', values: { modelSelection: { lastUsed: null, next: selected } },
+      })
+      await expect(updates.next()).resolves.toMatchObject({
+        value: { type: 'projection', changes: expect.arrayContaining([
+          { key: 'modelSelection', val: { lastUsed: null, next: selected } },
+        ]) },
+      })
+    } finally {
+      await updates.return(undefined)
+    }
     expect((await select('unsupported')).data).toMatchObject({
       result: { ok: false, error: { code: 'session/model-unavailable' } },
     })

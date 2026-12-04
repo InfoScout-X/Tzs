@@ -14,6 +14,7 @@ import {
   ensureLocalToolchain,
   exceedsMaxPayloadPath,
   renderNsisScript,
+  requireReleaseSigner,
   resolveAppVersion,
   resolveLocalToolchain,
 } from './package-win-exe.ts'
@@ -130,6 +131,14 @@ describe('assembleWinUnpacked', () => {
     const electron = electronDir()
     expect(() => assembleWinUnpacked(electron, repoRoot, unpackedDir, resolveAppVersion())).toThrow(source)
   })
+})
+
+it('rejects release packaging without a signer, publisher thumbprint or RFC 3161 endpoint', () => {
+  const env = { TZS_SIGNTOOL_PATH: makensisExe(), TZS_SIGN_CERT_SHA1: 'a'.repeat(40) }
+  expect(() => requireReleaseSigner({})).toThrow('TZS_SIGNTOOL_PATH')
+  expect(() => requireReleaseSigner({ ...env, TZS_SIGN_CERT_SHA1: 'invalid' })).toThrow('TZS_SIGN_CERT_SHA1')
+  expect(() => requireReleaseSigner({ ...env, TZS_SIGN_TIMESTAMP_URL: 'file:///tmp' })).toThrow('TZS_SIGN_TIMESTAMP_URL')
+  expect(requireReleaseSigner({ ...env, TZS_SIGN_TIMESTAMP_URL: 'https://timestamp.example.com' })).toBeTypeOf('function')
 })
 
 describe('resolveLocalToolchain', () => {
