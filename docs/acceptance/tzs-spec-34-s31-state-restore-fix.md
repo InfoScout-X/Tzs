@@ -439,3 +439,20 @@ R20、M19 / 黄金样例 S 的前一轮结论（§8）在本轮复测中依然�
 - 修复后两平台的 DELETE/WAL 空闲库恢复均退出 **0**，源合成行可读，安全区和恢复前目标逐文件哈希一致；两平台合成对照脚本均退出 **0**。
 - Windows：`node node_modules/vitest/vitest.mjs run packages/platform/state-backup/tests apps/cli/tests/backup.spec.ts packages/credentials/credentials-os-seal/tests --pool=threads --maxWorkers=1`，**66/66**，退出 **0**；`node node_modules/vitest/vitest.mjs run --config vitest.e2e.config.ts apps/cli/tests/v03-maintenance.e2e.spec.ts --pool=threads --maxWorkers=1`，**5/5**，退出 **0**。本地 CLI 用当前源码构建。Ubuntu 本地用同一源码构建的 CLI 与恢复库执行隔离对照；仓库 Vitest 两平台结果以 PR #36 当前 HEAD 的 CI 为准。
 - 旧归档兼容、schema 保留、凭据覆盖仍跑原回归。Windows 本轮复跑了当前用户 DPAPI 相关用例；历史跨 SID 的实机用例和证据仍保留于 §10，本轮未创建新 SID 或重做跨 SID。所有本轮写入均在合成临时状态目录内。
+
+## 12. 并发提交保真复验（替换 §11 的预检回写策略）
+
+旧 HEAD `ebdbce2` 有一个独立于 SQLite 占用检测的数据丢失竞态：预检先读取主库和侧车，独立写进程在抓取之后、探测之前提交并退出，独占探测随后成功，预检却把旧快照写回目标。恢复即使最终报 `E29`，新提交也已经丢失。以同一条合成插入确定性复现：旧版 Windows 用例 **2 失败 / 退出 1**。DELETE 主库 SHA-256 从提交后的 `69c56cfe85b9…` 退回 `8113a8466a14…`；WAL 主库 SHA-256 未变，但新提交所在的 `-wal` 及其 `-shm` 消失。
+
+预检不再回写任何目标数据库或侧车。隔离暂存目录中的硬链接只用于对同一数据库文件取 SQLite 独占锁；该路径不关联现场 WAL 或回滚日志。schema 仍从独立复制的主库和日志中读取，在副本中完成 SQLite 恢复。预检发现文件或日志已变化时拒绝恢复，不重放旧数据。不能创建同卷硬链接的文件系统按 `E29` 拒绝；真正交换仍遵守 Tzs Host 目录锁，操作前仍须关闭不配合该锁的外部 SQLite 客户端。
+
+| 平台（Node 24.22.3） | 模式 | 提交后到拒绝后的 SHA-256（前 12 位） | 结果 |
+| --- | --- | --- | --- |
+| Windows | DELETE | DB `d87f8c1181bc`，一致 | E29，新行可读 |
+| Windows | WAL | DB `ef4b9d9da631`、WAL `eceef72ed02e`、SHM `f6ce72c845c2`，均一致 | E29，新行可读 |
+| Ubuntu WSL2 | DELETE | DB `d87f8c1181bc`，一致 | E29，新行可读 |
+| Ubuntu WSL2 | WAL | DB `ef4b9d9da631`、WAL `c5e7f300a3ec`、SHM `e695f780634b`，均一致 | E29，新行可读 |
+
+- 独立进程先提交再退出；受控用例同时覆盖两种日志模式与同版本、不同版本 schema。成功判据包含提交后主库与侧车文件清单、完整 SHA-256 相等，并重新通过 SQLite 查到新行。
+- Windows 与 Ubuntu WSL2 的合成验收脚本均退出 **0**：真实 CLI 占用拒绝 **1 / E29**，原库及侧车 SHA-256 不变；空闲恢复 **0**，安全副本保真；模拟部分交换失败返回 E29，原库及侧车逐字节还原。
+- Windows 使用 §11.2 的两条 Vitest 命令复测，单测 **70/70，退出 0**，真实 CLI E2E **5/5，退出 0**。跨 SID 重密封本轮未重跑，保留 §10 的原始结果。

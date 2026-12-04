@@ -114,26 +114,36 @@ function declaredSchemaVersion(database: DatabaseSync, pragmaVersion: unknown): 
   return typeof pragmaVersion === 'number' ? pragmaVersion : 0
 }
 
-/** Result of the exclusive restore probe, including schema read under the same lock. */
+/**
+ * Try a real SQLite exclusive lock on the private hard link only. Never give this
+ * connection a copy of the live WAL or rollback journal: the link shares main pages
+ * but has its own sidecar namespace. No SQL changes are issued.
+ */
+export function isRestoreProbeIdle(alias: string): boolean {
+  return !probeDatabaseForRestore(alias, false).busy
+}
+
+/** Result of the exclusive restore probe, including optional schema read under the same lock. */
 type RestoreProbe = { readonly busy: true } | { readonly busy: false; readonly schemaVersion?: number }
 
 /**
  * Start a real write transaction, with no application writes. In rollback-journal mode
  * an exclusive-locking SELECT still coexists with BEGIN IMMEDIATE (a RESERVED lock).
  * In WAL mode exclusive locking also detects connections using the shared WAL index.
- * @param path - existing target database.
+ * @param path - a private schema copy or sidecar-isolated lock alias.
+ * @param readSchema - read the actual schema; false for the lock-only alias.
  * @returns Busy, or the schema read while holding the exclusive transaction.
  */
-export function probeDatabaseForRestore(path: string): RestoreProbe {
+export function probeDatabaseForRestore(path: string, readSchema = true): RestoreProbe {
   let database: DatabaseSync | undefined
   try {
     database = new DatabaseSync(path)
     database.exec('PRAGMA busy_timeout = 0; PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE;')
-    const schemaVersion = declaredSchemaVersion(
-      database, firstValue(database.prepare('PRAGMA user_version').get()),
-    )
+    const schemaVersion = readSchema
+      ? declaredSchemaVersion(database, firstValue(database.prepare('PRAGMA user_version').get()))
+      : undefined
     database.exec('ROLLBACK')
-    return { busy: false, schemaVersion }
+    return schemaVersion === undefined ? { busy: false } : { busy: false, schemaVersion }
   } catch (error) {
     // Node exposes SQLite's extended result code. Use the base code so variants such as
     // SQLITE_BUSY_RECOVERY are treated the same and do not depend on message wording.
@@ -144,7 +154,7 @@ export function probeDatabaseForRestore(path: string): RestoreProbe {
     if (primary === 11 || primary === 26) return { busy: false }
     throw new StateBackupError(`could not safely probe ${path}`, { cause: error })
   } finally {
-    // Close can checkpoint an idle WAL. The caller preserves the exact pre-probe bytes.
+    // Close can checkpoint only sidecars in the private probe directory.
     database?.close()
   }
 }

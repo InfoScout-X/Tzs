@@ -248,6 +248,55 @@ describe('restore keeps the target untouched when it gives up', () => {
     expect((await readdir(target)).filter(name => name.startsWith('restore-'))).toEqual([])
   })
 
+  it.each([
+    ['DELETE', 11], ['DELETE', 12], ['WAL', 11], ['WAL', 12],
+  ] as const)('does not overwrite a %s commit made during preflight (target schema %i)', async (mode, schema) => {
+    const root = await scratchDir('preflight-commit')
+    const source = join(root, 'source')
+    const target = join(root, 'target')
+    const database = join(target, 'orchestrator.sqlite')
+    await seedOrchestrator(source, 11, 3)
+    await seedOrchestrator(target, schema, 1)
+    const archive = join(root, 'state.tzs-backup')
+    await createStateBackup({ stateDir: source, outputPath: archive, passphrase: PASSPHRASE })
+    const writer = new DatabaseSync(database)
+    try {
+      writer.exec('PRAGMA journal_mode=' + mode)
+    } finally {
+      writer.close()
+    }
+
+    const script = `
+      const db = new (require('node:sqlite').DatabaseSync)(process.argv[1])
+      db.exec("INSERT INTO notes (body) VALUES ('committed while preflighting')")
+      // Leave the WAL uncheckpointed as an independent writer can on exit.
+      process.exit(0)
+    `
+    let committed: Record<string, string> | undefined
+    await expect(restoreStateBackup(archive, {
+      targetStateDir: target,
+      passphrase: PASSPHRASE,
+      faults: {
+        beforeTargetProbe: async () => {
+          execFileSync(process.execPath, ['-e', script, database])
+          committed = Object.fromEntries(
+            Object.entries(await digestTree(target)).filter(([name]) => name.startsWith('orchestrator.sqlite')),
+          )
+        },
+      },
+    })).rejects.toMatchObject({ code: V03_ERROR_CODES.E29 })
+    expect(committed).toBeDefined()
+    expect(await digestTree(target)).toEqual(committed)
+
+    const reopened = new DatabaseSync(database)
+    try {
+      expect(reopened.prepare('SELECT body FROM notes ORDER BY id').all())
+        .toEqual([{ body: 'note-0' }, { body: 'committed while preflighting' }])
+    } finally {
+      reopened.close()
+    }
+  })
+
   it('leaves an idle target that still has a -wal byte-identical, sidecar included', async () => {
     // The leftover state after a crash or a killed Host: a main file with an unmerged `-wal`
     // beside it and no live connection. Probing it takes a write lock, and closing the last

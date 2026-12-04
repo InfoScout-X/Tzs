@@ -14,7 +14,7 @@
 import type { StateBackupManifest, StateRestoreResult } from '@tzs/contracts'
 import { withFileLock, writeFileAtomic } from '@tzs/atomic-write'
 import { randomBytes } from 'node:crypto'
-import { lstat, mkdir, readFile, rm, utimes } from 'node:fs/promises'
+import { copyFile, link, lstat, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { unpackArchive } from './archive.ts'
 import { decryptContainer } from './crypto.ts'
@@ -30,7 +30,7 @@ import {
   sqliteSidecars,
 } from './paths.ts'
 import { resealCredentials } from './seal.ts'
-import { probeDatabaseForRestore, readDatabaseHealth, STATE_FILE_MODE } from './sqlite.ts'
+import { isRestoreProbeIdle, probeDatabaseForRestore, readDatabaseHealth, STATE_FILE_MODE } from './sqlite.ts'
 import type { StateRestoreCallOptions } from './types.ts'
 
 /** How long a second restore waits for the one already swapping files to finish. */
@@ -154,43 +154,15 @@ async function stageArchive(
   return staged
 }
 
-/** One target's exact pre-probe state; a close may checkpoint an idle SQLite WAL. */
-type CapturedTargetDatabase = readonly {
-  readonly path: string
-  readonly bytes: Buffer | undefined
-  readonly atime: Date | undefined
-  readonly mtime: Date | undefined
-}[]
-
-async function captureTargetDatabase(path: string): Promise<CapturedTargetDatabase> {
-  const captured = []
-  for (const candidate of [path, ...sqliteSidecars(path)]) {
-    try {
-      const info = await lstat(candidate)
-      const bytes = await readFile(candidate)
-      captured.push({ path: candidate, bytes, atime: info.atime, mtime: info.mtime })
-    } catch (error) {
-      // An unreadable file (e.g. a Windows sharing violation) is not an absent file.
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-      captured.push({ path: candidate, bytes: undefined, atime: undefined, mtime: undefined })
-    }
-  }
-  return captured
-}
-
-async function putBackProbeBytes(captured: CapturedTargetDatabase): Promise<void> {
-  for (const { path, bytes, atime, mtime } of captured) {
-    if (bytes === undefined) {
-      await removeIfPresent(path)
-      continue
-    }
-    const current = await readFile(path).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOENT') throw error
-      return undefined
-    })
-    if (current?.equals(bytes)) continue
-    await writeFileAtomic(path, bytes, { mode: STATE_FILE_MODE, dirMode: 0o700 })
-    if (atime !== undefined && mtime !== undefined) await utimes(path, atime, mtime)
+/** File identity and write metadata; reading does not affect this stamp. */
+async function fileStamp(path: string): Promise<string | undefined> {
+  try {
+    const info = await lstat(path, { bigint: true })
+    if (!info.isFile()) throw new StateBackupError(`not a regular state file: ${path}`)
+    return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw error
   }
 }
 
@@ -202,27 +174,60 @@ function inUse(relativePath: string, cause?: unknown): StateBackupError {
 }
 
 /**
- * Check each target under an exclusive SQLite transaction. A busy verdict never writes
- * captured bytes back. For an idle target, preserve its state immediately, before any
- * schema refusal or wait for the restore lock. The recheck therefore cannot write a stale
- * snapshot over a connection that opened after preflight.
+ * Lock the real database inode via an alias in a private directory, with no live journal
+ * or WAL at the alias name. SQLite can neither recover the live journal nor checkpoint
+ * the live WAL through that name. Read the schema from a separate copy, where recovery is
+ * harmless. A target changed during inspection is refused, never "repaired" by replaying
+ * bytes taken before a concurrent commit.
  */
-async function assertTargetReady(targetStateDir: string, staged: readonly StagedEntry[]): Promise<void> {
+async function preflightDatabase(
+  path: string,
+  entry: StagedEntry,
+  stagingDirectory: string,
+  faults: StateRestoreCallOptions['faults'],
+): Promise<number | undefined> {
+  if (await fileStamp(path) === undefined) return undefined
+  const directory = await mkdtemp(join(stagingDirectory, '.sqlite-probe-'))
+  try {
+    const alias = join(directory, 'lock.sqlite')
+    const copy = join(directory, 'schema.sqlite')
+    await link(path, alias)
+    // The WAL index (-shm) is disposable metadata. SQLite reconstructs it from the
+    // private -wal copy; reading a live Windows -shm may hit mandatory byte-range locks.
+    const suffixes = ['', '-wal', '-journal']
+    const files = suffixes.map(suffix => path + suffix)
+    const before = await Promise.all(files.map(fileStamp))
+    if (before[0] === undefined || before[0] !== await fileStamp(alias)) throw inUse(entry.relativePath)
+    for (const [index, suffix] of suffixes.entries()) {
+      if (before[index] !== undefined) await copyFile(path + suffix, copy + suffix)
+    }
+    await faults?.beforeTargetProbe?.()
+    if (!isRestoreProbeIdle(alias)) throw inUse(entry.relativePath)
+    const after = await Promise.all(files.map(fileStamp))
+    if (before.some((stamp, index) => after[index] !== stamp)) throw inUse(entry.relativePath)
+    const probe = probeDatabaseForRestore(copy)
+    if (probe.busy) throw inUse(entry.relativePath)
+    return probe.schemaVersion
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+}
+
+async function assertTargetReady(
+  targetStateDir: string,
+  staged: readonly StagedEntry[],
+  stagingDirectory: string,
+  faults: StateRestoreCallOptions['faults'],
+): Promise<void> {
   for (const entry of staged) {
     if (entry.schemaVersion === undefined) continue
     const path = resolveInside(targetStateDir, entry.relativePath)
-    let captured: CapturedTargetDatabase
+    let host: number | undefined
     try {
-      captured = await captureTargetDatabase(path)
+      host = await preflightDatabase(path, entry, stagingDirectory, faults)
     } catch (error) {
       throw inUse(entry.relativePath, error)
     }
-    if (captured[0]?.bytes === undefined) continue
-    const probe = probeDatabaseForRestore(path)
-    if (probe.busy) throw inUse(entry.relativePath)
-    await putBackProbeBytes(captured)
-
-    const host = probe.schemaVersion
     if (host !== undefined && host !== entry.schemaVersion) {
       throw new StateBackupError(
         `refusing to restore ${entry.relativePath}: the archive holds schema ${entry.schemaVersion} but this machine already runs ${host}`,
@@ -372,7 +377,7 @@ export async function restoreStateBackup(
 
     const replaced = staged.map((entry) => entry.relativePath)
     await assertTargetsUnlinked(targetStateDir, replaced)
-    await assertTargetReady(targetStateDir, staged)
+    await assertTargetReady(targetStateDir, staged, stagedDir, options.faults)
 
     const moved: string[] = []
     const placed: string[] = []
@@ -385,7 +390,7 @@ export async function restoreStateBackup(
           // lock. A process that ignores it can still open the DB after SQLite releases
           // the probe lock (Windows cannot swap the file while that handle is open).
           await assertTargetsUnlinked(targetStateDir, replaced)
-          await assertTargetReady(targetStateDir, staged)
+          await assertTargetReady(targetStateDir, staged, stagedDir, options.faults)
           await mkdir(safetyDir, { recursive: true, mode: 0o700 })
           try {
             for (const relativePath of replaced) {
