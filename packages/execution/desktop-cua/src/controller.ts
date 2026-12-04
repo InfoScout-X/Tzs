@@ -129,11 +129,18 @@ export class DesktopCuaController {
     const unregister = () => {
       if (!attached) return
       attached = false
+      process.off('disconnect', unregister)
       this.kill()
       this.#unregister = undefined
       dispose()
     }
     this.#unregister = unregister
+    // A CUA controller owned by a Shell must lose its capabilities with the IPC link.
+    // Standalone hosts have no parent IPC and retain their original lifecycle.
+    if (typeof process.send === 'function') {
+      process.once('disconnect', unregister)
+      if (!process.connected) unregister()
+    }
     return unregister
   }
 

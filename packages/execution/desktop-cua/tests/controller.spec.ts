@@ -1,4 +1,6 @@
 // reuse-exempt: S33 黄金样例用确定性驱动覆盖坐标、急停、审批和审计，不依赖真实桌面。
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { inspect } from 'node:util'
 import { describe, expect, it } from 'vitest'
 import {
@@ -46,6 +48,23 @@ describe('physical desktop coordinates', () => {
     expect(logicalToPhysical({ x: 2020, y: 50 }, right)).toEqual({ x: 2070, y: 75 })
     const invalidScale = [{ ...displays[0]!, scaleFactor: -1 }]
     expect(() => logicalToPhysical({ x: 10, y: 10 }, invalidScale)).toThrowError(expect.objectContaining({ code: e31, reason: 'target-denied' }))
+  })
+
+  it('maps fixed coordinates across mixed-DPI seams and rejects points in desktop gaps', () => {
+    const primary = { physicalBounds: { x: 0, y: 0, width: 1920, height: 1080 }, scaleFactor: 1 }
+    const left = { physicalBounds: { x: -1500, y: 120, width: 1500, height: 900 }, scaleFactor: 1.5 }
+    const leftLayout = calibrateDisplays([left, primary])
+    expect(physicalToLogical({ x: -1350, y: 270 }, leftLayout)).toEqual({ x: -900, y: 220 })
+    expect(logicalToPhysical({ x: -100, y: 220 }, leftLayout)).toEqual({ x: -150, y: 270 })
+    expect(logicalToPhysical({ x: 0, y: 220 }, leftLayout)).toEqual({ x: 0, y: 220 })
+    expect(() => physicalToLogical({ x: -1, y: 119 }, leftLayout)).toThrowError(expect.objectContaining({ code: e31 }))
+
+    const above = { physicalBounds: { x: 300, y: -900, width: 1500, height: 900 }, scaleFactor: 1.5 }
+    const aboveLayout = calibrateDisplays([primary, above])
+    expect(physicalToLogical({ x: 450, y: -750 }, aboveLayout)).toEqual({ x: 400, y: -500 })
+    expect(logicalToPhysical({ x: 500, y: -400 }, aboveLayout)).toEqual({ x: 600, y: -600 })
+    expect(logicalToPhysical({ x: 500, y: 0 }, aboveLayout)).toEqual({ x: 500, y: 0 })
+    expect(() => logicalToPhysical({ x: 299, y: -1 }, aboveLayout)).toThrowError(expect.objectContaining({ code: e31 }))
   })
 
   it('accepts an authorized physical pixel and refuses outside, nonfinite or rounded-out pixels', async () => {
@@ -155,6 +174,40 @@ describe('execution guardrails', () => {
     await expect(cua.execute(target, action)).resolves.toMatchObject({ kind: 'pressKey' })
     expect(driver.actions).toHaveLength(1)
   })
+
+  it('drops armed work and cannot rearm after the owner IPC disconnects', async () => {
+    const index = new URL('../src/index.ts', import.meta.url).href
+    const fixture = new URL('./fixture.ts', import.meta.url).href
+    const script = [
+      'import { DesktopCuaController, MockDesktopUiaDriver } from ' + JSON.stringify(index),
+      'import { displays, target, windowOf } from ' + JSON.stringify(fixture),
+      'const driver = new MockDesktopUiaDriver({ displays, windows: [windowOf()], actionDelayMs: 6000 })',
+      'const cua = new DesktopCuaController({ driver, allow: [target] })',
+      'cua.registerKillSwitch(() => () => {}); cua.arm()',
+      'const action = {kind:"pressKey",key:"Enter"}',
+      'const all = Promise.allSettled([cua.execute(target, action), cua.execute(target, action)])',
+      'while (driver.started === 0) await new Promise(r => setTimeout(r, 10))',
+      'process.send("started")',
+      'const result = await all',
+      'try { cua.rearm(); process.exitCode = 3 } catch (error) { if (error.reason !== "not-armed") process.exitCode = 4 }',
+      'if (driver.started !== 1 || driver.actions.length !== 0 || result.some(x => x.status !== "rejected" || x.reason.reason !== "killed")) process.exitCode = 5',
+    ].join('\n')
+    const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '--eval', script], {
+      stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+    })
+    const exited = once(child, 'exit')
+    let errors = ''
+    child.stderr?.on('data', chunk => { errors = (errors + String(chunk)).slice(-2000) })
+    const ready = once(child, 'message', { signal: AbortSignal.timeout(4000) })
+    try {
+      const [message] = await Promise.race([ready, exited])
+      expect(message).toBe('started')
+      child.disconnect()
+      await expect(exited, errors).resolves.toEqual([0, null])
+    } finally {
+      if (child.exitCode === null) child.kill()
+    }
+  }, 7000)
 
   it('matches process names without case or executable suffix and rejects unknown windows and unsafe keys', async () => {
     const { cua, driver, arm } = fixture()

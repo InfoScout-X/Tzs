@@ -10,7 +10,9 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   CUA_KILL_PATH,
   CUA_KILL_SHORTCUT,
+  createCuaHostLaunchGate,
   createCuaKillSwitch,
+  readCuaShellAllowlist,
   requestHostCuaKill,
   type GlobalShortcutLike,
 } from '../src/cua-kill-switch.ts'
@@ -69,6 +71,44 @@ describe('cua kill switch', () => {
   })
 })
 
+describe('trusted desktop CUA launch', () => {
+  const path = 'C:\\S33 QA\\allow.json'
+
+  it('accepts only a single explicit Windows local file flag', () => {
+    const flag = (value: string) => '--desktop-cua-allowlist=' + value
+    expect(readCuaShellAllowlist([flag(path)], 'win32')).toBe(path)
+    expect(readCuaShellAllowlist([flag(path)], 'linux')).toBeUndefined()
+    for (const value of ['allow.json', 'C:allow.json', '\\\\server\\allow.json', '\\\\?\\C:\\allow.json', 'C:\\allow.exe']) {
+      expect(readCuaShellAllowlist([flag(value)], 'win32')).toBeUndefined()
+    }
+    expect(readCuaShellAllowlist([flag(path), '--desktop-cua-allowlist'], 'win32')).toBeUndefined()
+  })
+
+  it('starts disabled by default and never arms if registration was refused', () => {
+    const arm = vi.fn(() => false)
+    expect(createCuaHostLaunchGate(undefined, { arm }).takeArgs()).toEqual([])
+    expect(arm).not.toHaveBeenCalled()
+    const gate = createCuaHostLaunchGate(path, { arm })
+    expect(gate.takeArgs()).toEqual([])
+    expect(gate.takeArgs()).toEqual([])
+    expect(gate.active).toBe(false)
+    expect(arm).toHaveBeenCalledOnce()
+  })
+
+  it('registers Esc first, latches stop, and never re-arms a replacement Host', () => {
+    const arm = vi.fn(() => true)
+    const gate = createCuaHostLaunchGate(path, { arm })
+    expect(gate.beginStop()).toBe(false)
+    expect(gate.takeArgs()).toEqual(['--cua-allowlist', path, '--cua-arm'])
+    expect(arm).toHaveBeenCalledOnce()
+    expect(gate.active).toBe(true)
+    expect(gate.beginStop()).toBe(true)
+    expect(gate.beginStop()).toBe(false)
+    gate.retire()
+    expect(gate.active).toBe(false)
+    expect(gate.takeArgs()).toEqual([])
+  })
+})
 describe('requestHostCuaKill', () => {
   it('POSTs to the Host with the request header and bearer token', async () => {
     const fetchImpl = vi.fn(async () => new Response(null, { status: 200 }))
