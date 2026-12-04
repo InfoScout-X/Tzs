@@ -656,8 +656,9 @@ async function queryActiveAssignmentsCount(): Promise<number> {
     const body = (await res.json()) as {
       readonly sessions?: { readonly active?: number }
       readonly tickets?: { readonly byStage?: { readonly working?: number } }
+      readonly queueDepth?: number
     }
-    return Math.max(body.sessions?.active ?? 0, body.tickets?.byStage?.working ?? 0)
+    return Math.max(body.sessions?.active ?? 0, body.tickets?.byStage?.working ?? 0, body.queueDepth ?? 0)
   } catch {
     return 0
   }
@@ -703,6 +704,8 @@ function createDesktopWindow(route = '/tickets', recovering = false): string {
   let rendererPid: number | undefined
   let healthySince: number | undefined
   const contents = win.webContents
+  // Captured now: reading `.id` off a destroyed `webContents` in `closed` is not guaranteed.
+  const contentsId = contents.id
   const trackNavigation = (url: string): void => {
     const origin = registry?.host.origin
     const nextRoute = origin === undefined ? undefined : windowRoute(url, origin)
@@ -812,7 +815,7 @@ function createDesktopWindow(route = '/tickets', recovering = false): string {
 
   win.on('closed', () => {
     // A controlled Esc must not outlive the page that armed it (S33).
-    if (cuaActiveWindows.delete(win.webContents.id)) syncCuaKillSwitch()
+    if (cuaActiveWindows.delete(contentsId)) syncCuaKillSwitch()
     windowsById.delete(descriptor.id)
     registry?.closeWindow(descriptor.id)
     if (quitting || recoveringWindows.has(descriptor.id)) return

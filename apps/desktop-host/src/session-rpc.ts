@@ -19,7 +19,7 @@ import type {
 import { sessionPromptSource } from '@tzs/api-session-controller'
 import { TYPERT as sessionDescriptors } from '@tzs/api-session-controller/typert'
 import type {
-  WorkspaceCreateRequest, WorkspaceCreateValue, WorkspaceFollowFrame,
+  WorkspaceCreateRequest, WorkspaceCreateValue, WorkspaceFollowFrame, WorkspaceValue,
 } from '@tzs/api-workspace-controller/types'
 import { TYPERT as workspaceDescriptors } from '@tzs/api-workspace-controller/typert'
 import { TYPERT as uploadDescriptors } from '@tzs/client-file-upload/typert'
@@ -160,6 +160,10 @@ class DesktopWorkspaceRpc extends TypertRemoteService {
     return this.sessions.registerRpcWorkspace(request.path)
   }
 
+  initializeDefault(signal: AbortSignal): Promise<WorkspaceValue | undefined> {
+    return this.sessions.initializeRpcDefaultWorkspace(signal)
+  }
+
   follow(signal: AbortSignal): AsyncIterable<WorkspaceFollowFrame> {
     return this.sessions.rpcWorkspaceFollow(signal)
   }
@@ -218,7 +222,7 @@ export async function mountDesktopSessionRpc(ctx: Context, sessions: DirectChatS
   // reports `phase: 'ready'`; without it the page never restores or creates a
   // Session (`packages/client/ui-workspace/src/client/navigation.ts`).
   const workspaceInvocations = validateTypertManifest('@tzs/api-workspace-controller', workspaceDescriptors).invocations
-  for (const method of ['create', 'follow'] as const) {
+  for (const method of ['create', 'initializeDefault', 'follow'] as const) {
     const descriptor = workspaceInvocations.find(entry =>
       entry.service === 'workspaceController' && entry.namespace === 'workspace' && entry.method === method,
     )

@@ -60,6 +60,8 @@ export class ClientEntries {
   private desired: BootManifest
   private generation = 0
   private stopped = false
+  /** Whether deferred rows (those in no initial-load batch) may be created. */
+  private released = false
 
   /**
    * Construct the page controller before Cordis boot.
@@ -122,12 +124,27 @@ export class ClientEntries {
       return this.queue
     }, 'client-modules: entry reconciliation')
     return this.enqueue(async () => {
-      await Promise.all(this.desired.plugins.map(async ({ id }) => {
-        await this.create(loader, id).catch((error: unknown) => { loader.ctx.logger.error(error) })
-      }))
+      await Promise.all(this.desired.plugins
+        .filter(row => !row.deferred)
+        .map(async ({ id }) => {
+          await this.create(loader, id).catch((error: unknown) => { loader.ctx.logger.error(error) })
+        }))
       await loader.await()
       for (const row of this.modules.manifest.modules) this.revisions.set(row.id, row.rev)
     })
+  }
+
+  /**
+   * Create the deferred rows: every graph row outside the initial-load batches.
+   * The page calls this once the first screen is interactive (§12.4), and again on
+   * the first user gesture, so a row's code and activation arrive before its
+   * feature is reached. Idempotent; ignored before {@link ClientEntries.start}.
+   * @returns after the queued reconciliation settles; per-package failures remain in {@link ClientEntries.state}.
+   */
+  async releaseDeferred(): Promise<void> {
+    if (this.loader === undefined) return
+    this.released = true
+    return this.enqueue(() => this.reconcile(++this.generation))
   }
 
   /**
@@ -282,8 +299,13 @@ export class ClientEntries {
       // Removed fibers no longer appear in Loader.getTasks().
       while (fiber?.inertia !== undefined) await fiber.inertia
     }
+    const deferred = new Set(manifest.plugins.filter(row => row.deferred).map(row => row.id))
     for (const row of manifest.modules) {
       if (!this.current(generation)) break
+      // A deferred row keeps its graph entry (import() resolves it) but stays out of the
+      // entry tree until the page releases the deferred tier: creating all 77 rows in
+      // front of the first keystroke is the §12.4 first-screen cost.
+      if (deferred.has(row.id) && !this.released && this.managed.get(row.id) === undefined) continue
       try {
         const entry = this.managed.get(row.id)
         if (entry === undefined) {

@@ -612,6 +612,70 @@ describe('@tzs/desktop-host child-process E2E', () => {
     await restart.stop()
   })
 
+  it('creates the first-use Workspace from an empty profile and never duplicates it', async () => {
+    const stateDir = makeScratchDir()
+    const documentsDir = join(stateDir, 'Documents')
+    const launch = async () => {
+      const host = spawnDesktopHost([
+        '--state-dir', stateDir, '--documents-dir', documentsDir, launchSecretArgument(SECRET),
+      ])
+      await host.waitForMessage((msg) => isMessageType(msg, 'starting'))
+      host.child.send({ type: 'secret', secret: SECRET })
+      const { url, token } = await host.waitForMessage((msg) => isMessageType(msg, 'url')) as { url: string; token: string }
+      return {
+        url, token,
+        async initializeDefault(credential = token) {
+          return apiFetch(url, credential, '/api/workspace/initializeDefault', {
+            method: 'POST',
+            body: JSON.stringify({
+              type: 'client-request',
+              rpcId: 'workspace/initializeDefault',
+              method: 'workspace/initializeDefault',
+              payload: { args: {} },
+            }),
+          })
+        },
+        async stop() {
+          host.child.send({ type: 'shutdown' })
+          expect((await host.waitForExit()).code).toBe(0)
+        },
+      }
+    }
+
+    const first = await launch()
+    expect((await first.initializeDefault('invalid-token')).status).toBe(401)
+    expect(await (await apiFetch(first.url, first.token, '/api/v1/workspaces')).json()).toEqual({ items: [] })
+
+    const initialized = await (await first.initializeDefault()).json()
+    expect(initialized).toMatchObject({
+      result: { ok: true, value: { workspace: { path: join(documentsDir, 'deepseek-harness', 'default-workspace') } } },
+    })
+    const { path: createdPath } = initialized.result.value.workspace as { path: string }
+    expect(existsSync(createdPath)).toBe(true)
+
+    // Concurrent and repeat calls in the same launch adopt the same Workspace.
+    const repeats = await Promise.all([first.initializeDefault(), first.initializeDefault(), first.initializeDefault()])
+    for (const reply of await Promise.all(repeats.map(response => response.json()))) {
+      expect(reply).toMatchObject({ result: { ok: true } })
+    }
+    const listed = await (await apiFetch(first.url, first.token, '/api/v1/workspaces')).json() as {
+      items: { path: string }[]
+    }
+    expect(listed.items).toHaveLength(1)
+    expect(listed.items[0]).toMatchObject({ path: createdPath })
+    await first.stop()
+
+    // A restart recovers the Workspace instead of creating a second one.
+    const restart = await launch()
+    expect(await (await restart.initializeDefault()).json()).toMatchObject({ result: { ok: true } })
+    const recovered = await (await apiFetch(restart.url, restart.token, '/api/v1/workspaces')).json() as {
+      items: { path: string }[]
+    }
+    expect(recovered.items).toHaveLength(1)
+    expect(recovered.items[0]).toMatchObject({ path: createdPath })
+    await restart.stop()
+  })
+
   it('completes §8.13 handshake, serves §8 HTTP routes, enforces §11.3 single-Host lock, and shuts down cleanly over IPC', async () => {
     const stateDir = makeScratchDir()
     const memoryDir = join(stateDir, 'memory')

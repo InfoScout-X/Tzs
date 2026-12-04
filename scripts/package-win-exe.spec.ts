@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   assembleWinUnpacked,
   ensureLocalToolchain,
+  exceedsMaxPayloadPath,
   renderNsisScript,
   resolveAppVersion,
   resolveLocalToolchain,
@@ -58,6 +59,16 @@ it('uses the desktop manifest version in the installer filename and registry', (
   expect(script).toMatch(/File \/r ".*win-unpacked\\\*\.\*"/)
 })
 
+it('walks the payload root it is given so a short root can be substituted', () => {
+  const script = renderNsisScript('0.2.0', join(tempDir(), 'payload'))
+  expect(script).toContain('File /r "')
+  expect(script).toMatch(/File \/r ".*payload\\\*\.\*"/)
+})
+
+it('only reports a too-deep payload when a path really is too long', () => {
+  expect(exceedsMaxPayloadPath(tempDir())).toBe(false)
+})
+
 const requiredPayload = [
   ['apps/desktop/build/icon.ico', 'icon.ico'],
   ['apps/desktop/dist-electron/main.cjs', 'app/dist-electron/main.cjs'],
@@ -72,6 +83,13 @@ const requiredPayload = [
     const path = `presets/skills/ponytail/skills/${skill}/SKILL.md`
     return [path, path] as const
   }),
+  ...['tzs-ponytail/hooks/register.ts', 'tzs-ponytail/hooks/rules.ts', 'tzs-taint-guard/hooks/register.ts'].map(
+    (path) => [`mods/${path}`, `primary-runtime/mods/${path}`] as const,
+  ),
+  ...['package.json', 'cordis.patch.yml'].map(
+    (file) =>
+      [`packages/util/tzs-base/${file}`, `primary-runtime/packages/util/tzs-base/${file}`] as const,
+  ),
 ] as const
 
 function payloadFixture(): { repoRoot: string; unpackedDir: string } {
