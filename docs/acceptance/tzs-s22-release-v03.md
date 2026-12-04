@@ -17,7 +17,7 @@
 | Authenticode | 两个产物均 `NotSigned` |
 | 应用版本 | `resources/app/package.json` = `0.2.0`；NSIS `DisplayVersion` = `0.2.0`；文件名 `Tzs-Setup-0.2.0-x64.exe` |
 
-**结论：可作为未签名的 Windows 测试候选进入下一步，不构成正式发行件。** 三项阻塞已修复并在同一安装包上实测通过；Authenticode 与 WorkBuddy 重新扫码 OAuth 无证据，逐项列于 §8。按 §12.5「缺外部依赖记阻塞，没有证据不能标通过」，这两项不标通过。
+**结论：可作为未签名的 Windows 测试候选进入下一步，不构成正式发行件。** 三项阻塞已修复并在同一安装包上实测通过。S22 仍有**两项未闭环，逐项列于 §8**：Authenticode 签名，以及「10 轮逐次覆盖安装 + 模型选择 + 界面就绪」的逐轮记录（§4 的 10/10 只是安装器与载荷校验，不是这一项的记录）。WorkBuddy 首次扫码 OAuth 已于 `2026-12-04T08:37` 在隔离窗口补齐证据，见 §5.4 与 `<evidence>/fix-workbuddy-oauth-verification.json`。按 §12.5「缺外部依赖记阻塞，没有证据不能标通过」，仍缺的两项不标通过；发行状态保持 **0.2.0 测试候选**。
 
 分支在 `260ecb1` 之上携带：
 - `1ac56d7` / `7bf001f`：PR #35 已验证的 NSIS 长路径修复（未合入 main，cherry-pick 保留）。
@@ -127,9 +127,9 @@
 
 隔离 `USERPROFILE`/`HOME`/`APPDATA`/`LOCALAPPDATA` 到临时根，剥离全部 `DSH_*`/`TZS_*` 后安装启动（`<evidence>/fix-first-launch.json`）：
 
-- Host 就绪 1,937 ms，首屏可交互 2,867 ms，composer `contenteditable="true"`。
+- Host 就绪 1,587 ms，首屏可交互 2,430 ms，composer `contenteditable="true"`。
 - **未手选目录**即自动创建 `<隔离 HOME>\Documents\deepseek-harness\default-workspace` 并选中（`workspaceCount:1`、`autoSelectedWorkspace:true`）。
-- 点「发送消息」提交成功，会话 `dc-c31e500e-4a25-44e7-9ad7-67962e628325`，标题「首启验收：请回复 OK。」。
+- 点「发送消息」（命中 `发送消息` 按钮）提交成功，会话 `dc-0d81a01c-8c99-4a76-88bf-abb025077bdb`，标题「首启验收：请回复 OK。」。
 - 重开后侧栏出现该会话行，点开中栏含「首启验收：请回复 OK。」（`hasFirstMessage:true`，`<evidence>/fix-first-launch-open.json`）。该轮回复报 `WORKBUDDY_POOL_EXHAUSTED`，因为此 profile 未注入账号池、也未选择模型——与本步（能否输入、提交、恢复）无关。
 
 ### 5.3 步骤 3 — 插件带来模型标签
@@ -142,7 +142,21 @@
 
 已授权账号池经官方导入路径注入：`TZS_IMPORT_POOLS_DIRS` 指向 23 条凭据的暂存目录，`POST /api/v1/llm/pools/import` 返回 `{"importedWorkBuddy":23,"importedChannelPack":0}`，`GET /api/v1/llm/pools` 的 `workbuddy` 从 0 变 23 条可用（`<evidence>/fix-wb-import.json`）。插件 `dsh-connect-workbuddy` v5.18.2 注册成功（`state:"active"`），首屏出现 `WB CN · 1,237 · 1 新模型` 角标（`<evidence>/fix-step-4.json`）——**凭据读数与角标已验证**。
 
-**未验证：** 重新扫码 OAuth 需要操作者在隔离窗口完成，本轮未做，列于 §8。插件自身 REST 路由 `GET /plugins/dsh-connect-workbuddy/{usage,account-credits}` 返回 404（Host 未接该前缀），角标数据来自插件客户端请求，不依赖该路由。
+**首次扫码 OAuth（已补证）：** 在候选 `35f73ec` 产出的同一安装包上，于隔离 profile 的干净窗口（未注入账号池）完成一次真实扫码授权（`<evidence>/fix-workbuddy-oauth-verification.json`，`recordedAt 2026-12-04T08:37:09+08:00`）：
+
+| 观测量 | 值 |
+| --- | --- |
+| 插件 / 区域 | `dsh-connect-workbuddy@5.18.2` / `cn` |
+| 扫码前账号数 | `accountsBeforeOAuth: 0` |
+| 授权请求 | `oauthHttp: 200`，`oauthSucceeded: true` |
+| 重启后账号数 | `accountsAfterReopen: 1` |
+| 重启后额度请求 | `usageHttpAfterReopen: 200` |
+| 输入区角标 | `composerBadgePresent: true` |
+| 数字额度角标 | `numericCreditsDisplayed: true` |
+
+即：账号列表 0 → 1、重启后账号保留、输入区显示数字额度角标，三项判据均成立。该证据补的是 §5.4 原「未实测」项，不改变本节前段关于导入路径与 23 条池的读数。
+
+**观察项：** 插件自身 REST 路由 `GET /plugins/dsh-connect-workbuddy/{usage,account-credits}` 返回 404（Host 未接该前缀），角标数据来自插件客户端请求，不依赖该路由。
 
 ### 5.5 步骤 5 — 长会话 `/compact` 降幅
 
@@ -177,10 +191,12 @@
 
 | 路径 | 观测 | 结论 |
 | --- | --- | --- |
-| 有活跃任务（`sessions.active=1`）关窗 | 6 个进程剩 5 个（渲染进程退出，主进程与 Host 存活）；`hostHealth:"ok"`；状态目录锁仍持有；随后该轮 `{"kind":"completed"}` | 驻留托盘成立 |
-| 空闲关窗 | 退出码 0；进程全部退出；状态目录锁释放 | 优雅退出成立 |
+| 有活跃任务（`sessions.active=1`）关窗 | 6 个进程剩 5 个（渲染进程退出，主进程与 Host 存活）；窗口已消失而 `hostHealth:"ok"`；随后该轮 `{"kind":"completed"}` | 驻留托盘成立 |
+| 空闲关窗 | 关闭指令送达后退出码 0；进程全部退出；`<state>/orchestrator.lock.lock` 标记消失 | 优雅退出成立 |
 
-证据 `<evidence>/fix-steps-6-7.json`（7a）与 `<evidence>/fix-step-7b.json`（7b）。
+锁的判据单独用 `proper-lockfile` 采样，不靠试开 `orchestrator.sqlite`：驻留时 `checkSync(<state>/orchestrator.lock)` 为 `true` 且 `orchestrator.lock.lock` 在（`markerPresent:true`、`held:true`），空闲关窗退出 0 后两者同转为 false（`markerPresent:false`、`held:false`，`exitCode:0`、`pidsAfter:""`），见 `<evidence>/fix-lock-check.json`。标记路径由 `packages/orchestration/store/src/lock.ts` 的 `LOCK_FILE='orchestrator.lock'` 与 `lockDirectory()` 决定，`state.ts` 的 `openStateDirectory()` 在 open 时持锁、close 时 unlock。
+
+证据 `<evidence>/fix-steps-6-7.json`（两条关窗路径与 `/ponytail off`）与 `<evidence>/fix-lock-check.json`（锁的两点采样）。
 
 ### 5.8 步骤 8 — 杀 Host 自愈
 
@@ -220,14 +236,17 @@ M11–M22 与 SYS-19–SYS-32 的逐项状态见 `docs/runbooks/DOD-REPORT-v03.m
 
 | 项 | 状态 | 原因与后续 |
 | --- | --- | --- |
-| Authenticode 签名 | **NotSigned** | 本机 `Cert:\{CurrentUser,LocalMachine}\My` 的 CodeSigningCert 为 0，`signtool` 不存在。按未签名测试候选处理，不得称正式发行件 |
-| WorkBuddy 重新扫码 OAuth | **未实测** | 需操作者在隔离窗口扫码；已有凭据的读数与角标已验证（§5.4） |
+| Authenticode 签名 | **NotSigned（S22 未闭环 1/2）** | 本机 `Cert:\{CurrentUser,LocalMachine}\My` 的 CodeSigningCert 为 0，`signtool` 不存在。按未签名测试候选处理，不得称正式发行件 |
+| 10 轮逐次覆盖安装 + 选择 + 界面就绪 | **未记录（S22 未闭环 2/2）** | §4 的 10/10 是**安装器与载荷校验**（退出码、`Tzs.exe` 与哈希、版本、卸载器、`DisplayVersion`、随包 mod/bundle），不是「每轮覆盖安装后选模型、界面就绪」的逐轮记录。10 轮覆盖安装本身已跑，缺的是逐轮的选择与界面就绪读数 |
+| WorkBuddy 首次扫码 OAuth | 已补证 | `2026-12-04T08:37` 隔离窗口实测：账号 0→1、重启保留、输入区数字额度角标（§5.4、`<evidence>/fix-workbuddy-oauth-verification.json`） |
 | 跨版本升级的版本号差异 | 已演练 | 旧件为 0.1.0、候选为 0.2.0，属真实跨版本；但两者同为「0.2.0 之前」的产品线，未覆盖 0.3.x 语义 |
 | 回退仅降安装器 | **已知限制** | AME schema v1 无法读 v2 库；回退必须同时还原状态快照（§6） |
 | `tzs-base` bundle 加载 | 已修，未单独断言 | 载荷存在且在候选上 `bundles.failed = 0`，但未做「删除该目录后应报错」的反向验证 |
 | `direct-chat.ts` 的 `customSkillDirs` | 未修 | 仍用 checkout 相对路径；找不到时返回空数组、不抛，属非阻塞遗留 |
 | 插件 REST 路由 404 | 观察项 | `/plugins/...` 前缀未被 Host REST 分发接收；角标不受影响 |
 | 真实 Chromium 长滚动、真实 provider KV 影响、跨机迁移 | 未验证 | 沿用 S34/S31 记录的限制 |
+
+**发行状态：** 保持 `0.2.0` 测试候选（未签名）。上表前两项闭环、并由操作者签核签名证书与 10 轮逐轮记录后，才可进入正式发行评审。
 
 ## 9. 证据索引
 
@@ -238,9 +257,10 @@ M11–M22 与 SYS-19–SYS-32 的逐项状态见 `docs/runbooks/DOD-REPORT-v03.m
 | `gates-fix.log` | 12 道门禁的退出码与用时 |
 | `fix-metrics.json` | 10 次安装、3 次冷启动、首屏 JS、Host 自愈 |
 | `fix-first-launch.json` / `fix-first-launch-open.json` | 首启安装、自动工作区、提交、重开恢复 |
-| `fix-steps-6-7.json` / `fix-step-7b.json` | `/ponytail off` 提示对比、两条关窗路径 |
+| `fix-steps-6-7.json` / `fix-lock-check.json` | `/ponytail off` 提示对比、两条关窗路径、状态锁两点采样 |
 | `fix-f1-long.json` | 18 轮长会话、`compaction` 12,288→7,981、账本与标记留存 |
 | `fix-wb-import.json` / `fix-wb-models.json` / `fix-step-4.json` | 账号池 0→23、模型目录、插件与角标 |
+| `fix-workbuddy-oauth-verification.json` | 首次扫码 OAuth：账号 0→1、重启保留、输入区数字额度角标 |
 | `fix-rollback-drill.json` | 0.1.0 → 0.2.0 → 回退（保留状态 / 还原快照） |
 | `qa-wb-capture/qa-report.json` | 应用内置 QA 抓取（模型标签、服务、快捷键） |
 | `lib.mjs` 等脚本 | 可复跑的 CDP + Host API 驱动 |
