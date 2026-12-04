@@ -4,7 +4,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdir, mkdtemp, readFile, readdir, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
 import { AmeMemoryStore } from '@tzs/ame-memory'
 import { V03_ERROR_CODES, type PagedSessionPage } from '@tzs/contracts'
@@ -32,9 +32,11 @@ async function scratch() {
   return { dir, state, workspace }
 }
 
-async function startHost(state: string, options: { args?: string[]; env?: NodeJS.ProcessEnv; entry?: string; nodeArgs?: string[] } = {}) {
+async function startHost(state: string, options: {
+  args?: string[]; env?: NodeJS.ProcessEnv; entry?: string; nodeArgs?: string[]; executable?: string
+} = {}) {
   const secret = randomBytes(24).toString('hex')
-  const child = spawn(process.execPath, [
+  const child = spawn(options.executable ?? process.execPath, [
     ...options.nodeArgs ?? [], options.entry ?? hostEntry, '--state-dir', state, '--port', '0', launchSecretArgument(secret),
     ...options.args ?? [],
   ], { cwd: root, env: { ...process.env, ...options.env }, stdio: ['ignore', 'ignore', 'pipe', 'ipc'] })
@@ -305,8 +307,10 @@ it('O: CLI status reads the live Host store without taking the callback listener
 
 it('V: serves a 50 MiB SQLite history across authenticated Host cursors', async () => {
   const { state, workspace } = await scratch()
+  const packagedExe = process.env['TZS_QA_PACKAGED_EXE']
   const model = process.env['TZS_M22_LOCAL_MODEL']
-  if (model !== undefined && process.env['TZS_M22_ELECTRON'] === undefined) throw new Error('Local KV probe requires the Electron run')
+  const runElectron = packagedExe !== undefined || process.env['TZS_M22_ELECTRON'] !== undefined
+  if (model !== undefined && !runElectron) throw new Error('Local KV probe requires the Electron run')
   const local = model === undefined ? undefined : (await import('./s34-local-kv-probe.ts')).createLocalM22Probe(model)
   let modelCalls = 0
   const provider = await startLoopbackServer(async (request, response) => {
@@ -318,7 +322,12 @@ it('V: serves a 50 MiB SQLite history across authenticated Host cursors', async 
   })
   onTestFinished(() => provider.close())
   const env = messageEnv(provider.origin)
-  const first = await startHost(state, { env })
+  const hostOptions = packagedExe === undefined ? { env } : {
+    env: { ...env, ELECTRON_RUN_AS_NODE: '1' },
+    entry: join(dirname(packagedExe), 'resources', 'primary-runtime', 'index.mjs'),
+    executable: packagedExe,
+  }
+  const first = await startHost(state, hostOptions)
   const { sessionId } = await json(await first.call('/sessions', 'POST', {
     workspaceDir: workspace, modelId: 'fixture',
     provider: createMessagesProvider({ baseUrl: provider.origin, apiKey: 'loopback-fixture-key', models: [] }).id,
@@ -363,7 +372,7 @@ it('V: serves a 50 MiB SQLite history across authenticated Host cursors', async 
     await ctx.fiber.dispose()
   }
   expect(eventBytes).toBeGreaterThanOrEqual(50 * MiB)
-  const host = await startHost(state, { env })
+  const host = await startHost(state, hostOptions)
   const route = '/sessions/' + id
   const anonymous = await fetch(host.url + '/api/v1' + route + '/index', { headers: { 'x-tzs-request': '1' } })
   expect(anonymous.status).toBe(401)
@@ -405,10 +414,10 @@ it('V: serves a 50 MiB SQLite history across authenticated Host cursors', async 
   expect(maxPageBytes).toBeLessThanOrEqual(128 * 1024)
   expect((await readdir(state)).filter(name => name.startsWith('.paged-session-'))).toEqual([])
   console.info('S34 Host M22 ' + JSON.stringify({ eventBytes, count, maxIndexBytes, maxPageBytes }))
-  if (process.env['TZS_M22_ELECTRON'] !== undefined) {
+  if (runElectron) {
     await host.stop()
     const { probeElectron } = await import('./s34-electron-probe.ts')
-    const run = () => probeElectron({ state, root, id, env, firstSeq })
+    const run = () => probeElectron({ state, root, id, env, firstSeq, ...(packagedExe === undefined ? {} : { packagedExe }) })
     if (local === undefined) await run()
     else await local.measure(run, () => modelCalls)
     expect(modelCalls - baselineCalls).toBe(0)

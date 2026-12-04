@@ -12,7 +12,7 @@ import {
   TzsSlotService,
 } from '../src/index.ts'
 
-const DESKTOP_HOST_ENTRY = resolve(import.meta.dirname, '../../../../apps/desktop-host/lib/index.js')
+const DESKTOP_HOST_ENTRY = process.env.TZS_QA_PACKAGED_HOST_ENTRY ?? resolve(import.meta.dirname, '../../../../apps/desktop-host/lib/index.js')
 const OFM_PLUGIN_DIR = process.env.TZS_S9_OFM_PLUGIN_DIR
 const BILI_PLUGIN_DIR = process.env.TZS_S9_BILI_PLUGIN_DIR
 const REQUIRE_REAL_PLUGINS = process.env.TZS_S9_REQUIRE_REAL_PLUGINS === '1'
