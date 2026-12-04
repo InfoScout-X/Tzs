@@ -1542,6 +1542,20 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
       reason: 'input-required', state: { pendingInput: ['approval'] },
     } } })
     const approvalId = awaitingApproval.pendingApprovals[0]!.approvalId
+    const interactionPath = `/api/v1/sessions/${encodeURIComponent(sid)}/interactions`
+    expect((await fetch(`${harness.baseUrl}${interactionPath}`, {
+      headers: { 'x-tzs-request': '1' },
+    })).status).toBe(401)
+    expect((await apiJson(harness, 'GET', interactionPath)).data).toEqual({
+      sessionId: sid, pendingApprovals: awaitingApproval.pendingApprovals, pendingQuestions: [],
+    })
+    const other = await apiJson<DirectSessionDetailView>(harness, 'POST', '/api/v1/sessions', {
+      workspaceDir: harness.workspaceDir, permissionPreset: 'workspace-write',
+    })
+    expect((await apiJson(harness, 'POST',
+      `/api/v1/sessions/${encodeURIComponent(other.data.sessionId)}/approvals/${encodeURIComponent(approvalId)}`,
+      { outcome: 'approve-once' },
+    )).status).toBe(404)
     const approveRes = await apiJson<{ outcome: string }>(
       harness,
       'POST',
@@ -1559,6 +1573,9 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
     )
     expect((await readState()).data).toMatchObject({ result: { ok: true, value: { pendingInput: ['question'] } } })
     const questionId = awaitingQuestion.pendingQuestions[0]!.questionId
+    expect((await apiJson(harness, 'GET', interactionPath)).data).toEqual({
+      sessionId: sid, pendingApprovals: [], pendingQuestions: awaitingQuestion.pendingQuestions,
+    })
     const answerRes = await apiJson<{ answered: true }>(
       harness,
       'POST',
@@ -1579,6 +1596,9 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
     await ssePromise
 
     expect(completed.title).not.toBe('New Chat')
+    expect((await apiJson(harness, 'GET', interactionPath)).data).toEqual({
+      sessionId: sid, pendingApprovals: [], pendingQuestions: [],
+    })
     expect(completed.events.some((e) => e.kind === 'text-delta')).toBe(true)
     expect(completed.events.some((e) => e.kind === 'reasoning-delta')).toBe(true)
     expect(completed.events.some((e) => e.kind === 'approval-resolved')).toBe(true)

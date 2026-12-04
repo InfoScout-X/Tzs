@@ -224,6 +224,8 @@ export interface DirectChatPort {
   }>
   createSession(input: CreateDirectSessionRequest): Promise<DirectSessionDetailView>
   getSession(sessionId: string): Promise<DirectSessionDetailView>
+  /** Live decisions only; never serializes the session history. */
+  getPendingInteractions?(sessionId: string): Pick<DirectSessionDetailView, 'sessionId' | 'pendingApprovals' | 'pendingQuestions'>
   updateSession(
     sessionId: string,
     patch: UpdateDirectSessionRequest,

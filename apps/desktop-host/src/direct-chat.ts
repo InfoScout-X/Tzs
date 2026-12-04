@@ -798,6 +798,7 @@ export class DirectChatService {
       listSessions: (query) => this.listSessions(query),
       createSession: (input) => this.createSession(input),
       getSession: (sessionId) => this.getSession(sessionId),
+      getPendingInteractions: (sessionId) => this.pendingInteractions(this.requireLiveSession(sessionId)),
       updateSession: (sessionId, patch) => this.updateSession(sessionId, patch),
       deleteSession: (sessionId) => this.deleteSession(sessionId),
       sendMessage: (sessionId, input) => this.sendMessage(sessionId, input),
@@ -3868,6 +3869,13 @@ export class DirectChatService {
     return {
       ...this.toSummary(live),
       events: [...live.record.events],
+      ...this.pendingInteractions(live),
+    }
+  }
+
+  private pendingInteractions(live: LiveDirectSession): Pick<DirectSessionDetailView, 'sessionId' | 'pendingApprovals' | 'pendingQuestions'> {
+    return {
+      sessionId: live.record.sessionId,
       pendingApprovals: [...live.pendingApprovals.values()].map(p => p.view),
       pendingQuestions: [...live.pendingQuestions.values()].map(q => q.view),
     }
