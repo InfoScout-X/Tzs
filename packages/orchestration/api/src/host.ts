@@ -93,6 +93,8 @@ export interface HostOptions {
   readonly requestTimeoutMs?: number
   /** Optional `§8.9 GET /memory/search` backend port. */
   readonly memorySearch?: MemorySearchHandler
+  /** Number of sessions with running or queued work for `GET /state`. */
+  readonly activeSessions?: () => number
   /** Optional `§8.10 POST /plugins/install` backend port. */
   readonly pluginInstaller?: PluginInstallHandler
   /** Optional `§6.1` bundle transaction port; absent means the bundle routes answer `503`. */
@@ -258,6 +260,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       build: options.build ?? 'dev',
       startedAt,
       healthBoard,
+      ...(options.activeSessions === undefined ? {} : { activeSessions: options.activeSessions }),
       watchdogHeartbeat: () => watchdog?.heartbeat() ?? { status: 'healthy', at: new Date(clock()).toISOString() },
     })
     const token = mintToken()

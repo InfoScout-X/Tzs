@@ -116,6 +116,22 @@ export interface BootModuleRow {
     /** Module specifiers this row requests from the module table ([] when the wire omits them). */
     external: string[];
 }
+/**
+ * Entry names whose presence defines a usable Web client.
+ *
+ * The list is global rather than page or profile metadata. A name absent from
+ * the boot manifest does not affect startup; a listed entry that is present
+ * must activate. The list covers the module system, Session control, the
+ * renderer and application frame, the Session view with its sidebar, and the
+ * Session status table those views read through `useSessionStatus`. It is the
+ * minimum fatal set: an entry that a listed entry waits on leaves it
+ * inactive, so that entry's failure also rejects startup.
+ *
+ * The Host composes this set, every row their `inject` edges reach, and rows
+ * marked `immediately` into the initial combo batches; every other row keeps
+ * its graph entry but is created on first use (§12.4 first-screen budget).
+ */
+export declare const bootCriticalEntryIds: readonly string[];
 /** The cordis-plugin view of one boot row: what entry composition needs (optional wire fields normalized). */
 export interface BootPluginRow {
     /** Entry name == package name. */
@@ -124,6 +140,12 @@ export interface BootPluginRow {
     inject: string[];
     /** Stage-one prefetch tier (false when the wire omits it). */
     immediately: boolean;
+    /**
+     * True when the row belongs to no initial-load batch: it keeps its graph entry
+     * and its single-resource combo reference, so entry composition creates it on
+     * release instead of at boot.
+     */
+    deferred: boolean;
     /** Synced Config values; undefined when the row has none. */
     config?: SyncedConfigValues;
 }

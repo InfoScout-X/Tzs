@@ -165,6 +165,7 @@ function makeHarness(
     const host = await startHost({
       stateDirectory: stateDir,
       spillDirectory: spillDir,
+      activeSessions: () => directChat.countActiveSessions(),
       directChat: directChat.port,
       ...(checkpoints === undefined ? {} : { v03: {
         checkpoints: directChat.v03Checkpoints(checkpoints),
@@ -1211,7 +1212,10 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
     cleanups.push(harness.cleanup)
     const { sessionId } = await harness.directChat.port.createSession({ workspaceDir: harness.workspaceDir })
     const sessionPath = '/api/v1/sessions/' + sessionId
+    const readActive = async (): Promise<number> =>
+      (await apiJson<{ sessions: { active: number } }>(harness, 'GET', '/api/v1/state')).data.sessions.active
     try {
+      expect(await readActive()).toBe(0)
       expect((await apiJson(harness, 'POST', sessionPath + '/messages', { text: 'wait for cancellation' })).status).toBe(202)
       const signal = await modelStarted.promise
       const state = await apiJson(harness, 'POST', '/api/session/state', {
@@ -1219,6 +1223,7 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
         payload: { args: { request: { sessionId } } },
       })
       expect(state.data).toMatchObject({ result: { ok: true, value: { active: true, running: true } } })
+      expect(await readActive()).toBe(1)
       const wait = await apiJson(harness, 'POST', '/api/session/wait', {
         type: 'client-request', rpcId: 'wait-active', method: 'session/wait',
         payload: { args: { request: { sessionId, timeoutMs: 100 } } },
@@ -1228,6 +1233,7 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
       expect((await apiJson(harness, 'POST', sessionPath + '/messages', {
         text: 'queued follow-up', delivery: 'followup',
       })).status).toBe(202)
+      expect(await readActive()).toBe(1)
       const cancelled = await apiJson(harness, 'POST', '/api/session/cancel', {
         type: 'client-request', rpcId: 'cancel-active', method: 'session/cancel',
         payload: { args: { request: { sessionId } } },
@@ -1243,6 +1249,7 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
       expect(detail.events).toContainEqual(expect.objectContaining({
         kind: 'text-delta', payload: { redacted: false, value: { text: 'follow-up completed' } },
       }))
+      expect(await pollUntil(readActive, active => active === 0)).toBe(0)
       expect(harness.requests).toHaveLength(2)
     } finally {
       released.resolve()

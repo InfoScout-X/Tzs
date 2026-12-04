@@ -82,18 +82,33 @@ const CHECKOUT_ROOT = fileURLToPath(new URL('../../../', import.meta.url))
 const PONYTAIL_MOD_ID = 'tzs-ponytail'
 
 /**
+ * Root holding the shipped `presets/` tree: `resources/` one level above a packaged `index.mjs`,
+ * the checkout root for a source run.
+ */
+const ASSET_ROOT = [resolve(import.meta.dirname, '..'), CHECKOUT_ROOT]
+  .find(base => existsSync(join(base, 'presets'))) ?? CHECKOUT_ROOT
+
+/**
+ * Directory holding the shipped `mods/` tree. The installer drops it beside the bundle inside
+ * `resources/primary-runtime/`, so a mod's own `@tzs/*` imports resolve against that runtime's
+ * `node_modules`; a checkout keeps it at the repository root.
+ */
+const MODS_ROOT = [join(import.meta.dirname, 'mods'), join(CHECKOUT_ROOT, 'mods')]
+  .find(dir => existsSync(dir)) ?? join(CHECKOUT_ROOT, 'mods')
+
+/**
  * Load `mods/tzs-ponytail/hooks/register.ts` as a mod entry (§S19.2), plus the mod's own
  * rules loader so the Host never re-implements frontmatter stripping or the size ceiling.
  *
  * Mod sources use extensionless relative imports that only a bundler resolves, so a resolve
- * hook adds `.ts` for the duration of the import and is dropped again afterwards. A packaged
- * build without `mods/` — or a mod that fails to parse — yields `undefined`, and the Host boots
- * with the prompt-level fallback instead of refusing to start.
- * @param root - mod directory; defaults to the checkout's `mods/tzs-ponytail`.
+ * hook adds `.ts` for the duration of the import and is dropped again afterwards. A build that
+ * ships no `mods/` — or a mod that fails to parse — yields `undefined` instead of refusing to
+ * start, but the system prompt then loses the rules section it would otherwise carry.
+ * @param root - mod directory; defaults to the shipped `mods/tzs-ponytail`.
  * @returns the mod entry and rules reader, or `undefined` when the mod is absent or unusable.
  */
 export async function loadPonytailMod(
-  root: string = join(CHECKOUT_ROOT, 'mods', PONYTAIL_MOD_ID),
+  root: string = join(MODS_ROOT, PONYTAIL_MOD_ID),
 ): Promise<{ readonly entry: ModEntry; readonly readRules: () => Promise<string> } | undefined> {
   const registerPath = join(root, 'hooks', 'register.ts')
   const rulesPath = join(root, 'hooks', 'rules.ts')
@@ -127,7 +142,7 @@ export async function loadPonytailMod(
     return {
       entry: { id: PONYTAIL_MOD_ID, root, register: on => register(on, {}) },
       readRules: async () =>
-        await loadPonytailRules(async path => await readFile(join(CHECKOUT_ROOT, path), 'utf8')),
+        await loadPonytailRules(async path => await readFile(join(ASSET_ROOT, path), 'utf8')),
     }
   } catch (error) {
     process.stderr.write(
@@ -154,6 +169,8 @@ export interface DesktopHostArguments {
   readonly autoloopConfig?: string
   readonly cuaAllowlist?: string
   readonly cuaArm?: boolean
+  /** System Documents directory reported by the embedding shell. */
+  readonly documentsDir?: string
 }
 
 /** Trusted integrations owned by the embedding shell. */
@@ -169,7 +186,7 @@ function usage(): string {
     `usage: ${HOST_PROGRAM_NAME} [--state-dir <path>] [--memory-dir <path>] `
     + `[--spill-dir <path>] [--plugin-manifests-dir <path>] [--web-dist <path>] [--port <n>] `
     + `[--version <v>] [--build <b>] [--tzs-secret=<secret>] [--os-seal-policy <mode>] `
-    + `[--autoloop-config <path>] [--cua-allowlist <path>] [--cua-arm]`
+    + `[--autoloop-config <path>] [--cua-allowlist <path>] [--cua-arm] [--documents-dir <path>]`
   )
 }
 
@@ -198,6 +215,7 @@ export function parseHostArguments(argv: readonly string[]): DesktopHostArgument
       'autoloop-config': { type: 'string', multiple: false },
       'cua-allowlist': { type: 'string', multiple: false },
       'cua-arm': { type: 'boolean', multiple: false },
+      'documents-dir': { type: 'string', multiple: false },
     },
   })
 
@@ -235,6 +253,7 @@ export function parseHostArguments(argv: readonly string[]): DesktopHostArgument
     ...(values['autoloop-config'] === undefined ? {} : { autoloopConfig: resolve(values['autoloop-config']) }),
     ...(values['cua-allowlist'] === undefined ? {} : { cuaAllowlist: resolve(values['cua-allowlist']) }),
     ...(values['cua-arm'] === true ? { cuaArm: true } : {}),
+    ...(values['documents-dir'] === undefined ? {} : { documentsDir: resolve(values['documents-dir']) }),
   }
 }
 
@@ -735,8 +754,9 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
     }
 
     // §S19.2: the Ponytail mod is mounted onto every direct-chat session through
-    // `DirectChatService`. Without `mods/` in the build the port still ships the prompt-level
-    // fallback, so `/ponytail off` keeps working but the ledger and commands do not.
+    // `DirectChatService`. The mod directory ships beside the runtime bundle, so the rules
+    // section and the `/ponytail` command both come from it; a build that ships no `mods/`
+    // loses the section entirely.
     const ponytailMod = await loadPonytailMod()
     const ponytail: PonytailPort = createPonytailPort(
       activeRunStore,
@@ -747,7 +767,7 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
     )
 
     const note = (message: string): void => { process.stderr.write(`${HOST_PROGRAM_NAME}: ${message}\n`) }
-    const taint = await loadTaintRuntime(join(CHECKOUT_ROOT, 'mods', 'tzs-taint-guard'), note)
+    const taint = await loadTaintRuntime(join(MODS_ROOT, 'tzs-taint-guard'), note)
     if (args.cuaAllowlist !== undefined) {
       cua = await startCua(await readCuaAllowlist(args.cuaAllowlist), args.cuaArm === true, wiring.cuaDriver, wiring.registerCuaKill)
     }
@@ -765,17 +785,19 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
       taint,
       ...(activeLlm === undefined ? {} : { byok: activeLlm.byok }),
       ...(cua === undefined ? {} : { cua }),
+      ...(args.documentsDir === undefined ? {} : { documentsDirectory: args.documentsDir }),
     })
     activeDirectChat = directChat
     const automation = args.autoloopConfig === undefined ? undefined : await readAutoloopConfig(args.autoloopConfig)
     autoloop = await startAutoloop(
-      args.stateDir, join(CHECKOUT_ROOT, 'presets', 'recipes', 'feishu-brief'), automation,
+      args.stateDir, join(ASSET_ROOT, 'presets', 'recipes', 'feishu-brief'), automation,
       directChat.autoloopDispatch(automation?.workspaceDir ?? args.stateDir), note,
     )
 
     host = await startHost({
       stateDirectory: args.stateDir,
       spillDirectory: args.spillDir,
+      activeSessions: () => directChat.countActiveSessions(),
       memorySearch: createMemorySearchHandler(activeMemory),
       pluginInstaller: createPluginInstallHandler(installer),
       pluginBundles: {
