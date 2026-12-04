@@ -30,6 +30,62 @@ afterEach(() => {
 })
 
 describe('Packaged Electron Host standalone smoke', () => {
+  it('exposes and writes the permission preference from the bundled profile', async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'tzs-bundled-permission-'))
+    tempDirs.push(stateDir)
+    const runner = ELECTRON_EXE !== undefined && existsSync(ELECTRON_EXE) ? ELECTRON_EXE : process.execPath
+    const secret = 's11-bundled-permission-isolated'
+    const child = spawn(runner, [BUNDLED_HOST, '--state-dir', stateDir, '--port', '0', '--tzs-secret=' + secret], {
+      cwd: stateDir,
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', NODE_PATH: '', NODE_OPTIONS: '--no-global-search-paths' },
+      stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+      windowsHide: true,
+    })
+    let stderr = ''
+    child.stderr?.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8') })
+    try {
+      const { url, token } = await new Promise<{ url: string; token: string }>((ready, fail) => {
+        const timer = setTimeout(() => { fail(new Error('Bundled Host startup timed out: ' + stderr)) }, 25_000)
+        child.once('exit', (code) => { clearTimeout(timer); fail(new Error('Bundled Host exited: ' + String(code) + '\n' + stderr)) })
+        child.on('message', (raw: unknown) => {
+          const message = raw as { type: string; url?: string; token?: string }
+          if (message.type === 'starting') child.send({ type: 'secret', secret })
+          if (message.type === 'url' && message.url !== undefined && message.token !== undefined) {
+            clearTimeout(timer)
+            ready({ url: message.url, token: message.token })
+          }
+        })
+      })
+      const rpc = async (method: string, args: object = {}) => {
+        const response = await fetch(url + '/api/' + method, {
+          method: 'POST',
+          headers: { 'x-tzs-request': '1', authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+          body: JSON.stringify({ type: 'client-request', rpcId: method, method, payload: { args } }),
+        })
+        expect(response.status).toBe(200)
+        return response.json()
+      }
+      const settings = await rpc('settings/describe')
+      const permission = settings.result.value.namespaces.find((row: { ns: string }) => row.ns === 'permission')
+      expect(permission, stderr).toMatchObject({ revision: expect.any(Number) })
+      const update = await rpc('settings/mutate', {
+        ns: 'permission', expectedRevision: permission.revision,
+        ops: [{ op: 'set', path: ['defaultPreset'], value: 'danger-full-access' }],
+      })
+      expect(update, JSON.stringify(update)).toMatchObject({ result: { ok: true, value: { value: { defaultPreset: 'danger-full-access' } } } })
+      expect(await rpc('permissionPresets/catalog')).toMatchObject({ result: { ok: true, value: { defaultPreset: 'danger-full-access' } } })
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) {
+        await new Promise<void>((done) => {
+          const timer = setTimeout(() => { child.kill() }, 4000)
+          child.once('exit', () => { clearTimeout(timer); done() })
+          if (child.connected) child.send({ type: 'shutdown' })
+          else child.kill()
+        })
+      }
+    }
+  })
+
   it('runs primary-runtime/index.mjs in an isolated dir with zero node_modules via ELECTRON_RUN_AS_NODE=1', async () => {
     if (!existsSync(BUNDLED_HOST)) {
       throw new Error(`Missing bundled host at ${BUNDLED_HOST}. Run bundle-desktop-electron.ts first.`)

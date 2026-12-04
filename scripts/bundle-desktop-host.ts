@@ -3,7 +3,7 @@
  * so the Electron Shell can spawn it via `ELECTRON_RUN_AS_NODE=1` without any external `node_modules`.
  */
 
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs'
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { findPackageJSON } from 'node:module'
 import { dirname, basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -146,6 +146,14 @@ export async function bundleDesktopHost(): Promise<string> {
     },
     logLevel: 'info',
   })
+  // The executable bundle flattens module URLs to its entry directory. Ship an adjacent
+  // anchor for both compatibility version checks and loader lookup in its own node_modules.
+  copyFileSync(resolve(REPO_ROOT, 'packages/platform/app-boot/package.json'), join(OUT_DIR, 'tzs-desktop-runtime.json'))
+  const baseBundle = join(OUT_DIR, 'packages/util/tzs-base')
+  mkdirSync(baseBundle, { recursive: true })
+  for (const file of ['package.json', 'cordis.patch.yml']) {
+    copyFileSync(resolve(REPO_ROOT, 'packages/util/tzs-base', file), join(baseBundle, file))
+  }
   copyKoffiNativeAddon()
   const runtimeModules = join(OUT_DIR, 'node_modules')
   copyRuntimePackage('sharp', resolve(REPO_ROOT, 'packages/execution/attachment-local/package.json'), runtimeModules)

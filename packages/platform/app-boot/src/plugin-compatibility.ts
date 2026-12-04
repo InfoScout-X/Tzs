@@ -47,7 +47,10 @@ function identityField(manifest: Record<string, unknown>, field: 'name' | 'versi
  */
 export function getTzsRuntimeVersion(): string {
   // The executable's virtual filesystem intercepts string paths, not URL arguments.
-  const filename = fileURLToPath(new URL('../package.json', import.meta.url))
+  const desktopManifest = fileURLToPath(new URL('./tzs-desktop-runtime.json', import.meta.url))
+  const filename = fs.existsSync(desktopManifest)
+    ? desktopManifest
+    : fileURLToPath(new URL('../package.json', import.meta.url))
   const manifest = objectOf(JSON.parse(fs.readFileSync(filename, 'utf8')), 'app-boot package.json')
   return runtimeVersionOf(Object.hasOwn(manifest, 'version') ? manifest.version : undefined)
 }

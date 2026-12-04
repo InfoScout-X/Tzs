@@ -367,7 +367,10 @@ export class DesktopPluginHost {
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
       }
-      const installAnchor = fileURLToPath(new URL('../package.json', import.meta.url))
+      const runtimeManifest = fileURLToPath(new URL('./tzs-desktop-runtime.json', import.meta.url))
+      const installAnchor = existsSync(runtimeManifest)
+        ? runtimeManifest
+        : fileURLToPath(new URL('../package.json', import.meta.url))
       // Loaded before the context exists: the layer roster decides who owns the desktop
       // services below, and `readProfilePatches` reuses this load instead of doing it twice.
       const discoverable = loadProfileDirectory('tzs', dir, installAnchor, { resolveBundle: resolveDesktopBundle })
@@ -381,6 +384,7 @@ export class DesktopPluginHost {
         home,
         patchPath: join(dir, PROFILE_PATCH_FILENAME),
         installAnchor,
+        resolveBundle: resolveDesktopBundle,
         cwd: this.stateDir,
         startedBundles: loaded.layers.map(layer => layer.packageName),
         overlayPaths: [],

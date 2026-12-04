@@ -431,7 +431,7 @@ export function loadProfileDirectory(
   binName: string,
   dir: string,
   installAnchor: string,
-  options: { userLayer?: boolean; resolveBundle?: (packageName: string) => string | undefined } = {},
+  options: { userLayer?: boolean; resolveBundle?: ((packageName: string) => string | undefined) | undefined } = {},
 ): Profile {
   const bundles = readProfileBundlesOf(binName, dir)
   const layers: ProfileLayer[] = []
