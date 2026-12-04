@@ -41,6 +41,7 @@ declare module '@tzs/cordis' {
   interface Context {
     /** Desktop-owned external plugins, including their existing local registration and lifecycle. */
     desktopExternalPluginCatalog?: {
+      pickDirectory?(): Promise<string | null>
       list(): Promise<readonly DesktopExternalPlugin[]>
       registerLocal(path: string): Promise<DesktopExternalPlugin>
       setEnabled(id: string, enabled: boolean): Promise<DesktopExternalPlugin>

@@ -38,7 +38,9 @@ export function installDesktopPluginCatalog(ctx: Context, connection: HostConnec
     const unsubscribe = window.tzsShell?.onHostChanged?.(next => client.updateConnection(next))
     return () => unsubscribe?.()
   }, 'desktop external plugin catalog connection')
+  const shell = window.tzsShell
   ctx.provide('desktopExternalPluginCatalog', {
+    ...(shell?.pickDirectory === undefined ? {} : { pickDirectory: () => shell.pickDirectory() }),
     async list() {
       const { items } = await client.get<{ readonly items: readonly PluginSummary[] }>('/api/v1/plugins')
       return items.filter(item => item.kind === 'external')

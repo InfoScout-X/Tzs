@@ -452,7 +452,8 @@ export interface PluginManagerFace {
   /** Read the Host again, then check every registry package for newer versions. */
   refresh: () => void
   openInstall: () => void
-  registerDesktopPlugin: (path: string) => void
+  pickDesktopPluginDirectory?: () => Promise<string | null>
+  registerDesktopPlugin: (path: string) => Promise<boolean>
   /**
    * Open the install dialog with a version the person confirmed elsewhere, such as a Discover entry, and start
    * checking it; the dialog shows no spec form. A hidden installation reopens instead. The registry is asked first for
@@ -763,6 +764,7 @@ export class PluginManagerController {
     configLedger: HostObservable<ConfigLedger>, pluginTabs: HostObservable<readonly PluginTab[]>, resolveText: PluginManagerFace['resolveText'],
   ): PluginManagerFace {
     const details = this.details
+    const pickDirectory = this.ctx.get('desktopExternalPluginCatalog')?.pickDirectory
     return {
       resolveText,
       hooks: {
@@ -779,13 +781,17 @@ export class PluginManagerController {
         this.ctx.get('productAnalytics')?.track('plugin_add_button_click', {})
         this.openDialog()
       },
-      registerDesktopPlugin: (path) => {
+      ...(pickDirectory === undefined ? {} : { pickDesktopPluginDirectory: pickDirectory }),
+      registerDesktopPlugin: async (path) => {
         const desktop = this.ctx.get('desktopExternalPluginCatalog')
-        if (desktop === undefined || !path.trim()) return
-        void this.run('desktop:register-local', { action: 'registerLocal' }, async () => {
+        if (desktop === undefined || !path.trim()) return false
+        let installed = false
+        await this.run('desktop:register-local', { action: 'registerLocal' }, async () => {
           const plugin = await desktop.registerLocal(path.trim())
+          installed = true
           this.patch({ highlight: plugin.id })
         })
+        return installed
       },
       installFrom: ({ spec, registry, title, version }) => {
         // A hidden installation reopens as it is; only one installation runs at a time.
@@ -1153,7 +1159,8 @@ export class PluginManagerController {
                 name: entry.id, version: entry.version, description: entry.description,
                 installed: true, enabled: entry.enabled, availability: 'profile', official: false,
                 optional: false, removable: false, rows: [], overrides: [],
-                ...entry.lastError ? { error: { code: 'operation-error', diagnostic: entry.lastError } } : {},
+                // Unloading can retain the previous error; a stopped plugin must remain restartable.
+                ...entry.enabled && entry.lastError ? { error: { code: 'operation-error', diagnostic: entry.lastError } } : {},
               }, []))),
             })
           } catch {

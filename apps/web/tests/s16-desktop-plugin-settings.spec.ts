@@ -59,3 +59,58 @@ it('resolves an external plugin badge settings target from Desktop Host and rout
     vi.unstubAllGlobals()
   }
 })
+
+it('selects a folder without installing, retries a rejected installation, and allows restarting a stopped external plugin', async () => {
+  const ctx = new Context()
+  const target = 'qa-local-plugin'
+  const directory = 'C:/qa/local plugin'
+  const pickDirectory = vi.fn<() => Promise<string | null>>()
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce(directory)
+  vi.stubGlobal('tzsShell', { pickDirectory })
+  const fetchHost = vi.fn<typeof fetch>()
+  vi.stubGlobal('fetch', fetchHost)
+  installDesktopPluginCatalog(ctx, { origin: 'http://127.0.0.1:39203', token: 'synthetic-owner' })
+  const controller = new PluginManagerController(ctx)
+  const empty = { getSnapshot: () => [], subscribe: () => () => {} }
+  ctx.provide('configForms', { describe: () => empty } as unknown as typeof ctx.configForms)
+  const face = controller.inject(empty as unknown as Parameters<typeof controller.inject>[0], empty, () => '')
+  const plugin = { id: target, version: '1.0.0', description: 'Fixture', kind: 'external', enabled: true }
+  try {
+    await expect(face.pickDesktopPluginDirectory?.()).resolves.toBeNull()
+    await expect(face.pickDesktopPluginDirectory?.()).resolves.toBe(directory)
+    expect(fetchHost).not.toHaveBeenCalled()
+
+    fetchHost.mockResolvedValueOnce(Response.json({ message: 'Invalid plugin directory' }, { status: 400 }))
+      .mockResolvedValueOnce(Response.json({ items: [] }))
+    await expect(face.registerDesktopPlugin('C:/qa/invalid')).resolves.toBe(false)
+    expect(controller.getSnapshot().notice).toMatchObject({ kind: 'failed', action: 'registerLocal' })
+
+    fetchHost.mockResolvedValueOnce(Response.json(plugin))
+      .mockResolvedValueOnce(Response.json({ items: [{ ...plugin, lastError: 'Previous client error' }] }))
+    await expect(face.registerDesktopPlugin('  ' + directory + '  ')).resolves.toBe(true)
+    expect(controller.getSnapshot()).toMatchObject({ highlight: target, notice: null, packages: [
+      { name: target, enabled: true, error: { diagnostic: 'Previous client error' } },
+    ] })
+    expect(JSON.parse(String(fetchHost.mock.calls[2]?.[1]?.body))).toEqual({ path: directory })
+
+    const stopped = { ...plugin, enabled: false, lastError: 'Previous client error' }
+    fetchHost.mockResolvedValueOnce(Response.json(stopped))
+      .mockResolvedValueOnce(Response.json({ items: [stopped] }))
+    face.setEnabled(target, false)
+    await vi.waitFor(() => {
+      const entry = controller.getSnapshot().packages[0]
+      expect(entry?.enabled).toBe(false)
+      expect(entry?.error).toBeUndefined()
+    })
+
+    fetchHost.mockResolvedValueOnce(Response.json(plugin))
+      .mockResolvedValueOnce(Response.json({ items: [plugin] }))
+    face.setEnabled(target, true)
+    await vi.waitFor(() => expect(controller.getSnapshot().packages[0]?.enabled).toBe(true))
+  } finally {
+    controller.dispose()
+    await ctx.fiber.dispose()
+    vi.unstubAllGlobals()
+  }
+})

@@ -1613,6 +1613,11 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
   const tabsId = useId()
   const [activation, setActivation] = useState<string | null>(null)
   const [localPath, setLocalPath] = useState<string | null>(null)
+  const [localPickerBusy, setLocalPickerBusy] = useState(false)
+  const [localPickerFailed, setLocalPickerFailed] = useState(false)
+  const registeringLocal = state.busy.includes('desktop:register-local')
+  const registrationError = localPath !== null && state.notice?.kind === 'failed'
+    && state.notice.action === 'registerLocal' ? noticeText(state.notice, t) : null
   const [headerRef] = useState(props.createHeaderRef)
   useEffect(() => { ensure() }, [ensure])
   // Installation highlights visible cards without changing the user's current page.
@@ -1759,8 +1764,8 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
                   </Tooltip>
                   {props.desktopExternalCatalog === true
                     ? <Button variant="primary" size="sm" className={css.addButton}
-                      icon={<IconPlusOutlineRegular size={13} />} disabled={!loaded || state.busy.includes('desktop:register-local')}
-                      onClick={() => setLocalPath('')}>{t('addLocalPlugin')}</Button>
+                      icon={<IconPlusOutlineRegular size={13} />} disabled={!loaded || registeringLocal}
+                      onClick={() => { setLocalPickerFailed(false); props.dismissNotice(); setLocalPath('') }}>{t('addLocalPlugin')}</Button>
                     : state.install.requestId === undefined
                     ? <AddPluginMenu t={t} disabled={!loaded} openInstall={props.openInstall} renderSlot={renderSlot} />
                     : (
@@ -1815,7 +1820,7 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
             ) : null}
           </div>
         ) : null}
-        {state.notice === null || noticeLine === null
+        {state.notice === null || noticeLine === null || registrationError !== null
           ? null
           : (
             <Toast
@@ -1939,19 +1944,46 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
           onToggleOutput={props.toggleUpdateOutput}
         />
       )}
-      <Modal open={localPath !== null} title={t('addLocalPlugin')} closeLabel={t('cancel')} onClose={() => setLocalPath(null)}>
-        <form onSubmit={event => {
+      <Modal open={localPath !== null} title={t('addLocalPlugin')} closeLabel={t('cancel')} onClose={() => {
+        if (registeringLocal || localPickerBusy) return
+        props.dismissNotice()
+        setLocalPath(null)
+      }}>
+        <form className={css.localPluginForm} aria-busy={registeringLocal} onSubmit={event => {
           event.preventDefault()
-          if (!localPath?.trim()) return
-          props.registerDesktopPlugin(localPath)
-          setLocalPath(null)
+          if (!localPath?.trim() || registeringLocal || localPickerBusy) return
+          setLocalPickerFailed(false)
+          void props.registerDesktopPlugin(localPath).then(installed => { if (installed) setLocalPath(null) })
         }}>
           <label className={css.installField}>
             {t('localPluginDirectory')}
-            <input type="text" required data-modal-autofocus value={localPath ?? ''}
-              onChange={event => setLocalPath(event.currentTarget.value)} />
+            <input type="text" required data-modal-autofocus value={localPath ?? ''} aria-invalid={registrationError !== null}
+              disabled={registeringLocal || localPickerBusy} onChange={event => {
+                props.dismissNotice()
+                setLocalPickerFailed(false)
+                setLocalPath(event.currentTarget.value)
+              }} />
           </label>
-          <Button variant="primary" type="submit" disabled={!localPath?.trim()}>{t('installRun')}</Button>
+          {localPickerFailed ? <p className={css.localPluginError} role="alert">{t('localPluginBrowseFailed')}</p> : null}
+          {registrationError !== null ? <p className={css.localPluginError} role="alert">{registrationError}</p> : null}
+          <div className={css.localPluginActions}>
+            {props.pickDesktopPluginDirectory === undefined ? null : (
+              <Button variant="outline" type="button" disabled={registeringLocal || localPickerBusy} onClick={() => {
+                const pick = props.pickDesktopPluginDirectory
+                if (pick === undefined) return
+                setLocalPickerBusy(true)
+                setLocalPickerFailed(false)
+                void pick().then(path => {
+                  if (path === null) return
+                  props.dismissNotice()
+                  setLocalPath(path)
+                }, () => setLocalPickerFailed(true)).finally(() => setLocalPickerBusy(false))
+              }}>{t('localPluginBrowse')}</Button>
+            )}
+            <Button variant="primary" type="submit" disabled={!localPath?.trim() || registeringLocal || localPickerBusy}>
+              {t(registeringLocal ? 'installingTitle' : 'installRun')}
+            </Button>
+          </div>
         </form>
       </Modal>
       <InstallDialog
