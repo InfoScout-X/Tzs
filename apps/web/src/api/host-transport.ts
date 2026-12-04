@@ -29,6 +29,7 @@ export interface HostTransportHooks {
 
 declare global {
   var __DSH_TRANSPORT__: HostTransportHooks | undefined
+  var __DSH_FILE_UPLOAD__: Pick<HostTransportHooks, 'fetch'> | undefined
 }
 
 /**
@@ -136,6 +137,11 @@ export function createHostTransport(connection: HostConnection): HostTransportHo
  */
 export async function installHostTransport(): Promise<HostConnection> {
   const connection = await resolveInitialHostConnection()
-  globalThis.__DSH_TRANSPORT__ ??= createHostTransport(connection)
+  const transport = globalThis.__DSH_TRANSPORT__ ??= createHostTransport(connection)
+  // The modular upload service reads this hook at boot; its standalone Worker
+  // has no bearer token for Desktop Host's authenticated raw upload endpoint.
+  globalThis.__DSH_FILE_UPLOAD__ ??= {
+    fetch: (input, init) => transport.fetch(input, { ...init, redirect: 'error' }),
+  }
   return connection
 }
