@@ -130,3 +130,55 @@ node --max-old-space-size=2048 node_modules/vitest/vitest.mjs run packages/sessi
 ```
 
 Windows 本机复测退出 0，15/15、0 跳过。同一个 50 MiB 样本：索引 99.8 ms，采样峰值 RSS 增量 19,488,768 B（18.59 MiB），最大响应 461,469 B；49 条、7 页；损坏、超限和分页回归保持通过。M22 签收须以含本修复的同一 PR head 双平台通过为准。
+
+## 复核轮次：合入 #38 后对最新 main 的独立重跑
+
+PR #38（S22 发行阻塞）先合入 main，`a2314a9`。本分支随后合并 `origin/main`，无冲突，`pnpm-lock.yaml` 零差异，`pnpm install --offline --frozen-lockfile --ignore-scripts` 退出 0。以下数字均为本次在该合入点上重跑所得，不沿用前述轮次的记录。
+
+| 项目 | 本次实测 | 判定 |
+| --- | ---: | --- |
+| 归档样本 | 6,795 B 压缩 / 52,428,800 B 解码，49 帧 | 与既有样本一致 |
+| 索引耗时（独立进程采样） | 88.7 ms（单独跑）/ 102.0 ms（分层回归同轮） | <500 ms |
+| 采样峰值 RSS 增量 | 19,447,808 B（18.55 MiB）/ 22,114,304 B（21.09 MiB） | <40 MiB |
+| 保留堆增量 | 431,136 B / 429,336 B | <8 MiB |
+| 最大序列化响应 | 461,469 B（450.65 KiB） | ≤512 KiB |
+| 正文游标 | 7 页，49 条序号逐项核对 | 不漏不重 |
+| Host SQLite 事件有效载荷 | 54,651,052 B，1,000 条 | ≥50 MiB |
+| Host 最大索引 / 最大正文 | 32,757 B / 92,632 B | ≤512 KiB / ≤128 KiB |
+| Host 索引遍历（10 页 HTTP 回环） | 320.9 ms / 360.8 ms | 参考值，非门槛 |
+| Electron 视口 / 行数 | 685 px / 1,002 行 | — |
+| Electron 滚动 | 到达 1,000 条，999 行离屏正文卸载并保留高度，223 个正文资源 | 达成 |
+| 地图与分支 | 切回地图、设对比分支、从节点 fork，真实 RPC 返回独立子会话并选中 | 达成 |
+| 模型调用增量 | 滚动、切图、fork 期间 0 | 0 |
+
+复跑命令与退出码（Windows x64，Node v24.22.3，pnpm 11.28.5，Vitest 4.1.11）：
+
+```powershell
+pnpm run build --scope artifacts --serial            # 退出 0，4 项 gate，141.5 s
+pnpm run build:desktop-electron                      # 退出 0
+node --max-old-space-size=2048 node_modules/vitest/vitest.mjs run packages/session-query/session-paged-reader/tests/paged-reader.spec.ts --pool=threads --maxWorkers=1 --disableConsoleIntercept   # 退出 0，15/15
+```
+
+```powershell
+# 分层回归：9 文件、52/52、0 跳过，退出 0
+node --max-old-space-size=2048 node_modules/vitest/vitest.mjs run packages/session-query/session-paged-reader/tests packages/bundle/session-map/tests packages/client/ui-conversation/tests packages/client/ui-primitives/tests/conversation-cache.spec.ts apps/web/tests/wave2-views.spec.tsx apps/web/tests/wave2-api.spec.ts packages/orchestration/api/tests/v03-routes.spec.ts --pool=threads --maxWorkers=1 --disableConsoleIntercept
+
+# Host HTTP E2E（无 Electron）：4/4、0 跳过，退出 0，23.59 s
+node --max-old-space-size=2048 node_modules/vitest/vitest.mjs run --config vitest.e2e.config.ts apps/desktop-host/tests/v03-host-api.e2e.spec.ts --pool=threads --maxWorkers=1 --disableConsoleIntercept
+```
+
+真实 Electron 与本地模型联合用例（同一份 1,000 条 SQLite 夹具，Electron 44.7.0，Ollama 0.40.9，`tzs-m22-smollm2:q4km`）退出 0，4/4、0 跳过，总用时 111.03 s：
+
+```powershell
+$env:TZS_M22_ELECTRON = 'D:\PATH\electron\electron.exe'
+$env:TZS_M22_LOCAL_MODEL = 'tzs-m22-smollm2:q4km'
+node --max-old-space-size=2048 node_modules/vitest/vitest.mjs run --config vitest.e2e.config.ts apps/desktop-host/tests/v03-host-api.e2e.spec.ts --pool=threads --maxWorkers=1 --disableConsoleIntercept
+```
+
+本次 KV A/B 实测：A 组冷预热输入 1,734 / 命中 0，续测输入 1,735、命中 1,729、重新计算 6；B 组（千行滚动、切图、fork 期间）冷预热 1,734 / 0，续测 1,735 / 1,729 / 6。两组逐项相等，`calls = 0`。与上一轮记录（1,735 冷预热、1,736 续测）相差 1 个输入 token：合成前缀按每次运行生成 UUID 隔离，tokenizer 对该标记的切分长度会随字符内容变化，因此绝对值按轮次变化，判定依据是 A、B 两组在同一次运行内完全一致且命中量相同。结论仍限定在 Ollama 0.40.9 与 SmolLM2-135M-Instruct Q4_K_M，不推论其他模型、远端提供方或缓存过期后的行为。
+
+本机其余门禁：`tsc -p tsconfig.host.json` 退出 0；`pnpm run lint` 0 warning / 0 error、6,191 文件；`node tools/identity/gate.mjs .` 0 命中；`pnpm run check:reuse` 0 新文件；`git diff --check` 退出 0。
+
+`ELECTRON_RUN_AS_NODE=1` 若存在于宿主环境，Electron 会以纯 Node 启动并在 `main.cjs` 处报 `Cannot find module 'electron'`。该变量必须在运行联合用例前清除；它不是被测代码缺陷。
+
+未验证范围沿用前文第 1、2、4、5 条：真机滚动未测帧率与浏览器长时堆；KV 未测其他模型与远端提供方；未做 V8 堆快照与长期留存压力；未在 macOS/Linux 桌面复测耗时与内存。
