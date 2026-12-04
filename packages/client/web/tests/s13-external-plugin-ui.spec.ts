@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * Slice S13 / T10 — an external DSH client bundle must project a real DOM node
+ * Slice S13 / T10 — an external client bundle must project a real DOM node
  * into a session-scope conversation slot.
  *
  * The chain under test is the production one, cut at the two ends only:
@@ -15,7 +15,7 @@
  *                                      bundle's entry declares `locale`
  *   a root layout entry             -- stands in for ui-conversation and
  *                                      declares `conversation.input.right`
- *   dsh-connect-workbuddy client.js -- the shipped bundle, unchanged bytes
+ *   external client.js             -- a repository fixture or the opt-in real bundle
  *
  * Why not the flat façade: `TzsSlotService` keeps an `openEntries` table with no
  * renderer, no scope adapters and no locale face, so nothing in it can produce
@@ -23,13 +23,14 @@
  * the shell does — `install(createSlotRenderer())` — and asserts on the anchor
  * wrapper every slot render site emits (`[data-slot="<key>"]`).
  *
- * The bundle is external state: point `TZS_WORKBUDDY_CLIENT_BUNDLE` at a
- * checkout or leave the default and the suite skips when it is absent.
+ * The repository fixture runs by default. Set TZS_WORKBUDDY_CLIENT_BUNDLE to
+ * test the real build with the same assertions and no fallback on errors.
  */
-import { existsSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { createElement, act, type ReactNode } from 'react'
-import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, describe, expect, it } from 'vitest'
+import { createRoot } from 'react-dom/client'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@tzs/cordis'
 import { LocaleRuntime } from '@tzs/client-locale/client'
 import {
@@ -42,8 +43,19 @@ import {
 import { createSlotRenderer } from '../../ui-renderer/src/client/scoped-slots.tsx'
 import { installGlobalClientModuleLoader, mountExternalPluginClient } from '../src/index.ts'
 
-const BUNDLE_PATH = process.env['TZS_WORKBUDDY_CLIENT_BUNDLE']
-  ?? 'D:\\DeepSeek_Harness_tools\\plugins\\dsh-connect-workbuddy-main\\dsh-connect-workbuddy-main\\lib\\client.js'
+const BUNDLE_ENV = 'TZS_WORKBUDDY_CLIENT_BUNDLE'
+const FIXTURE_PATH = join(import.meta.dirname, 'fixtures', 's16-session-readout.client.js')
+
+function readBundle(): string {
+  const configuredPath = process.env[BUNDLE_ENV]
+  const path = configuredPath ?? FIXTURE_PATH
+  try {
+    return readFileSync(path, 'utf8')
+  } catch (cause) {
+    const source = configuredPath === undefined ? 'S16 fixture' : BUNDLE_ENV
+    throw new Error(`Cannot read ${source} bundle from ${JSON.stringify(path)}`, { cause })
+  }
+}
 
 const SLOT = 'conversation.input.right'
 const SESSION_KEY = 'session-t10'
@@ -61,22 +73,22 @@ function offlineFetch(): Promise<unknown> {
 }
 
 interface Harness {
-  ctx: Context
   container: HTMLElement
-  root: Root
   /** SlotRegistry face, so the spec can assert on declarations, not just DOM. */
   slots: SlotRegistry
   /** Render the root slot and flush effects. */
   render: () => Promise<void>
+  /** Stop the external plugin without unmounting the surrounding app. */
+  stop: () => Promise<void>
   /** Dispose the React root, the plugin fiber and the Cordis context. */
   close: () => Promise<void>
 }
 
 /**
  * Boot a minimal but real client render tree whose only session fact is the
- * selected provider, then mount the shipped workbuddy bundle into it.
+ * selected provider, then mount the selected external bundle into it.
  */
-async function openHarness(provider: string): Promise<Harness> {
+async function openHarness(provider: string, scriptText: string): Promise<Harness> {
   const ctx = new Context()
 
   // --- ui-renderer: the service plus the boot-once render tree -----------------
@@ -124,11 +136,10 @@ async function openHarness(provider: string): Promise<Harness> {
     },
   )
 
-  // --- the plugin: shipped bytes through the production mount path --------------
+  // --- the plugin: bundle bytes through the production mount path --------------
   // A DSH bundle reaches for `window.__ModuleLoader__.load(...)` by name, so the
   // loader has to be installed on the global the same way the page does it.
   const loader = installGlobalClientModuleLoader()
-  const scriptText = readFileSync(BUNDLE_PATH, 'utf8')
   const mounted = await mountExternalPluginClient({
     id: 'dsh-connect-workbuddy',
     scriptText,
@@ -152,11 +163,12 @@ async function openHarness(provider: string): Promise<Harness> {
   }
 
   return {
-    ctx,
     container,
-    root,
     slots,
     render,
+    stop: async () => {
+      await act(async () => { await mounted.dispose() })
+    },
     close: async () => {
       act(() => { root.unmount() })
       container.remove()
@@ -171,21 +183,27 @@ async function openHarness(provider: string): Promise<Harness> {
 }
 
 const cleanups: Array<() => Promise<void>> = []
-const originalFetch = globalThis.fetch
-
-afterEach(async () => {
-  globalThis.fetch = originalFetch
-  while (cleanups.length > 0) await cleanups.pop()?.()
+beforeEach(() => {
+  vi.stubGlobal('fetch', offlineFetch)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
-describe.skipIf(!existsSync(BUNDLE_PATH))(
+afterEach(async () => {
+  try {
+    while (cleanups.length > 0) await cleanups.pop()?.()
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+describe(
   'Slice S13 / T10: an external DSH bundle renders into a session-scope conversation slot',
   () => {
-    it(`mounts dsh-connect-workbuddy and projects a credits readout into ${SLOT}`, async () => {
-      globalThis.fetch = offlineFetch as typeof fetch
-      ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    let scriptText: string
+    beforeAll(() => { scriptText = readBundle() })
 
-      const harness = await openHarness(PROVIDER_WORKBUDDY)
+    it(`mounts dsh-connect-workbuddy and projects a credits readout into ${SLOT}`, async () => {
+      const harness = await openHarness(PROVIDER_WORKBUDDY, scriptText)
       cleanups.push(harness.close)
 
       // The registration landed in the real registry, not a side table. `id` lives
@@ -209,13 +227,15 @@ describe.skipIf(!existsSync(BUNDLE_PATH))(
       // No usage document reached the plugin (fetch is offline), so the value is
       // the em dash and the label falls back to the locale key — still non-empty.
       expect(readout?.textContent ?? '').not.toBe('')
+
+      await harness.stop()
+      expect(harness.slots.entries(SLOT).map(entry => entry.options.id))
+        .not.toContain('dsh-connect-workbuddy-composer-credits')
+      expect(anchor?.querySelector('.dsm-workbuddy-composer-credits')).toBeNull()
     })
 
     it(`leaves the slot occupied but empty when the session selects another provider`, async () => {
-      globalThis.fetch = offlineFetch as typeof fetch
-      ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
-
-      const harness = await openHarness(PROVIDER_OTHER)
+      const harness = await openHarness(PROVIDER_OTHER, scriptText)
       cleanups.push(harness.close)
 
       // Registration is provider-independent: the entry is declared, it just
