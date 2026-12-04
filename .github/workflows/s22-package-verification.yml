@@ -10,7 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: a7c190c
+          ref: 5b0de27b9a9d324d23366868137704b77bbe10b9
           persist-credentials: false
       - uses: pnpm/action-setup@v4
         with:
@@ -32,7 +32,7 @@ jobs:
           gh release download v44.7.0 --repo electron/electron --pattern 'electron-v44.7.0-win32-x64.zip' --pattern 'SHASUMS256.txt' --dir $dir
           if($LASTEXITCODE -ne 0){ exit $LASTEXITCODE }
           $archive=Join-Path $dir 'electron-v44.7.0-win32-x64.zip'
-          $checks=Get-Content (Join-Path $dir 'SHASUMS256.txt') | Where-Object { $_ -match ' electron-v44\.7\.0-win32-x64\.zip$' }
+          $checks=Get-Content (Join-Path $dir 'SHASUMS256.txt') | Where-Object { $_ -match 'electron-v44\.7\.0-win32-x64\.zip$' }
           if(-not $checks -or (Get-FileHash $archive).Hash -ne ($checks -split ' +')[0]){ throw 'Electron release hash mismatch' }
           $electron=Join-Path $dir 'electron'
           Expand-Archive -LiteralPath $archive -DestinationPath $electron
@@ -74,3 +74,4 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
+
