@@ -1,0 +1,192 @@
+name: Tzs installed desktop regression
+on:
+  push:
+    branches: [qa/installed-desktop-0e41a13]
+permissions:
+  contents: read
+jobs:
+  package-and-smoke:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 0e41a1326820e690fe55d5673b7cce2cd50df711
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.28.5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+      - name: Pin candidate and unsigned build tools
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne '0e41a1326820e690fe55d5673b7cce2cd50df711') { throw 'Unexpected checkout' }
+          $e = Join-Path $env:RUNNER_TEMP 'tzs-electron-44.7.0'
+          $z = Join-Path $env:RUNNER_TEMP 'electron-v44.7.0-win32-x64.zip'
+          $sum = Join-Path $env:RUNNER_TEMP 'electron-SHASUMS256.txt'
+          $upstream = 'https://github.com/electron/electron/releases/download/v44.7.0'
+          Invoke-WebRequest "$upstream/electron-v44.7.0-win32-x64.zip" -OutFile $z
+          Invoke-WebRequest "$upstream/SHASUMS256.txt" -OutFile $sum
+          $entry = Get-Content $sum | Where-Object { $_ -match '^[a-fA-F0-9]{64}\s+\*?electron-v44\.7\.0-win32-x64\.zip\s*$' } | Select-Object -First 1
+          if (!$entry) { throw 'Electron checksum entry missing from upstream' }
+          $expected = $entry.Substring(0,64)
+          $actual = (Get-FileHash $z -Algorithm SHA256).Hash
+          if ($expected -ne $actual) { throw "Electron digest mismatch: expected $expected, got $actual" }
+          Expand-Archive -Path $z -DestinationPath $e
+          $nsis = Join-Path ${env:ProgramFiles(x86)} 'NSIS/makensis.exe'
+          if (!(Test-Path $nsis)) {
+            choco install nsis -y --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          if (!(Test-Path $nsis)) { throw 'NSIS toolchain missing' }
+          & $nsis /VERSION
+          "TZS_ELECTRON_PATH=$e" >> $env:GITHUB_ENV
+          "TZS_MAKENSIS_PATH=$nsis" >> $env:GITHUB_ENV
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build --scope artifacts
+      - run: pnpm run build:native-system
+      - name: Build unsigned NSIS installer
+        run: pnpm run package:win
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tzs-unsigned-windows-0e41a13
+          path: |
+            apps/desktop/dist/Tzs-Setup-*-x64.exe
+            apps/desktop/dist/SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+      - name: Install, launch, and record evidence
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Get-ChildItem 'apps/desktop/dist/Tzs-Setup-*-x64.exe' | Select-Object -First 1
+          if (!$exe) { throw 'Installer missing' }
+          $sha = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash
+          $declared = (Get-Content 'apps/desktop/dist/SHA256SUMS.txt' -TotalCount 1) -split '\s+'
+          if ($declared[0] -ne $sha) { throw 'Installer digest mismatch' }
+          $root = Join-Path $env:RUNNER_TEMP 'tzs-acceptance'
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $rows = @()
+          for ($i = 1; $i -le 1; $i++) {
+            $dir = Join-Path $root "install-$i"
+            $timer = [Diagnostics.Stopwatch]::StartNew()
+            $p = Start-Process -FilePath $exe.FullName -ArgumentList "/S /D=$dir" -WindowStyle Hidden -Wait -PassThru
+            $timer.Stop()
+            $entry = Join-Path $dir 'Tzs.exe'
+            $runtime = Join-Path $dir 'resources/primary-runtime/index.mjs'
+            $present = (Test-Path $entry) -and (Test-Path $runtime)
+            $rows += [pscustomobject]@{iteration=$i; exit=$p.ExitCode; seconds=[Math]::Round($timer.Elapsed.TotalSeconds,2); installed=$present}
+          }
+          $rows | ConvertTo-Json | Set-Content "$root/installs.json"
+          $rows | Format-Table
+          $passed=@($rows | Where-Object { $_.exit -eq 0 -and $_.installed })
+          $status=(Get-AuthenticodeSignature $exe.FullName).Status.ToString()
+          Write-Output "INSTALLER_SHA256=$sha SIZE=$($exe.Length) AUTHENTICODE=$status"
+          if ($status -ne 'NotSigned') { throw 'Unexpected Authenticode state for test installer' }
+          $uninstall = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Tzs'
+          $lastManifest = Get-Content (Join-Path $root 'install-1/resources/app/package.json') -Raw | ConvertFrom-Json
+          if ($uninstall.DisplayVersion -ne $lastManifest.version -or $exe.Name -ne "Tzs-Setup-$($lastManifest.version)-x64.exe") { throw 'Windows display version, manifest or installer name mismatch' }
+          $payloadExe = Join-Path $root 'install-1/Tzs.exe'
+          $installedHash = (Get-FileHash $payloadExe -Algorithm SHA256).Hash
+          $payloadHash = ((Get-Content 'apps/desktop/dist/SHA256SUMS.txt')[1] -split '\s+')[0]
+          if ($installedHash -ne $payloadHash) { throw 'Installed executable digest mismatch' }
+          [pscustomobject]@{source=(git rev-parse HEAD); version=$lastManifest.version; installer=$exe.Name; installerSha256=$sha; installerBytes=$exe.Length; installedExeSha256=$installedHash; authenticode=$status; installPasses=$passed.Count; installAttempts=$rows.Count} | ConvertTo-Json | Set-Content "$root/provenance.json"
+          if($passed.Count -ne 1){ throw 'Clean installation failed' }
+          $verify = Join-Path $root ("install-{0}" -f $passed[0].iteration)
+          $entry = Join-Path $verify 'Tzs.exe'
+          $probe = @'
+          import assert from 'node:assert/strict'
+          import {spawn} from 'node:child_process'
+          import {once} from 'node:events'
+          import {mkdir,readFile,writeFile} from 'node:fs/promises'
+          import {join} from 'node:path'
+          import {setTimeout as sleep} from 'node:timers/promises'
+          const [exe,root]=process.argv.slice(2), profile=join(root,'profile'), state=join(root,'state'), documents=join(root,'home','Documents')
+          await Promise.all([profile,state,documents].map(d=>mkdir(d,{recursive:true})))
+          const start=performance.now()
+          const app=spawn(exe,['--user-data-dir='+profile,'--remote-debugging-port=0','--lang=en-US','--no-first-run'],{cwd:root,env:{...process.env,HOME:join(root,'home'),USERPROFILE:join(root,'home'),APPDATA:join(root,'appdata'),LOCALAPPDATA:join(root,'localdata'),TZS_STATE_DIR:state,TZS_DISABLE_GPU:'1',TZS_TELEMETRY_DISABLED:'1'},stdio:'ignore',windowsHide:true})
+          const exited=once(app,'exit')
+          let ws
+          try{
+            let page
+            for(let i=0;i<100&&!page;i++){
+              try{const port=(await readFile(join(profile,'DevToolsActivePort'),'utf8')).split(/\r?\n/)[0];const r=await fetch('http://127.0.0.1:'+port+'/json/list',{signal:AbortSignal.timeout(1500)});page=(await r.json()).find(p=>p.type==='page'&&p.url.startsWith('http://127.0.0.1:'))}catch{}
+              if(!page) await sleep(400)
+            }
+            assert.ok(page,'installed app did not open the Host-backed window')
+            ws=new WebSocket(page.webSocketDebuggerUrl)
+            await new Promise((res,rej)=>{ws.onopen=res;ws.onerror=rej})
+            let id=0
+            const run=(method,params={})=>new Promise((res,rej)=>{
+              const n=++id,t=setTimeout(()=>{ws.removeEventListener('message',got);rej(Error(method+' timeout'))},5000)
+              function got(e){const v=JSON.parse(e.data);if(v.id!==n)return;clearTimeout(t);ws.removeEventListener('message',got);if(v.error||v.result?.exceptionDetails)rej(Error(method+' failed'));else res(v.result)}
+              ws.addEventListener('message',got);ws.send(JSON.stringify({id:n,method,params}))
+            })
+            const evaluate=async expression=>(await run('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true})).result.value
+            let conn
+            for(let i=0;i<50;i++){
+              try{conn=await evaluate('window.tzsShell?.getHostConnection()')}catch{}
+              if(conn?.token)break
+              await sleep(350)
+            }
+            assert.ok(conn?.token,'installed shell preload did not supply the Host connection')
+            assert.equal(new URL(conn.origin).hostname,'127.0.0.1')
+            const headers={'authorization':'Bearer '+conn.token,'x-tzs-request':'1','content-type':'application/json'}
+            const health=await fetch(conn.origin+'/api/v1/health',{headers});assert.equal(health.status,200)
+            const method='permissionPresets/catalog'
+            const catalog=await fetch(conn.origin+'/api/'+method,{method:'POST',headers,body:JSON.stringify({type:'client-request',rpcId:'acceptance',method,payload:{args:{}}})})
+            assert.equal(catalog.status,200)
+            assert.equal((await catalog.json()).result?.ok,true)
+            await run('Page.bringToFront')
+            let composer=false
+            for(let i=0;i<50&&!composer;i++){
+              composer=await evaluate("Boolean(document.querySelector('[data-composer-input][contenteditable=true]'))")
+              if(!composer)await sleep(400)
+            }
+            assert.ok(composer,'installed composer did not become editable')
+            let tagline=false
+            for(let i=0;i<20&&!tagline;i++){
+              tagline=await evaluate('document.body.innerText.includes("Think \u00b7 Zone \u00b7 Solve")')
+              if(!tagline)await sleep(300)
+            }
+            assert.ok(tagline,'installed new session did not show Think · Zone · Solve')
+            const clickVisible = text => evaluate("(()=>{const b=Array.from(document.querySelectorAll('button')).find(b=>b.getClientRects().length&&b.textContent.trim()==="+JSON.stringify(text)+");if(!b)return false;b.click();return true})()")
+            async function until(predicate, label) {
+              for(let i=0;i<60;i++){if(await predicate())return;await sleep(350)}
+              throw new Error(label)
+            }
+            await evaluate("window.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));true")
+            await until(()=>clickVisible('SuperAgent'),'installed modular SuperAgent switch missing')
+            await until(()=>evaluate("Boolean(document.querySelector('section[aria-label=SuperAgent]'))"),'installed SuperAgent panel missing')
+            await until(()=>evaluate("Boolean(document.querySelector('section[aria-label=SuperAgent] form')&&document.querySelector('section[aria-label=SuperAgent] [role=status]'))"),'installed panel failed to fetch live Host state')
+            await until(()=>evaluate("Boolean(document.querySelector('section.tzs-superagent form.tzs-settings-card textarea')&&document.querySelector('button.tzs-superagent-launcher'))"),'installed desktop workbench primitive styles missing')
+            await until(()=>clickVisible('Direct Chat'),'installed return switch missing')
+            await until(()=>evaluate("!document.querySelector('section[aria-label=SuperAgent]')&&Boolean(document.querySelector('[data-composer-input][contenteditable=true]'))"),'installed Direct Chat was not restored')
+            console.log(JSON.stringify({productionModeSwitch:'both-directions',liveState:true,scope:'desktop switches modes; concurrency requires separate probe'}))
+            const result={health:health.status,catalog:catalog.status,editableComposer:composer,brandTagline:tagline,launchToEditableMs:Math.round(performance.now()-start),scope:'installed Windows x64 Electron app on ephemeral hosted Windows VM; no model, plugin account, physical input, or network-provider flow tested'}
+            await writeFile(join(root,'launch.json'),JSON.stringify(result,null,2))
+            console.log(JSON.stringify(result))
+            await evaluate('void setTimeout(()=>window.close(),50);true')
+            await Promise.race([exited,sleep(4500)])
+          }finally{
+            ws?.close()
+            if(app.exitCode===null)app.kill()
+          }
+          '@
+          $probePath=Join-Path $root 'installed-smoke.mjs'
+          $probe | Set-Content -Encoding utf8NoBOM $probePath
+          node $probePath $entry $root
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tzs-windows-smoke-evidence-0e41a13
+          path: |
+            ${{ runner.temp }}/tzs-acceptance/installs.json
+            ${{ runner.temp }}/tzs-acceptance/launch.json
+            ${{ runner.temp }}/tzs-acceptance/provenance.json
+          retention-days: 30
