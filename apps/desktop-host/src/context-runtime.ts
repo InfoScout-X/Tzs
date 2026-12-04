@@ -113,7 +113,9 @@ export class ContextRuntime {
         await ctx.plugin(LocalSpillStore, { root: this.options.spillDir, cleanupPeriodDays: 30 })
         await ctx.plugin(spillPolicy, { maxInlineTokens: MAX_INLINE_TOKENS })
         await ctx.plugin(ToolResultPruner)
-        await ctx.plugin(BasicCompactionEngine, { auto: false })
+        // Worker needs the engine's request-overflow recovery hook; Direct Chat
+        // keeps its existing manual command and explicit request policy.
+        await ctx.plugin(BasicCompactionEngine, { auto: mode === 'worker' })
         if (mode === 'direct') await ctx.plugin(commandCompact)
       } catch (error) {
         // The request fails either way; recording it keeps `/health` honest about why.

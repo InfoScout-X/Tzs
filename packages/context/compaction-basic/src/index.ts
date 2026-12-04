@@ -301,7 +301,7 @@ export class BasicCompactionEngine extends CompactionEngine {
         summarize: async (messages, effort) => {
           signal?.throwIfAborted()
           const result = await summarizeWithLlm(this.ctx, config, { ...input, messages }, agent, target, signal,
-            ReasoningEffortId(effort))
+            model.reasoning.supported ? ReasoningEffortId(effort) : undefined)
           return extractTextContent(result.summary)
         },
       })
