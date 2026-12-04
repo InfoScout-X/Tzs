@@ -31,6 +31,7 @@ export async function buildDesktopElectronArtifacts(): Promise<void> {
       format: 'cjs',
       target: 'node24',
       external: ['electron'],
+      loader: { '.css': 'text' },
       logLevel: 'info',
     }),
     esbuild({

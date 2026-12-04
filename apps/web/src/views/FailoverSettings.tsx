@@ -1,4 +1,5 @@
 // 复用形态: F2 | 来源: packages/client/ui-settings-models/src/client/wave2-protocols.ts:2
+import { Button, Switch } from '@tzs/client-ui-primitives'
 import React, { useEffect, useState } from 'react'
 import { byokProtocols, type ByokProtocol } from '../../../../packages/client/ui-settings-models/src/client/wave2-protocols.ts'
 import type { LlmCatalogModel } from '../api/host-client.ts'
@@ -84,6 +85,8 @@ export function FailoverSettings({ api, models, zh, onCatalogChanged }: {
     void save(true, routes)
   }
 
+  const failoverLabel = zh ? '自动降级（Auto-Failover）' : 'Auto-Failover'
+
   return <section className="tzs-settings-card tzs-wave2-panel" aria-label={zh ? '模型渠道与自动降级' : 'Providers and failover'}>
     <form className="tzs-wave2-panel" onSubmit={event => {
       event.preventDefault()
@@ -108,15 +111,15 @@ export function FailoverSettings({ api, models, zh, onCatalogChanged }: {
         <label>{zh ? '服务地址' : 'Base URL'} <input required type="url" value={baseUrl} onChange={event => setBaseUrl(event.target.value)} /></label>
         <label>{zh ? '模型 ID' : 'Model ID'} <input required value={modelId} onChange={event => setModelId(event.target.value)} /></label>
         <label>API Key <input type="password" autoComplete="off" value={apiKey} onChange={event => setApiKey(event.target.value)} /></label>
-        <button type="submit" disabled={busy}>{zh ? '保存渠道' : 'Save provider'}</button>
+        <Button size="sm" variant="primary" type="submit" disabled={busy}>{zh ? '保存渠道' : 'Save provider'}</Button>
       </div>
     </form>
     <div className="tzs-wave2-controls">
-      <button type="button" disabled={busy} onClick={() => void probe('ollama')}>{zh ? '探测 Ollama' : 'Discover Ollama'}</button>
-      <button type="button" disabled={busy} onClick={() => void probe('lm-studio')}>{zh ? '探测 LM Studio' : 'Discover LM Studio'}</button>
-      <button type="button" disabled={busy} onClick={() => void run(async () => { setSettings(await api.failover()); setReady(true); setNow(Date.now()) })}>
+      <Button size="sm" variant="outline" type="button" disabled={busy} onClick={() => void probe('ollama')}>{zh ? '探测 Ollama' : 'Discover Ollama'}</Button>
+      <Button size="sm" variant="outline" type="button" disabled={busy} onClick={() => void probe('lm-studio')}>{zh ? '探测 LM Studio' : 'Discover LM Studio'}</Button>
+      <Button size="sm" variant="outline" type="button" disabled={busy} onClick={() => void run(async () => { setSettings(await api.failover()); setReady(true); setNow(Date.now()) })}>
         {zh ? '刷新健康状态' : 'Refresh health'}
-      </button>
+      </Button>
     </div>
     {byokProtocols.map(spec => {
       const results = probed[spec.id]
@@ -125,7 +128,7 @@ export function FailoverSettings({ api, models, zh, onCatalogChanged }: {
         <strong>{spec.label}</strong>
         {results.length === 0 && <span>{zh ? '未发现模型' : 'No models found'}</span>}
         {results.map(model => <div className="tzs-wave2-controls" key={model.id}>
-          <button type="button" onClick={() => setChannel(spec.id, model.id)}>{model.displayName ?? model.id}</button>
+          <Button size="sm" variant="ghost" type="button" onClick={() => setChannel(spec.id, model.id)}>{model.displayName ?? model.id}</Button>
           {(model.realServingCeiling ?? model.contextWindow) !== undefined && <span>{zh ? '上下文' : 'Context'} {model.realServingCeiling ?? model.contextWindow}</span>}
           {model.tools && <span className="tzs-wave2-badge">{zh ? '工具' : 'Tools'}</span>}
           {(model.vision ?? model.capabilities?.vision) && <span className="tzs-wave2-badge">{zh ? '视觉' : 'Vision'}</span>}
@@ -140,29 +143,29 @@ export function FailoverSettings({ api, models, zh, onCatalogChanged }: {
         <span>{row.status}{row.status === 'cooldown' && Number.isFinite(duration) ? ` · ${Math.max(0, duration)}s` : ''}</span>
       </div>
     })}
-    <label className="tzs-wave2-controls">
-      <input type="checkbox" role="switch" checked={settings.autoFailoverEnabled} disabled={!ready || busy}
-        onChange={event => void save(event.target.checked, settings.failoverChain)} />
-      {zh ? '自动降级（Auto-Failover）' : 'Auto-Failover'}
-    </label>
+    <div className="tzs-wave2-controls">
+      <Switch label={failoverLabel} checked={settings.autoFailoverEnabled} disabled={!ready || busy}
+        onChange={enabled => void save(enabled, settings.failoverChain)} />
+      <span>{failoverLabel}</span>
+    </div>
     {settings.autoFailoverEnabled && <div aria-label={zh ? '降级链优先级' : 'Failover priority'}>
       <ol>{settings.failoverChain.map((route, index) => <li className="tzs-wave2-controls" key={key(route)}>
         <span>{index === 0 ? (zh ? '主' : 'Primary') : (zh ? `备${index}` : `Backup ${index}`)}</span>
         <span>{route.providerId} · {route.modelId}</span>
-        <button type="button" aria-label={zh ? '向上移动' : 'Move up'} disabled={busy || index === 0} onClick={() => reorder(index, -1)}>↑</button>
-        <button type="button" aria-label={zh ? '向下移动' : 'Move down'} disabled={busy || index === settings.failoverChain.length - 1} onClick={() => reorder(index, 1)}>↓</button>
-        <button type="button" disabled={busy} onClick={() => void save(true, settings.failoverChain.filter(item => key(item) !== key(route)))}>
+        <Button size="sm" variant="ghost" type="button" aria-label={zh ? '向上移动' : 'Move up'} disabled={busy || index === 0} onClick={() => reorder(index, -1)}>↑</Button>
+        <Button size="sm" variant="ghost" type="button" aria-label={zh ? '向下移动' : 'Move down'} disabled={busy || index === settings.failoverChain.length - 1} onClick={() => reorder(index, 1)}>↓</Button>
+        <Button size="sm" variant="outline" type="button" disabled={busy} onClick={() => void save(true, settings.failoverChain.filter(item => key(item) !== key(route)))}>
           {zh ? '移除' : 'Remove'}
-        </button>
+        </Button>
       </li>)}</ol>
       <label>{zh ? '候选模型' : 'Candidate model'} <select value={selected} onChange={event => setSelected(event.target.value)}>
         <option value="">{zh ? '选择模型' : 'Select a model'}</option>
         {choices.map(route => <option key={key(route)} value={key(route)}>{route.providerId} · {route.modelId}</option>)}
       </select></label>{' '}
-      <button type="button" disabled={busy || !selected || settings.failoverChain.length >= 32} onClick={() => {
+      <Button size="sm" variant="outline" type="button" disabled={busy || !selected || settings.failoverChain.length >= 32} onClick={() => {
         const route = choices.find(item => key(item) === selected)
         if (route !== undefined) { setSelected(''); void save(true, [...settings.failoverChain, route]) }
-      }}>{zh ? '加入降级链' : 'Add to chain'}</button>
+      }}>{zh ? '加入降级链' : 'Add to chain'}</Button>
     </div>}
     {notice && <p role="status">{notice}</p>}
   </section>

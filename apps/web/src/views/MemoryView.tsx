@@ -5,6 +5,7 @@
 import React, { useCallback, useState } from 'react'
 import {
   Button,
+  Checkbox,
   IconSearchOutlineRegular,
   Tag,
 } from '@tzs/client-ui-primitives'
@@ -125,10 +126,7 @@ export function MemoryView({ client, locale }: MemoryViewProps): React.ReactElem
                 fontSize: 13,
               }}
             />
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5 }}>
-              <input type="checkbox" checked={trigram} onChange={(e) => setTrigram(e.target.checked)} />
-              <span>Trigram</span>
-            </label>
+            <Checkbox label="Trigram" checked={trigram} onChange={setTrigram} />
             <Button variant="primary" size="sm" disabled={loading} onClick={() => void runSearch()}>
               {loading ? (zh ? '检索中...' : 'Searching...') : zh ? '检索' : 'Search'}
             </Button>

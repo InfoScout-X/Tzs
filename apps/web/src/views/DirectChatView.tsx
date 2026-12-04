@@ -1235,12 +1235,12 @@ export function DirectChatView({
       {/* Main conversation timeline */}
       <div className="tzs-conv-stream">
         <div className="tzs-conv-inner">
-          {otherCheckpoints.length > 0 && <details>
+          {otherCheckpoints.length > 0 && <details className="tzs-wave2-disclosure">
             <summary>{zh ? '其他工作区检查点' : 'Other workspace checkpoints'}</summary>
             {otherCheckpoints.map(item => <CheckpointControls key={item.checkpointId} api={client.wave2}
               checkpoint={item} zh={zh} disabled={isTurnBusy(detail?.turnState)} />)}
           </details>}
-          <details onToggle={event => setHistoryOpen(event.currentTarget.open)}>
+          <details className="tzs-wave2-disclosure" onToggle={event => setHistoryOpen(event.currentTarget.open)}>
             <summary>{zh ? '分页历史' : 'Paged history'}</summary>
             {historyOpen && <PagedHistory key={sessionId} api={client.wave2} sessionId={sessionId} labels={labels.markdown} zh={zh} />}
           </details>

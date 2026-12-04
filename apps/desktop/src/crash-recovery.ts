@@ -2,6 +2,12 @@
  * 复用形态: F5 | 来源: packages/platform/desktop-ipc:src/residency.ts:58-78
  * The renderer uses the same backoff within a sliding budget owned by the Client program.
  */
+/// <reference path="./recovery-css.d.ts" />
+// Keep recovery usable without a running Host or an external stylesheet.
+import palette from '../../../packages/client/ui-theme/src/styles/design-platform.css?raw'
+import base from '../../../packages/client/ui-theme/src/styles/base.css?raw'
+import focus from '../../../packages/client/ui-theme/src/styles/focus.css?raw'
+import recoveryStyles from './recovery.css?raw'
 import type { ShellToHostMessage } from './windows.ts'
 
 const CRASH_WINDOW_MS = 5 * 60_000
@@ -121,31 +127,40 @@ function escapeHtml(text: string): string {
 export function renderSafeModeHtml(
   event: { readonly reason: string; readonly exitCodeHex: string },
   kind: RecoveryPageKind = 'renderer',
+  dark = false,
 ): string {
   const host = kind === 'host'
   return `<!doctype html>
 <html lang="zh-CN">
-<meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tzs Recovery</title>
-<style>
-  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
-  main { max-width: 38rem; margin: 3rem auto; padding: 0 1rem; }
-  button { margin: .3rem .3rem .3rem 0; padding: .6rem .8rem; font: inherit; cursor: pointer; }
-</style>
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tzs Recovery</title>
+  <style>${palette}\n${base}\n${focus}\n${recoveryStyles}</style>
+</head>
+<body${dark ? ' data-ds-dark-theme' : ''}>
 <main>
+  <p class="recovery-brand">Tzs</p>
   <h1>${host ? 'Host 恢复 / Host recovery' : '安全恢复 / Safe mode'}</h1>
   <p>${host ? 'Host 已停止自动重启。 Automatic Host restarts have stopped.' : '窗口已停止自动重建。 Automatic window recovery has stopped.'}</p>
-  <p>最近故障 / Last failure <code>${escapeHtml(event.reason)} · ${escapeHtml(event.exitCodeHex)}</code></p>
-  ${host
-    ? '<button data-recovery-action="retry-host">重试启动 Host / Retry Host</button>'
-    : '<button data-recovery-action="reopen">重新打开窗口 / Reopen</button><button data-recovery-action="disable-gpu">禁用硬件加速并重启 / Restart with software rendering</button>'}
-  <button data-recovery-action="diagnostics">打开本地诊断 / Open diagnostics</button>
-  ${host ? '<button data-recovery-action="quit">退出 / Quit</button>' : ''}
-  <p>本地转储在同级 crash-dumps。 Local dumps are in the sibling crash-dumps folder.</p>
-  <p role="status" id="recovery-status"></p>
+  <dl class="recovery-failure">
+    <dt>最近故障 / Last failure</dt>
+    <dd><code>${escapeHtml(event.reason)} · ${escapeHtml(event.exitCodeHex)}</code></dd>
+  </dl>
+  <div class="recovery-actions">
+    ${host
+      ? '<button type="button" class="primary" data-recovery-action="retry-host">重试启动 Host / Retry Host</button>'
+      : '<button type="button" class="primary" data-recovery-action="reopen">重新打开窗口 / Reopen</button><button type="button" data-recovery-action="disable-gpu">禁用硬件加速并重启 / Restart with software rendering</button>'}
+    <button type="button" data-recovery-action="diagnostics">打开本地诊断 / Open diagnostics</button>
+    ${host ? '<button type="button" class="ghost" data-recovery-action="quit">退出 / Quit</button>' : ''}
+  </div>
+  <footer>
+    <p class="recovery-note">本地转储在同级 crash-dumps。 Local dumps are in the sibling crash-dumps folder.</p>
+    <p role="status" id="recovery-status"></p>
+  </footer>
 </main>
+</body>
 </html>`
 }
 

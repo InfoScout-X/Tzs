@@ -1,5 +1,6 @@
 // 复用形态: F2 | 来源: apps/web/src/api/wave2.ts:156
-import React, { useEffect, useRef, useState } from 'react'
+import { Button, Checkbox, Modal } from '@tzs/client-ui-primitives'
+import React, { useEffect, useId, useState } from 'react'
 import type { RollbackOutcome } from '@tzs/contracts'
 import { HostHttpError } from '../api/host-client.ts'
 import { conflictPaths, type Checkpoint, type Wave2HostApi } from '../api/wave2.ts'
@@ -62,7 +63,8 @@ export function CheckpointControls({ api, checkpoint, zh, disabled }: {
   readonly zh: boolean
   readonly disabled?: boolean
 }): React.ReactElement {
-  const dialog = useRef<HTMLDialogElement>(null)
+  const [open, setOpen] = useState(false)
+  const modeGroup = useId()
   const [mode, setMode] = useState<'all' | 'files'>('all')
   const [files, setFiles] = useState<readonly string[]>([])
   const [conflicts, setConflicts] = useState<readonly string[] | null>(null)
@@ -94,7 +96,7 @@ export function CheckpointControls({ api, checkpoint, zh, disabled }: {
       setNotice(zh ? `${redo ? '重做' : '时光倒流'}完成，更新了 ${changed} 个文件。`
         : `${redo ? 'Redo' : 'Rollback'} completed. ${changed} file(s) updated.`)
       setConflicts(null)
-      dialog.current?.close()
+      setOpen(false)
     } catch (failure) {
       if (failure instanceof HostHttpError && failure.status === 409 && failure.code === 'CHECKPOINT_DIRTY_CONFLICT') {
         setConflicts(conflictPaths(failure.details))
@@ -106,36 +108,42 @@ export function CheckpointControls({ api, checkpoint, zh, disabled }: {
   return <div className="tzs-wave2-checkpoint">
     <div className="tzs-wave2-controls">
       <span className="tzs-wave2-badge">{checkpoint.entries.length} {zh ? '个改动文件' : 'changed files'}</span>
-      <button type="button" disabled={disabled || busy} onClick={() => {
+      <Button size="sm" variant="outline" disabled={disabled || busy} onClick={() => {
         setMode('all'); setFiles([]); setConflicts(null); setForce(false); setError('')
-        dialog.current?.showModal()
-      }}>{zh ? '撤销改动（时光倒流）' : 'Undo workspace changes'}</button>
-      {undo !== undefined && <button type="button" disabled={disabled || busy} onClick={() => void perform(true)}>{zh ? '重做' : 'Redo'}</button>}
+        setOpen(true)
+      }}>{zh ? '撤销改动（时光倒流）' : 'Undo workspace changes'}</Button>
+      {undo !== undefined && <Button size="sm" variant="outline" disabled={disabled || busy} onClick={() => void perform(true)}>{zh ? '重做' : 'Redo'}</Button>}
     </div>
     {notice && <p className="tzs-wave2-audit" role="status">{zh ? '系统' : 'System'} · {notice}</p>}
-    {error && <p role="alert">{error}</p>}
-    <dialog ref={dialog} className="tzs-wave2-dialog" aria-label={zh ? '回滚工作区改动' : 'Roll back workspace changes'}
-      onCancel={event => { if (busy) event.preventDefault() }}>
-      <h3>{conflicts === null ? (zh ? '回滚工作区改动' : 'Roll back workspace changes') : (zh ? '检测到文件冲突' : 'Workspace conflicts')}</h3>
-      {conflicts === null ? <>
-        <label><input type="radio" checked={mode === 'all'} onChange={() => setMode('all')} /> {zh ? '撤销本轮及之后' : 'Undo this turn and later turns'}</label>
-        <label><input type="radio" checked={mode === 'files'} onChange={() => setMode('files')} /> {zh ? '仅撤指定文件' : 'Undo selected files'}</label>
-        <ul>{checkpoint.entries.map(file => <li key={file.path}>
-          {mode === 'files' && <input type="checkbox" aria-label={file.path} checked={files.includes(file.path)}
-            onChange={event => setFiles(previous => event.target.checked ? [...previous, file.path] : previous.filter(path => path !== file.path))} />}
-          <code>{file.path}</code> <span>{file.preHash === null ? (zh ? '新增' : 'Added') : file.postHash === null ? (zh ? '删除' : 'Deleted') : (zh ? '修改' : 'Modified')}</span>
-          {file.diff !== undefined && <pre>{file.diff}</pre>}
-        </li>)}</ul>
-      </> : <>
-        <p>{zh ? '以下文件含回合外改动，强制覆盖会丢弃这些改动。' : 'These files changed outside the turn. Forcing rollback will overwrite those changes.'}</p>
-        <ul>{conflicts.map(path => <li key={path}><code>{path}</code></li>)}</ul>
-        <label><input type="checkbox" checked={force} onChange={event => setForce(event.target.checked)} /> {zh ? '强制覆盖' : 'Force overwrite'}</label>
-      </>}
-      <div className="tzs-wave2-controls">
-        <button type="button" disabled={busy} onClick={() => dialog.current?.close()}>{zh ? '取消' : 'Cancel'}</button>
-        <button type="button" disabled={busy || (mode === 'files' && (files.length === 0 || files.length > 256)) || (conflicts !== null && !force)}
-          onClick={() => void perform(false)}>{conflicts === null ? (zh ? '确认回滚' : 'Confirm rollback') : (zh ? '确认强制覆盖' : 'Confirm force overwrite')}</button>
+    {!open && error && <p role="alert">{error}</p>}
+    <Modal open={open} onClose={() => { if (!busy) setOpen(false) }}
+      title={conflicts === null ? (zh ? '回滚工作区改动' : 'Roll back workspace changes') : (zh ? '检测到文件冲突' : 'Workspace conflicts')}
+      closeLabel={zh ? '关闭' : 'Close'} className="tzs-wave2-dialog" contentClassName="tzs-wave2-dialog-content"
+      {...(conflicts === null ? {} : { tone: 'warning' as const })}
+      footer={<>
+        <Button variant="outline" disabled={busy} onClick={() => setOpen(false)}>{zh ? '取消' : 'Cancel'}</Button>
+        <Button variant="primary" disabled={busy || (mode === 'files' && (files.length === 0 || files.length > 256)) || (conflicts !== null && !force)}
+          onClick={() => void perform(false)}>{conflicts === null ? (zh ? '确认回滚' : 'Confirm rollback') : (zh ? '确认强制覆盖' : 'Confirm force overwrite')}</Button>
+      </>}>
+      <div className="tzs-wave2-panel">
+        {error && <p role="alert">{error}</p>}
+        {conflicts === null ? <>
+          <label><input type="radio" name={modeGroup} checked={mode === 'all'} onChange={() => setMode('all')} /> {zh ? '撤销本轮及之后' : 'Undo this turn and later turns'}</label>
+          <label><input type="radio" name={modeGroup} checked={mode === 'files'} onChange={() => setMode('files')} /> {zh ? '仅撤指定文件' : 'Undo selected files'}</label>
+          <ul>{checkpoint.entries.map(file => <li key={file.path}>
+            {mode === 'files'
+              ? <Checkbox label={file.path} checked={files.includes(file.path)} disabled={busy}
+                onChange={checked => setFiles(previous => checked ? [...previous, file.path] : previous.filter(path => path !== file.path))} />
+              : <code>{file.path}</code>}
+            {' '}<span>{file.preHash === null ? (zh ? '新增' : 'Added') : file.postHash === null ? (zh ? '删除' : 'Deleted') : (zh ? '修改' : 'Modified')}</span>
+            {file.diff !== undefined && <pre>{file.diff}</pre>}
+          </li>)}</ul>
+        </> : <>
+          <p>{zh ? '以下文件含回合外改动，强制覆盖会丢弃这些改动。' : 'These files changed outside the turn. Forcing rollback will overwrite those changes.'}</p>
+          <ul>{conflicts.map(path => <li key={path}><code>{path}</code></li>)}</ul>
+          <Checkbox label={zh ? '强制覆盖' : 'Force overwrite'} checked={force} onChange={setForce} disabled={busy} />
+        </>}
       </div>
-    </dialog>
+    </Modal>
   </div>
 }
