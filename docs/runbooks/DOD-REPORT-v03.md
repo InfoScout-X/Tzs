@@ -41,6 +41,8 @@
 
 **双平台 CI**（[run 47155238962](https://github.com/InfoScout-X/Tzs/actions/runs/47155238962)，head `35f73ec`）：Windows [144427343799](https://github.com/InfoScout-X/Tzs/actions/runs/47155238962/job/144427343799) 8m12s、Ubuntu [144427344757](https://github.com/InfoScout-X/Tzs/actions/runs/47155238962/job/144427344757) 8m17s，均 success，均 ≤12 分钟。
 
+**文档轮复跑**（`2026-12-04`，本 PR 只改两份 Markdown，仍复跑受文档影响的三个）：`check:identity` exit 0（`GATE PASS — 0 命中`）、`check:reuse` exit 0（`0 个新文件`）、`verify:third-party-notices` exit 0（`THIRD_PARTY_NOTICES.md is up to date.`）。其余十道门禁仍以上表候选提交读数与上段候选 CI 为准，文档提交不重跑。
+
 前序候选 `4c88437` 的 [run 47108030604](https://github.com/InfoScout-X/Tzs/actions/runs/47108030604) 为 Ubuntu 4m42s / Windows 7m13s；本轮增加约 4 分钟来自合并 PR #37 后的客户端用例。
 
 ## 4. §12.4 五项指标

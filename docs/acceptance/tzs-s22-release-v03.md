@@ -90,6 +90,8 @@
 
 `build:desktop-electron` 与 `package:win` 各跑一次，`package:win` 退出 0、用时 147 秒，产出安装器、便携程序与 `SHA256SUMS.txt`（两行哈希与 `Get-FileHash` 独立核验一致）。
 
+本轮文档提交（`2026-12-04`）只改 Markdown，仍复跑受文档影响的三个门禁，全部 exit 0：`check:identity`（`GATE PASS — 0 命中`）、`check:reuse`（`0 个新文件`）、`verify:third-party-notices`（`up to date`）。其余十道仍以上表候选提交读数为准。
+
 **双平台 CI**（[run 47155238962](https://github.com/InfoScout-X/Tzs/actions/runs/47155238962)，head `35f73ec`）：
 
 | Job | 结论 | 区间 | 用时 |
