@@ -19,20 +19,33 @@
 import type { StateBackupManifest } from '@tzs/contracts'
 import { StateBackupError } from './errors.ts'
 
+/**
+ * Which shape a credential file had on the source machine.
+ *
+ * `envelope-store` is a map of `name -> sealed envelope` (`credentials.json`).
+ * `vault-record` is one `CredentialVault` account file, whose whole body is a record and whose
+ * single `data` field holds the envelope.
+ * `yaml-document` is `llm/.credentials.yaml`, where `LocalCredentialProvider` keeps
+ * `refs`/`records` entries whose values are `tzs-sealed:<base64 envelope>`.
+ */
+export type CredentialStoreKind = 'envelope-store' | 'vault-record' | 'yaml-document'
+
 /** Credentials unwrapped on the source machine, carried in the encrypted header. */
 export interface ArchivedCredentials {
-  /** File name inside the state directory that held the sealed envelopes. */
+  /** Path inside the state directory that held the sealed envelopes. */
   readonly fileName: string
   /** Envelope name to plaintext. Plaintext exists only inside this container. */
   readonly entries: readonly { readonly name: string; readonly plaintextUtf8: string }[]
   /** Whether the source store used the `{ credentials: { ... } }` wrapper. */
   readonly wrapped: boolean
+  /** Shape marker; absent means `envelope-store`, which is all older writers produced. */
+  readonly kind: CredentialStoreKind
 }
 
 /** The payload the container encrypts. */
 export interface ArchivePayload {
   readonly manifest: StateBackupManifest
-  readonly credentials: ArchivedCredentials | null
+  readonly credentials: readonly ArchivedCredentials[]
   /** File bodies in `manifest.files` order. */
   readonly bodies: readonly Buffer[]
 }
@@ -113,8 +126,7 @@ function readManifest(value: unknown): StateBackupManifest {
   }
 }
 
-function readCredentials(value: unknown): ArchivedCredentials | null {
-  if (value === null || value === undefined) return null
+function readCredentialStore(value: unknown): ArchivedCredentials | null {
   const record = asRecord(value)
   if (record === undefined) malformed('backup credentials are not an object')
   const fileName = record.fileName
@@ -131,8 +143,31 @@ function readCredentials(value: unknown): ArchivedCredentials | null {
     }
     return { name, plaintextUtf8 }
   })
-  // Absent means the writer predates the flag, which only ever wrote the flat shape.
-  return entries.length === 0 ? null : { fileName, entries, wrapped: record.wrapped === true }
+  if (entries.length === 0) return null
+  // Absent flags mean the writer predates them, and it only ever wrote the flat envelope store.
+  const kind: CredentialStoreKind =
+    record.kind === 'vault-record' || record.kind === 'yaml-document' ? record.kind : 'envelope-store'
+  return { fileName, entries, wrapped: record.wrapped === true, kind }
+}
+
+/**
+ * Read the header's `credentials` field.
+ *
+ * Writers before multiple stores wrote one object or null; this one writes an array. Both are
+ * accepted so an archive made by an older Host still restores.
+ */
+function readCredentials(value: unknown): ArchivedCredentials[] {
+  if (value === null || value === undefined) return []
+  if (!Array.isArray(value)) {
+    const single = readCredentialStore(value)
+    return single === null ? [] : [single]
+  }
+  const stores: ArchivedCredentials[] = []
+  for (const item of value) {
+    const store = readCredentialStore(item)
+    if (store !== null) stores.push(store)
+  }
+  return stores
 }
 
 /**

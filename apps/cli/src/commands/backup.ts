@@ -32,7 +32,7 @@ import {
 } from './shared.ts'
 
 const BACKUP_USAGE =
-  'usage: tzs backup <output.tzs-backup> [--state-dir <dir>] [--passphrase-env <ENV>] [--passphrase-file <path>] [--passphrase-stdin] [--json]'
+  'usage: tzs backup <output.tzs-backup> [--state-dir <dir>] [--credentials-file <path>] [--passphrase-env <ENV>] [--passphrase-file <path>] [--passphrase-stdin] [--json]'
 const RESTORE_USAGE =
   'usage: tzs restore <archive.tzs-backup> [--target <dir>] [--map-workspace <old=new>]... [--passphrase-env <ENV>] [--passphrase-file <path>] [--passphrase-stdin] [--dry-run] [--json]'
 
@@ -57,11 +57,13 @@ export async function backupCommand(argv: readonly string[]): Promise<number> {
       stdin: parsed.passphraseStdin,
     })
     const sourceSealBackend = await usableBackend()
+    const credentialsFileName = parsed.credentialsFile
     const result = await createStateBackup({
       stateDir,
       outputPath: resolve(parsed.output),
       passphrase,
       ...(sourceSealBackend === undefined ? {} : { sourceSealBackend }),
+      ...(credentialsFileName === undefined ? {} : { credentialsFileName }),
     })
     if (parsed.json) {
       printJson({ ok: true, ...result })
@@ -71,7 +73,7 @@ export async function backupCommand(argv: readonly string[]): Promise<number> {
       `tzs: wrote ${result.outputPath} (${String(result.manifest.files.length)} files, ${String(result.sealedCredentialCount)} sealed credentials)\n`,
     )
     if (sourceSealBackend === undefined) {
-      err('tzs: no OS seal backend on this machine; credentials.json was left out of the archive\n')
+      err('tzs: no OS seal backend on this machine; credentials were left out of the archive\n')
     }
     return EXIT_OK
   } catch (error) {
@@ -149,6 +151,7 @@ function toUsageError(error: unknown): UsageError {
 interface BackupArguments {
   readonly output: string
   readonly stateDir: string | undefined
+  readonly credentialsFile: string | undefined
   readonly passphraseEnv: string | undefined
   readonly passphraseFile: string | undefined
   readonly passphraseStdin: boolean
@@ -163,6 +166,7 @@ function parseBackup(argv: readonly string[]): BackupArguments {
     options: {
       out: { type: 'string' },
       'state-dir': { type: 'string' },
+      'credentials-file': { type: 'string' },
       'passphrase-env': { type: 'string' },
       'passphrase-file': { type: 'string' },
       'passphrase-stdin': { type: 'boolean' },
@@ -174,6 +178,7 @@ function parseBackup(argv: readonly string[]): BackupArguments {
   return {
     output,
     stateDir: values['state-dir'],
+    credentialsFile: values['credentials-file'],
     passphraseEnv: values['passphrase-env'],
     passphraseFile: values['passphrase-file'],
     passphraseStdin: values['passphrase-stdin'] === true,

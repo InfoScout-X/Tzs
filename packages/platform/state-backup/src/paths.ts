@@ -29,14 +29,42 @@ export const STATE_SQLITE_FILES = [
 /** Plain files worth carrying across machines; credentials are handled separately. */
 export const STATE_CONFIG_FILES = ['config.json', 'settings.json', 'rules.json'] as const
 
+/**
+ * Single-file credential stores, relative to the state directory.
+ *
+ * `credentials.json` is the shape older builds wrote; it stays here so an archive from such a
+ * build and a restore into a state directory that still has one both keep working.
+ */
+export const STATE_CREDENTIAL_FILES = ['credentials.json'] as const
+
+/**
+ * Directories whose `*.json` files are `CredentialVault` account records.
+ *
+ * The desktop Host points its vault at `llm/our-free-model/vault` (`apps/desktop-host/src/
+ * llm-runtime.ts`), so backing up only a hard-coded `credentials.json` carried no credentials
+ * at all on a real desktop. Each account file holds one sealed record.
+ */
+export const STATE_CREDENTIAL_DIRS = ['llm/our-free-model/vault'] as const
+
+/**
+ * YAML credential documents, relative to the state directory.
+ *
+ * The desktop Host hands `LocalCredentialProvider` `llm/.credentials.yaml`
+ * (`apps/desktop-host/src/llm-runtime.ts`), which is where model keys the user typed into the
+ * Host live. A backup that stops at the vault records loses exactly those.
+ */
+export const STATE_CREDENTIAL_DOCUMENTS = ['llm/.credentials.yaml'] as const
+
 /** Subdirectory holding session transcripts; `spill/` under it is a cache and is not carried. */
 const SESSION_DIR = 'sessions'
 const SESSION_SUFFIX = '.jsonl'
+/** A vault keeps its dismissal ledger beside the account records; it holds no secret to re-seal. */
+const VAULT_LEDGER_FILE = '.dismissed.json'
 const WINDOWS_DRIVE = /^[A-Za-z]:/
 /** Device names Windows resolves before the filesystem, so `nul.json` would not be a file. */
 const RESERVED_DEVICE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i
 /** SQLite sidecars are swapped with their database, never carried as entries of their own. */
-const SIDECAR_SUFFIXES = ['-wal', '-shm'] as const
+const SIDECAR_SUFFIXES = ['-wal', '-shm', '-journal'] as const
 
 function unsafe(relativePath: string, why: string): never {
   throw new StateBackupError(`backup entry ${JSON.stringify(relativePath)} is unsafe: ${why}`)
@@ -207,6 +235,41 @@ export async function assertNoLinksBelow(root: string, relativePath: string): Pr
 }
 
 /**
+ * List the credential stores this state directory holds.
+ *
+ * These never enter `manifest.files`: their contents are sealed to the source machine, so they
+ * travel as plaintext inside the encrypted header and are re-sealed by the target instead.
+ * @param stateDir - absolute state directory.
+ * @returns relative paths in a stable order; empty when the machine has no credentials.
+ */
+export async function collectCredentialInventory(stateDir: string): Promise<string[]> {
+  const relativePaths: string[] = []
+  for (const name of STATE_CREDENTIAL_FILES) {
+    if (await isRegularFile(stateDir, name)) relativePaths.push(name)
+  }
+  for (const name of STATE_CREDENTIAL_DOCUMENTS) {
+    if (await isRegularFile(stateDir, name)) relativePaths.push(name)
+  }
+  for (const dir of STATE_CREDENTIAL_DIRS) {
+    // A vault that is a link would have its records read from outside the state directory.
+    if ((await lstatInside(stateDir, dir))?.isDirectory() !== true) continue
+    let names: string[]
+    try {
+      names = await readdir(join(stateDir, dir))
+    } catch {
+      continue
+    }
+    for (const name of names.sort()) {
+      if (!name.endsWith('.json') || name === VAULT_LEDGER_FILE || name.startsWith('.')) continue
+      const relativePath = `${dir}/${name}`
+      if (!(await isRegularFile(stateDir, relativePath))) continue
+      relativePaths.push(relativePath)
+    }
+  }
+  return relativePaths
+}
+
+/**
  * List what this state directory actually holds. A missing domain is skipped rather than
  * failing the export: a fresh install has fewer databases than a used one.
  * @param stateDir - absolute state directory.
@@ -364,5 +427,5 @@ export function isSqlitePath(relativePath: string): boolean {
 
 /** SQLite sidecar files that must travel with their database, and be swapped with it. */
 export function sqliteSidecars(relativePath: string): string[] {
-  return isSqlitePath(relativePath) ? [`${relativePath}-wal`, `${relativePath}-shm`] : []
+  return isSqlitePath(relativePath) ? SIDECAR_SUFFIXES.map(suffix => relativePath + suffix) : []
 }

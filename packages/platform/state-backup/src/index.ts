@@ -24,7 +24,9 @@ export { restoreStateBackup } from './restore.ts'
 export { StateBackupError, StateSealUnavailableError } from './errors.ts'
 export { BACKUP_FORMAT } from './crypto.ts'
 export { assertArchivePaths, assertSafeRelativePath, detectMissingWorkspaces, remapPaths, resolveInside } from './paths.ts'
+export { collectCredentialInventory, STATE_CREDENTIAL_DIRS, STATE_CREDENTIAL_FILES } from './paths.ts'
 export type { RemapPathsOptions, RemapPathsResult } from './paths.ts'
+export type { ArchivedCredentials, CredentialStoreKind } from './archive.ts'
 export type {
   StateBackupExportOptions,
   StateBackupExportResult,

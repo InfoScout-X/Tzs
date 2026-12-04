@@ -174,7 +174,7 @@ describe('state backup', () => {
     const target = join(await scratchDir('locked'), 'state')
     await mkdir(target, { recursive: true })
     const idle = new DatabaseSync(join(target, 'orchestrator.sqlite'))
-    idle.exec('CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)')
+    idle.exec('PRAGMA user_version=7; CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)')
     idle.close()
     // The second database of the archive is the busy one: every `.sqlite` it lists is probed.
     const holder = new DatabaseSync(join(target, 'autoloop.sqlite'))
@@ -226,7 +226,7 @@ describe('state backup', () => {
       files: [{ path: '../escape.txt', sha256: sha256Hex(body), sizeBytes: body.length }],
       schemaVersions: {},
     }
-    const crafted = encryptContainer(packArchive({ manifest, credentials: null, bodies: [body] }), PASSPHRASE)
+    const crafted = encryptContainer(packArchive({ manifest, credentials: [], bodies: [body] }), PASSPHRASE)
     const craftedPath = join(await scratchDir('crafted'), 'state.tzs-backup')
     await writeFile(craftedPath, crafted)
     const traversal = await expectE29(restoreStateBackup(craftedPath, { targetStateDir: target, passphrase: PASSPHRASE }))

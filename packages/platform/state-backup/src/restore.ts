@@ -14,7 +14,7 @@
 import type { StateBackupManifest, StateRestoreResult } from '@tzs/contracts'
 import { withFileLock, writeFileAtomic } from '@tzs/atomic-write'
 import { randomBytes } from 'node:crypto'
-import { lstat, mkdir, readFile, rm } from 'node:fs/promises'
+import { copyFile, link, lstat, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { unpackArchive } from './archive.ts'
 import { decryptContainer } from './crypto.ts'
@@ -30,11 +30,21 @@ import {
   sqliteSidecars,
 } from './paths.ts'
 import { resealCredentials } from './seal.ts'
-import { isDatabaseInUse, readDatabaseHealth, readSchemaVersion, STATE_FILE_MODE } from './sqlite.ts'
+import { isRestoreProbeIdle, probeDatabaseForRestore, readDatabaseHealth, STATE_FILE_MODE } from './sqlite.ts'
 import type { StateRestoreCallOptions } from './types.ts'
 
 /** How long a second restore waits for the one already swapping files to finish. */
 const SWAP_LOCK_WAIT_MS = 10_000
+
+/**
+ * Schema generation older archives recorded for databases that did not use `PRAGMA user_version`.
+ *
+ * Writers before this fix read only the pragma, so the orchestration store — which declares its
+ * generation in `kv` — was recorded as 0 in every manifest ever written. Treating 0 as "the
+ * writer did not know" keeps those archives restorable; a genuinely versionless database also
+ * records 0, and for it the staged copy's own declaration is the same answer anyway.
+ */
+const LEGACY_UNRECORDED_SCHEMA = 0
 
 /**
  * A directory stamp safe on every platform, with random entropy.
@@ -50,8 +60,9 @@ async function pathExists(path: string): Promise<boolean> {
   try {
     await lstat(path)
     return true
-  } catch {
-    return false
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+    throw error
   }
 }
 
@@ -127,7 +138,10 @@ async function stageArchive(
       if (recorded === undefined) {
         throw new StateBackupError(`backup entry ${file.path} carries no recorded schema version`)
       }
-      if (recorded !== health.schemaVersion) {
+      // Archives written before the manifest read `kv` recorded 0 for the orchestration store
+      // while the database really declared a generation. The staged copy already passed
+      // quick_check, so its own declaration is the authority for those entries.
+      if (recorded !== health.schemaVersion && recorded !== LEGACY_UNRECORDED_SCHEMA) {
         throw new StateBackupError(
           `backup entry ${file.path} holds schema ${health.schemaVersion} but the manifest records ${recorded}`,
         )
@@ -140,53 +154,83 @@ async function stageArchive(
   return staged
 }
 
-/**
- * Refuse the restore while a process still has any database the archive would replace open.
- *
- * This runs after everything else has been validated, because the probe is not free of
- * side effects: it opens the file read-write, and only `ROLLBACK` keeps it from checkpointing.
- * @param targetStateDir - directory about to be replaced.
- * @param manifest - archive inventory; every `.sqlite` it lists is probed, whether or not the
- * target inventory would have found it.
- * @throws StateBackupError (E29) when any of them is locked; nothing has been modified.
- */
-async function assertTargetIdle(targetStateDir: string, manifest: StateBackupManifest): Promise<void> {
-  for (const file of manifest.files) {
-    if (!isSqlitePath(file.path)) continue
-    const path = resolveInside(targetStateDir, file.path)
-    if (!(await pathExists(path))) continue
-    if (isDatabaseInUse(path)) {
-      throw new StateBackupError(`cannot restore: ${file.path} is in use by another process; close it and retry`)
-    }
+/** File identity and write metadata; reading does not affect this stamp. */
+async function fileStamp(path: string): Promise<string | undefined> {
+  try {
+    const info = await lstat(path, { bigint: true })
+    if (!info.isFile()) throw new StateBackupError(`not a regular state file: ${path}`)
+    return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw error
   }
 }
 
+function inUse(relativePath: string, cause?: unknown): StateBackupError {
+  return new StateBackupError(
+    `cannot restore: ${relativePath} is in use by another process or could not be opened safely; close it and retry`,
+    { cause },
+  )
+}
+
 /**
- * Refuse to overwrite a database whose schema is not the one the archive was written with.
- *
- * A host running a newer schema holds migrations the archive knows nothing about; writing the
- * archive over it would silently drop whatever those migrations added. A host running an older
- * schema is just as bad in the other direction: the code on this machine would then read
- * columns that are not there.
- * @param targetStateDir - directory about to be replaced.
- * @param staged - entries whose staged schema version was verified.
- * @throws StateBackupError when an existing host database disagrees with the archive.
+ * Lock the real database inode via an alias in a private directory, with no live journal
+ * or WAL at the alias name. SQLite can neither recover the live journal nor checkpoint
+ * the live WAL through that name. Read the schema from a separate copy, where recovery is
+ * harmless. A target changed during inspection is refused, never "repaired" by replaying
+ * bytes taken before a concurrent commit.
  */
-async function assertHostSchema(targetStateDir: string, staged: readonly StagedEntry[]): Promise<void> {
+async function preflightDatabase(
+  path: string,
+  entry: StagedEntry,
+  stagingDirectory: string,
+  faults: StateRestoreCallOptions['faults'],
+): Promise<number | undefined> {
+  if (await fileStamp(path) === undefined) return undefined
+  const directory = await mkdtemp(join(stagingDirectory, '.sqlite-probe-'))
+  try {
+    const alias = join(directory, 'lock.sqlite')
+    const copy = join(directory, 'schema.sqlite')
+    await link(path, alias)
+    // The WAL index (-shm) is disposable metadata. SQLite reconstructs it from the
+    // private -wal copy; reading a live Windows -shm may hit mandatory byte-range locks.
+    const suffixes = ['', '-wal', '-journal']
+    const files = suffixes.map(suffix => path + suffix)
+    const before = await Promise.all(files.map(fileStamp))
+    if (before[0] === undefined || before[0] !== await fileStamp(alias)) throw inUse(entry.relativePath)
+    for (const [index, suffix] of suffixes.entries()) {
+      if (before[index] !== undefined) await copyFile(path + suffix, copy + suffix)
+    }
+    await faults?.beforeTargetProbe?.()
+    if (!isRestoreProbeIdle(alias)) throw inUse(entry.relativePath)
+    const after = await Promise.all(files.map(fileStamp))
+    if (before.some((stamp, index) => after[index] !== stamp)) throw inUse(entry.relativePath)
+    const probe = probeDatabaseForRestore(copy)
+    if (probe.busy) throw inUse(entry.relativePath)
+    return probe.schemaVersion
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+}
+
+async function assertTargetReady(
+  targetStateDir: string,
+  staged: readonly StagedEntry[],
+  stagingDirectory: string,
+  faults: StateRestoreCallOptions['faults'],
+): Promise<void> {
   for (const entry of staged) {
     if (entry.schemaVersion === undefined) continue
-    const target = resolveInside(targetStateDir, entry.relativePath)
-    if (!(await pathExists(target))) continue
-    const host = readSchemaVersion(target)
-    if (host === undefined) continue
-    if (host > entry.schemaVersion) {
+    const path = resolveInside(targetStateDir, entry.relativePath)
+    let host: number | undefined
+    try {
+      host = await preflightDatabase(path, entry, stagingDirectory, faults)
+    } catch (error) {
+      throw inUse(entry.relativePath, error)
+    }
+    if (host !== undefined && host !== entry.schemaVersion) {
       throw new StateBackupError(
         `refusing to restore ${entry.relativePath}: the archive holds schema ${entry.schemaVersion} but this machine already runs ${host}`,
-      )
-    }
-    if (host < entry.schemaVersion) {
-      throw new StateBackupError(
-        `refusing to restore ${entry.relativePath}: the archive holds schema ${entry.schemaVersion} but this machine runs ${host}`,
       )
     }
   }
@@ -277,10 +321,10 @@ export async function restoreStateBackup(
   // is attacker-reachable data once the file leaves the machine.
   assertArchivePaths(
     manifest.files.map((file) => file.path),
-    credentials === null ? [] : [credentials.fileName],
+    credentials.map((store) => store.fileName),
   )
   for (const file of manifest.files) resolveInside(targetStateDir, file.path)
-  if (credentials !== null) resolveInside(targetStateDir, credentials.fileName)
+  for (const store of credentials) resolveInside(targetStateDir, store.fileName)
 
   const stamp = archiveStamp()
   const stagedDir = join(targetStateDir, `restore-new-${stamp}`)
@@ -313,7 +357,7 @@ export async function restoreStateBackup(
       if (!missingWorkspaces.includes(missing)) missingWorkspaces.push(missing)
     }
 
-    if (credentials !== null) {
+    if (credentials.length > 0) {
       const backend = options.targetSealBackend
       if (backend === undefined) {
         // Dropping credentials silently would lose the user's logins; refusing is recoverable.
@@ -321,63 +365,64 @@ export async function restoreStateBackup(
           'this archive carries credentials that must be re-sealed; no sealing backend was provided',
         )
       }
-      const storePath = resolveInside(stagedDir, credentials.fileName)
-      await writeFileAtomic(storePath, await resealCredentials(credentials, backend), {
-        mode: STATE_FILE_MODE,
-        dirMode: 0o700,
-      })
-      staged.push({ relativePath: credentials.fileName, stagedPath: storePath })
+      for (const store of credentials) {
+        const storePath = resolveInside(stagedDir, store.fileName)
+        await writeFileAtomic(storePath, await resealCredentials(store, backend), {
+          mode: STATE_FILE_MODE,
+          dirMode: 0o700,
+        })
+        staged.push({ relativePath: store.fileName, stagedPath: storePath })
+      }
     }
 
-    // Only now — every archive check passed — probe the target for a live writer and for a
-    // schema this archive would clobber.
-    await assertTargetIdle(targetStateDir, manifest)
-    await assertHostSchema(targetStateDir, staged)
-    await assertTargetsUnlinked(
-      targetStateDir,
-      staged.map((entry) => entry.relativePath),
-    )
+    const replaced = staged.map((entry) => entry.relativePath)
+    await assertTargetsUnlinked(targetStateDir, replaced)
+    await assertTargetReady(targetStateDir, staged, stagedDir, options.faults)
 
-    const replaced = new Set(staged.map((entry) => entry.relativePath))
     const moved: string[] = []
     const placed: string[] = []
     try {
-      await mkdir(targetStateDir, { recursive: true, mode: 0o700 })
-      // One restore at a time per state directory: a second one interleaving its safety
-      // directory with this one would make the rollback move the wrong bytes.
       await withFileLock(
         join(targetStateDir, 'state-backup-restore'),
         async () => {
+          await options.faults?.beforeRecheck?.()
+          // Keep the recheck next to the swap. The Tzs CLI also holds the Host's directory
+          // lock. A process that ignores it can still open the DB after SQLite releases
+          // the probe lock (Windows cannot swap the file while that handle is open).
+          await assertTargetsUnlinked(targetStateDir, replaced)
+          await assertTargetReady(targetStateDir, staged, stagedDir, options.faults)
           await mkdir(safetyDir, { recursive: true, mode: 0o700 })
-          // Originals first, sidecars included: a stale -wal beside a fresh database is corruption.
-          for (const relativePath of replaced) {
-            for (const candidate of [relativePath, ...sqliteSidecars(relativePath)]) {
-              if (await moveAside(resolveInside(targetStateDir, candidate), resolveInside(safetyDir, candidate))) {
-                moved.push(candidate)
+          try {
+            for (const relativePath of replaced) {
+              for (const candidate of [relativePath, ...sqliteSidecars(relativePath)]) {
+                if (await moveAside(resolveInside(targetStateDir, candidate), resolveInside(safetyDir, candidate))) {
+                  moved.push(candidate)
+                }
               }
             }
-          }
-          for (const entry of staged) {
-            await options.faults?.beforePlace?.(entry.relativePath)
-            await copyInto(entry.stagedPath, resolveInside(targetStateDir, entry.relativePath))
-            placed.push(entry.relativePath)
-            await removeIfPresent(entry.stagedPath)
+            for (const entry of staged) {
+              await options.faults?.beforePlace?.(entry.relativePath)
+              await copyInto(entry.stagedPath, resolveInside(targetStateDir, entry.relativePath))
+              placed.push(entry.relativePath)
+              await removeIfPresent(entry.stagedPath)
+            }
+          } catch (error) {
+            // Do not let another restore enter while the originals are being put back.
+            const report = await rollbackSwap(targetStateDir, safetyDir, placed, moved)
+            if (report.failures.length > 0) {
+              throw new StateBackupError(
+                `restore failed and ${String(report.failures.length)} file(s) could not be rolled back; the originals are kept in ${safetyDir}`,
+              )
+            }
+            throw new StateBackupError('restore failed and the previous state was rolled back', { cause: error })
           }
         },
         { waitMs: SWAP_LOCK_WAIT_MS },
       )
     } catch (error) {
-      // Put the originals back before reporting: a half-swapped state directory is worse
-      // than a restore that failed cleanly.
-      const report = await rollbackSwap(targetStateDir, safetyDir, placed, moved)
-      if (report.failures.length > 0) {
-        throw new StateBackupError(
-          `restore failed and ${String(report.failures.length)} file(s) could not be rolled back; the originals are kept in ${safetyDir}`,
-        )
-      }
       throw error instanceof StateBackupError
         ? error
-        : new StateBackupError('restore failed and the previous state was rolled back', { cause: error })
+        : new StateBackupError('restore could not safely proceed', { cause: error })
     }
 
     return { restoredFiles: placed, safetyDir, missingWorkspaces }

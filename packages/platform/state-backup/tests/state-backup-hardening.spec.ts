@@ -199,7 +199,7 @@ describe('state backup hardening', () => {
       files: [{ path: 'orchestrator.sqlite', sha256: sha256Hex(body), sizeBytes: body.length }],
       schemaVersions: { 'orchestrator.sqlite': 0 },
     }
-    const crafted = encryptContainer(packArchive({ manifest, credentials: null, bodies: [body] }), PASSPHRASE)
+    const crafted = encryptContainer(packArchive({ manifest, credentials: [], bodies: [body] }), PASSPHRASE)
     const craftedPath = join(await scratchDir('crafted'), 'state.tzs-backup')
     await writeFile(craftedPath, crafted)
 
@@ -226,7 +226,7 @@ describe('state backup hardening', () => {
   it('fails closed on a null manifest and never chains decrypted header bytes', async () => {
     const target = join(await scratchDir('target'), 'state')
     const nullManifest = encryptContainer(
-      packArchive({ manifest: null as unknown as StateBackupManifest, credentials: null, bodies: [] }),
+      packArchive({ manifest: null as unknown as StateBackupManifest, credentials: [], bodies: [] }),
       PASSPHRASE,
     )
     const nullPath = join(await scratchDir('null-manifest'), 'state.tzs-backup')
