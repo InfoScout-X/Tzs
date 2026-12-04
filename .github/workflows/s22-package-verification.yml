@@ -1,0 +1,76 @@
+name: S22 Windows package verification
+on:
+  push:
+    branches: [qa/s22-release-proof-a7c190c]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a7c190c
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.28.5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build --scope artifacts
+      - run: pnpm run build:native-system
+      - name: Prepare Windows packaging tools
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $dir=Join-Path $env:RUNNER_TEMP 's22-tooling'
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          gh release download v44.7.0 --repo electron/electron --pattern 'electron-v44.7.0-win32-x64.zip' --pattern 'SHASUMS256.txt' --dir $dir
+          if($LASTEXITCODE -ne 0){ exit $LASTEXITCODE }
+          $archive=Join-Path $dir 'electron-v44.7.0-win32-x64.zip'
+          $checks=Get-Content (Join-Path $dir 'SHASUMS256.txt') | Where-Object { $_ -match ' electron-v44\.7\.0-win32-x64\.zip$' }
+          if(-not $checks -or (Get-FileHash $archive).Hash -ne ($checks -split ' +')[0]){ throw 'Electron release hash mismatch' }
+          $electron=Join-Path $dir 'electron'
+          Expand-Archive -LiteralPath $archive -DestinationPath $electron
+          choco install nsis --yes --no-progress
+          if($LASTEXITCODE -ne 0){ exit $LASTEXITCODE }
+          $nsis=@(${env:ProgramFiles(x86)},$env:ProgramFiles) | ForEach-Object { Join-Path $_ 'NSIS/makensis.exe' } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if(-not $nsis){ throw 'NSIS makensis.exe missing' }
+          "TZS_ELECTRON_PATH=$electron" >> $env:GITHUB_ENV
+          "TZS_MAKENSIS_PATH=$nsis" >> $env:GITHUB_ENV
+      - name: Build the offline test installer
+        run: pnpm run package:win
+      - name: Verify source, payload and final hashes
+        shell: pwsh
+        run: |
+          $publish=Join-Path $env:RUNNER_TEMP 's22-artifact'
+          New-Item -ItemType Directory -Path $publish | Out-Null
+          $dist=Join-Path $PWD 'apps/desktop/dist'
+          $setup=Join-Path $dist 'Tzs-Setup-0.2.0-x64.exe'
+          $portable=Join-Path $dist 'win-unpacked/Tzs.exe'
+          $resources=Join-Path $dist 'win-unpacked/resources'
+          $meta=Get-Content (Join-Path $resources 'app/package.json') -Raw | ConvertFrom-Json
+          if($meta.version -ne '0.2.0'){ throw 'Unexpected packaged version' }
+          $record=[ordered]@{source=(git rev-parse HEAD); version=$meta.version; installer=(Get-FileHash $setup).Hash; portable=(Get-FileHash $portable).Hash; authenticode=[ordered]@{installer=(Get-AuthenticodeSignature $setup).Status.ToString(); portable=(Get-AuthenticodeSignature $portable).Status.ToString()}; payload=[ordered]@{}}
+          $sums=Join-Path $dist 'SHA256SUMS.txt'
+          $expected=Get-Content $sums
+          if($expected[0] -ne "$($record.installer)  Tzs-Setup-0.2.0-x64.exe" -or $expected[1] -ne "$($record.portable)  win-unpacked/Tzs.exe"){ throw 'SHA256SUMS mismatch' }
+          $pairs=[ordered]@{'app/dist-electron/main.cjs'='apps/desktop/dist-electron/main.cjs';'primary-runtime/index.mjs'='apps/desktop/dist-runtime/primary-runtime/index.mjs';'web-dist/index.html'='apps/web/dist/index.html'}
+          foreach($key in $pairs.Keys){
+            $packaged=(Get-FileHash (Join-Path $resources $key)).Hash
+            if($packaged -ne (Get-FileHash $pairs[$key]).Hash){throw "Payload mismatch $key"}
+            $record.payload[$key]=$packaged
+          }
+          $record | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $publish 'provenance.json')
+          Copy-Item -LiteralPath $setup,$sums -Destination $publish
+      - uses: actions/upload-artifact@v4
+        with:
+          name: s22-unsigned-windows-x64
+          path: ${{ runner.temp }}/s22-artifact/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
