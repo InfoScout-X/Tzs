@@ -1527,11 +1527,13 @@ export class DirectChatService {
     const { signal } = live.historyLifetime
     if (llm === undefined || this.disposed || live.deleting || signal.aborted) return
     try {
-      const selection = resolvePreferredModel(llm, { provider: live.record.provider, modelId: live.record.modelId })
+      const { provider, modelId } = live.record
+      const selection = resolvePreferredModel(llm, { provider, modelId })
       if (selection === undefined) return
       this.syncProviders(runtime)
       this.ensureProviderRegistered(runtime, selection.provider)
       const handle = await this.acquireAgentHandle(runtime, live, selection.provider, selection.model.id, signal)
+      if (live.record.provider !== provider || live.record.modelId !== modelId) return
       // Publish the persisted choice as a Session event: the model projection is the
       // only carrier the Client composer reads, and a fresh Direct Session has no
       // `request/header` yet, so the selected provider would otherwise render as the
@@ -1659,23 +1661,24 @@ export class DirectChatService {
     const { sessionId, provider, model, reasoningEffort } = request
     const live = this.sessions.get(sessionId)
     if (live === undefined) throw new RemoteError('session/not-found', 'Session not found', { sessionId })
-    const selected = { provider, model, ...(reasoningEffort === undefined ? {} : { reasoningEffort }) }
-    const { runtime } = await this.rpcHistoryScope({ kind: 'session', sessionId }, live.historyLifetime.signal)
+    const selected = {
+      provider, model, ...(reasoningEffort === undefined ? {} : { reasoningEffort: ReasoningEffortId(reasoningEffort) }),
+    }
+    const { runtime, signal } = await this.rpcHistoryScope({ kind: 'session', sessionId }, live.historyLifetime.signal)
     this.syncProviders(runtime)
     this.ensureProviderRegistered(runtime, provider)
     try {
-      await runtime.llm.resolveCallConfig({
-        provider, model,
-        ...(reasoningEffort === undefined ? {} : { reasoningEffort: ReasoningEffortId(reasoningEffort) }),
-      })
+      await runtime.llm.resolveCallConfig(selected)
     } catch (cause) {
       throw new RemoteError('session/model-unavailable', 'Model or reasoning effort is unavailable', { provider, model }, { cause })
     }
+    const { agent } = await this.acquireAgentHandle(runtime, live, provider, model, signal)
     this.assertRunning()
     if (live.deleting || this.sessions.get(sessionId) !== live) {
       throw new RemoteError('session/not-found', 'Session not found', { sessionId })
     }
     this.applySessionPatch(live, { provider, modelId: model, reasoningEffort: reasoningEffort ?? null })
+    agent.model.select(selected)
     try {
       const effort = CANONICAL_EFFORTS.find(candidate => candidate === reasoningEffort)
       this.options.runStore.setDefaultLlmConfig({

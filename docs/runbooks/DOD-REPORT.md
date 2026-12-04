@@ -50,7 +50,9 @@ pnpm test:e2e
 | Payload from the release snapshot | Pending. In an isolated directory with no workspace `node_modules`, compare the unpacked Host entry point, Electron bundles, renderer and web files with the build outputs. Compare `resources/presets` and `resources/THIRD_PARTY_NOTICES.md` with the snapshot, then verify `resources/app/package.json` declares `0.2.0` |
 | 0.1.0 upgrade and rollback sample | Pending. Record the retained installer's location and SHA-256 |
 
-Configure `TZS_ELECTRON_PATH` and `TZS_MAKENSIS_PATH`, then run `pnpm run package:win` from the frozen snapshot. The command builds the desktop artifacts and writes its outputs under `apps/desktop/dist/`. Record the evidence in [the S22.2 acceptance log](../acceptance/tzs-spec-19-s22-2.txt).
+Configure `TZS_ELECTRON_PATH` and `TZS_MAKENSIS_PATH` on the frozen Windows checkout. Run `pnpm run package:win` for an offline test candidate. Packaging writes its outputs under `apps/desktop/dist/`.
+
+On the signing host, also configure `TZS_SIGNTOOL_PATH` with the Windows SDK SignTool path, `TZS_SIGN_CERT_SHA1` with the publisher certificate thumbprint from the running account's `CurrentUser\My` store, and `TZS_SIGN_TIMESTAMP_URL` with the publisher's RFC 3161 timestamp endpoint. Run `pnpm run package:win --release`. The packager signs and verifies `Tzs.exe` before NSIS embeds it, then signs and verifies the installer. It writes the final hashes only after both signatures and timestamps verify. Archive the signing log and repeat the eight Windows checks and the §12.5 measurements on that same signed installer. Record the evidence in [the S22.2 acceptance log](../acceptance/tzs-spec-19-s22-2.txt).
 
 ### S22.3 Clean Windows x64 acceptance
 

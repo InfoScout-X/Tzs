@@ -1,10 +1,11 @@
 /**
- * 100% offline Windows x64 `.exe` installer packager for `@tzs/desktop`.
+ * Windows x64 `.exe` installer packager for `@tzs/desktop`.
  *
  * Uses a local preinstalled toolchain — an Electron x64 runtime directory and an
  * NSIS `makensis.exe` — named through `TZS_ELECTRON_PATH` and `TZS_MAKENSIS_PATH`
  * (the legacy `TZS_ELECTRON_DIST` / `TZS_MAKENSIS` names still resolve). Nothing
  * is assumed about where those live, so the script carries no drive letters.
+ * Test packaging runs offline. Release packaging uses Windows Authenticode and RFC 3161.
  *
  * Assembles:
  * 1. Portable unpacked app: `apps/desktop/dist/win-unpacked/Tzs.exe`
@@ -26,7 +27,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
-import { buildDesktopElectronArtifacts } from './bundle-desktop-electron.ts'
+import { parseArgs } from 'node:util'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 const DESKTOP_DIR = resolve(REPO_ROOT, 'apps/desktop')
@@ -93,6 +94,30 @@ export function ensureLocalToolchain(env: NodeJS.ProcessEnv): LocalToolchain {
     throw new Error(`NSIS compiler makensis.exe not found at ${makensisExe}. Set TZS_MAKENSIS_PATH to makensis.exe.`)
   }
   return { electronDir, makensisExe }
+}
+
+/** Require an explicit publisher certificate and timestamp for release packaging. */
+export function requireReleaseSigner(env: NodeJS.ProcessEnv): (filePath: string) => void {
+  const signTool = env['TZS_SIGNTOOL_PATH']
+  if (signTool === undefined || !statSync(signTool, { throwIfNoEntry: false })?.isFile()) {
+    throw new Error('Signed packaging requires TZS_SIGNTOOL_PATH to name the Windows SDK signtool.exe.')
+  }
+  const thumbprint = env['TZS_SIGN_CERT_SHA1']
+  if (thumbprint === undefined || !/^[0-9a-f]{40}$/i.test(thumbprint)) {
+    throw new Error('Signed packaging requires TZS_SIGN_CERT_SHA1 to name the publisher certificate in CurrentUser\\My.')
+  }
+  const timestamp = env['TZS_SIGN_TIMESTAMP_URL']
+  const timestampUrl = timestamp === undefined ? null : URL.parse(timestamp)
+  if (timestampUrl === null || !['http:', 'https:'].includes(timestampUrl.protocol)) {
+    throw new Error('Signed packaging requires TZS_SIGN_TIMESTAMP_URL to name an RFC 3161 HTTP(S) endpoint.')
+  }
+  return (filePath) => {
+    const options = { stdio: 'inherit', windowsHide: true } as const
+    execFileSync(signTool, [
+      'sign', '/sha1', thumbprint, '/fd', 'SHA256', '/tr', timestampUrl.href, '/td', 'SHA256', filePath,
+    ], options)
+    execFileSync(signTool, ['verify', '/pa', '/all', '/tw', '/v', filePath], options)
+  }
 }
 
 function sha256File(filePath: string): string {
@@ -344,22 +369,29 @@ function buildNsisInstaller(makensisExe: string, appVersion: string): string {
   return installerPathFor(appVersion)
 }
 
-export async function packageWindowsExe(): Promise<{
+export async function packageWindowsExe(release = false): Promise<{
   readonly installerPath: string
   readonly unpackedExePath: string
 }> {
+  const sign = release ? requireReleaseSigner(process.env) : undefined
   const toolchain = ensureLocalToolchain(process.env)
   const appVersion = resolveAppVersion()
+  const checksumsPath = resolve(DIST_DIR, 'SHA256SUMS.txt')
+  const { buildDesktopElectronArtifacts } = await import('./bundle-desktop-electron.ts')
   await buildDesktopElectronArtifacts()
+  rmSync(checksumsPath, { force: true })
   assembleWinUnpacked(toolchain.electronDir, REPO_ROOT, UNPACKED_DIR, appVersion)
-  const installerPath = buildNsisInstaller(toolchain.makensisExe, appVersion)
   const unpackedExePath = join(UNPACKED_DIR, `${APP_NAME}.exe`)
+
+  sign?.(unpackedExePath)
+  const installerPath = buildNsisInstaller(toolchain.makensisExe, appVersion)
+  sign?.(installerPath)
 
   const sums = [
     `${sha256File(installerPath)}  ${basename(installerPath)}`,
     `${sha256File(unpackedExePath)}  win-unpacked/${APP_NAME}.exe`,
   ].join('\n') + '\n'
-  writeFileSync(resolve(DIST_DIR, 'SHA256SUMS.txt'), sums, 'utf8')
+  writeFileSync(checksumsPath, sums, 'utf8')
 
   const installerMb = (statSync(installerPath).size / (1024 * 1024)).toFixed(1)
   console.log(`package-win-exe: built ${installerPath} (${installerMb} MiB)`)
@@ -368,5 +400,6 @@ export async function packageWindowsExe(): Promise<{
 }
 
 if (import.meta.main) {
-  await packageWindowsExe()
+  const { values } = parseArgs({ options: { release: { type: 'boolean', default: false } } })
+  await packageWindowsExe(values.release)
 }
