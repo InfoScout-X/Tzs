@@ -39,8 +39,12 @@ import type {} from './slot-contract.ts'
 
 declare module '@tzs/cordis' {
   interface Context {
-    /** Desktop-only read seam for the installed external bundles; provides no lifecycle authority. */
-    desktopExternalPluginCatalog?: { list: () => Promise<readonly DesktopExternalPlugin[]> }
+    /** Desktop-owned external plugins, including their existing local registration and lifecycle. */
+    desktopExternalPluginCatalog?: {
+      list(): Promise<readonly DesktopExternalPlugin[]>
+      registerLocal(path: string): Promise<DesktopExternalPlugin>
+      setEnabled(id: string, enabled: boolean): Promise<DesktopExternalPlugin>
+    }
 
     /** Read-only management activity, independent of the visible Plugins page. */
     pluginChanges: {

@@ -57,7 +57,7 @@ export function bundleBusy(state: PluginManagerState, packageName: string): bool
 }
 
 /** The action a failed notice names. */
-export type FailedAction = 'enable' | 'disable' | 'uninstall' | 'rowEnable' | 'rowDisable'
+export type FailedAction = 'enable' | 'disable' | 'uninstall' | 'rowEnable' | 'rowDisable' | 'registerLocal'
 
 /** What the last action left to say, shown as a toast; `seq` tells one showing from the next. */
 export type ManagerNotice =
@@ -410,12 +410,13 @@ export interface PluginManagerState {
   readonly update: UpdateState | null
 }
 
-/** Read-only ownership metadata from Desktop's external plugin registry. */
+/** Ownership and lifecycle metadata from Desktop's external plugin registry. */
 export interface DesktopExternalPlugin {
   readonly id: string
   readonly version: string
   readonly description: string
   readonly enabled: boolean
+  readonly lastError?: string | undefined
 }
 
 /** The registration-side face the tab's slot entry injects. */
@@ -451,6 +452,7 @@ export interface PluginManagerFace {
   /** Read the Host again, then check every registry package for newer versions. */
   refresh: () => void
   openInstall: () => void
+  registerDesktopPlugin: (path: string) => void
   /**
    * Open the install dialog with a version the person confirmed elsewhere, such as a Discover entry, and start
    * checking it; the dialog shows no spec form. A hidden installation reopens instead. The registry is asked first for
@@ -777,6 +779,14 @@ export class PluginManagerController {
         this.ctx.get('productAnalytics')?.track('plugin_add_button_click', {})
         this.openDialog()
       },
+      registerDesktopPlugin: (path) => {
+        const desktop = this.ctx.get('desktopExternalPluginCatalog')
+        if (desktop === undefined || !path.trim()) return
+        void this.run('desktop:register-local', { action: 'registerLocal' }, async () => {
+          const plugin = await desktop.registerLocal(path.trim())
+          this.patch({ highlight: plugin.id })
+        })
+      },
       installFrom: ({ spec, registry, title, version }) => {
         // A hidden installation reopens as it is; only one installation runs at a time.
         if (!this.openDialog()) return
@@ -840,6 +850,12 @@ export class PluginManagerController {
           return
         }
         void this.run(packageName, { packageName, action: enabled ? 'enable' : 'disable' }, async () => {
+          const desktop = this.ctx.get('desktopExternalPluginCatalog')
+          if (desktop !== undefined) {
+            await desktop.setEnabled(packageName, enabled)
+            this.trackToggle(packageName, enabled)
+            return
+          }
           const result = await this.ctx.remote.pluginManager.setBundleEnabled(packageName, enabled)
           this.applied(result, packageName)
           if (result.ok && (result.value.application === 'applied' || result.value.application === 'restart-required')) this.trackToggle(packageName, enabled)
@@ -1136,7 +1152,8 @@ export class PluginManagerController {
               packages: sortPackages(entries.map(entry => packageView({
                 name: entry.id, version: entry.version, description: entry.description,
                 installed: true, enabled: entry.enabled, availability: 'profile', official: false,
-                optional: false, removable: false, readOnlyReason: 'unaddressable', rows: [], overrides: [],
+                optional: false, removable: false, rows: [], overrides: [],
+                ...entry.lastError ? { error: { code: 'operation-error', diagnostic: entry.lastError } } : {},
               }, []))),
             })
           } catch {

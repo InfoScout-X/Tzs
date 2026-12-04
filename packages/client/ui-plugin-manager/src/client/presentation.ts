@@ -71,6 +71,7 @@ const FAILED_KEYS = {
   uninstall: 'failedUninstall',
   rowEnable: 'failedRowEnable',
   rowDisable: 'failedRowDisable',
+  registerLocal: 'installFailedTitle',
 } satisfies Record<FailedAction, PluginManagerLocaleKey>
 
 /**
@@ -183,6 +184,7 @@ export function noticeText(notice: ManagerNotice, t: Translate): string {
       const reason = notice.code === undefined ? notice.reason : managementText({
         code: notice.code, diagnostic: notice.reason, ...notice.incompatible === undefined ? {} : { incompatible: notice.incompatible },
       }, t)
+      if (notice.action === 'registerLocal' && reason !== '') return [t('installFailedTitle'), reason].join(t('sentenceSeparator'))
       return t(FAILED_KEYS[notice.action], { reason: reason === '' ? t('reasonOperationError') : reason })
     }
   }

@@ -1612,6 +1612,7 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
   useEffect(() => { if (tab !== selectedTab) setTab(tab) }, [tab, selectedTab, setTab])
   const tabsId = useId()
   const [activation, setActivation] = useState<string | null>(null)
+  const [localPath, setLocalPath] = useState<string | null>(null)
   const [headerRef] = useState(props.createHeaderRef)
   useEffect(() => { ensure() }, [ensure])
   // Installation highlights visible cards without changing the user's current page.
@@ -1756,7 +1757,11 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
                       <span className={css.toolbarLabel}>{t('refresh')}</span>
                     </Button>
                   </Tooltip>
-                  {props.desktopExternalCatalog === true ? null : state.install.requestId === undefined
+                  {props.desktopExternalCatalog === true
+                    ? <Button variant="primary" size="sm" className={css.addButton}
+                      icon={<IconPlusOutlineRegular size={13} />} disabled={!loaded || state.busy.includes('desktop:register-local')}
+                      onClick={() => setLocalPath('')}>{t('addLocalPlugin')}</Button>
+                    : state.install.requestId === undefined
                     ? <AddPluginMenu t={t} disabled={!loaded} openInstall={props.openInstall} renderSlot={renderSlot} />
                     : (
                       <Tooltip label={t('installViewTask')} side="bottom" delayMs={500} focusDelayMs={500} portal disabled={!loaded}>
@@ -1934,6 +1939,21 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
           onToggleOutput={props.toggleUpdateOutput}
         />
       )}
+      <Modal open={localPath !== null} title={t('addLocalPlugin')} closeLabel={t('cancel')} onClose={() => setLocalPath(null)}>
+        <form onSubmit={event => {
+          event.preventDefault()
+          if (!localPath?.trim()) return
+          props.registerDesktopPlugin(localPath)
+          setLocalPath(null)
+        }}>
+          <label className={css.installField}>
+            {t('localPluginDirectory')}
+            <input type="text" required data-modal-autofocus value={localPath ?? ''}
+              onChange={event => setLocalPath(event.currentTarget.value)} />
+          </label>
+          <Button variant="primary" type="submit" disabled={!localPath?.trim()}>{t('installRun')}</Button>
+        </form>
+      </Modal>
       <InstallDialog
         install={state.install}
         t={t}
