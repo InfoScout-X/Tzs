@@ -4,8 +4,8 @@
 
 - **候选提交：** `35f73ec2ad429e90f747bfdb48d4c157a9a88412`（分支 `fix/v03-s22-release-blockers`，[PR #38](https://github.com/InfoScout-X/Tzs/pull/38)）。前序候选为 [PR #35](https://github.com/InfoScout-X/Tzs/pull/35)（报告头 `f2ce648`，发行件 `4c88437`）。合并基线 `260ecb1727677df69a3da19b66b19323292c4cbc`。
 - **安装器：** `apps/desktop/dist/Tzs-Setup-0.2.0-x64.exe`，254,704,427 字节，SHA-256 `69d958599cec010de0fc62c6f7bd82cb7b4fc0a2d5c18e9eb4f5b4b5cd2c7b20`。
-- **结论：** 前序候选遗留的三项发行阻塞（打包载荷缺运行时资源、首启需手选目录、关窗驻留不成立）已修复，并在**同一安装包**上实测通过；§12.4 五项指标全部达标。Authenticode 仍为 `NotSigned`（本机无代码签名证书与 `signtool`），WorkBuddy 重新扫码 OAuth 未实测。**因此该件是未签名测试候选，不是正式发行件。**
-- **口径：** 按 §12.5「缺外部依赖记阻塞。没有证据不能标通过」，签名与重新扫码 OAuth 两项不标通过，逐项列于 §9。
+- **结论：** 前序候选遗留的三项发行阻塞（打包载荷缺运行时资源、首启需手选目录、关窗驻留不成立）已修复，并在**同一安装包**上实测通过；§12.4 五项指标全部达标。S22 仍有**两项未闭环**：Authenticode 仍为 `NotSigned`（本机无代码签名证书与 `signtool`），以及「10 轮逐次覆盖安装 + 模型选择 + 界面就绪」的逐轮记录（§4 的 10/10 只覆盖安装器与载荷校验）。WorkBuddy 首次扫码 OAuth 已于 `2026-12-04T08:37` 在隔离窗口补证（账号 0→1、重启保留、输入区数字额度角标）。**因此该件是未签名测试候选，不是正式发行件。**
+- **口径：** 按 §12.5「缺外部依赖记阻塞。没有证据不能标通过」，签名与 10 轮逐轮记录两项不标通过，逐项列于 §9。
 - 详细八步验收、五项指标原始读数与证据索引见 [`docs/acceptance/tzs-s22-release-v03.md`](../acceptance/tzs-s22-release-v03.md)。
 
 ## 2. 相对前序候选的改动
@@ -60,12 +60,12 @@
 | 步 | 判据 | 结果 | 依据 |
 | --- | --- | --- | --- |
 | 1 干净机安装 | 安装成功、版本一致 | 通过 | 10/10 安装；应用与注册表版本 0.2.0 |
-| 2 首启无 DSH、无需手选目录 | 自动建工作区并可输入提交 | 通过 | 首屏可交互 2,867 ms；自动创建 `<隔离 HOME>\Documents\deepseek-harness\default-workspace`；提交成功；重开恢复会话 |
+| 2 首启无 DSH、无需手选目录 | 自动建工作区并可输入提交 | 通过 | 首屏可交互 2,430 ms；自动创建 `<隔离 HOME>\Documents\deepseek-harness\default-workspace`；提交成功；重开恢复会话 |
 | 3 插件带来模型标签 | 标签可见 | 通过 | `projectionState:"ready"`，DOM 渲染 `Deepseek-V4-Flash medium`；槽位注册表为空，记为观察项 |
-| 4 WorkBuddy 额度角标 | 角标可见 | 凭据读数通过，重新扫码未实测 | 账号池 0→23；插件 v5.18.2 active；角标 `WB CN · 1,237 · 1 新模型` |
+| 4 WorkBuddy 额度角标 | 角标可见 | 通过（首次扫码已补证） | 账号池 0→23；插件 v5.18.2 active；角标 `WB CN · 1,237 · 1 新模型`；隔离窗口首次扫码 0→1 账号、重启保留、输入区数字额度角标 |
 | 5 长会话 `/compact` | token 真实下降且三标记留存 | 通过 | 18 轮、末轮 input 12,284；`compaction` 12,288→7,981（35.05%）；账本 +19 行、失败 0；三标记全命中 |
 | 6 `/ponytail off` | 系统提示段消失 | 通过 | 3,089 → 239 字符，缩减 2,850，标题段清空 |
-| 7 关窗驻留 / 优雅退出 | 两路径分别成立 | 通过 | 有活跃任务：6 进程剩 5、Host 存活、状态锁持有、该轮随后 completed；空闲：退出码 0、进程全退、锁释放 |
+| 7 关窗驻留 / 优雅退出 | 两路径分别成立 | 通过 | 有活跃任务：6 进程剩 5、Host 存活、该轮随后 completed；空闲：退出码 0、进程全退；`proper-lockfile` 采样显示驻留时持锁、退出后释放 |
 | 8 杀 Host 自愈 | 自动重启、Residual 记录 | 通过 | 重启 509 ms；`crash-events.jsonl` 记 `exit/attempt:0/restart-host` → `ready/attempt:1/hostHealthy:true`；health 前后 ok |
 
 步骤 2 的提交轮报 `WORKBUDDY_POOL_EXHAUSTED`，因该隔离 profile 未注入账号池、未选模型；与本步判据（能输入、能提交、能恢复）无关。
@@ -127,8 +127,9 @@
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
-| Authenticode | **NotSigned** | `Cert:\CurrentUser\My` 与 `Cert:\LocalMachine\My` 的 CodeSigningCert 均为 0；`signtool` 不存在。未签名件不得覆盖生产安装，不得称正式发行件 |
-| WorkBuddy 重新扫码 OAuth | **未实测** | 需操作者在隔离窗口扫码；已有凭据的读数与角标已验证 |
+| Authenticode | **NotSigned — S22 未闭环 1/2** | `Cert:\CurrentUser\My` 与 `Cert:\LocalMachine\My` 的 CodeSigningCert 均为 0；`signtool` 不存在。未签名件不得覆盖生产安装，不得称正式发行件 |
+| 10 轮逐次覆盖安装 + 模型选择 + 界面就绪 | **未做 — S22 未闭环 2/2** | §4 的 10/10 是安装器退出码、版本与载荷校验的 10 次连装，不是带模型选择与界面就绪判据的逐轮记录 |
+| WorkBuddy 首次扫码 OAuth | 已补证 | `2026-12-04T08:37` 隔离窗口实测：账号 0→1、重启保留、输入区数字额度角标（`docs/acceptance/tzs-s22-release-v03.md` §5.4） |
 | 回退策略 | 已知限制 | AME schema v1 读不了 v2 库；回退必须带状态快照还原 |
 | `tzs-base` 反向验证 | 未做 | 载荷存在且在候选上 `bundles.failed = 0`，但未做「删目录应报错」的反向断言 |
 | `direct-chat.ts` `customSkillDirs` | 未修 | 仍用 checkout 相对路径；找不到时返回空数组、不抛，非阻塞遗留 |
