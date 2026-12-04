@@ -43,6 +43,8 @@
 
 **文档轮复跑**（`2026-12-04`，本 PR 只改两份 Markdown，仍复跑受文档影响的三个）：`check:identity` exit 0（`GATE PASS — 0 命中`）、`check:reuse` exit 0（`0 个新文件`）、`verify:third-party-notices` exit 0（`THIRD_PARTY_NOTICES.md is up to date.`）。其余十道门禁仍以上表候选提交读数与上段候选 CI 为准，文档提交不重跑。
 
+**PR #40 的 CI（docs-only，仅供参考）**：[run 47254672859](https://github.com/InfoScout-X/Tzs/actions/runs/47254672859) Windows `success`、Ubuntu `failure`；失败断言 `packages/session-query/session-paged-reader/tests/paged-reader.spec.ts:265` 的 `expected 49483776 to be less than 41943040`，与合并后 `main` 的 `ea48199` [run 47244695398](https://github.com/InfoScout-X/Tzs/actions/runs/47244695398) 同一条（`expected 49266688 to be less than 41943040`）。两 run 均只有 Ubuntu 失败、Windows 成功，属既有间歇性 RSS 预算超限，不在本 PR 改动内，不改 §12.4 结论。
+
 前序候选 `4c88437` 的 [run 47108030604](https://github.com/InfoScout-X/Tzs/actions/runs/47108030604) 为 Ubuntu 4m42s / Windows 7m13s；本轮增加约 4 分钟来自合并 PR #37 后的客户端用例。
 
 ## 4. §12.4 五项指标

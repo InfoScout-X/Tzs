@@ -92,6 +92,8 @@
 
 本轮文档提交（`2026-12-04`）只改 Markdown，仍复跑受文档影响的三个门禁，全部 exit 0：`check:identity`（`GATE PASS — 0 命中`）、`check:reuse`（`0 个新文件`）、`verify:third-party-notices`（`up to date`）。其余十道仍以上表候选提交读数为准。
 
+**PR #40 的 CI 读数（仅供追溯，不改结论）**：[run 47254672859](https://github.com/InfoScout-X/Tzs/actions/runs/47254672859)（head `c4d8361`，docs-only）Windows `success`、Ubuntu `failure`，失败点是 `packages/session-query/session-paged-reader/tests/paged-reader.spec.ts:265` 的 `expected 49483776 to be less than 41943040`（M22 归档 RSS 预算）。同一断言在合并后的 `main` 上已先失败：`ea48199` 的 [run 47244695398](https://github.com/InfoScout-X/Tzs/actions/runs/47244695398) 报 `expected 49266688 to be less than 41943040`，kernel 也只有 Ubuntu 失败、Windows 成功。该用例在本 PR 改动之外，属既有的间歇性 RSS 预算超限，不改本报告的 §12.4 门禁结论（仍以候选 `35f73ec` 的 [run 47155238962](https://github.com/InfoScout-X/Tzs/actions/runs/47155238962) 双平台 success 为准）。
+
 **双平台 CI**（[run 47155238962](https://github.com/InfoScout-X/Tzs/actions/runs/47155238962)，head `35f73ec`）：
 
 | Job | 结论 | 区间 | 用时 |
