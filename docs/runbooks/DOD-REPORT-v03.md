@@ -2,7 +2,7 @@
 
 ## 1. 签收结论与验证边界
 
-- **候选提交：** `35f73ec2ad429e90f747bfdb48d4c157a9a88412`（分支 `fix/v03-s22-release-blockers`，[PR #38](https://github.com/InfoScout-X/Tzs/pull/38)）。前序候选为 [PR #35](https://github.com/InfoScout-X/Tzs/pull/35)（报告头 `f2ce648`，发行件 `4c88437`）。合并基线 `260ecb1727677df69a3da19b66b19323292c4cbc`。
+- **候选提交：** `35f73ec2ad429e90f747bfdb48d4c157a9a88412`（分支 `fix/v03-s22-release-blockers`，[PR #38](https://github.com/InfoScout-X/Tzs/pull/38) / [#39](https://github.com/InfoScout-X/Tzs/pull/39) 已合入；本轮十轮与签名读数的报告 PR 为 [#40](https://github.com/InfoScout-X/Tzs/pull/40)）。前序候选为 [PR #35](https://github.com/InfoScout-X/Tzs/pull/35)（报告头 `f2ce648`，发行件 `4c88437`）。候选时的合并基线 `260ecb1727677df69a3da19b66b19323292c4cbc`；合入后 `origin/main` = `ea48199`（含 PR #29），候选为其祖先。
 - **安装器：** `apps/desktop/dist/Tzs-Setup-0.2.0-x64.exe`，254,704,427 字节，SHA-256 `69d958599cec010de0fc62c6f7bd82cb7b4fc0a2d5c18e9eb4f5b4b5cd2c7b20`。
 - **结论：** 前序候选遗留的三项发行阻塞（打包载荷缺运行时资源、首启需手选目录、关窗驻留不成立）已修复，并在**同一安装包**上实测通过；§12.4 五项指标全部达标。S22 的两项未闭环中，**「10 轮逐次覆盖安装 + 模型选择 + 界面就绪」已补齐为 10/10**（§4.1，门槛 ≥9/10；包层、选择、界面就绪三段全成才计入，每轮绑定 `Tzs.exe` SHA-256 `2529b494…`）；WorkBuddy 首次扫码 OAuth 已于 `2026-12-04T08:37` 在隔离窗口补证（账号 0→1、重启保留、输入区数字额度角标）。**仍剩一项未闭环：Authenticode**——本机无代码签名证书、无已签对象、无时间戳链可验，属外部依赖缺失，记阻塞（§4.2、§9）。**因此该件是未签名测试候选，不是正式发行件。**
 - **口径：** 按 §12.5「缺外部依赖记阻塞。没有证据不能标通过」，签名一项不标通过，逐项列于 §9；10 轮逐轮记录本轮已带原始读数闭环，不再列为未完成。

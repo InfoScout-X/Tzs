@@ -7,10 +7,10 @@
 | 项 | 值 |
 | --- | --- |
 | 候选提交 | `35f73ec2ad429e90f747bfdb48d4c157a9a88412` |
-| 分支 | `fix/v03-s22-release-blockers`（头为 docs-only 提交，`git diff 35f73ec HEAD -- . ':!docs' ':!feasibility-study'` 为空，本轮复验于 `55ff490`） |
-| 本 PR | [#38](https://github.com/InfoScout-X/Tzs/pull/38) |
+| 分支 | `fix/v03-s22-release-blockers`（已合入 `main`；`git diff 35f73ec 55ff490 -- . ':!docs' ':!feasibility-study'` 为空，即合并内容相对候选仍是 docs-only） |
+| 报告 PR | [#38](https://github.com/InfoScout-X/Tzs/pull/38)、[#39](https://github.com/InfoScout-X/Tzs/pull/39)（均已合入）、[#40](https://github.com/InfoScout-X/Tzs/pull/40)（补 §4.1 十轮逐轮记录与 §4.2 签名核验） |
 | 前序候选 | [#35](https://github.com/InfoScout-X/Tzs/pull/35)（报告头 `f2ce648`，发行件 `4c88437`） |
-| 合并基线 | `260ecb1727677df69a3da19b66b19323292c4cbc`（`origin/main`） |
+| 合并基线 | 候选时的 `origin/main` = `260ecb1727677df69a3da19b66b19323292c4cbc`；候选已由 #38/#39 合入，现 `origin/main` = `ea48199`（含 PR #29），候选为其祖先 |
 | 安装器 | `apps/desktop/dist/Tzs-Setup-0.2.0-x64.exe`，254,704,427 字节 |
 | 安装器 SHA-256 | `69d958599cec010de0fc62c6f7bd82cb7b4fc0a2d5c18e9eb4f5b4b5cd2c7b20` |
 | 便携程序 | `apps/desktop/dist/win-unpacked/Tzs.exe`，246,302,208 字节，SHA-256 `2529b494f4123f152bce346051f7bd855ef95006424a561953cf17c49a3d1ba8` |
