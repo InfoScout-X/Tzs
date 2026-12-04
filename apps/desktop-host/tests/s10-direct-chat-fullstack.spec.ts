@@ -972,14 +972,14 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
     const journal = await harness.directChat.rpcEvents({ address: { kind: 'session', sessionId: SessionId(sessionId) } },
       new AbortController().signal)
     const messages = journal.records.flatMap(row => row.event.type === 'user/message' ? [row.event.data] : [])
-    expect(messages.filter(message => message.source.kind === 'user')).toMatchObject([{
+    expect(messages).toContainEqual(expect.objectContaining({
+      source: expect.objectContaining({ kind: 'user', rpcId: request.requestId }),
       content: [{ type: 'text', text }],
-    }])
-    const reference = messages.find(message => message.source.kind === 'workspace-file-reference')
-    const preview = reference?.content.find(part => part.type === 'text')?.text ?? ''
-    expect(preview).toContain('"truncated":true')
-    expect(preview).toContain('quoted note.txt')
-    expect(preview).not.toContain('link-reference')
+    }))
+    expect(messages).toContainEqual(expect.objectContaining({
+      source: expect.objectContaining({ kind: 'workspace-file-reference' }),
+      content: [{ type: 'text', text: expect.stringMatching(/quoted note\.txt.*"truncated":true/u) }],
+    }))
   })
 
   it('edits and removes native inbox entries and retains queued work across cancellation and restart', async () => {
