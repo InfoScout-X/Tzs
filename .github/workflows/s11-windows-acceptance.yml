@@ -1,0 +1,45 @@
+name: S11 Windows acceptance bundle
+on:
+  push:
+    branches: [qa/s11-electron-artifact-96b58c3]
+permissions:
+  contents: read
+jobs:
+  bundle:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 96b58c3ddcd5a2504a7f252b6d5d06e0603cdd06
+          persist-credentials: false
+      - name: Verify source
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne '96b58c3ddcd5a2504a7f252b6d5d06e0603cdd06') { throw 'Unexpected S11 source' }
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.28.5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build -- --scope artifacts
+      - run: pnpm run build:native-system
+      - run: pnpm run build:desktop-electron
+      - name: Archive runtime without an installer
+        shell: pwsh
+        run: |
+          git rev-parse HEAD | Set-Content -Encoding ascii s11-source-sha.txt
+          (Get-FileHash apps/desktop/dist-runtime/primary-runtime/index.mjs -Algorithm SHA256).Hash | Set-Content -Encoding ascii s11-host-sha256.txt
+          (Get-FileHash apps/desktop/dist-electron/main.cjs -Algorithm SHA256).Hash | Set-Content -Encoding ascii s11-shell-sha256.txt
+          tar -czf s11-runtime.tar.gz s11-source-sha.txt s11-host-sha256.txt s11-shell-sha256.txt apps/desktop/package.json apps/desktop/dist-electron apps/desktop/dist-renderer apps/desktop/dist-runtime apps/web/dist
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: s11-windows-runtime-96b58c3
+          path: s11-runtime.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
