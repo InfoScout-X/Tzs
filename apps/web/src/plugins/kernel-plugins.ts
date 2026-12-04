@@ -22,11 +22,31 @@
  */
 
 import type { Context } from '@tzs/cordis'
+import type {} from '../../../../packages/client/ui-plugin-manager/src/client/index.ts'
 import { TzsHostClient, type HostConnection, type PluginSummary } from '../api/host-client.ts'
 import { ExternalClientPluginManager, type ClientPluginLoadState } from './plugin-loader.ts'
 
 /** Same cadence as `AppShell`'s `refreshData`, so both compositions notice a plugin equally fast. */
 const RESYNC_INTERVAL_MS = 5_000
+
+/**
+ * Supply the modular Plugins page with Desktop's existing authenticated external registry.
+ * The adapter never installs or mutates packages; configuration slots are owned by the plugins.
+ */
+export function installDesktopPluginCatalog(ctx: Context, connection: HostConnection): void {
+  const client = new TzsHostClient(connection)
+  ctx.effect(() => {
+    const unsubscribe = window.tzsShell?.onHostChanged?.(next => client.updateConnection(next))
+    return () => unsubscribe?.()
+  }, 'desktop external plugin catalog connection')
+  ctx.provide('desktopExternalPluginCatalog', {
+    async list() {
+      const { items } = await client.get<{ readonly items: readonly PluginSummary[] }>('/api/v1/plugins')
+      return items.filter(item => item.kind === 'external').map(({ id, version, description, enabled }) =>
+        ({ id, version, description, enabled }))
+    },
+  })
+}
 
 export interface HostClientPlugins {
   /** Result of the first sync; later syncs report through `resync` and the logs. */

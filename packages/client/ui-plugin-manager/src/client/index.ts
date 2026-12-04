@@ -32,13 +32,16 @@ import { PluginsPanelIcon } from './PluginsPanelIcon.tsx'
 import { PluginsSettingsLink, type PluginsSettingsLinkInjected } from './PluginsSettingsLink.tsx'
 import { configLedgerSource } from './config-ledger.ts'
 import { tabLedgerSource } from './tab-ledger.ts'
-import { PluginManagerController } from './manager-store.ts'
+import { PluginManagerController, type DesktopExternalPlugin } from './manager-store.ts'
 import { en, ja, es, fr, de, ru, pt, zh, type PluginManagerLocaleKey } from './locales.ts'
 import { createNavigationStore } from './navigation-store.ts'
 import type {} from './slot-contract.ts'
 
 declare module '@tzs/cordis' {
   interface Context {
+    /** Desktop-only read seam for the installed external bundles; provides no lifecycle authority. */
+    desktopExternalPluginCatalog?: { list: () => Promise<readonly DesktopExternalPlugin[]> }
+
     /** Read-only management activity, independent of the visible Plugins page. */
     pluginChanges: {
       /**
@@ -98,6 +101,7 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'ui-plugin-manager: dictionaries')
   const t = ctx.locale.bind(NS)
   const controller = new PluginManagerController(ctx)
+  const desktopExternalCatalog = ctx.get('desktopExternalPluginCatalog') !== undefined
   ctx.effect(() => () => { controller.dispose() }, 'ui-plugin-manager: controller')
   ctx.provide('pluginChanges', { bundle: packageName => controller.observeChanges(packageName) })
   // The page is a global panel: it belongs to the profile, not to a Session,
@@ -139,6 +143,7 @@ export function apply(ctx: ClientContext): void {
         store,
         inject: () => ({
           ...face,
+          desktopExternalCatalog,
           createHeaderRef: createPluginHeaderRef,
           hooks: { ...face.hooks, clientSync: ctx.modules.entries.state },
           retryClient: () => { void ctx.modules.entries.retry().catch((error: unknown) => { ctx.logger.error(error) }) },
@@ -162,6 +167,7 @@ export function apply(ctx: ClientContext): void {
         ctx.layout.selectPanel(PANEL_ID)
         instance.actions.setTab('installed')
         instance.actions.setView({ kind: 'list' })
+        if (desktopExternalCatalog) void controller.load()
       }
       const disposeNavigation = ctx.reflect.provide('pluginNavigation', {
         openList,
@@ -169,6 +175,7 @@ export function apply(ctx: ClientContext): void {
           ctx.layout.selectPanel(PANEL_ID)
           instance.actions.setTab('installed')
           instance.actions.setView({ kind: 'package', name: packageName })
+          if (desktopExternalCatalog) void controller.load()
         },
       })
       yield () => { void disposeNavigation() }

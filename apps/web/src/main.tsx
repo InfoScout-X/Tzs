@@ -17,7 +17,7 @@ import { installHostTransport } from './api/host-transport.ts'
 import { mountWave2Seats } from './plugins/wave2-seats.tsx'
 import { mountDirectInteractions } from './plugins/direct-interactions.tsx'
 import { mountSuperAgentSeat } from './plugins/superagent-seat.tsx'
-import { mountHostClientPlugins } from './plugins/kernel-plugins.ts'
+import { installDesktopPluginCatalog, mountHostClientPlugins } from './plugins/kernel-plugins.ts'
 import { mountIconSprite } from './brand/icon-sprite.ts'
 import { TzsBrandPlugin } from './brand/TzsBrand.tsx'
 
@@ -83,6 +83,7 @@ async function boot(container: HTMLElement): Promise<void> {
     const connection = await installHostTransport()
     const prepared = await prepareDesktopClientModules()
     if (prepared !== undefined) {
+      installDesktopPluginCatalog(ctx, connection)
       await bootClient({ ctx, modules: prepared.modules, manifest: prepared.manifest })
       ctx.plugin(TzsBrandPlugin)
       mountWave2Seats(ctx, connection)

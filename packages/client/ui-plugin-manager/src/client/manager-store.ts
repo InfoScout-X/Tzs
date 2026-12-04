@@ -410,8 +410,18 @@ export interface PluginManagerState {
   readonly update: UpdateState | null
 }
 
+/** Read-only ownership metadata from Desktop's external plugin registry. */
+export interface DesktopExternalPlugin {
+  readonly id: string
+  readonly version: string
+  readonly description: string
+  readonly enabled: boolean
+}
+
 /** The registration-side face the tab's slot entry injects. */
 export interface PluginManagerFace {
+  /** Desktop external bundles are controlled by a separate owner; this page provides their settings. */
+  desktopExternalCatalog?: boolean
   /** Resolve local package text in the current Client locale at render time. */
   resolveText: (text: LocalizedText) => string
   /** Resolve a configuration form by the Host entry id. */
@@ -1114,6 +1124,27 @@ export class PluginManagerController {
         this.rerun = false
         const generation = ++this.generation
         if (this.getSnapshot().status === 'idle') this.patch({ status: 'loading' })
+        const desktop = this.ctx.get('desktopExternalPluginCatalog')
+        if (desktop !== undefined) {
+          try {
+            const entries = await desktop.list()
+            if (generation !== this.generation) return
+            this.hasCachedInventory = true
+            this.patch({
+              status: 'ready',
+              refreshStatus: this.getSnapshot().refreshStatus === 'refreshing' ? 'refreshing' : 'idle',
+              packages: sortPackages(entries.map(entry => packageView({
+                name: entry.id, version: entry.version, description: entry.description,
+                installed: true, enabled: entry.enabled, availability: 'profile', official: false,
+                optional: false, removable: false, readOnlyReason: 'unaddressable', rows: [], overrides: [],
+              }, []))),
+            })
+          } catch {
+            if (generation !== this.generation) return
+            this.patch({ status: 'error' })
+          }
+          continue
+        }
         // The manager Remote is mounted whether or not the Host manages a
         // profile; the inventory says whether it does.
         const inventory = await this.ctx.remote.pluginInventory.list()
