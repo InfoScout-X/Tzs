@@ -1141,7 +1141,7 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
     })
     const request = { sessionId: SessionId(sessionId) }
     const signal = AbortSignal.timeout(5_000)
-    const updates = harness.directChat.observeRpcProjections(request, signal)
+    const updates = harness.directChat.observeRpcProjections(request, signal)[Symbol.asyncIterator]()
     const selected = { provider: 'workbuddy', model: 'hy4-preview', reasoningEffort: 'off' }
     try {
       await expect(updates.next()).resolves.toMatchObject({ value: { type: 'ready' } })
@@ -1155,7 +1155,7 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
         ]) },
       })
     } finally {
-      await updates.return(undefined)
+      await updates.return?.()
     }
     expect((await select('unsupported')).data).toMatchObject({
       result: { ok: false, error: { code: 'session/model-unavailable' } },

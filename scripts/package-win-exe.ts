@@ -28,7 +28,6 @@ import {
 } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { buildDesktopElectronArtifacts } from './bundle-desktop-electron.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 const DESKTOP_DIR = resolve(REPO_ROOT, 'apps/desktop')
@@ -378,6 +377,7 @@ export async function packageWindowsExe(release = false): Promise<{
   const toolchain = ensureLocalToolchain(process.env)
   const appVersion = resolveAppVersion()
   const checksumsPath = resolve(DIST_DIR, 'SHA256SUMS.txt')
+  const { buildDesktopElectronArtifacts } = await import('./bundle-desktop-electron.ts')
   await buildDesktopElectronArtifacts()
   rmSync(checksumsPath, { force: true })
   assembleWinUnpacked(toolchain.electronDir, REPO_ROOT, UNPACKED_DIR, appVersion)
