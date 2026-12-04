@@ -936,6 +936,52 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
     }])
   })
 
+  it('adds bounded workspace file excerpts to a native prompt without rewriting the user message', async () => {
+    const harness = await makeHarness(async function* () {
+      yield { type: 'text-delta', text: 'Reviewed the fixture' }
+      yield { type: 'finish', finishReason: 'stop' }
+    }, true)
+    cleanups.push(harness.cleanup)
+    const outside = join(harness.tmpDir, 'outside-reference')
+    mkdirSync(outside)
+    writeFileSync(join(outside, 'story.txt'), 'OUTSIDE_REFERENCE_MUST_NOT_REACH_MODEL')
+    symlinkSync(outside, join(harness.workspaceDir, 'link-reference'), process.platform === 'win32' ? 'junction' : 'dir')
+    writeFileSync(join(harness.workspaceDir, 'quoted note.txt'), 'S10_WORKSPACE_PREVIEW\n' + 'x'.repeat(16 * 1024) + 'TRUNCATED_REFERENCE_TAIL')
+    const { sessionId } = await harness.directChat.port.createSession({ workspaceDir: harness.workspaceDir })
+    const text = 'Look at @"quoted note.txt", @link-reference/story.txt, and @session:ignored.'
+    const request: SessionPromptRequest = {
+      sessionId: SessionId(sessionId), requestId: 'file-reference-review' as SessionPromptRequest['requestId'],
+      mode: 'queue', content: [{ type: 'text', text }],
+    }
+    const call = (method: string, args: unknown) => apiJson(
+      harness, 'POST', '/api/session/' + method, {
+        type: 'client-request', rpcId: method, method: 'session/' + method, payload: { args },
+      },
+    )
+    expect((await call('prompt', { request })).data).toMatchObject({
+      result: { ok: true, value: { accepted: true } },
+    })
+    expect((await call('wait', { request: { sessionId } })).data).toMatchObject({
+      result: { ok: true, value: { reason: 'idle' } },
+    })
+    expect(harness.requests).toHaveLength(1)
+    const sentContext = JSON.stringify(harness.requests[0]?.messages)
+    expect(sentContext).toContain('S10_WORKSPACE_PREVIEW')
+    expect(sentContext).not.toContain('TRUNCATED_REFERENCE_TAIL')
+    expect(sentContext).not.toContain('OUTSIDE_REFERENCE_MUST_NOT_REACH_MODEL')
+    const journal = await harness.directChat.rpcEvents({ address: { kind: 'session', sessionId: SessionId(sessionId) } },
+      new AbortController().signal)
+    const messages = journal.records.flatMap(row => row.event.type === 'user/message' ? [row.event.data] : [])
+    expect(messages.filter(message => message.source.kind === 'user')).toMatchObject([{
+      content: [{ type: 'text', text }],
+    }])
+    const reference = messages.find(message => message.source.kind === 'workspace-file-reference')
+    const preview = reference?.content.find(part => part.type === 'text')?.text ?? ''
+    expect(preview).toContain('"truncated":true')
+    expect(preview).toContain('quoted note.txt')
+    expect(preview).not.toContain('link-reference')
+  })
+
   it('edits and removes native inbox entries and retains queued work across cancellation and restart', async () => {
     const began = Promise.withResolvers<void>()
     const harness = await makeHarness(async function* (_request, index, signal) {
