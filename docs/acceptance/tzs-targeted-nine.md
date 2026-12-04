@@ -1,44 +1,38 @@
 # Targeted acceptance: S9, S10, S11, S12, S16, S18, S29, S33 and S34
 
-## Test boundary
+## Scope and revisions
 
-The candidate for installed-product and portable-product observations below is source
-`9de635886b5b9a5b2389e2362f47299d337fb456`. Windows NSIS SHA-256:
-`F46BF17914F828E9B73AD843B641B147147B9E491995A490DBF113E714848371` (254,792,343 bytes).
-The portable Windows executable was extracted from that installer. Its SHA-256 is
-`2529B494F4123F152BCE346051F7BD855EF95006424A561953CF17C49A3D1BA8`.
-Build and install evidence: [package workflow](https://github.com/InfoScout-X/Tzs/actions/runs/47281327250).
-Profiles, workspaces and state used for these checks were isolated. This is a single-screen,
-unsigned Windows acceptance; it does not waive application-update signature verification.
-The product probes of the old candidate do not prove that a subsequent source fix is in a rebuilt candidate.
+- Baseline: `9de635886b5b9a5b2389e2362f47299d337fb456`.
+- Final product source: `c84b4c19bedd8a2a8843e8edd412b254297cc1f3`. [Source CI](https://github.com/InfoScout-X/Tzs/actions/runs/47296197477) passed on Windows and Ubuntu.
+- [Unsigned Windows x64 NSIS build and installed smoke](https://github.com/InfoScout-X/Tzs/actions/runs/47300148824): 10/10 fresh installs exited 0 (11.14 to 17.52 s); Host health and preset catalog returned HTTP 200; composer became editable, and both mode switches plus live Host state passed. The launch probe reported 4,653 ms on the hosted VM; this run included the mode checks and is not a cold-start-only benchmark. Installer 254,804,145 bytes, Authenticode NotSigned, verified SHA-256 `2404F5A6FBD9C748AA3D3401C3321EB8056D66ED13C875716FC043E020B08854`. [First run](https://github.com/InfoScout-X/Tzs/actions/runs/47298657019) installed 10/10 but the probe read the Host connection too early; the unchanged product passed when the probe waited for its connection.
+- Single screen and no Windows installer Authenticode are in scope. Application-update signature verification was not waived. Checks used isolated profiles, workspaces and state. The user's desktop install was not replaced. Product observations from older candidates are identified below rather than attributed to the final installer.
 
 ## Slice-by-slice evidence
 
-| Slice | Observed result | Remaining evidence |
+| Slice | Evidence | Remaining coverage |
 | --- | --- | --- |
-| S9 | Used both actual external build artifacts through the packaged Host and exercised host/client loading, initial state and lifecycle in the dedicated regression. Strict plugin fixtures plus S16 fixture/catalog: 18 passed, no skips, exit 0. Ordinary CI uses three synthetic cases and reports the two artifact cases as skipped, not passed. | Did not sign into an external service. |
-| S10 | In the packaged desktop, an explicit loopback fixture session accepted typing and sent one streaming request with the expected marker. The response rendered in the conversation and the desktop exited 0. A separate fresh-profile run with an empty account pool correctly showed an error. The Host golden sample additionally covers upload, mention, slash help, approval, ask-user, SSE and title. | A real desktop image rendered in the composer but the send button stayed disabled. The packaged raw upload returned HTTP 401 without auth and HTTP 200 with it. The modular app now wires the same-origin authenticated upload carrier; scoped transport regression 8/8. Rebuild and run the native image send, then finish the remaining Golden I UI steps. |
-| S11 | On the packaged desktop, workspace-write → full-access persisted across restart; the old session retained workspace-write and the next session inherited full-access. Two normal exits. The production modular renderer did not display the original dual-mode switch. The new modular seat passed the focused source regression (1/1), scoped lint and diff checks. | Rebuild the switch fix, then verify both modes in the new packaged renderer while an independent background ticket is still active. |
-| S12 | Ten fresh unsigned installer runs succeeded in the hosted Windows job. On the same test workstation, three fresh portable profiles reached editable input in 1,841 / 1,831 / 1,872 ms; each loaded 4,884,950 decoded JS bytes before that point (five resources). Single-screen settings usable at 800 × 696 CSS px in a 1,282 × 816 viewport. | Fresh profile does not imply a cold OS cache; this is not ten consecutive upgrade installs with per-run GUI assertions. |
-| S16 | Repository fixture/catalog and explicitly supplied real client bundle/catalog each passed (13/13, no skips, exit 0). Native packaged startup reached active Host plugin state and rendered its registered conversation badge with an empty isolated profile. | No authenticated native badge/credit observation in this isolated run. The signed-in badge on the earlier candidate is recorded separately in the S16 live-plugin report. |
-| S18 | Packaged Host `/compact` produced one checkpoint and retained all three synthetic facts. A matched follow-up request dropped from 6,388 to 304 fixture-metered tokens (−95.24%, exit 0); after a full Host restart it remained at 349. Exactly one summary call across both Host processes. | This is the external request byte-based fixture meter, not a provider tokenizer. Full installed Worker revalidation is separate. |
-| S29 | Packaged desktop exercised search across a paginated set of more than 250 entries, pin/diff, 99-to-1 consolidation, one-click restoration of 102 active rows, other-workspace isolation and restart persistence. 1/1 passed, exit 0. | None for the tested single-screen flow. |
-| S33 | Earlier candidate has real native UIA, password-box rejection and physical Esc observations. | New artifact physical Esc → independent Host queue still requires an operator; no software key injection substitutes for this. |
-| S34 | Packaged SQLite/Host case: 54,651,052 effective bytes, 1,000 ordered records, 32,757-byte index, max 92,632-byte page, 279.9 ms Host traversal. Native GUI visited 1,000 messages, released 999 offscreen, switched map and forked, with no model calls during browsing. Controlled local model A/B had 1,734 cold input / 0 hits and 1,735 resumed input / 1,729 cache hits / 6 recomputed on both branches. Selected case 1/1 passed, exit 0. | Separate Zstd archive test failed on Windows at peak RSS 47,251,456 bytes versus the 41,943,040-byte limit; with the index-stream buffer change, Windows local tests were 16/16 (exit 0); 6,795 B compressed, 52,428,800 B decoded, 244.6 ms, RSS +27,664,384 B and max response 461,469 B. Hosted recheck pending. |
+| S9 | Strict opt-in regression against packaged Host on `9de6358`: both actual OFM and Bili external artifacts loaded and exercised their initial state and lifecycle; 18/18 with S16 cases, no skips, exit 0. Default CI covers three synthetic cases and reports the two absent external-artifact cases as skipped. | No external account sign-in. |
+| S10 | Native smoke on packaged `8c3f818`: 3/3, exit 0. Slash help displayed in an empty conversation with no model call; workspace file selection sent both filename and text to the fixture model; PNG plus text streamed and the reply rendered. Host-level tests separately cover approval, ask-user, SSE and title. | The remaining Golden I renderer substeps were not all replayed on the final pack. |
+| S11 | Native permission check on `9de6358`: the change persisted across restart, existing sessions kept their preset, new sessions inherited the new default. On `298232f` a fixture Direct Chat stream continued while opening SuperAgent, which accepted an independent ticket; returning restored the same chat, one fixture model request, exit 0. | No paid provider or Worker ticket completion in that run. |
+| S12 | Fresh Windows installation and GUI smoke below. On portable `298232f`, three new profiles were editable at 1,876 / 1,825 / 1,848 ms, loading 4,889,277 decoded JavaScript bytes across six resources. | New profile is not a cold OS cache; repeated in-place upgrades were not run. |
+| S16 | Fixture/catalog and explicitly supplied real WorkBuddy bundle/catalog each passed 13/13, no skips, exit 0. Packaged `9de6358` activated the plugin in Host and displayed the conversation badge in an empty isolated account. | No authenticated credit/balance recheck. Historical signed-in badge evidence is separately recorded in the S16 report. |
+| S18 | Packaged `9de6358` Host persisted a compaction checkpoint, kept three synthetic facts, and reused the summary after full Host restart. Fixture estimates: 6,388 before, 304 after, 349 after restart; one summary call, exit 0. | Fixture-metered rather than provider-tokenizer counts; installed Worker was not retested. |
+| S29 | Packaged `9de6358`: search through more than 250 entries, pin/diff, 99-to-1 consolidation, one-click restoration of 102 active rows, workspace isolation and restart persistence. 1/1, exit 0. | None in this tested scenario. |
+| S33 | Single-screen physical Esc on `a7b57c2` (NSIS SHA-256 `F7D071AE58F8125E986F1EDA630150CDD11B966EE57A25C1C3AD83B7879FCC66`): one physical round, independent Host, three stop receipts, conservative stop bound 30.800 ms, two queued actions not dispatched and no marker effects. Earlier evidence covers UIA and password-box rejection. | No mixed-DPI multi-screen test (out of scope); no separate Shell callback timestamp or physical replay on final package. |
+| S34 | Packaged `9de6358` SQLite/Host: 54,651,052 effective bytes, 1,000 ordered entries, 32,757-byte index, largest page 92,632 B, traversal 279.9 ms. Native client visited 1,000 messages and released 999 offscreen entries, switched maps and forked; browsing sent no model requests. Controlled local-model A/B: 1,734 cold inputs / 0 cached; 1,735 resumed inputs / 1,729 hits / 6 recomputed on both branches. Separate final archive gate below. | SQLite/renderer and Zstd measurements are distinct tests; the renderer/KV evidence is from the earlier package. |
 
-## Reproduction and scope of CI
+## S34 archive gate on final product source
 
-- [CI on QA revision 6b445e2](https://github.com/InfoScout-X/Tzs/actions/runs/47285271739):
-  Ubuntu succeeded. Windows exited 1 in the archive-performance project; the test measured
-  peak RSS above the unchanged M22 gate.
-- Fixture inputs use `TZS_S9_OFM_PLUGIN_DIR`, `TZS_S9_BILI_PLUGIN_DIR`,
-  `TZS_S9_REQUIRE_REAL_PLUGINS=1` and `TZS_WORKBUDDY_CLIENT_BUNDLE` only for the
-  opt-in actual-artifact runs. Real artifacts are not committed or needed by default.
-- Packaged probes use `TZS_QA_PACKAGED_HOST_ENTRY` and explicitly point the GUI probe to
-  the extracted executable. Absent an override, the tests still exercise the repository's
-  default paths.
-- Local raw logs: `s9-s16-live.log`, `s16-real-bundle.log`, `s10-native-fixture.log`, `s11-packaged-permission.log`,
-  `s12-cold-launch.json`, `s18-packaged-restart.log`, `s16-native-slot.log`,
-  `s10-native-attachment-validated.log`, `s10-packaged-raw-upload.log`, `s29-packaged-retry.log`,
-  `s34-packaged-kv.log`. Test accounts, third-party artifacts, local profiles and diagnostic
-  screenshots are deliberately not committed.
+The exact same 6,795-byte compressed fixture decodes to 52,428,800 bytes. Each platform checked all seven pages, cursor continuity and the 461,469-byte maximum response.
+
+| Platform | Index | Peak RSS increase | Result |
+| --- | ---: | ---: | --- |
+| [Windows](https://github.com/InfoScout-X/Tzs/actions/runs/47296197477/job/144916254834) | 222.7 ms | 21,049,344 B | Pass, exit 0 |
+| [Ubuntu](https://github.com/InfoScout-X/Tzs/actions/runs/47296197477/job/144916254557) | 185.6 ms | 32,272,384 B | Pass, exit 0 |
+
+Gates unchanged: index under 500 ms, added RSS under 40 MiB, response at most 512 KiB. This supersedes the Windows archive performance failures on older revisions.
+
+## Reproduction boundaries
+
+- The optional real plugin runs explicitly supply `TZS_S9_OFM_PLUGIN_DIR`, `TZS_S9_BILI_PLUGIN_DIR`, `TZS_S9_REQUIRE_REAL_PLUGINS=1` and `TZS_WORKBUDDY_CLIENT_BUNDLE` as appropriate. They are not required in default CI. No plugin binaries, test profiles, credentials or screenshots are committed.
+- Packaged probes can set `TZS_QA_PACKAGED_HOST_ENTRY` and use an explicitly selected extracted executable. Without those overrides, the tests exercise the repository defaults.
