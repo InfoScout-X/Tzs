@@ -62,11 +62,9 @@ export function WorkspaceChip({ buttonRef, label, menuOpen = false, onClick, t }
 
 /** Hero chrome props. The workspace row rides the InputBar accessory hole, not here. */
 export interface HeroShellProps {
-  /** The owner's locale seat, passed down as a plain prop. */
-  t: HeroTranslate
   /** Authorized renderer for the hero brand-mark slot. */
   renderSlot: ConversationContentProps['renderSlot']
-  /** Text shown instead of the default headline and preview badge. */
+  /** Text shown instead of the default headline. */
   headline?: string | undefined
   /** Overlay content after the stack (modals). */
   children?: ReactNode
@@ -77,7 +75,7 @@ export interface HeroShellProps {
  * @param props - see {@link HeroShellProps}.
  * @returns the centered hero element tree.
  */
-export function HeroShell({ t, renderSlot, headline, children }: HeroShellProps) {
+export function HeroShell({ renderSlot, headline, children }: HeroShellProps) {
   return (
     <div className={css.root}>
       <div className={css.stack}>
@@ -88,10 +86,8 @@ export function HeroShell({ t, renderSlot, headline, children }: HeroShellProps)
               fallback: <TzsEmblem size={34} className={css.emblem} />,
             })}
           </span>
-          <span className={css.titleGroup}>
-            {/* Own element: keeps the headline text addressable apart from the badge. */}
-            <span>{headline ?? t('hero.headline')}</span>
-            {headline === undefined && <span className={css.previewBadge}>{t('hero.preview')}</span>}
+          <span className={css.title} lang={headline === undefined ? 'en' : undefined}>
+            {headline ?? 'Think · Zone · Solve'}
           </span>
         </div>
         <div className={css.body}>

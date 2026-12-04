@@ -1,6 +1,6 @@
 // 复用形态: F2 | 来源: packages/client/ui-conversation/src/client/viewport-visit.ts:2
 import React, { useEffect, useRef, useState } from 'react'
-import { MarkdownText, type MarkdownLabels } from '@tzs/client-ui-primitives'
+import { Button, MarkdownText, type MarkdownLabels } from '@tzs/client-ui-primitives'
 import type { PagedSessionIndexEntry, PagedSessionMessage } from '@tzs/contracts'
 import { ViewportVisit } from '../../../../packages/client/ui-conversation/src/client/viewport-visit.ts'
 import { ConversationLru, RAW_CACHE_LIMIT, utf8Bytes } from '../../../../packages/client/ui-primitives/src/markdown/conversation-cache.ts'
@@ -48,7 +48,7 @@ export function ViewportMessage({ labels, text, preview, streaming, load }: {
       return
     }
     const visit = watch.current
-    const root = node.closest('.tzs-conv-stream, .tzs-wave2-dialog')
+    const root = node.closest('.tzs-conv-stream, .tzs-wave2-dialog-content')
     let near = false
     const scrollTop = () => root?.scrollTop ?? window.scrollY
     const enter = () => {
@@ -207,9 +207,9 @@ export function PagedHistory({ api, sessionId, labels, zh }: {
   return <section className="tzs-wave2-panel" aria-label={zh ? '分页历史' : 'Paged history'}>
     {data?.items.map(item => <HistoryRow key={item.seq} entry={item} fragments={fragments}
       reference={resource.reference} cache={resource.cache} labels={labels} />)}
-    {data?.nextCursor && <button type="button" disabled={data.nextCursor === page} onClick={() => setPage(data.nextCursor ?? undefined)}>
+    {data?.nextCursor && <Button size="sm" variant="outline" type="button" disabled={data.nextCursor === page} onClick={() => setPage(data.nextCursor ?? undefined)}>
       {zh ? '加载下一页' : 'Load next page'}
-    </button>}
+    </Button>}
     {error && <p role="alert">{zh ? '历史分页暂不可用。' : 'Paged history is unavailable.'}</p>}
   </section>
 }

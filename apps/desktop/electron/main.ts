@@ -29,6 +29,7 @@ import {
   dialog,
   ipcMain,
   nativeImage,
+  nativeTheme,
   safeStorage,
   shell,
 } from 'electron'
@@ -102,6 +103,8 @@ const CHROME_DARK = {
   background: '#1b1b1c',
   symbolColor: '#f9fafb',
 } as const
+
+let lastTitlebarDark: boolean | undefined
 
 const FALLBACK_TRAY_ICON_DATA_URL =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGklEQVR4nGNgGAWjYBSMglEwCkbBKBgFQwAAAhAAAS5B62kAAAAASUVORK5CYII='
@@ -639,8 +642,10 @@ function showRecoveryPage(
   route = recoveryPage?.route ?? '/tickets',
 ): void {
   if (quitting || (recoveryPage?.kind === 'host' && kind === 'renderer')) return
+  const dark = lastTitlebarDark ?? nativeTheme.shouldUseDarkColors
+  const backgroundColor = (dark ? CHROME_DARK : CHROME_LIGHT).background
   const window = recoveryPage?.window ?? new BrowserWindow({
-    width: 660, height: 420, title: 'Tzs Recovery', icon: resolveAppIcon(), autoHideMenuBar: true,
+    width: 660, height: 420, title: 'Tzs Recovery', icon: resolveAppIcon(), autoHideMenuBar: true, backgroundColor,
     webPreferences: {
       preload: join(__dirname, 'preload.cjs'),
       contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true,
@@ -655,9 +660,11 @@ function showRecoveryPage(
     })
   }
   recoveryPage = { window, kind, route }
+  window.setBackgroundColor(backgroundColor)
   window.show()
   window.focus()
-  void window.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(renderSafeModeHtml(record, kind))}`)
+  const html = renderSafeModeHtml(record, kind, dark)
+  void window.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
     .catch(() => {
       if (!window.isDestroyed()) dialog.showErrorBox('Tzs Recovery', 'Could not display the local recovery page.')
     })
@@ -1023,7 +1030,8 @@ function registerIpcHandlers(): void {
   ipcMain.handle('tzs:set-titlebar-theme', (event, dark: unknown) => {
     const owner = BrowserWindow.fromWebContents(event.sender)
     if (owner === null || owner.isDestroyed()) return
-    const palette = dark === true ? CHROME_DARK : CHROME_LIGHT
+    lastTitlebarDark = dark === true
+    const palette = lastTitlebarDark ? CHROME_DARK : CHROME_LIGHT
     owner.setBackgroundColor(palette.background)
     if (process.platform === 'win32') {
       owner.setTitleBarOverlay({

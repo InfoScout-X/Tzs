@@ -1,0 +1,73 @@
+body {
+  display: grid;
+  min-height: 100dvh;
+  margin: 0;
+  padding: 16px 24px;
+  place-items: center;
+  box-sizing: border-box;
+  background: var(--dsw-alias-bg-module-platform);
+  color: var(--dsw-alias-label-primary);
+  color-scheme: light;
+  font: 14px/1.55 var(--dsw-font-family);
+}
+
+body[data-ds-dark-theme] { color-scheme: dark; }
+
+main {
+  display: grid;
+  gap: 12px;
+  width: min(100%, 35rem);
+  min-width: 0;
+  padding: clamp(16px, 4vw, 28px);
+  box-sizing: border-box;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-xl);
+  background: var(--dsw-alias-bg-layer-1);
+  box-shadow: var(--dsw-elevation-prominent);
+}
+
+h1, p, dl, dd { margin: 0; }
+h1 { font-size: 20px; line-height: 1.35; }
+.recovery-brand { font-weight: 650; }
+.recovery-note, dt { color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.recovery-failure {
+  display: grid;
+  gap: 3px;
+  padding: 9px 12px;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-module-platform);
+}
+code { font-family: var(--ds-font-family-code); overflow-wrap: anywhere; }
+
+.recovery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 8px;
+}
+
+button {
+  min-height: 36px;
+  max-width: 100%;
+  padding: 5px 12px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+button.primary {
+  border-color: transparent;
+  background: var(--dsw-alias-button-primary-fill);
+  color: var(--dsw-alias-label-primary-foreground);
+}
+button.ghost { border-color: transparent; }
+button:disabled { cursor: not-allowed; opacity: 0.4; }
+button:focus-visible { outline-style: solid; outline-offset: 2px; }
+#recovery-status:not(:empty) { margin-top: 4px; }
+
+@media (hover: hover) {
+  button:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+  button.primary:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover); }
+}

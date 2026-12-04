@@ -1,4 +1,5 @@
 // 复用形态: F2 | 来源: apps/web/src/api/wave2.ts:176
+import { Button, Checkbox } from '@tzs/client-ui-primitives'
 import React, { useEffect, useRef, useState } from 'react'
 import type { MemoryHit, Page } from '@tzs/contracts'
 import type { MemoryEntries, MemoryStats, Wave2HostApi } from '../api/wave2.ts'
@@ -104,7 +105,6 @@ export function MemoryInspector({ api, zh }: { readonly api: Wave2HostApi; reado
     : entries.filter(source => 'consolidatedInto' in source && source.consolidatedInto === selectedEntry.id)
 
   return <section className="tzs-settings-card tzs-wave2-panel" aria-label={zh ? '记忆检查器' : 'Memory inspector'}>
-    <strong>{zh ? '记忆检查器' : 'Memory inspector'}</strong>
     <form className="tzs-wave2-controls" onSubmit={event => {
       event.preventDefault()
       const value = draft.normalize('NFC').trim()
@@ -113,7 +113,7 @@ export function MemoryInspector({ api, zh }: { readonly api: Wave2HostApi; reado
       setError(''); setMessage(''); setScope(value); setRevision(current => current + 1)
     }}>
       <label>{zh ? '作用域' : 'Scope'} <input required value={draft} onChange={event => setDraft(event.target.value)} /></label>
-      <button disabled={busy} type="submit">{zh ? '加载记忆' : 'Load memories'}</button>
+      <Button size="sm" variant="primary" disabled={busy} type="submit">{zh ? '加载记忆' : 'Load memories'}</Button>
     </form>
     {scope && <div className="tzs-wave2-controls">
       <label>{zh ? '检索记忆' : 'Search memories'} <input value={filter} onChange={event => setFilter(event.target.value)} /></label>
@@ -121,21 +121,21 @@ export function MemoryInspector({ api, zh }: { readonly api: Wave2HostApi; reado
         <option value="excerpt">{zh ? '摘要筛选' : 'Filter excerpts'}</option>
         <option value="full-text">{zh ? '全文检索' : 'Full-text search'}</option>
       </select></label>
-      {fullText && <label><input type="checkbox" checked={includeArchived} onChange={event => setIncludeArchived(event.target.checked)} /> {zh ? '包含归档' : 'Include archived'}</label>}
-      <button disabled={busy || shown === undefined} type="button" onClick={() => void run(async () => {
+      {fullText && <Checkbox label={zh ? '包含归档' : 'Include archived'} checked={includeArchived} onChange={setIncludeArchived} />}
+      <Button size="sm" variant="outline" disabled={busy || shown === undefined} type="button" onClick={() => void run(async () => {
         const result = await api.consolidateMemory(scope)
         setMerges(previous => ({ ...previous, ...Object.fromEntries(result.map(item => [item.consolidatedEntryId, item.archivedEntryIds])) }))
         const ids = result.map(item => item.consolidatedEntryId)
         setMessage(zh ? `合并了 ${ids.length} 组记忆。` : `${ids.length} memory group(s) consolidated.`)
-      })}>{zh ? '合并低热度记忆' : 'Consolidate decayed memories'}</button>
+      })}>{zh ? '合并低热度记忆' : 'Consolidate decayed memories'}</Button>
       {stats && <span>{zh ? '活跃' : 'Active'} {stats.active} · {zh ? '归档' : 'Archived'} {stats.archived}</span>}
     </div>}
     {Object.keys(merges).map(id => <div className="tzs-wave2-controls" key={id}>
-      <button type="button" disabled={busy} onClick={() => { setDetail(undefined); setSelected(id) }}>{zh ? '查看合并结果' : 'Inspect merge'} {id}</button>
-      <button type="button" disabled={busy} onClick={() => void run(async () => {
+      <Button size="sm" variant="ghost" type="button" disabled={busy} onClick={() => { setDetail(undefined); setSelected(id) }}>{zh ? '查看合并结果' : 'Inspect merge'} {id}</Button>
+      <Button size="sm" variant="ghost" type="button" disabled={busy} onClick={() => void run(async () => {
         await api.rollbackMemory(scope, { memoryId: id })
         setMerges(previous => Object.fromEntries(Object.entries(previous).filter(([item]) => item !== id)))
-      })}>{zh ? '撤销合并' : 'Undo consolidation'}</button>
+      })}>{zh ? '撤销合并' : 'Undo consolidation'}</Button>
     </div>)}
     {shown !== undefined && entries.length === 0 && <p>{zh ? '当前没有匹配条目。' : 'No matching entries.'}</p>}
     {entries.map(row => <article key={row.id} className="tzs-wave2-row">
@@ -144,19 +144,19 @@ export function MemoryInspector({ api, zh }: { readonly api: Wave2HostApi; reado
         <span>{row.status} · v{row.version}</span>
         {'decayScore' in row && <>
           <label>{zh ? '热度' : 'Retention'} <progress max={1} value={Math.max(0, Math.min(1, row.decayScore))} /></label>
-          <button disabled={busy || row.status === 'archived'} type="button"
+          <Button size="sm" variant="ghost" disabled={busy || row.status === 'archived'} type="button"
             onClick={() => void run(async () => { await api.pinMemory(scope, row.id, !row.pinned) })}>
             {row.pinned ? (zh ? '取消固定' : 'Unpin') : (zh ? '固定' : 'Pin')}
-          </button>
-          <button disabled={busy || row.status === 'archived'} type="button"
-            onClick={() => void run(async () => { await api.archiveMemory(scope, row.id) })}>{zh ? '归档' : 'Archive'}</button>
+          </Button>
+          <Button size="sm" variant="ghost" disabled={busy || row.status === 'archived'} type="button"
+            onClick={() => void run(async () => { await api.archiveMemory(scope, row.id) })}>{zh ? '归档' : 'Archive'}</Button>
         </>}
-        <button disabled={busy} type="button" onClick={() => { if (selected !== row.id) { setDetail(undefined); setSelected(row.id) } }}>
+        <Button size="sm" variant="ghost" disabled={busy} type="button" onClick={() => { if (selected !== row.id) { setDetail(undefined); setSelected(row.id) } }}>
           {zh ? '版本历史' : 'History'}
-        </button>
+        </Button>
       </div>
     </article>)}
-    {cursor && <button type="button" disabled={busy} onClick={() => void run(async () => {
+    {cursor && <Button size="sm" variant="outline" type="button" disabled={busy} onClick={() => void run(async () => {
       const mine = sequence.current
       try {
         const next = await load(undefined, cursor)
@@ -167,20 +167,20 @@ export function MemoryInspector({ api, zh }: { readonly api: Wave2HostApi; reado
       } catch (failure) {
         if (sequence.current === mine) throw failure
       }
-    }, false)}>{zh ? '加载更多' : 'Load more'}</button>}
+    }, false)}>{zh ? '加载更多' : 'Load more'}</Button>}
     {selectedEntry && <section className="tzs-wave2-row" aria-label={zh ? '记忆变更记录' : 'Memory operation history'}>
       <strong>{selectedEntry.excerpt}</strong>
       {sources.map(source => <p key={source.id}>
         {zh ? '来源' : 'Source'} · <del>{source.excerpt}</del> → <ins>{selectedEntry.excerpt}</ins>
       </p>)}
-      {detail?.history?.map(({ operation, changes }) => <details key={operation.id}>
+      {detail?.history?.map(({ operation, changes }) => <details key={operation.id} className="tzs-wave2-disclosure">
         <summary>{operation.opType} · v{operation.version} · {operation.at}</summary>
         <dl>{changes.map(change => <React.Fragment key={change.field}>
           <dt>{change.field}</dt><dd><del>{display(change.before)}</del> → <ins>{display(change.after)}</ins></dd>
         </React.Fragment>)}</dl>
-        {operation.version < selectedEntry.version && <button disabled={busy} type="button" onClick={() => void run(async () => {
+        {operation.version < selectedEntry.version && <Button size="sm" variant="ghost" disabled={busy} type="button" onClick={() => void run(async () => {
           await api.rollbackMemory(scope, { memoryId: selectedEntry.id, targetVersion: operation.version })
-        })}>{zh ? '恢复到此版本' : 'Restore this version'}</button>}
+        })}>{zh ? '恢复到此版本' : 'Restore this version'}</Button>}
       </details>)}
     </section>}
     {message && <p role="status">{message}</p>}

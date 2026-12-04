@@ -707,7 +707,7 @@ export interface ConversationContentInputProps {
   hero: boolean
   /** What a Workspace picked in the Hero does in this occurrence; the main occurrence opens it as the main Session. */
   onWorkspaceSelected: WorkspaceSelectedHandler
-  /** Text the blank-session Hero shows instead of its default headline and preview badge. */
+  /** Text the blank-session Hero shows instead of its default headline. */
   headline?: string | undefined
 }
 

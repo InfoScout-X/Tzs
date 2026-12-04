@@ -76,7 +76,10 @@ describe('desktop crash recovery', () => {
     for (const action of ['reopen', 'disable-gpu', 'diagnostics']) {
       expect(html).toContain(`data-recovery-action="${action}"`)
     }
-    const hostHtml = renderSafeModeHtml({ reason: 'gave-up', exitCodeHex: 'unknown' }, 'host')
+    const hostHtml = renderSafeModeHtml({ reason: 'gave-up', exitCodeHex: 'unknown' }, 'host', true)
+    expect(hostHtml).toContain('<body data-ds-dark-theme>')
+    expect(hostHtml).toContain('class="recovery-actions"')
+    expect(hostHtml).toContain('class="primary" data-recovery-action="retry-host"')
     expect(hostHtml).toContain('data-recovery-action="retry-host"')
     expect(hostHtml).toContain('data-recovery-action="quit"')
   })

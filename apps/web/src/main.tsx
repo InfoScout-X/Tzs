@@ -32,7 +32,13 @@ const mount = document.getElementById('root')
 if (mount !== null) void boot(mount)
 
 function renderFailure(container: HTMLElement, error: unknown): void {
-  createRoot(container).render(<p role="alert">{error instanceof Error ? error.message : String(error)}</p>)
+  const zh = document.documentElement.lang.startsWith('zh')
+  createRoot(container).render(
+    <main className="tzs-startup-error" role="alert">
+      <h1>{zh ? 'Tzs 启动失败' : 'Tzs could not start'}</h1>
+      <p>{error instanceof Error ? error.message : String(error)}</p>
+    </main>,
+  )
 }
 
 /**

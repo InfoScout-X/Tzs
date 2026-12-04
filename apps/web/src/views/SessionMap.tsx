@@ -1,4 +1,5 @@
 // 复用形态: F2 | 来源: packages/bundle/session-map/src/index.ts:67
+import { Button } from '@tzs/client-ui-primitives'
 import React, { useEffect, useMemo, useState } from 'react'
 import { buildSessionMapGraph, diffSessionBranches, type SessionMapGraph } from '@tzs/bundle-session-map'
 import type { PagedSessionIndexEntry } from '@tzs/contracts'
@@ -55,10 +56,10 @@ export function SessionMap({ api, sessionId, zh, onContinued, fork }: {
 
   return <section className="tzs-wave2-panel tzs-session-map" aria-label={zh ? '会话地图' : 'Session map'}>
     <div className="tzs-wave2-controls">
-      <button aria-label={zh ? '缩小地图' : 'Zoom out'} type="button" disabled={zoom <= 0.5} onClick={() => setZoom(value => Math.max(0.5, value - 0.25))}>−</button>
-      <button aria-label={zh ? '放大地图' : 'Zoom in'} type="button" disabled={zoom >= 2} onClick={() => setZoom(value => Math.min(2, value + 0.25))}>+</button>
+      <Button size="sm" variant="outline" aria-label={zh ? '缩小地图' : 'Zoom out'} type="button" disabled={zoom <= 0.5} onClick={() => setZoom(value => Math.max(0.5, value - 0.25))}>−</Button>
+      <Button size="sm" variant="outline" aria-label={zh ? '放大地图' : 'Zoom in'} type="button" disabled={zoom >= 2} onClick={() => setZoom(value => Math.min(2, value + 0.25))}>+</Button>
       <span>{Math.round(zoom * 100)}%</span>
-      {cursor && <button disabled={busy} type="button" onClick={() => { setBusy(true); setRequest({ cursor }) }}>{zh ? '加载更多节点' : 'Load more nodes'}</button>}
+      {cursor && <Button size="sm" variant="outline" disabled={busy} type="button" onClick={() => { setBusy(true); setRequest({ cursor }) }}>{zh ? '加载更多节点' : 'Load more nodes'}</Button>}
     </div>
     <div className="tzs-session-map-scroll" tabIndex={0} aria-label={zh ? '平移会话地图' : 'Pan session map'}>
       <div style={{ position: 'relative', width: (scale.x + 144) * zoom, height: (scale.y + 62) * zoom }}>
@@ -87,8 +88,8 @@ export function SessionMap({ api, sessionId, zh, onContinued, fork }: {
       <span>#{node.seq} {node.kind}</span>
       <p>{node.preview}</p>
       <div className="tzs-wave2-controls">
-        <button type="button" onClick={() => setComparison(node.seq)}>{zh ? '设为对比分支' : 'Set comparison branch'}</button>
-        <button type="button" disabled={busy} onClick={() => {
+        <Button size="sm" variant="outline" type="button" onClick={() => setComparison(node.seq)}>{zh ? '设为对比分支' : 'Set comparison branch'}</Button>
+        <Button size="sm" variant="primary" type="button" disabled={busy} onClick={() => {
           const continuation = graph.continuationAt(node.seq)
           if (continuation === undefined) return
           setBusy(true); setError('')
@@ -96,7 +97,7 @@ export function SessionMap({ api, sessionId, zh, onContinued, fork }: {
           void request.then(onContinued).catch(() => {
             setError(zh ? '无法从此节点继续。' : 'Could not continue from this node.')
           }).finally(() => setBusy(false))
-        }}>{zh ? '从此节点分叉继续' : 'Fork and continue here'}</button>
+        }}>{zh ? '从此节点分叉继续' : 'Fork and continue here'}</Button>
       </div>
       {comparisonDiff && <span>{zh ? '共同祖先' : 'Common ancestor'} {comparisonDiff.commonAncestor ?? '—'} · {left.size} / {right.size}</span>}
     </div>}

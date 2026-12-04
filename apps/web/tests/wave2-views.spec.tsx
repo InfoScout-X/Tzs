@@ -3,6 +3,7 @@
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { HeroShell } from '../../../packages/client/ui-conversation/src/client/skeleton/EmptyHero.tsx'
 import { TzsHostClient } from '../src/api/host-client.ts'
 import { ChatFailureBanner } from '../src/views/ChatFailureBanner.tsx'
 import { CheckpointControls } from '../src/views/CheckpointControls.tsx'
@@ -32,21 +33,30 @@ afterEach(async () => {
 
 async function render(view: React.ReactNode) { await act(async () => root.render(view)) }
 function button(text: string): HTMLButtonElement {
-  const match = [...element.querySelectorAll('button')].find(node => node.textContent?.includes(text))
+  const match = [...document.body.querySelectorAll('button')].find(node => node.textContent?.includes(text))
   if (match === undefined) throw new Error(`Missing button: ${text}`)
   return match
 }
 async function click(text: string) { await act(async () => button(text).click()) }
 
+it('uses one product tagline and keeps the custom blank-session headline', async () => {
+  await render(<HeroShell renderSlot={() => null} />)
+  expect(element.querySelector('[lang="en"]')?.textContent).toBe('Think · Zone · Solve')
+  expect(element.textContent).toBe('Think · Zone · Solve')
+  await render(<HeroShell renderSlot={() => null} headline="任务会话" />)
+  expect(element.textContent).toBe('任务会话')
+})
+
 it('persists failover from off to on and back, and hides the priority editor when off', async () => {
   vi.spyOn(api, 'failover').mockResolvedValue({ autoFailoverEnabled: false, failoverChain: [], health: [] })
   const save = vi.spyOn(api, 'saveFailover').mockImplementation(async value => value)
   await render(<FailoverSettings api={api} models={[]} zh={false} onCatalogChanged={() => undefined} />)
-  const toggle = element.querySelector<HTMLInputElement>('[role=switch]')!
-  expect(toggle.checked).toBe(false)
+  const toggle = element.querySelector<HTMLButtonElement>('[role=switch]')!
+  expect(toggle.getAttribute('aria-checked')).toBe('false')
   expect(element.querySelector('[aria-label="Failover priority"]')).toBeNull()
   await act(async () => toggle.click())
   expect(save).toHaveBeenLastCalledWith({ autoFailoverEnabled: true, failoverChain: [] })
+  expect(toggle.getAttribute('aria-checked')).toBe('true')
   expect(element.querySelector('[aria-label="Failover priority"]')).not.toBeNull()
   await act(async () => toggle.click())
   expect(element.querySelector('[aria-label="Failover priority"]')).toBeNull()
@@ -68,12 +78,6 @@ it('switches only on explicit action and enables resend after the confirmed choi
 })
 
 it('shows conflict files and requires explicit force confirmation before retrying', async () => {
-  if (typeof HTMLDialogElement.prototype.showModal !== 'function') {
-    HTMLDialogElement.prototype.showModal = function () { this.open = true }
-  }
-  if (typeof HTMLDialogElement.prototype.close !== 'function') {
-    HTMLDialogElement.prototype.close = function () { this.open = false }
-  }
   const fetch = vi.fn<typeof globalThis.fetch>()
     .mockResolvedValueOnce(response({ error: {
       code: 'CHECKPOINT_DIRTY_CONFLICT', message: 'Workspace changed', traceId: 'trace-1',
@@ -86,9 +90,9 @@ it('shows conflict files and requires explicit force confirmation before retryin
   await render(<CheckpointControls api={api} checkpoint={checkpoint} zh={false} />)
   await click('Undo workspace changes')
   await click('Confirm rollback')
-  expect([...element.querySelectorAll('dialog ul li')].map(item => item.textContent)).toEqual(['dirty.ts'])
+  expect([...document.body.querySelectorAll('[role="dialog"] ul li')].map(item => item.textContent)).toEqual(['dirty.ts'])
   expect(button('Confirm force overwrite').disabled).toBe(true)
-  await act(async () => element.querySelector<HTMLInputElement>('input[type=checkbox]')!.click())
+  await act(async () => document.querySelector<HTMLInputElement>('[role="dialog"] input[type=checkbox]')!.click())
   await click('Confirm force overwrite')
   expect(fetch.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([{ turnSeq: 4 }, { turnSeq: 4, force: true }])
   expect(element.textContent).toContain('Rollback completed')
@@ -154,34 +158,41 @@ it('keeps shared history alive until the last consumer releases it', () => {
   expect(first.signal.aborted).toBe(true)
   expect(resource.retain().signal.aborted).toBe(false)
 })
-it('locks the offscreen row height, aborts the request and ignores a jitter-only reentry', async () => {
-  let notify: ((entries: IntersectionObserverEntry[]) => void) | undefined
-  vi.stubGlobal('IntersectionObserver', class {
-    constructor(callback: (entries: IntersectionObserverEntry[]) => void) { notify = callback }
-    observe() {}
-    disconnect() {}
-  })
-  const load = vi.fn((_signal: AbortSignal) => new Promise<string>(() => undefined))
-  await render(<div className="tzs-conv-stream"><ViewportMessage labels={getPrimitiveLabels('en').markdown} preview="peek" load={load} /></div>)
-  const node = element.querySelector<HTMLDivElement>('.tzs-viewport-message')!
-  const scroll = element.querySelector<HTMLDivElement>('.tzs-conv-stream')!
-  vi.spyOn(node, 'getBoundingClientRect').mockReturnValue({ height: 137.5 } as DOMRect)
-  const intersect = async (isIntersecting: boolean) => {
-    await act(async () => notify?.([{ isIntersecting } as IntersectionObserverEntry]))
-  }
-  await intersect(true)
-  expect(load).toHaveBeenCalledTimes(1)
-  scroll.scrollTop = 100
-  await intersect(false)
-  expect(load.mock.calls[0]?.[0].aborted).toBe(true)
-  expect(node.style.height).toBe('137.5px')
-  scroll.scrollTop = 101
-  await intersect(true)
-  expect(load).toHaveBeenCalledTimes(1)
-  scroll.scrollTop = 142
-  await act(async () => scroll.dispatchEvent(new Event('scroll')))
-  expect(load).toHaveBeenCalledTimes(2)
-})
+it.each(['tzs-conv-stream', 'tzs-wave2-dialog-content'])(
+  'locks offscreen rows and ignores jitter in the %s scroll container', async scroller => {
+    let observerRoot: Element | Document | null | undefined
+    let notify: ((entries: IntersectionObserverEntry[]) => void) | undefined
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(callback: (entries: IntersectionObserverEntry[]) => void, options?: IntersectionObserverInit) {
+        notify = callback
+        observerRoot = options?.root
+      }
+      observe() {}
+      disconnect() {}
+    })
+    const load = vi.fn((_signal: AbortSignal) => new Promise<string>(() => undefined))
+    await render(<div className={scroller}><ViewportMessage labels={getPrimitiveLabels('en').markdown} preview="peek" load={load} /></div>)
+    const node = element.querySelector<HTMLDivElement>('.tzs-viewport-message')!
+    const scroll = element.querySelector<HTMLDivElement>('.' + scroller)!
+    expect(observerRoot).toBe(scroll)
+    vi.spyOn(node, 'getBoundingClientRect').mockReturnValue({ height: 137.5 } as DOMRect)
+    const intersect = async (isIntersecting: boolean) => {
+      await act(async () => notify?.([{ isIntersecting } as IntersectionObserverEntry]))
+    }
+    await intersect(true)
+    expect(load).toHaveBeenCalledTimes(1)
+    scroll.scrollTop = 100
+    await intersect(false)
+    expect(load.mock.calls[0]?.[0].aborted).toBe(true)
+    expect(node.style.height).toBe('137.5px')
+    scroll.scrollTop = 101
+    await intersect(true)
+    expect(load).toHaveBeenCalledTimes(1)
+    scroll.scrollTop = 142
+    await act(async () => scroll.dispatchEvent(new Event('scroll')))
+    expect(load).toHaveBeenCalledTimes(2)
+  },
+)
 
 it('unmounts offscreen message bodies in a 1,000-row paged history', async () => {
   const observers = new Map<Element, IntersectionObserverCallback>()

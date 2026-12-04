@@ -1,4 +1,5 @@
 // reuse-exempt: 会话错误提示展示 Host 返回的候选，切换与重发由用户明确触发。
+import { Button } from '@tzs/client-ui-primitives'
 import React, { useState } from 'react'
 import type { ChatFailure, ModelRoute } from '../api/wave2.ts'
 
@@ -23,13 +24,13 @@ export function ChatFailureBanner({ text, failure, zh, onSwitch, onRetry }: {
   return <div className="tzs-chat-error-banner tzs-wave2-panel">
     <div>{code && <strong>{code} </strong>}{text}</div>
     {failure.manualCandidates.length > 0 && <div className="tzs-wave2-controls">
-      {failure.manualCandidates.map(route => <button key={JSON.stringify([route.providerId, route.modelId])} type="button" disabled={busy}
+      {failure.manualCandidates.map(route => <Button size="sm" variant="outline" key={JSON.stringify([route.providerId, route.modelId])} type="button" disabled={busy}
         onClick={() => void run(async () => { await onSwitch(route); setSelected(route) })}>
         {zh ? '切换到' : 'Switch to'} {route.providerId} · {route.modelId}
-      </button>)}
-      {selected !== undefined && onRetry !== undefined && <button type="button" disabled={busy} onClick={() => void run(onRetry)}>
+      </Button>)}
+      {selected !== undefined && onRetry !== undefined && <Button size="sm" variant="primary" type="button" disabled={busy} onClick={() => void run(onRetry)}>
         {zh ? '使用所选模型重发' : 'Resend with selected model'}
-      </button>}
+      </Button>}
     </div>}
     {selected && <span role="status">{zh ? '已切换' : 'Selected'} {selected.modelId}</span>}
     {error && <span role="alert">{error}</span>}
