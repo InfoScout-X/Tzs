@@ -118,7 +118,12 @@ jobs:
               ws.addEventListener('message',got);ws.send(JSON.stringify({id:n,method,params}))
             })
             const evaluate=async expression=>(await run('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true})).result.value
-            const conn=await evaluate('window.tzsShell?.getHostConnection()')
+            let conn
+            for(let i=0;i<50;i++){
+              try{conn=await evaluate('window.tzsShell?.getHostConnection()')}catch{}
+              if(conn?.token)break
+              await sleep(350)
+            }
             assert.ok(conn?.token,'installed shell preload did not supply the Host connection')
             assert.equal(new URL(conn.origin).hostname,'127.0.0.1')
             const headers={'authorization':'Bearer '+conn.token,'x-tzs-request':'1','content-type':'application/json'}
