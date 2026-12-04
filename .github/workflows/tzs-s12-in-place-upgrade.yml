@@ -1,0 +1,58 @@
+name: Tzs S12 in-place Windows upgrade QA
+on:
+  push:
+    branches: [qa/nine-s12-upgrade-c84b4c1]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  upgrade:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: tzs-unsigned-windows-9de6358
+          run-id: 47281327250
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/s12-old
+      - uses: actions/download-artifact@v4
+        with:
+          name: tzs-unsigned-windows-c84b4c1
+          run-id: 47300148824
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/s12-new
+      - name: Verify and install exact pinned artifacts in place
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'tzs-s12-upgrade'
+          New-Item -ItemType Directory -Path $root | Out-Null
+          function Installer($folder, $digest) {
+            $files = @(Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP $folder) -Filter 'Tzs-Setup-*-x64.exe' -File)
+            if ($files.Count -ne 1) { throw "Expected one installer in $folder" }
+            $exe = $files[0]
+            $sha = (Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash
+            $manifest = Get-Content -LiteralPath (Join-Path $exe.DirectoryName 'SHA256SUMS.txt') -TotalCount 1
+            if ($sha -ne $digest -or ($manifest -split '\s+')[0] -ne $digest) { throw "Installer digest mismatch: $folder" }
+            $exe.FullName
+          }
+          $old = Installer 's12-old' 'F46BF17914F828E9B73AD843B641B147147B9E491995A490DBF113E714848371'
+          $new = Installer 's12-new' '2404F5A6FBD9C748AA3D3401C3321EB8056D66ED13C875716FC043E020B08854'
+          node .github/qa/verify-s12-upgrade.mjs $old $new $root
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tzs-s12-upgrade-9de6358-to-c84b4c1
+          path: ${{ runner.temp }}/tzs-s12-upgrade/evidence.json
+          if-no-files-found: error
+          retention-days: 14
