@@ -771,6 +771,25 @@
   overflow-wrap: anywhere;
 }
 
+.desktopSearch {
+  box-sizing: border-box;
+  display: block;
+  width: min(100%, 360px);
+  min-height: 36px;
+  margin: 0 0 14px;
+  padding: 0 12px;
+  border: 1px solid var(--dsw-alias-border-l4);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-3);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+}
+
+.desktopSearch:focus-visible {
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+
 .localPluginForm {
   display: flex;
   flex-direction: column;

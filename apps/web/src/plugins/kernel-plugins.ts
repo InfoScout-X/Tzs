@@ -43,7 +43,7 @@ export function installDesktopPluginCatalog(ctx: Context, connection: HostConnec
     ...(shell?.pickDirectory === undefined ? {} : { pickDirectory: () => shell.pickDirectory() }),
     async list() {
       const { items } = await client.get<{ readonly items: readonly PluginSummary[] }>('/api/v1/plugins')
-      return items.filter(item => item.kind === 'external')
+      return items
     },
     registerLocal: path => client.post<PluginSummary>('/api/v1/plugins/register-local', { path }),
     setEnabled: (id, enabled) => client.post<PluginSummary>('/api/v1/plugins/toggle', { id, enabled }),

@@ -103,6 +103,7 @@ export interface PackageRow {
 /** One bundle as the page shows it: the Host's bundle joined with the entries its rows run as. */
 export interface PackageView {
   readonly name: string
+  readonly desktop?: { readonly kind: DesktopPluginSummary['kind']; readonly state?: string | undefined }
   /** Official catalog identity is independent of installation and selection. */
   readonly official: boolean
   /** Readable package location, separately from the profile dependency declaration. */
@@ -411,11 +412,14 @@ export interface PluginManagerState {
 }
 
 /** Ownership and lifecycle metadata from Desktop's external plugin registry. */
-export interface DesktopExternalPlugin {
+export interface DesktopPluginSummary {
   readonly id: string
+  readonly name: string
+  readonly kind: 'builtin' | 'external'
   readonly version: string
   readonly description: string
   readonly enabled: boolean
+  readonly state?: string | undefined
   readonly lastError?: string | undefined
 }
 
@@ -451,6 +455,7 @@ export interface PluginManagerFace {
   ensure: () => void
   /** Read the Host again, then check every registry package for newer versions. */
   refresh: () => void
+  syncDesktopInventory?: () => void
   openInstall: () => void
   pickDesktopPluginDirectory?: () => Promise<string | null>
   registerDesktopPlugin: (path: string) => Promise<boolean>
@@ -764,7 +769,8 @@ export class PluginManagerController {
     configLedger: HostObservable<ConfigLedger>, pluginTabs: HostObservable<readonly PluginTab[]>, resolveText: PluginManagerFace['resolveText'],
   ): PluginManagerFace {
     const details = this.details
-    const pickDirectory = this.ctx.get('desktopExternalPluginCatalog')?.pickDirectory
+    const catalog = this.ctx.get('desktopExternalPluginCatalog')
+    const pickDirectory = catalog?.pickDirectory
     return {
       resolveText,
       hooks: {
@@ -777,6 +783,9 @@ export class PluginManagerController {
       configForm: id => this.ctx.configForms.get(id),
       ensure: () => { if (this.getSnapshot().status === 'idle') void this.load() },
       refresh: () => { void this.refresh() },
+      ...(catalog === undefined ? {} : { syncDesktopInventory: () => {
+        if (this.getSnapshot().busy.length === 0 && this.inFlight === undefined) void this.load()
+      } }),
       openInstall: () => {
         this.ctx.get('productAnalytics')?.track('plugin_add_button_click', {})
         this.openDialog()
@@ -851,6 +860,7 @@ export class PluginManagerController {
       clearHighlight: () => { if (this.getSnapshot().highlight !== null) this.patch({ highlight: null }) },
       setEnabled: (packageName, enabled) => {
         const pkg = this.getSnapshot().packages.find(pkg => pkg.name === packageName)
+        if (pkg?.desktop?.kind === 'builtin') return
         if (enabled && pkg?.availability === 'missing' && pkg.installTarget !== undefined) {
           this.openCatalogInstall(pkg, pkg.installTarget, true)
           return
@@ -1155,13 +1165,17 @@ export class PluginManagerController {
             this.patch({
               status: 'ready',
               refreshStatus: this.getSnapshot().refreshStatus === 'refreshing' ? 'refreshing' : 'idle',
-              packages: sortPackages(entries.map(entry => packageView({
-                name: entry.id, version: entry.version, description: entry.description,
-                installed: true, enabled: entry.enabled, availability: 'profile', official: false,
-                optional: false, removable: false, rows: [], overrides: [],
-                // Unloading can retain the previous error; a stopped plugin must remain restartable.
-                ...entry.enabled && entry.lastError ? { error: { code: 'operation-error', diagnostic: entry.lastError } } : {},
-              }, []))),
+              packages: sortPackages(entries.map(entry => ({
+                ...packageView({
+                  name: entry.id, version: entry.version, description: entry.description,
+                  meta: { title: entry.name || entry.id, description: entry.description },
+                  installed: true, enabled: entry.enabled, availability: entry.kind === 'builtin' ? 'installation' : 'profile',
+                  official: false, optional: false, removable: false, rows: [], overrides: [],
+                  // Unloading can retain the previous error; a stopped plugin must remain restartable.
+                  ...entry.enabled && entry.lastError ? { error: { code: 'operation-error', diagnostic: entry.lastError } } : {},
+                }, []),
+                desktop: { kind: entry.kind, state: entry.state },
+              }))),
             })
           } catch {
             if (generation !== this.generation) return

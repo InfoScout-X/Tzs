@@ -32,19 +32,19 @@ import { PluginsPanelIcon } from './PluginsPanelIcon.tsx'
 import { PluginsSettingsLink, type PluginsSettingsLinkInjected } from './PluginsSettingsLink.tsx'
 import { configLedgerSource } from './config-ledger.ts'
 import { tabLedgerSource } from './tab-ledger.ts'
-import { PluginManagerController, type DesktopExternalPlugin } from './manager-store.ts'
+import { PluginManagerController, type DesktopPluginSummary } from './manager-store.ts'
 import { en, ja, es, fr, de, ru, pt, zh, type PluginManagerLocaleKey } from './locales.ts'
 import { createNavigationStore } from './navigation-store.ts'
 import type {} from './slot-contract.ts'
 
 declare module '@tzs/cordis' {
   interface Context {
-    /** Desktop-owned external plugins, including their existing local registration and lifecycle. */
+    /** Desktop runtime inventory, with local registration and lifecycle for external plugins. */
     desktopExternalPluginCatalog?: {
       pickDirectory?(): Promise<string | null>
-      list(): Promise<readonly DesktopExternalPlugin[]>
-      registerLocal(path: string): Promise<DesktopExternalPlugin>
-      setEnabled(id: string, enabled: boolean): Promise<DesktopExternalPlugin>
+      list(): Promise<readonly DesktopPluginSummary[]>
+      registerLocal(path: string): Promise<DesktopPluginSummary>
+      setEnabled(id: string, enabled: boolean): Promise<DesktopPluginSummary>
     }
 
     /** Read-only management activity, independent of the visible Plugins page. */
