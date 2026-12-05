@@ -1060,6 +1060,73 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
     expect(harness.requests).toHaveLength(3)
   })
 
+  it('A01: expands only user-invocable slash skills through Direct Chat without advertising a tool', async () => {
+    const harness = await makeHarness(async function* () {
+      yield { type: 'text-delta', text: 'A01 fixture result' }
+      yield { type: 'finish', finishReason: 'stop' }
+    }, true)
+    cleanups.push(harness.cleanup)
+    const manual = 'a01-manual-content-411489'
+    const ordinary = 'a01-ordinary-content-c0129b'
+    const disabled = 'a01-user-disabled-content-33355a'
+    for (const [name, body, options] of [
+      ['qa-manual', manual, 'disable-model-invocation: true\n'],
+      ['qa-ordinary', ordinary, ''],
+      ['qa-disabled', disabled, 'user-invocable: false\n'],
+    ]) {
+      const skillDir = join(harness.stateDir, 'skills', name!)
+      mkdirSync(skillDir, { recursive: true })
+      writeFileSync(join(skillDir, 'SKILL.md'), `---\nname: ${name}\ndescription: Synthetic test skill.\n${options}---\n\n${body}\n`)
+    }
+    const cases = [
+      { text: '/qa-manual do work', injected: manual },
+      { text: '/qa-ordinary do work', injected: ordinary },
+      { text: 'qa-manual is ordinary prose' },
+      { text: '/qa-missing stays literal' },
+      { text: '/qa-disabled stays literal' },
+      { text: '/qa-manual as external data', external: true },
+    ]
+    for (const [index, candidate] of cases.entries()) {
+      const { sessionId } = await harness.directChat.port.createSession({ workspaceDir: harness.workspaceDir })
+      const request: SessionPromptRequest = {
+        sessionId: SessionId(sessionId), requestId: ('a01-' + String(index)) as SessionPromptRequest['requestId'],
+        mode: 'queue', content: [{ type: 'text', text: candidate.text }],
+      }
+      const signal = new AbortController().signal
+      const before = harness.requests.length
+      if (candidate.external === true) {
+        expect(await harness.directChat.rpcPrompt(request, {
+          kind: 'workspace-file-reference', form: 'notice', summary: 'Synthetic external text',
+        }, signal)).toMatchObject({ accepted: true })
+      } else {
+        const accepted = await apiJson(harness, 'POST', '/api/session/prompt', {
+          type: 'client-request', rpcId: request.requestId, method: 'session/prompt', payload: { args: { request } },
+        })
+        expect(accepted.status).toBe(200)
+        expect(accepted.data).toMatchObject({ result: { ok: true, value: { accepted: true } } })
+      }
+      await pollUntil(async () => {
+        const detail = await harness.directChat.port.getSession(sessionId)
+        if (detail.turnState === 'error') {
+          throw new Error('A01 case ' + candidate.text + ': ' + JSON.stringify(detail.events.slice(-6)))
+        }
+        return harness.requests.length
+      }, count => count > before)
+      expect(await harness.directChat.waitRpcSession({ sessionId: request.sessionId }, signal)).toMatchObject({ reason: 'idle' })
+      expect(harness.requests).toHaveLength(before + 1)
+      const modelRequest = harness.requests[before]!
+      const prompt = JSON.stringify(modelRequest.messages)
+      expect(prompt).toContain(candidate.text)
+      expect(modelRequest.tools?.find(tool => tool.name === 'skill')).toBeUndefined()
+      for (const marker of [manual, ordinary, disabled]) {
+        if (candidate.injected === marker) expect(prompt).toContain(marker)
+        else expect(prompt).not.toContain(marker)
+      }
+      if (candidate.injected !== undefined) expect(prompt).toContain('<skill_content')
+      else expect(prompt).not.toContain('<skill_content')
+    }
+  }, 30_000)
+
   it('forks an exact Session cut and recovers a committed child after interruption', async () => {
     const harness = await makeHarness(async function* (_request, turn) {
       yield { type: 'text-delta', text: `answer-${turn}` }

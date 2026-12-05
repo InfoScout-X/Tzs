@@ -60,8 +60,6 @@ export type RosterPreset = AgentPresetRoster['presets'][number]
 /** The roster, or the message to show in its place. */
 export type RosterRead = { ok: true; value: AgentPresetRoster } | { ok: false; error: string }
 
-const EMPTY_ROSTER: AgentPresetRoster = { presets: [] }
-
 /**
  * Read the roster, turning a refusal into the message every surface shows.
  * @param ctx - the browser plugin context carrying the Remote namespaces.
@@ -70,12 +68,7 @@ const EMPTY_ROSTER: AgentPresetRoster = { presets: [] }
 export async function readRoster(ctx: ClientContext): Promise<RosterRead> {
   const result = await ctx.remote.agentPresets.list()
   if (result.ok) return { ok: true, value: result.value }
-  // Agent presets are optional: without that service every session uses the
-  // Host composition, so callers receive the same empty roster as a mounted
-  // service with no configured roots.
-  if (result.error.code === 'gateway/invocation-unavailable' || result.error.code === 'gateway/service-unavailable') {
-    return { ok: true, value: EMPTY_ROSTER }
-  }
+  // Do not conflate an unavailable service with an available, empty roster.
   return { ok: false, error: result.error.message }
 }
 

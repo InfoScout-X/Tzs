@@ -25,6 +25,7 @@
     { "path": "../../packages/context/file-reference-local" },
     { "path": "../../packages/context/skills" },
     { "path": "../../packages/skill/skill-filesystem" },
+    { "path": "../../packages/skill/tool-skill" },
     { "path": "../../packages/execution/attachment-local" },
     { "path": "../../packages/execution/mcp-presets" },
     { "path": "../../packages/interaction/commands" },

@@ -103,6 +103,7 @@
     "@tzs/taint-guard": "workspace:*",
     "@tzs/token-meter": "workspace:*",
     "@tzs/tool-executor-native": "workspace:*",
+    "@tzs/tool-skill": "workspace:*",
     "@tzs/tools": "workspace:*",
     "@tzs/turn-checkpoint": "workspace:*",
     "@tzs/typert-loader": "workspace:*",

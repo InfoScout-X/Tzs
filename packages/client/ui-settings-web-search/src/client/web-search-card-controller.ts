@@ -180,6 +180,8 @@ export interface WebSearchCardState extends SettingsFormShell {
    * incomplete.
    */
   providersFailed: boolean
+  /** This Host does not serve the provider list. */
+  providersUnavailable: boolean
   /** The Search section. */
   search: WebProviderSectionState<WebSearchKind>
   /** The Fetch section. */
@@ -269,6 +271,7 @@ export class WebSearchCardController {
   private droppingDraft = false
   private providers: ProviderList | undefined
   private providersFailed = false
+  private providersUnavailable = false
   private providerReadSequence = 0
   private selectionServed = false
   private disposed = false
@@ -448,6 +451,7 @@ export class WebSearchCardController {
       ...shell,
       selectionBlocked: shell.invalid || shell.failed,
       providersFailed: this.providersFailed,
+      providersUnavailable: this.providersUnavailable,
       search: {
         selected: searchSelected,
         options: this.options('search', searchSelected),
@@ -493,7 +497,9 @@ export class WebSearchCardController {
     const response = await this.ctx.remote.web.listProviders()
     if (this.disposed || sequence !== this.providerReadSequence) return
     if (response.ok) this.providers = response.value
-    this.providersFailed = !response.ok
+    this.providersUnavailable = !response.ok && (response.error.code === 'gateway/invocation-unavailable'
+      || response.error.code === 'gateway/service-unavailable')
+    this.providersFailed = !response.ok && !this.providersUnavailable
     this.publish()
   }
 

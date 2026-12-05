@@ -1,4 +1,5 @@
 // 复用形态: F5 | 来源: agent-autoloop-main/plugins/feishu/channel.ts:62-233 (MIT)
+import { createHash } from 'node:crypto'
 import type { AutoloopCardKind } from '@tzs/contracts'
 
 export interface FeishuCard {
@@ -91,12 +92,13 @@ export function feishuCallbackCardId(raw: unknown): string | undefined {
 }
 
 export function parseFeishuCardCallback(
-  raw: unknown, card: FeishuCard, answerers: readonly string[],
+  raw: unknown, card: FeishuCard, answerers: readonly string[], expectedChatId?: string,
 ): FeishuCardAction | null {
   const event = object(raw)
   const operator = event?.['operator_id']
   if (event === undefined || typeof operator !== 'string' || !answerers.includes(operator)
     || card.state !== 'open' || card.fyi || card.ref === null || event['message_id'] !== card.ref
+    || (expectedChatId !== undefined && event['chat_id'] !== expectedChatId)
     || feishuCallbackCardId(event) !== card.id) return null
   const action = { cardId: card.id, by: operator, ref: card.ref }
   const name = event['action_name']
@@ -116,18 +118,31 @@ export function parseFeishuCardCallback(
 
 export interface FeishuCardCliPort {
   sendCardMessage(userId: string, content: string, idempotencyKey: string): Promise<string>
+  sendChatCardMessage?(chatId: string, content: string, idempotencyKey: string): Promise<string>
   patchCardMessage(messageId: string, content: string): Promise<void>
 }
 
-export async function deliverFeishuCard(port: FeishuCardCliPort, userId: string, card: FeishuCard): Promise<string> {
+/** A string preserves the legacy user recipient; an explicit object selects a conversation. */
+export type FeishuCardRecipient = string | { readonly chatId: string; readonly deliveryScope?: string }
+
+export async function deliverFeishuCard(port: FeishuCardCliPort, recipient: FeishuCardRecipient, card: FeishuCard): Promise<string> {
   const content = JSON.stringify(renderFeishuCardV2(card))
-  if (card.ref === null) return port.sendCardMessage(userId, content, `tzs-card-${card.id}`)
+  if (card.ref === null) {
+    const key = 'tzs-card-' + card.id
+    if (typeof recipient === 'string') return port.sendCardMessage(recipient, content, key)
+    if (port.sendChatCardMessage === undefined) throw new Error('Feishu port does not support a chat recipient')
+    // Feishu deduplicates this key across conversations. Card IDs are local to an Autoloop store.
+    const scopedKey = 'tzs-chat-' + createHash('sha256')
+      .update(JSON.stringify([recipient.chatId, recipient.deliveryScope ?? '', card.id]))
+      .digest('hex').slice(0, 36)
+    return port.sendChatCardMessage(recipient.chatId, content, scopedKey)
+  }
   try {
     await port.patchCardMessage(card.ref, content)
     return card.ref
   } catch (error) {
-    if ((card.state === 'open' && !card.fyi) || (error instanceof Error && 'code' in error
+    if (typeof recipient !== 'string' || (card.state === 'open' && !card.fyi) || (error instanceof Error && 'code' in error
       && error.code === 'FEISHU_AUTH_REQUIRED')) throw error
-    return port.sendCardMessage(userId, content, `tzs-card-${card.id}-v${String(card.version)}`)
+    return port.sendCardMessage(recipient, content, `tzs-card-${card.id}-v${String(card.version)}`)
   }
 }

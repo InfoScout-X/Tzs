@@ -365,11 +365,25 @@ export class NodeLarkCliPort implements LarkCliPort, FeishuCardCliPort {
   }
 
   async sendCardMessage(userId: string, content: string, idempotencyKey: string): Promise<string> {
+    return this.sendInteractiveCard('--user-id', userId, content, idempotencyKey)
+  }
+
+  async sendChatCardMessage(chatId: string, content: string, idempotencyKey: string): Promise<string> {
+    return this.sendInteractiveCard('--chat-id', chatId, content, idempotencyKey)
+  }
+
+  private async sendInteractiveCard(
+    recipientFlag: '--user-id' | '--chat-id', recipientId: string, content: string, idempotencyKey: string,
+  ): Promise<string> {
     const response = await this.cardCommand([
-      'im', '+messages-send', '--user-id', userId, '--as', 'bot', '--msg-type', 'interactive',
+      'im', '+messages-send', recipientFlag, recipientId, '--as', 'bot', '--msg-type', 'interactive',
       '--idempotency-key', idempotencyKey, '--content', content,
     ])
     const data = isRecord(response['data']) ? response['data'] : response
+    const actualChat = data['chat_id']
+    if (recipientFlag === '--chat-id' && typeof actualChat === 'string' && actualChat !== recipientId) {
+      throw new SourceCliError('Feishu returned a card for a different conversation', 'CLI_FAILED')
+    }
     const id = data['message_id']
     if (typeof id !== 'string' || !id.trim()) throw new SourceCliError('Feishu returned no card message ID', 'CLI_FAILED')
     return id

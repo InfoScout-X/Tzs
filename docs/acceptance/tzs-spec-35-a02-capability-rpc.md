@@ -47,3 +47,15 @@
 
 1. 在候选包上跑同一条 `a02-capabilities-decide.mjs`，确认 `web-dist` 与 Host 组装一致、四条决策仍为 `send: false`。
 2. owner 侧入口呈现：`ui-cordis` 用 `ctx.remote.$capabilities` 决定 `sidebar.footer.action` 的可见性；`ui-agent-preset` 删掉 `settings-store.ts:76-78` 的空 roster 折算。
+
+## 再验：隔离依赖、真实 Host 与界面降级（Windows）
+
+- 基线 `3e5cd09f335ea5f00665abcdc8f20c12149ae0d0`。本工作树原先借用了主仓的 `node_modules`，`proper-lockfile@4.1.2` 解析到不兼容的 `signal-exit@4.1.0`。以锁文件为准，在本工作树用 pnpm 11.28.5 执行 `install --frozen-lockfile --offline --ignore-scripts --store-dir D:\.pnpm-store`，退出 0，用时 31.7 s；重新解析为 `signal-exit@3.0.7`。主仓依赖和锁文件未改。
+- 实际桌面 Host 重启前后必需端点均可调用，能力报告 HTTP 200，健康检查包含通过的 capabilities 项。3 个未注册端点和 1 个未挂载服务明确标记为 `do-not-send`；旧 Host／损坏报告的兼容策略未改变。
+- 动态 Cordis 区分“不可用”与暂时读取失败；真实桌面外壳的独立插件页显示提示，不影响本地或内置插件管理。搜索服务不可用时禁用选择而不是显示空目录；代理预设保留真实错误，不再把拒绝转为成功的空名单。能力报告的空 readiness 不再抛异常。
+- 生产 Host 启动与重启、Gateway 传输回归在隔离依赖下通过（29/29，0 跳过，exit 0）；A02 定向生产入口 + 新增消费者回归 20/20（0 跳过，exit 0）。
+- `node node_modules/tsx/dist/cli.mjs scripts/build.ts --scope artifacts --serial`（4/4，exit 0）；`node node_modules/tsx/dist/cli.mjs scripts/build.ts --serial`（共享 UI 修复后 6/6，exit 0）；改动范围 Oxlint 与 `git diff --check` 通过。此节覆写前文所记“依赖阻塞”和“UI 未改”；原始验收记录保留。
+
+- 最终生产路径复验：`build.ts --serial` 6/6，61.125 s、exit 0；改动范围 Oxlint、`git diff --check` exit 0。真正的 Windows 桌面使用 Host boot graph / kernel（不是裸静态 AppShell）；首个指针事件释放延迟模块，再用真实渲染器指针点击“插件”。一次性 Profile 中，`GET /api/v1/capabilities` 与 `GET /api/v1/plugins` 均返回 200，动态 Cordis 显示“当前 Host 不支持动态 Cordis 插件清单。仍可管理本地和内置插件。”，观察窗口内四个被禁止的 RPC 实际发送 0 次。真实 Electron 脚本与截图分别为 `desktop-a02-kernel-gesture.mjs`、`a02-desktop-plugins.png`。
+- 未覆盖：签名及安装向导（没有运行 NSIS、没有覆盖已安装 Tzs）；独立对真实 Web Search 供应商进行业务调用或逐个安装第三方插件均不在 A02 此次能力降级验收范围；未运行 Ubuntu 或 CI。旧“点位未出现”探针未触发延迟页面模块，不计作最终验收通过。
+- Windows NSIS: exit 0; apps/desktop/dist/Tzs-Setup-0.2.0-x64.exe (254900643 bytes); SHA-256: ebcbacc72323b93f2e97ff678e1000191603293eead448e752d247862d1e26d1. Portable desktop smoke: exit 0; screenshot SHA-256: 111d6f90cce2fe16f76362c13d2e5396db262c0f1a1903d2150d306b1e7b6711.

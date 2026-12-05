@@ -6,11 +6,19 @@ import { Button, IconChevronDownOutlineRegular, IconFolderOpenOutlineRegular, Ic
 import type { MainPanelId } from '../../../../packages/client/ui-layout/src/client/index.ts'
 import type {} from '../../../../packages/client/ui-sidebar/src/client/contract/slots.ts'
 import {
-  TzsHostClient, type AgentMode, type HostConnection, type TicketSummary, type UserPreferences, type WorkspaceRecord,
+  TzsHostClient, type AgentMode, type HostConnection, type LlmCatalogModel, type TicketSummary, type UserPreferences, type WorkspaceRecord,
 } from '../api/host-client.ts'
 
 const PANEL = 'tzs.superagent' as MainPanelId
 const TicketConversation = lazy(async () => ({ default: (await import('../views/ConversationView.tsx')).ConversationView }))
+interface SuperAgentModelSettings {
+  readonly model: { readonly provider: string; readonly modelId: string } | null
+}
+
+function modelKey(provider: string, modelId: string): string {
+  return JSON.stringify([provider, modelId])
+}
+
 export interface WorkbenchState {
   readonly queueDepth: number
   readonly effects: { readonly pending: number; readonly running: number; readonly failed: number }
@@ -102,6 +110,61 @@ export function mountSuperAgentSeat(ctx: Context, connection: HostConnection): v
     const [busy, setBusy] = useState(false)
     const [picking, setPicking] = useState(false)
 
+    const [models, setModels] = useState<readonly LlmCatalogModel[]>([])
+    const [defaultKey, setDefaultKey] = useState('')
+    const [savedKey, setSavedKey] = useState('')
+    const [overrideKey, setOverrideKey] = useState('')
+    const [modelError, setModelError] = useState<string>()
+    const [saving, setSaving] = useState(false)
+
+    useEffect(() => {
+      let active = true
+      let generation = 0
+      const load = async (): Promise<void> => {
+        const request = ++generation
+        try {
+          const [catalog, settings] = await Promise.all([
+            client.get<{ readonly items: readonly LlmCatalogModel[] }>('/api/v1/llm/models'),
+            client.get<SuperAgentModelSettings>('/api/v1/settings/superagent-model'),
+          ])
+          if (!active || request !== generation) return
+          setModels(catalog.items)
+          const key = settings.model === null ? '' : modelKey(settings.model.provider, settings.model.modelId)
+          setSavedKey(key)
+          setDefaultKey(key)
+          setModelError(undefined)
+        } catch (error) {
+          if (active && request === generation) setModelError(String(error))
+        }
+      }
+      const unsubscribe = window.tzsShell?.onHostChanged?.(next => {
+        client.updateConnection(next)
+        void load()
+      })
+      void load()
+      return () => { active = false; unsubscribe?.() }
+    }, [])
+
+    const findModel = (key: string) => models.find(model => modelKey(model.provider, model.id) === key)
+
+    const saveDefault = async (): Promise<void> => {
+      const selected = findModel(defaultKey)
+      if (saving || selected === undefined) return
+      setSaving(true)
+      setModelError(undefined)
+      try {
+        const saved = await client.put<SuperAgentModelSettings>('/api/v1/settings/superagent-model', {
+          provider: selected.provider, modelId: selected.id,
+        })
+        const key = saved.model === null ? '' : modelKey(saved.model.provider, saved.model.modelId)
+        setSavedKey(key)
+        setDefaultKey(key)
+      } catch (error) {
+        setModelError(String(error))
+      } finally {
+        setSaving(false)
+      }
+    }
     useEffect(() => {
       let active = true
       let timer: ReturnType<typeof setTimeout> | undefined
@@ -161,6 +224,11 @@ export function mountSuperAgentSeat(ctx: Context, connection: HostConnection): v
     const submit = async (): Promise<void> => {
       if (busy || picking || !workspace || !text.trim()) return
       setSubmitError(undefined)
+      const override = findModel(overrideKey)
+      if (overrideKey !== '' && override === undefined) {
+        setSubmitError(zh ? '所选模型不可用，请重新选择。' : 'Selected model unavailable. Choose another model.')
+        return
+      }
       const path = artifactPath.trim().replaceAll('\\', '/')
       if (path === '' && expectedText !== '') {
         setSubmitError(zh ? '请输入工作区内的文件相对路径，例如 sa-smoke.txt。'
@@ -175,9 +243,11 @@ export function mountSuperAgentSeat(ctx: Context, connection: HostConnection): v
       try {
         const result = await client.post<{ readonly ticketId: string }>('/api/v1/tasks', {
           text: text.trim(), workspaceDir: workspace,
+          ...(override === undefined ? {} : { provider: override.provider, modelId: override.id }),
           ...(deliveryContract === undefined ? {} : { deliveryContract }),
         })
         setText('')
+        setOverrideKey('')
         setArtifactPath('')
         setExpectedText('')
         showTicket(result.ticketId)
@@ -191,11 +261,31 @@ export function mountSuperAgentSeat(ctx: Context, connection: HostConnection): v
 
     const workspaceLabel = zh ? '工作区' : 'Workspace'
     const currentWorkspace = workspaces.find(item => item.path === workspace)
+    const modelOptions = models.map(model =>
+      <option key={modelKey(model.provider, model.id)} value={modelKey(model.provider, model.id)}>
+        {model.provider} · {model.displayName ?? model.id}
+      </option>)
     return <section aria-label="SuperAgent" className="tzs-superagent">
       <header className="tzs-superagent-header">
         <h1>SuperAgent</h1>
         <Button variant="outline" size="sm" onClick={() => changeMode('direct-chat')}>Direct Chat</Button>
       </header>
+      <div className="tzs-settings-card tzs-superagent-field">
+        <label>{zh ? 'SuperAgent 默认模型' : 'SuperAgent default model'}
+          <select className="tzs-chip-select" data-testid="superagent-default-model" value={defaultKey}
+            disabled={saving || models.length === 0} onChange={event => setDefaultKey(event.currentTarget.value)}>
+            <option value="" disabled>{zh ? '未设置' : 'Not set'}</option>
+            {savedKey !== '' && findModel(savedKey) === undefined &&
+              <option value={savedKey} disabled>{zh ? '当前默认模型不可用' : 'Current default model unavailable'}</option>}
+            {modelOptions}
+          </select>
+        </label>
+        <Button size="sm" variant="outline" data-testid="superagent-save-default-model"
+          disabled={saving || defaultKey === savedKey || findModel(defaultKey) === undefined}
+          onClick={() => { void saveDefault() }}>{zh ? '保存默认模型' : 'Save default model'}</Button>
+        <small>{zh ? '仅影响之后创建的工单。' : 'Applies to new tickets only.'}</small>
+        {modelError !== undefined && <p className="tzs-superagent-error" role="alert">{modelError}</p>}
+      </div>
       {status !== undefined && <div className="tzs-superagent-status" role="status">
         <WorkerStatusTags state={status} zh={zh} />
         <Tag tone="outline">{zh ? '待处理' : 'Attention'} {tickets.filter(item => item.stage.stage === 'person').length}</Tag>
@@ -235,6 +325,15 @@ export function mountSuperAgentSeat(ctx: Context, connection: HostConnection): v
               </Button>
             </div>
           </div>
+          <label className="tzs-superagent-field">{zh ? '本工单模型' : 'Model for this ticket'}
+            <select className="tzs-chip-select" data-testid="superagent-ticket-model" value={overrideKey}
+              disabled={busy || models.length === 0} onChange={event => setOverrideKey(event.currentTarget.value)}>
+              <option value="">{zh ? '使用 SuperAgent 默认模型' : 'Use SuperAgent default'}</option>
+              {overrideKey !== '' && findModel(overrideKey) === undefined &&
+                <option value={overrideKey} disabled>{zh ? '所选模型不可用' : 'Selected model unavailable'}</option>}
+              {modelOptions}
+            </select>
+          </label>
           <label className="tzs-superagent-field">{zh ? '工单说明' : 'Task description'}
             <textarea required rows={4} value={text} onChange={event => setText(event.currentTarget.value)} />
           </label>

@@ -456,7 +456,7 @@ export function CordisPanel({
 
   return (
     <div ref={rootRef} className={wide ? css.layer : `${css.layer} ${css.rail}`}>
-      {open && anchor !== undefined && (
+      {open && !inventory.unavailable && anchor !== undefined && (
         <section className={css.panel} style={anchor} data-cordis-panel aria-label={t('panel.title')}>
           <header className={css.header}>
             <span className={css.title}>{t('panel.title')}</span>
@@ -489,8 +489,10 @@ export function CordisPanel({
           data-cordis-badge={all.length}
           data-cordis-approval-badge={approvals}
           data-active={approvals > 0 || undefined}
-          aria-label={t('panel.plugins.aria')}
-          aria-expanded={open}
+          aria-label={inventory.unavailable ? t('panel.unavailable') : t('panel.plugins.aria')}
+          title={inventory.unavailable ? t('panel.unavailable') : undefined}
+          disabled={inventory.unavailable}
+          aria-expanded={open && !inventory.unavailable}
           onClick={() => { setOpen(value => !value) }}
         >
           <IconCordisPluginOutlineRegular size={wide ? 16 : 18} />

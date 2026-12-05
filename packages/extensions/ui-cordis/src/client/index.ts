@@ -13,7 +13,7 @@ import { CordisActionRow } from './CordisActionRow.tsx'
 import { CordisDefineRow } from './CordisDefineRow.tsx'
 import { CordisRunRow } from './CordisRunRow.tsx'
 import { CordisPanel } from './CordisPanel.tsx'
-import { createCordisInventory } from './inventory.ts'
+import { CordisInventoryUnavailable, createCordisInventory } from './inventory.ts'
 import { CordisRunCardRegistry } from './run-card-index.ts'
 import type { CordisDynamicPort } from './dynamic-port.ts'
 import type { CordisCardFace, CordisPanelFace, CordisRunCardFace } from './slots.ts'
@@ -56,7 +56,13 @@ export function apply(ctx: ClientContext): void {
     },
     inventory: async () => {
       const answered = await ctx.remote.dynamicCordisRunner.inventory()
-      if (!answered.ok) throw new Error(`${answered.error.code}: ${answered.error.message}`)
+      if (!answered.ok) {
+        const { code, message } = answered.error
+        if (code === 'gateway/invocation-unavailable' || code === 'gateway/service-unavailable') {
+          throw new CordisInventoryUnavailable(message)
+        }
+        throw new Error(`${code}: ${message}`)
+      }
       return answered.value
     },
   }

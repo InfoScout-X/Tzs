@@ -130,6 +130,7 @@ import { resolveBundledPresetDirs } from './skill-resources.ts'
 import SystemPrompt, { PONYTAIL_RULES_SECTION, type PromptSectionOrderName } from '@tzs/system-prompt'
 import TokenMeter from '@tzs/token-meter'
 import * as nativeToolExecutor from '@tzs/tool-executor-native'
+import { registerUserSkillInvocation } from '@tzs/tool-skill'
 import { ToolsService, type JsonSchemaNode, type ToolDefinition } from '@tzs/tools'
 import { RemoteError } from '@tzs/typert-protocol'
 import { fullyQualifiedWorkspacePath, WorkspaceId } from '@tzs/workspace'
@@ -3916,6 +3917,9 @@ export class DirectChatService {
     }
     try {
       reconcileContextCheckpoints(runtimeCtx, handle.agent.session)
+      const skills = runtimeCtx.get('skills')
+      if (skills === undefined) throw new Error('Direct Chat skill registry is unavailable')
+      registerUserSkillInvocation(handle.agent.ctx, skills, (_agent, control) => this.rpcWorkspaceRoot(live.record.workspaceDir, control))
     } catch (error: unknown) {
       await handle.dispose()
       throw error

@@ -170,7 +170,7 @@ export function parseCapabilityReport(body: unknown, receivedAt: number): Client
     ? report.missingRequired.filter((id): id is string => typeof id === 'string')
     : []
   return {
-    ready: report.readiness !== undefined && typeof report.readiness === 'object'
+    ready: report.readiness !== null && typeof report.readiness === 'object'
       ? (report.readiness as { ready?: unknown }).ready === true
       : report.status === 'ready',
     status: report.status,

@@ -65,3 +65,41 @@ it('uses stable create and versioned fallback keys and never duplicates an open 
     .rejects.toMatchObject({ code: 'FEISHU_AUTH_REQUIRED' })
   expect(port.sendCardMessage).toHaveBeenCalledTimes(2)
 })
+
+it('requires the exact chat for a chat recipient without changing user callback handling', () => {
+  const callback = { operator_id: 'ou_owner', message_id: 'om_1', action_value: { card: ask.id, choice: 1 } }
+  expect(parseFeishuCardCallback(callback, ask, ['ou_owner'])).toMatchObject({ choice: 1 })
+  expect(parseFeishuCardCallback(callback, ask, ['ou_owner'], 'oc_expected')).toBeNull()
+  expect(parseFeishuCardCallback({ ...callback, chat_id: 'oc_other' }, ask, ['ou_owner'], 'oc_expected')).toBeNull()
+  expect(parseFeishuCardCallback({ ...callback, chat_id: 'oc_expected' }, ask, ['ou_owner'], 'oc_expected'))
+    .toMatchObject({ choice: 1 })
+})
+
+it('never creates a replacement chat card after a patch failure', async () => {
+  const port = {
+    sendCardMessage: vi.fn(async () => 'om_user'),
+    sendChatCardMessage: vi.fn(async () => 'om_chat'),
+    patchCardMessage: vi.fn(async () => { throw new Error('patch failed') }),
+  }
+  const recipient = { chatId: 'oc_expected' }
+  await expect(deliverFeishuCard(port, recipient, { ...ask, ref: null })).resolves.toBe('om_chat')
+  await expect(deliverFeishuCard(port, recipient, { ...ask, ref: 'om_chat', state: 'done' })).rejects.toThrow('patch failed')
+  expect(port.sendChatCardMessage).toHaveBeenCalledExactlyOnceWith('oc_expected', expect.any(String), expect.stringMatching(/^tzs-chat-[a-f0-9]{36}$/u))
+  expect(port.sendCardMessage).not.toHaveBeenCalled()
+})
+
+it('scopes chat creation idempotency to the destination and state store', async () => {
+  const port = {
+    sendCardMessage: vi.fn(async () => 'om_user'),
+    sendChatCardMessage: vi.fn(async (_chatId: string, _content: string, key: string) => key),
+    patchCardMessage: vi.fn(async () => {}),
+  }
+  const open = { ...ask, ref: null }
+  const main = { chatId: 'oc_first', deliveryScope: '/state/one' }
+  const key = await deliverFeishuCard(port, main, open)
+  await expect(deliverFeishuCard(port, main, { ...open, version: 2 })).resolves.toBe(key)
+  await expect(deliverFeishuCard(port, { ...main, chatId: 'oc_second' }, open)).resolves.not.toBe(key)
+  await expect(deliverFeishuCard(port, { ...main, deliveryScope: '/state/two' }, open)).resolves.not.toBe(key)
+  expect(key).toMatch(/^tzs-chat-[a-f0-9]{36}$/u)
+  expect(key.length).toBeLessThanOrEqual(50)
+})
