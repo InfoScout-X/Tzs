@@ -61,7 +61,15 @@ import type {
   DirectChatPort,
   DirectMessageDelivery,
   DirectSessionEventView,
+  McpConnectRequest,
+  McpConnectResultView,
+  McpDisconnectRequest,
+  McpDisconnectResultView,
   McpServerConfigView,
+  McpServerDiagnosticsView,
+  McpToolCallRequest,
+  McpToolCallResultView,
+  McpToolListView,
   PermissionPreset,
   UpdateDirectSessionRequest,
   UpdateUserPreferencesRequest,
@@ -394,8 +402,20 @@ export interface WorkbenchManagementPort {
   getPreferences?(): UserPreferencesView
   updatePreferences?(patch: UpdateUserPreferencesRequest): UserPreferencesView
   listMcpServers?(): readonly McpServerConfigView[]
-  upsertMcpServer?(input: UpsertMcpServerRequest): McpServerConfigView
-  removeMcpServer?(name: string): { readonly deleted: true; readonly name: string }
+  upsertMcpServer?(input: UpsertMcpServerRequest): McpServerConfigView | Promise<McpServerConfigView>
+  removeMcpServer?(name: string): { readonly deleted: true; readonly name: string } | Promise<{ readonly deleted: true; readonly name: string }>
+  /** `PUT /mcp/servers/:id/config`; the caller owns revision bumps and old-generation retirement. */
+  putMcpServerConfig?(serverId: string, input: UpsertMcpServerRequest): McpServerConfigView | Promise<McpServerConfigView>
+  /** `POST /mcp/servers/:id/connect`; idempotent for the same `configHash`. */
+  connectMcpServer?(serverId: string, input: McpConnectRequest): Promise<McpConnectResultView>
+  /** `GET /mcp/servers/:id/tools`. */
+  listMcpTools?(serverId: string): Promise<McpToolListView>
+  /** `POST /mcp/servers/:id/tools/:tool/call`. */
+  callMcpTool?(serverId: string, toolName: string, input: McpToolCallRequest): Promise<McpToolCallResultView>
+  /** `POST /mcp/servers/:id/disconnect`. */
+  disconnectMcpServer?(serverId: string, input: McpDisconnectRequest): Promise<McpDisconnectResultView>
+  /** `GET /mcp/servers/:id/diagnostics`. */
+  mcpDiagnostics?(serverId: string): McpServerDiagnosticsView
 }
 
 /** One persisted/streamed Coding Agent run event delivered over run-log and SSE. */
@@ -732,6 +752,20 @@ function idempotencyKeyOf(
   const value = Array.isArray(header) ? header[0] : header
   if (value !== undefined && value !== '') return value
   return inBody
+}
+
+/** Read one non-empty string field from an already-parsed request body. */
+function stringField(source: Readonly<Record<string, unknown>>, field: string): string | undefined {
+  const value = source[field]
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
+}
+
+/** Read a `string → string` map, dropping non-string entries; empty maps are omitted. */
+function stringRecord(value: unknown): Record<string, string> | undefined {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter((entry): entry is [string, string] => typeof entry[1] === 'string')
+  return entries.length === 0 ? undefined : Object.fromEntries(entries)
 }
 
 /**
@@ -1307,6 +1341,28 @@ export class Api {
         if (third === undefined && call.method === 'POST') return this.upsertMcpServer(call)
         if (third !== undefined && fourth === undefined && call.method === 'DELETE') {
           return this.removeMcpServer(call, safeDecodeSegment(third, 'name'))
+        }
+        if (third !== undefined) {
+          // 35 号方案 §7.4: configuration, connection, listing, calling, disconnect, diagnostics.
+          const serverId = safeDecodeSegment(third, 'name')
+          if (fourth === 'config' && fifth === undefined && call.method === 'PUT') {
+            return this.putMcpServerConfig(call, serverId)
+          }
+          if (fourth === 'connect' && fifth === undefined && call.method === 'POST') {
+            return this.connectMcpServer(call, serverId)
+          }
+          if (fourth === 'disconnect' && fifth === undefined && call.method === 'POST') {
+            return this.disconnectMcpServer(call, serverId)
+          }
+          if (fourth === 'tools' && fifth === undefined && call.method === 'GET') {
+            return this.listMcpTools(call, serverId)
+          }
+          if (fourth === 'tools' && fifth !== undefined && call.segments.length === 6 && call.method === 'POST') {
+            return this.callMcpTool(call, serverId, safeDecodeSegment(fifth, 'toolName'))
+          }
+          if (fourth === 'diagnostics' && fifth === undefined && call.method === 'GET') {
+            return this.mcpDiagnostics(call, serverId)
+          }
         }
       }
     }
@@ -2457,14 +2513,139 @@ export class Api {
     if (this.deps.workbench?.upsertMcpServer === undefined) {
       throw new ApiError('internal', 'MCP server persistence is not configured on this host')
     }
+    const created = await this.deps.workbench.upsertMcpServer(this.parseMcpServerPayload(await this.body(call)))
+    return { status: 201, body: created }
+  }
+
+  /** `DELETE /mcp/servers/:name`. */
+  private async removeMcpServer(call: Call, name: string): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    if (this.deps.workbench?.removeMcpServer === undefined) {
+      throw new ApiError('internal', 'MCP server persistence is not configured on this host')
+    }
+    return { status: 200, body: await this.deps.workbench.removeMcpServer(name) }
+  }
+
+  /** `PUT /mcp/servers/:name/config` (35 号方案 §7.4). */
+  private async putMcpServerConfig(call: Call, name: string): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    if (this.deps.workbench?.putMcpServerConfig === undefined) {
+      throw new ApiError('internal', 'MCP server persistence is not configured on this host')
+    }
+    return {
+      status: 200,
+      body: await this.deps.workbench.putMcpServerConfig(name, this.parseMcpServerPayload(await this.body(call), name)),
+    }
+  }
+
+  /** `POST /mcp/servers/:name/connect`. */
+  private async connectMcpServer(call: Call, serverId: string): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    if (this.deps.workbench?.connectMcpServer === undefined) {
+      throw new ApiError('internal', 'MCP lifecycle is not configured on this host')
+    }
+    const body = await this.objectBody(call)
+    const clientRequestId = idempotencyKeyOf(call.request, stringField(body, 'clientRequestId'))
+    if (clientRequestId === undefined || clientRequestId.trim() === '') {
+      throw new ApiError('invalid-params', 'clientRequestId (or Idempotency-Key) is required to connect an MCP server', { field: 'clientRequestId' })
+    }
+    const configHash = stringField(body, 'configHash')
+    return {
+      status: 200,
+      body: await this.deps.workbench.connectMcpServer(serverId, {
+        clientRequestId: clientRequestId.trim(),
+        ...configHash === undefined ? {} : { configHash },
+      }),
+    }
+  }
+
+  /** `POST /mcp/servers/:name/disconnect`. */
+  private async disconnectMcpServer(call: Call, serverId: string): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    if (this.deps.workbench?.disconnectMcpServer === undefined) {
+      throw new ApiError('internal', 'MCP lifecycle is not configured on this host')
+    }
+    const body = await this.objectBody(call)
+    const reason = stringField(body, 'reason')
+    return {
+      status: 200,
+      body: await this.deps.workbench.disconnectMcpServer(serverId, reason === undefined ? {} : { reason }),
+    }
+  }
+
+  /** `GET /mcp/servers/:name/tools`. */
+  private async listMcpTools(call: Call, serverId: string): Promise<Reply> {
+    requirePrincipal(call, TICKET_READ_PRINCIPALS)
+    if (this.deps.workbench?.listMcpTools === undefined) {
+      throw new ApiError('internal', 'MCP lifecycle is not configured on this host')
+    }
+    return { status: 200, body: await this.deps.workbench.listMcpTools(serverId) }
+  }
+
+  /** `POST /mcp/servers/:name/tools/:tool/call`. */
+  private async callMcpTool(call: Call, serverId: string, toolName: string): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    if (this.deps.workbench?.callMcpTool === undefined) {
+      throw new ApiError('internal', 'MCP lifecycle is not configured on this host')
+    }
+    const body = await this.objectBody(call)
+    const clientRequestId = idempotencyKeyOf(call.request, stringField(body, 'clientRequestId'))
+    if (clientRequestId === undefined || clientRequestId.trim() === '') {
+      throw new ApiError('invalid-params', 'clientRequestId (or Idempotency-Key) is required for an MCP tool call', { field: 'clientRequestId' })
+    }
+    const rawArgs = body['args']
+    if (rawArgs !== undefined && (typeof rawArgs !== 'object' || rawArgs === null || Array.isArray(rawArgs))) {
+      throw new ApiError('invalid-params', 'args must be a JSON object', { field: 'args' })
+    }
+    const timeoutMs = typeof body['timeoutMs'] === 'number' && Number.isFinite(body['timeoutMs']) ? body['timeoutMs'] : undefined
+    const generation = typeof body['generation'] === 'number' && Number.isFinite(body['generation']) ? body['generation'] : undefined
+    return {
+      status: 200,
+      body: await this.deps.workbench.callMcpTool(serverId, toolName, {
+        clientRequestId: clientRequestId.trim(),
+        ...rawArgs === undefined ? {} : { args: rawArgs as Readonly<Record<string, unknown>> },
+        ...body['confirm'] === true ? { confirm: true } : {},
+        ...timeoutMs === undefined ? {} : { timeoutMs },
+        ...generation === undefined ? {} : { generation },
+      }),
+    }
+  }
+
+  /** `GET /mcp/servers/:name/diagnostics`. */
+  private mcpDiagnostics(call: Call, serverId: string): Reply {
+    requirePrincipal(call, TICKET_READ_PRINCIPALS)
+    if (this.deps.workbench?.mcpDiagnostics === undefined) {
+      throw new ApiError('internal', 'MCP lifecycle is not configured on this host')
+    }
+    return { status: 200, body: this.deps.workbench.mcpDiagnostics(serverId) }
+  }
+
+  /** Parse a body that may legitimately be absent into a plain object. */
+  private async objectBody(call: Call): Promise<Record<string, unknown>> {
     const raw = await this.body(call)
+    if (raw === undefined) return {}
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new ApiError('invalid-params', 'Request body must be a JSON object', { field: 'body' })
+    }
+    return raw as Record<string, unknown>
+  }
+
+  /**
+   * Validate one MCP server payload. `nameOverride` lets `PUT .../config` bind the
+   * URL's server id so a body cannot rename the entry it is configuring.
+   */
+  private parseMcpServerPayload(raw: unknown, nameOverride?: string): UpsertMcpServerRequest {
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
       throw new ApiError('invalid-params', 'Request body must be a JSON object', { field: 'body' })
     }
     const obj = raw as Record<string, unknown>
-    const name = typeof obj['name'] === 'string' ? obj['name'].trim() : ''
+    const requested = typeof obj['name'] === 'string' ? obj['name'].trim() : ''
+    const name = nameOverride ?? requested
     if (!/^[A-Za-z0-9_-]{1,32}$/u.test(name)) {
       throw new ApiError('invalid-params', 'name must match [A-Za-z0-9_-]{1,32}', { field: 'name' })
+    }
+    if (nameOverride !== undefined && requested !== '' && requested !== nameOverride) {
+      throw new ApiError('invalid-params', 'name in the body must match the server id in the path', { field: 'name' })
     }
     const transport = obj['transport']
     if (transport !== 'stdio' && transport !== 'streamable-http') {
@@ -2481,21 +2662,11 @@ export class Api {
     const args = Array.isArray(obj['args'])
       ? obj['args'].filter((a): a is string => typeof a === 'string')
       : undefined
-    const env = obj['env'] !== null && typeof obj['env'] === 'object' && !Array.isArray(obj['env'])
-      ? Object.fromEntries(
-          Object.entries(obj['env'] as Record<string, unknown>)
-            .filter(([, v]) => typeof v === 'string')
-            .map(([k, v]) => [k, v as string]),
-        )
-      : undefined
-    const headers = obj['headers'] !== null && typeof obj['headers'] === 'object' && !Array.isArray(obj['headers'])
-      ? Object.fromEntries(
-          Object.entries(obj['headers'] as Record<string, unknown>)
-            .filter(([, v]) => typeof v === 'string')
-            .map(([k, v]) => [k, v as string]),
-        )
-      : undefined
-    const created = this.deps.workbench.upsertMcpServer({
+    const env = stringRecord(obj['env'])
+    const headers = stringRecord(obj['headers'])
+    const envRefs = stringRecord(obj['envRefs'])
+    const headerRefs = stringRecord(obj['headerRefs'])
+    return {
       name,
       transport,
       ...(command === undefined ? {} : { command }),
@@ -2503,21 +2674,13 @@ export class Api {
       ...(env === undefined ? {} : { env }),
       ...(url === undefined ? {} : { url }),
       ...(headers === undefined ? {} : { headers }),
+      ...(envRefs === undefined ? {} : { envRefs }),
+      ...(headerRefs === undefined ? {} : { headerRefs }),
       ...(typeof obj['enabled'] === 'boolean' ? { enabled: obj['enabled'] } : {}),
       ...(typeof obj['presetId'] === 'string' && obj['presetId'].trim().length > 0
         ? { presetId: obj['presetId'].trim() }
         : {}),
-    })
-    return { status: 201, body: created }
-  }
-
-  /** `DELETE /mcp/servers/:name`. */
-  private removeMcpServer(call: Call, name: string): Reply {
-    requirePrincipal(call, HUMAN_PRINCIPALS)
-    if (this.deps.workbench?.removeMcpServer === undefined) {
-      throw new ApiError('internal', 'MCP server persistence is not configured on this host')
     }
-    return { status: 200, body: this.deps.workbench.removeMcpServer(name) }
   }
 
   private requireLlm(): LlmManagementPort {
