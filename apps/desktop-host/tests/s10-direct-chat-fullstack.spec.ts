@@ -29,6 +29,12 @@ import { desktopSchedulePort } from '../src/schedule-http.ts'
 import { DesktopPluginHost } from '../src/plugin-host.ts'
 import { loadTaintRuntime, type TaintRuntime } from '../src/taint-runtime.ts'
 
+function isHumanMessageEvent(event: { readonly type: string; readonly data: unknown }): boolean {
+  if (event.type !== 'user/message' || event.data === null || typeof event.data !== 'object' || !('source' in event.data)) return false
+  const source = event.data.source
+  return source !== null && typeof source === 'object' && 'kind' in source && source.kind === 'user'
+}
+
 const FAKE_MODEL: ModelDescriptor = {
   id: 'hy4-preview',
   provider: 'workbuddy',
@@ -990,7 +996,7 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
     expect(toolOutput).not.toContain('another Session file')
     const journal = await harness.directChat.rpcEvents({ address: { kind: 'session', sessionId: SessionId(sessionId) } },
       new AbortController().signal)
-    expect(journal.records.filter(row => row.event.type === 'user/message' && row.event.data.source?.kind === 'user')).toMatchObject([{
+    expect(journal.records.filter(row => isHumanMessageEvent(row.event))).toMatchObject([{
       event: { data: {
         source: { kind: 'user', rpcId: request.requestId, clientTimeZone: 'UTC' },
         content: [
@@ -1115,7 +1121,7 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
       expect(await submit('wake', 'Wake the remaining queue')).toEqual({ accepted: true })
       expect(await reopened.waitRpcSession({ sessionId: id }, signal)).toMatchObject({ reason: 'idle' })
       const journal = await reopened.rpcEvents({ address: { kind: 'session', sessionId: id } }, signal)
-      expect(journal.records.filter(row => row.event.type === 'user/message' && row.event.data.source?.kind === 'user')).toMatchObject([
+      expect(journal.records.filter(row => isHumanMessageEvent(row.event))).toMatchObject([
         { event: { data: { source: { rpcId: 'active' } } } },
         { event: { data: { source: { rpcId: 'retained' }, content: [{ type: 'text', text: 'Edited queued text' }] } } },
         { event: { data: { source: { rpcId: 'wake' } } } },
