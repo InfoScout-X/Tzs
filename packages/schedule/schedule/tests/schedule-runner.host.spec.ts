@@ -22,12 +22,12 @@ const SESSION = brandString<SessionId>('session-a11-target')
 interface FakeMessage { readonly id: string; readonly text: string }
 
 /** Agent double with a controllable idle boundary, so a run can stay "executing" on purpose. */
-function fakeAgent() {
+function fakeAgent(sessionId = SESSION) {
   const inbox = { nextTurn: [] as FakeMessage[], nextStep: [] as FakeMessage[] }
   let release: (() => void) | undefined
   let hold = false
   const agent = {
-    session: { id: SESSION, header: { delegationDepth: 0 } },
+    session: { id: sessionId, header: { delegationDepth: 0 } },
     options: { subagentDepth: 0 },
     status: 'idle' as 'idle' | 'running',
     inbox: {
@@ -71,7 +71,7 @@ interface Harness { readonly service: ScheduleService; readonly ctx: Context; re
  * @param pool - Shared media; pass the same pool to simulate a restart.
  * @param seed - Raw rows written before the domain opens, keyed by table then row key.
  */
-async function harness(pool = new MemoryMediaPool(), seed?: { tasks?: Record<string, unknown>; version?: number }): Promise<Harness> {
+async function harness(pool = new MemoryMediaPool(), seed?: { tasks?: Record<string, unknown>; version?: number; activationError?: Error }): Promise<Harness> {
   if (seed?.version !== undefined) pool.versions.set('schedule', seed.version)
   if (seed?.tasks !== undefined) {
     pool.media.set('schedule', {
@@ -86,7 +86,7 @@ async function harness(pool = new MemoryMediaPool(), seed?: { tasks?: Record<str
   const storageDomain = new DomainFacility(ctx, { backend: 'memory', routes: {} })
   ctx.storage.mount('domain', storageDomain)
   ctx.provide('storageDomain', storageDomain)
-  ctx.provide('sessionPersistence', { stat: async () => ({ id: SESSION }) } as never)
+  ctx.provide('sessionPersistence', { stat: async (id: SessionId) => id === SESSION ? { id, header: { delegationDepth: 0 } } : undefined } as never)
   ctx.provide('sessions', { flush: async () => true } as never)
   ctx.provide('agents', {
     get: (id: string) => agents.get(id),
@@ -97,10 +97,14 @@ async function harness(pool = new MemoryMediaPool(), seed?: { tasks?: Record<str
   // The build also embeds an activation owner (`schedule/resolve-agent`); stand one up over the doubles.
   ctx.on('schedule/resolve-agent', (sessionId: string, next: () => Promise<never>) => {
     const found = agents.get(sessionId)
+    if (found === undefined && seed?.activationError !== undefined) throw seed.activationError
     if (found === undefined) return next()
     return Promise.resolve(found as never)
   })
-  const service = new ScheduleService(ctx, {})
+  if (seed?.activationError !== undefined) {
+    ctx.on('schedule/create-session', async sessionId => { agents.set(sessionId, fakeAgent(sessionId)) })
+  }
+  const service = new ScheduleService(ctx, { embeddedSessionCreation: seed?.activationError !== undefined })
   return { service, ctx, pool }
 }
 
@@ -152,6 +156,38 @@ describe('schedule API and runner', () => {
     const view = await service.view({ id: created.id })
     expect('status' in view && view.status).toBe('ended')
     expect('lastDelivery' in view && view.lastDelivery?.scheduledAt).toBe(at)
+  })
+
+  it('creates a reserved Session when a foreign RemoteError reports that the Session is missing', async () => {
+    const activationError = Object.assign(new Error('not found'), {
+      isDSHRemoteError: true, code: 'session/not-found', details: {},
+    })
+    const { service } = await harness(undefined, { activationError })
+    const task = await service.create({
+      title: 'Cross-bundle timer', prompt: 'Deliver once',
+      timing: { kind: 'after', after_seconds: 1 }, target: { kind: 'new_once' },
+    })
+    if ('code' in task || task.target.kind !== 'new_once') throw new Error('expected a reserved Session')
+    const run = await eventually(async () => {
+      const page = await service.runs({ id: task.id })
+      return 'runs' in page ? page.runs.find(entry => entry.state === 'succeeded') : undefined
+    })
+    expect(run.trigger).toBe('scheduled')
+    expect(agents.get(task.target.sessionId)?.delivered).toHaveLength(1)
+  })
+
+  it('does not create a Session for an unrelated foreign RemoteError', async () => {
+    const activationError = Object.assign(new Error('denied'), {
+      isDSHRemoteError: true, code: 'gateway/bad-request', details: {},
+    })
+    const { service } = await harness(undefined, { activationError })
+    const task = await service.create({
+      title: 'Denied timer', prompt: 'Do not deliver',
+      timing: { kind: 'after', after_seconds: 600 }, target: { kind: 'new_once' },
+    })
+    if ('code' in task || task.target.kind !== 'new_once') throw new Error('expected a reserved Session')
+    await expect(service.run({ id: task.id })).rejects.toBe(activationError)
+    expect(agents.has(task.target.sessionId)).toBe(false)
   })
 
   it('answers a repeated run-now request with the same run and leaves the task armed', async () => {

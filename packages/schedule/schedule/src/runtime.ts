@@ -6,7 +6,7 @@ import type { SessionId as SessionIdType } from '@tzs/session/types'
 import type { Context } from '@tzs/cordis'
 import type { Agent } from '@tzs/agent'
 import { SessionPersistenceNotFoundError } from '@tzs/session-persistence'
-import { RemoteError } from '@tzs/typert-protocol'
+import { RemoteError, remoteErrorOf } from '@tzs/typert-protocol'
 import type {} from '@tzs/session-title'
 import type {} from '@tzs/workspace'
 import {
@@ -658,7 +658,7 @@ export class ScheduleRuntime {
       return await this.activate(sessionId)
     } catch (error: unknown) {
       if (error instanceof SessionPersistenceNotFoundError
-        || (error instanceof RemoteError && error.code === 'session/not-found')) return undefined
+        || remoteErrorOf(error)?.code === 'session/not-found') return undefined
       throw error
     }
   }
