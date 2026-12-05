@@ -29,7 +29,7 @@ writeFileSync(evidenceFile, '')
 
 interface Event { readonly t: number; readonly ev: string; readonly [key: string]: unknown }
 const events: Event[] = []
-let source = 'harness'
+const source = 'harness'
 const record = (event: Omit<Event, 't'>): void => {
   const line = { t: Date.now(), ...event } as Event
   events.push(line)

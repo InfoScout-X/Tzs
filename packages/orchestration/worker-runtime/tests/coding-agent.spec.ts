@@ -260,34 +260,39 @@ describe('CodingAgentSessionAdapter end-to-end with WorkerRuntime, Engine, and A
       observedEvents.push(ev.kind)
     })
 
-    // Drain launch -> coding turn -> memory-consolidate
-    await effects.drain()
-    await effects.drain()
-    unsub()
-    expect(runStore.subscriberCount(ticketId)).toBe(0)
+    try {
+      // The launch effect admits the Worker; terminal reap proves its detached turn finished.
+      await effects.drain()
+      await expect.poll(() => runtime.lastStopResult(ticketId), { timeout: 5_000 }).toBeDefined()
+      // The completed turn has now enqueued memory consolidation.
+      await effects.drain()
+      unsub()
+      expect(runStore.subscriberCount(ticketId)).toBe(0)
 
-    expect(readFileSync(join(workspace, 'App.java'), 'utf8')).toContain('"updated"')
+      expect(readFileSync(join(workspace, 'App.java'), 'utf8')).toContain('"updated"')
 
-    const ticket = engine.ticket(ticketId)
-    expect(ticket.assignments.at(-1)?.report?.state).toBe('ready')
-    expect(ticket.assignments.at(-1)?.report?.summary).toContain('Updated App.java')
+      const ticket = engine.ticket(ticketId)
+      expect(ticket.assignments.at(-1)?.report?.state).toBe('ready')
+      expect(ticket.assignments.at(-1)?.report?.summary).toContain('Updated App.java')
 
-    expect(observedEvents).toContain('run-started')
-    expect(observedEvents).toContain('tool-start')
-    expect(observedEvents).toContain('tool-end')
-    expect(observedEvents).toContain('run-finished')
+      expect(observedEvents).toContain('run-started')
+      expect(observedEvents).toContain('tool-start')
+      expect(observedEvents).toContain('tool-end')
+      expect(observedEvents).toContain('run-finished')
 
-    const persistedEvents = runStore.listEvents(ticketId)
-    expect(persistedEvents.length).toBeGreaterThanOrEqual(6)
+      const persistedEvents = runStore.listEvents(ticketId)
+      expect(persistedEvents.length).toBeGreaterThanOrEqual(6)
 
-    // Verify AME memory captured and consolidated the episode
-    const stats = memory.stats()
-    expect(stats.episodes).toBe(1)
-    expect(stats.active).toBeGreaterThanOrEqual(1)
-
-    runStore.close()
-    memory.close()
-    store.close()
+      // Verify AME memory captured and consolidated the episode
+      const stats = memory.stats()
+      expect(stats.episodes).toBe(1)
+      expect(stats.active).toBeGreaterThanOrEqual(1)
+    } finally {
+      unsub()
+      runStore.close()
+      memory.close()
+      store.close()
+    }
   })
 
   it('recovers from 11115 context overflow via ContextForge compaction and supports mid-run steer & cancel', async () => {

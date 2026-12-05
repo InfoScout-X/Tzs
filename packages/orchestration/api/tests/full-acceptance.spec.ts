@@ -475,8 +475,9 @@ describe('§12.1 Golden Samples A–H through full startHost composition', () =>
     })
     await h.host.effects.idle()
 
+    // The completed launch effect records admission, not detached turn completion.
+    await expect.poll(() => h.runtime.lastStopResult(ticketId), { timeout: 5_000 }).toBeDefined()
     const stopResult = h.runtime.lastStopResult(ticketId)
-    expect(stopResult).toBeDefined()
     expect(stopResult?.converged).toBe(true)
     expect(stopResult?.residuals).toHaveLength(0)
     expect(h.backgroundReaps).toContain(`killJobs:${ticketId}`)

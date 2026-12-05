@@ -870,7 +870,7 @@ describe('@tzs/desktop-host child-process E2E', () => {
 
     const { url: origin, token } = urlMsg
 
-    // 3. Ticket lifecycle: POST /triggers -> GET /tickets -> GET /tickets/{id} -> POST /tickets/{id}/decide (accept).
+    // A freshly ingested ticket has no verified delivery: acceptance must be refused.
     const triggerRes = await apiFetch(origin, token, '/api/v1/triggers', {
       method: 'POST',
       body: JSON.stringify({
@@ -910,13 +910,12 @@ describe('@tzs/desktop-host child-process E2E', () => {
       method: 'POST',
       body: JSON.stringify({ action: 'accept' }),
     })
-    expect(decideRes.status).toBe(200)
-    const decideBody = (await decideRes.json()) as {
-      readonly decision: string
-      readonly ticketStage: { readonly stage: string }
-    }
-    expect(decideBody.decision).toBe('accept')
-    expect(decideBody.ticketStage.stage).toBe('ended')
+    const refusal: unknown = await decideRes.json()
+    expect(decideRes.status, JSON.stringify(refusal)).toBe(409)
+    expect(refusal).toMatchObject({ error: { code: 'TICKET_ACCEPTANCE_NOT_READY' } })
+    const afterDecision = await apiFetch(origin, token, `/api/v1/tickets/${ticketId}`)
+    expect(afterDecision.status).toBe(200)
+    expect(await afterDecision.json()).not.toMatchObject({ stage: { stage: 'ended' } })
 
     // 4. §8.9 Memory search: 2-char Chinese query (200) and empty query (400 empty-query).
     const searchOkRes = await apiFetch(

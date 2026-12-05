@@ -270,7 +270,9 @@ describe('Slice S8: SuperAgent ReactLoopWorkerAdapter + Dual-Mode Isolation + Wi
         }
       })
 
+      // Admission does not wait for the detached Worker or the memory it queues.
       await effects.drain()
+      await expect.poll(() => runtime.lastStopResult(ticketId), { timeout: 5_000 }).toBeDefined()
       await effects.drain()
 
       expect(readFileSync(join(workspace, 'Main.ts'), 'utf8')).toContain('"unified-react-loop"')

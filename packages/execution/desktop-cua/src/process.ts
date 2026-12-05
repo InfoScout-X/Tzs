@@ -26,7 +26,6 @@ export const runDesktopProcess: DesktopProcessRunner = async request => {
     let size = 0
     let failed = false
     let settled = false
-    let timer: NodeJS.Timeout | undefined
     const chunks: Buffer[] = []
     const kill = () => { child.kill('SIGKILL') }
     const fail = () => {
@@ -36,7 +35,7 @@ export const runDesktopProcess: DesktopProcessRunner = async request => {
     const settle = (finish: () => void) => {
       if (settled) return
       settled = true
-      if (timer !== undefined) clearTimeout(timer)
+      clearTimeout(timer)
       request.signal.removeEventListener('abort', onAbort)
       finish()
     }
@@ -45,7 +44,7 @@ export const runDesktopProcess: DesktopProcessRunner = async request => {
       kill()
       settle(() => { reject(new DesktopCuaError('killed')) })
     }
-    timer = setTimeout(fail, request.timeoutMs ?? 15_000)
+    const timer = setTimeout(fail, request.timeoutMs ?? 15_000)
     request.signal.addEventListener('abort', onAbort, { once: true })
     if (request.signal.aborted) onAbort()
     child.on('error', fail)
