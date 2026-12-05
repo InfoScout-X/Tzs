@@ -5,9 +5,10 @@
  * paths are pinned here: canonical variables win, legacy names still work, and a
  * missing or wrong location fails with a message that names the variable to set.
  */
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   assembleWinUnpacked,
@@ -69,6 +70,95 @@ it('walks the payload root it is given so a short root can be substituted', () =
 it('only reports a too-deep payload when a path really is too long', () => {
   expect(exceedsMaxPayloadPath(tempDir())).toBe(false)
 })
+
+it.skipIf(process.platform !== 'win32' || process.env['TZS_MAKENSIS_PATH'] === undefined)(
+  'preserves foreign shell entries when installing and uninstalling a side-by-side copy',
+  () => {
+    const makensis = process.env['TZS_MAKENSIS_PATH']
+    if (makensis === undefined) throw new Error('Set TZS_MAKENSIS_PATH')
+    const root = tempDir()
+    const payload = join(root, 'payload')
+    const desktop = join(root, 'desktop')
+    const menu = join(root, 'menu')
+    const primary = join(root, 'primary')
+    const side = join(root, 'side')
+    const installer = join(root, 'fixture.exe')
+    const nsi = join(root, 'fixture.nsi')
+    const regPath = `Software\\TzsQaNsis-${basename(root)}`
+    const key = `HKCU\\${regPath}`
+    for (const dir of [payload, desktop, menu]) mkdirSync(dir)
+    writeFileSync(join(payload, 'Tzs.exe'), 'test payload')
+
+
+    // Only fixture paths and a unique test registry key are touched.
+    const fixture = renderNsisScript('0.2.0', payload)
+      .replace(/^OutFile ".*"$/m, `OutFile "${installer}"`)
+      .replace(/^!define UNINST_KEY ".*"$/m, `!define UNINST_KEY "${regPath}"`)
+      .replace(/^InstallDir ".*"$/m, `InstallDir "${primary}"`)
+      .replaceAll('$DESKTOP', desktop)
+      .replaceAll('$SMPROGRAMS', menu)
+    expect(fixture).not.toMatch(/\$(?:DESKTOP|SMPROGRAMS|LOCALAPPDATA)|CurrentVersion\\Uninstall/u)
+    writeFileSync(nsi, fixture)
+
+    const runNsis = (exe: string, lastArg: string) => execFileSync(exe, ['/S', lastArg], {
+      timeout: 30_000, windowsHide: true, windowsVerbatimArguments: true, stdio: 'pipe',
+    })
+    const shortcuts = [
+      join(desktop, 'Tzs.lnk'), join(menu, 'Tzs', 'Tzs.lnk'), join(menu, 'Tzs', 'Uninstall Tzs.lnk'),
+    ]
+    const lookup = () => spawnSync('reg.exe', ['query', key, '/v', 'InstallLocation'], {
+      timeout: 30_000, windowsHide: true, encoding: 'utf8',
+    })
+    const clear = () => spawnSync('reg.exe', ['delete', key, '/f'], {
+      timeout: 30_000, windowsHide: true, stdio: 'ignore',
+    })
+    const install = (dir: string) => runNsis(installer, '/D=' + dir)
+    const uninstall = (dir: string) => runNsis(join(dir, 'Uninstall Tzs.exe'), '_?=' + dir)
+
+    try {
+      execFileSync(makensis, ['/V2', nsi], { timeout: 30_000, windowsHide: true, stdio: 'pipe' })
+      install(primary)
+      expect(lookup().stdout).toContain(primary)
+      const originalLinks = shortcuts.map(path => readFileSync(path))
+      const assertOriginalLinks = () => {
+        expect(shortcuts.map(path => readFileSync(path))).toEqual(originalLinks)
+      }
+      install(side)
+      expect(existsSync(join(side, 'Tzs.exe'))).toBe(true)
+      expect(lookup().stdout).toContain(primary)
+      assertOriginalLinks()
+      const ownerFile = join(side, '.tzs-install.ini')
+      const owner = readFileSync(ownerFile)
+      rmSync(ownerFile)
+      expect(() => uninstall(side)).toThrow()
+      expect(existsSync(join(side, 'Tzs.exe'))).toBe(true)
+      assertOriginalLinks()
+      writeFileSync(ownerFile, owner)
+      uninstall(side)
+      expect(existsSync(join(side, 'Tzs.exe'))).toBe(false)
+      expect(lookup().stdout).toContain(primary)
+      assertOriginalLinks()
+
+      // Foreign links alone also prevent an unregistered side copy taking over.
+      expect(clear().status).toBe(0)
+      install(side)
+      expect(lookup().status).toBe(1)
+      assertOriginalLinks()
+      uninstall(side)
+      assertOriginalLinks()
+
+      // The original path can still register/upgrade itself and uninstall its own links.
+      install(primary)
+      expect(lookup().stdout).toContain(primary)
+      uninstall(primary)
+      expect(lookup().status).toBe(1)
+      expect(shortcuts.map(path => existsSync(path))).toEqual([false, false, false])
+    } finally {
+      clear()
+    }
+  },
+  120_000,
+)
 
 const requiredPayload = [
   ['apps/desktop/build/icon.ico', 'icon.ico'],
