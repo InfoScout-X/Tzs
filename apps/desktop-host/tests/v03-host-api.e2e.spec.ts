@@ -197,12 +197,16 @@ it.each(['SUCCESS', 'DENIED', 'MISSING'] as const)('G-SA-%s: verifies the declar
   })
   const currentRevision = Number(review['revision'])
   await json(await decide(currentRevision - 1, 'stale-verdict'), 409)
-  const first = await json(await decide(currentRevision, 'qa-verdict'), eligible ? 200 : 409)
   if (eligible) {
-    await expect(decide(currentRevision, 'qa-verdict').then(response => json(response))).resolves.toEqual(first)
+    const [first, duplicate] = await Promise.all([
+      decide(currentRevision, 'qa-verdict').then(response => json(response)),
+      decide(currentRevision, 'qa-verdict').then(response => json(response)),
+    ])
+    expect(duplicate).toEqual(first)
     expect((await json(await restarted.call(ticket)))['outcome']).toBe('completed')
   } else {
-    expect(first['error']).toMatchObject({ code: 'TICKET_ACCEPTANCE_NOT_READY' })
+    const refusal = await json(await decide(currentRevision, 'qa-verdict'), 409)
+    expect(refusal['error']).toMatchObject({ code: 'TICKET_ACCEPTANCE_NOT_READY' })
     expect((await json(await restarted.call(ticket)))['outcome']).toBeUndefined()
   }
 
