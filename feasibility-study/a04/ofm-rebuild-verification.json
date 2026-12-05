@@ -1,0 +1,55 @@
+{
+  "source": "D:\\DeepSeek_Harness_tools\\plugins\\dsh-our-free-model-main\\dsh-our-free-model-main",
+  "out": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\a04-ofm-rebuild",
+  "package": "dsh-our-free-model",
+  "version": "2.8.0",
+  "listedFromOfficialManifest": 77,
+  "reconstructed": 77,
+  "reconstructedDigest": "ee0e9bbb20b149385dbef7a7c4e740707d2be13431112e56c7e77d8d5ce2789f",
+  "clean": {
+    "ok": true,
+    "checked": 77,
+    "issues": 0
+  },
+  "tampered": {
+    "ok": false,
+    "issues": [
+      {
+        "kind": "hash-mismatch",
+        "path": "src/http.js",
+        "expected": "29c0f69afdb065009de4069cb0a5fc2b2dc292b827b7ef08519cf1f6cab489ab",
+        "actual": "3eb846f2c448cea95af9c8865769cb46a0471232359cd6986fc7032ace6b2139"
+      }
+    ],
+    "message": "Plugin package integrity check failed; enablement blocked: hash mismatch for 1 file(s): src/http.js (77 listed file(s), manifest tzs.integrity.json)"
+  },
+  "removed": {
+    "ok": false,
+    "issues": [
+      {
+        "kind": "missing-file",
+        "path": "src/http.js",
+        "expected": "29c0f69afdb065009de4069cb0a5fc2b2dc292b827b7ef08519cf1f6cab489ab"
+      }
+    ],
+    "message": "Plugin package integrity check failed; enablement blocked: missing 1 file(s): src/http.js (77 listed file(s), manifest tzs.integrity.json)"
+  },
+  "installedAgainstReconstructed": {
+    "dir": "D:\\Tzs\\local-plugins\\dsh-our-free-model",
+    "missing": [
+      "icon.svg",
+      "LICENSE",
+      "src/engine-parts/win32-x64.000.part",
+      "src/engine-parts/win32-x64.001.part",
+      "src/engine-parts/win32-x64.002.part",
+      "src/engine-parts/win32-x64.003.part",
+      "src/engine-parts/win32-x64.004.part",
+      "src/engine-parts/win32-x64.005.part",
+      "src/engine-parts/win32-x64.006.part"
+    ],
+    "mismatched": [
+      "package.json"
+    ]
+  },
+  "checkedAt": "2026-12-05T04:05:57.178Z"
+}

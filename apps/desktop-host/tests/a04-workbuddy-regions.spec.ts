@@ -169,7 +169,7 @@ async function save(origin: string, value: unknown, signal?: AbortSignal): Promi
 }
 
 describe('A04 WorkBuddy regions save', () => {
-  it('reproduces the missing settings namespace that refuses a regions save', async () => {
+  it('saves a nested region map and reads it back after a Host restart', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'tzs-a04-regions-'))
     cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
     const first = await boot(dir)
@@ -189,13 +189,19 @@ describe('A04 WorkBuddy regions save', () => {
     }
 
     const response = await save(origin, { cn, global })
-    // Reproduced 2026-12-05 on deb8cb1: an external plugin fiber is mounted outside the profile
-    // Loader entry tree, so `configEditor.entries()` never yields it and the settings service
-    // cannot resolve the namespace. `__save` therefore answers 503 before any schema check.
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ ok: true })
+
     const namespaces = first.settings.describe().map(row => row.ns)
-    expect(namespaces.some(ns => ns.includes('workbuddy'))).toBe(false)
-    expect(response.status).toBe(503)
-    expect(await response.text()).toContain('namespace missing')
+    expect(namespaces.some(ns => ns.includes('workbuddy'))).toBe(true)
+    const live = first.settings.describe().find(row => row.ns.includes('workbuddy'))
+    expect(live?.value['regions']).toMatchObject({ cn, global })
+
+    // Restart the Host on the same profile: the saved map must come back from storage.
+    await first.host.dispose()
+    const second = await boot(dir)
+    const reopened = second.settings.describe().find(row => row.ns.includes('workbuddy'))
+    expect(reopened?.value['regions']).toEqual({ cn, global })
   })
 
   it('refuses to enable an unapproved package, so the save route never answers', async () => {

@@ -398,7 +398,16 @@ export interface ExternalPluginHostLoaderOptions {
   /** Extra anchor module URLs for `@deepseek-ai/*` -> `@tzs/*` singleton resolution. */
   readonly anchorURLs?: readonly string[]
   /** Optional initial config resolver by `(pluginId, packageName)` before defaults are applied. */
-  readonly resolveInitialConfig?: (id: string, packageName: string) => Record<string, unknown> | undefined
+  readonly resolveInitialConfig?: (id: string, packageName: string) =>
+    Record<string, unknown> | undefined | Promise<Record<string, unknown> | undefined>
+  /** Publish a loaded plugin fiber as an addressable settings row: external plugins are mounted
+   * outside the profile Loader tree and own no entry the settings service could address. */
+  readonly registerConfigEntry?: (entry: {
+    id: string
+    name: string
+    config: Record<string, unknown>
+    fiber: Fiber
+  }) => void
 }
 
 /** Options controlling one {@link ExternalPluginHostLoader.load} invocation. */
@@ -716,7 +725,7 @@ export class ExternalPluginHostLoader {
       }
 
       const configSchema = extractPluginConfigSchema(loadedMod, pluginExport)
-      const baseExplicit = loadOptions.config ?? this.options.resolveInitialConfig?.(entry.id, entry.name) ?? {}
+      const baseExplicit = loadOptions.config ?? await this.options.resolveInitialConfig?.(entry.id, entry.name) ?? {}
       const resolvedConfig = resolveInitialPluginConfig(configSchema, baseExplicit)
 
       fiber = this.options.hostContext.plugin(pluginExport, resolvedConfig)
@@ -733,6 +742,14 @@ export class ExternalPluginHostLoader {
       const addedRoutes = (this.options.webServer?.listRoutes() ?? [])
         .filter(r => !beforeRoutes.has(`${r.kind}:${r.path}`))
         .map(r => r.path)
+
+      const loadedFiber = fiber as Fiber
+      this.options.registerConfigEntry?.({
+        id: entry.id,
+        name: entry.name ?? entry.id,
+        config: resolvedConfig,
+        fiber: loadedFiber,
+      })
 
       return setRecord(
         {

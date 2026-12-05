@@ -522,6 +522,21 @@ export class DesktopPluginHost {
         hostContext: hostCtx.extend({ loader: undefined }),
         ...(capturedWebServer === undefined ? {} : { webServer: capturedWebServer }),
         availableServices: ['commands', 'agents', 'tools', 'llm', 'webServer', 'typert', 'remoteAccess', 'typertGateway', 'settings'],
+        // External plugin settings live beside the profile (they can never be composed into its
+        // patch), so a restart resolves the same stored row instead of schema defaults.
+        resolveInitialConfig(id) {
+          return hostCtx.configEditor.externalConfig(id)
+        },
+        // The plugin fiber is mounted outside the Loader tree; adopt it so `settings.describe()`
+        // publishes its schema and `settings.mutate()` can write the stored row.
+        registerConfigEntry({ id, name, config, fiber }) {
+          hostCtx.configEditor.adopt({
+            id,
+            options: { id, name, config },
+            fiber,
+            parent: { tree: { ctx: fiber.ctx } },
+          } as never)
+        },
         anchorURLs: [import.meta.url],
       })
 
