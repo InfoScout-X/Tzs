@@ -93,6 +93,7 @@ import type {
 import { discoverBrowserExecutable } from '@tzs/browser-use'
 import { TokenCalibrator, createCompactionSnapshotPolicy } from '@tzs/context-forge'
 import { ApiError, workerSessionId } from '@tzs/contracts'
+import type {} from '@tzs/schedule'
 import type { FileReferenceCandidate } from '@tzs/file-reference/types'
 import { WorkspaceFileSearch } from '@tzs/file-reference-local'
 import {
@@ -1452,6 +1453,16 @@ export class DirectChatService {
     const live = this.sessions.get(sessionId)
     if (live === undefined || live.deleting) rejectNotFound(address)
     return this.resolveOwnedRpcAgent(await this.rpcHistoryScope(address, live.historyLifetime.signal))
+  }
+
+  /** Admit a scheduled reminder through the same guarded turn path as an interactive prompt. */
+  async enqueueScheduleMessage(agent: Agent, message: UserMessage): Promise<void> {
+    const sessionId = agent.session.id
+    const live = this.sessions.get(sessionId)
+    if (live === undefined || live.deleting || live.handle?.agent !== agent) {
+      rejectNotFound({ kind: 'session', sessionId })
+    }
+    await this.deliverRpcPrompt(live, agent, message, async () => { agent.followup(message) }, live.historyLifetime.signal)
   }
 
   private async resolveOwnedRpcAgent(scope: { runtime: Context; owner: LiveDirectSession; signal: AbortSignal }): Promise<Agent> {
@@ -3453,7 +3464,8 @@ export class DirectChatService {
                   })
                   .catch(() => {})
               }
-            } else if (event.type === 'user/message' && event.data.source.kind === 'user' && 'rpcId' in event.data.source) {
+            } else if (event.type === 'user/message' && (event.data.source.kind === 'schedule'
+              || (event.data.source.kind === 'user' && 'rpcId' in event.data.source))) {
               const text = event.data.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n')
               if (rec.messageCount === 0 && (rec.title === 'New Chat' || rec.title === '新对话') && text.length > 0) {
                 rec.title = deriveAutoTitle(text)

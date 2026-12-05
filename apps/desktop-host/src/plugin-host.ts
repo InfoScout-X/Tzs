@@ -74,6 +74,11 @@ import * as nativeToolExecutor from '@tzs/tool-executor-native'
 import { ToolsService } from '@tzs/tools'
 import { validateTypertManifest } from '@tzs/typert-loader'
 import { TypertRegistry } from '@tzs/typert-registry'
+import ScheduleService from '@tzs/schedule'
+import { TYPERT as scheduleDescriptors } from '@tzs/schedule/typert'
+import Storage from '@tzs/storage'
+import * as storageJson from '@tzs/storage-json'
+import * as storageDomain from '@tzs/storage-domain'
 import { mountDesktopSessionRpc } from './session-rpc.ts'
 import { readCapabilities, type CapabilityReport } from './capability-manifest.ts'
 import type { DirectChatService } from './direct-chat.ts'
@@ -156,6 +161,7 @@ export class DesktopPluginHost {
   private sessions: DirectChatService | undefined
   private bootPromise: Promise<ExternalPluginHostLoader> | undefined
   private disposed = false
+  private stopScheduleFiber: (() => Promise<void>) | undefined
 
   /**
    * @param stateDir Host state directory.
@@ -180,6 +186,43 @@ export class DesktopPluginHost {
     await sessions.recoverRpcForks()
     await mountDesktopSessionRpc(this.ctx, sessions)
     this.sessions = sessions
+    if (this.ctx.get('schedule') === undefined) {
+      const stateDir = resolve(this.stateDir)
+      await this.ctx.plugin(Storage)
+      await this.ctx.plugin(storageJson, { root: join(stateDir, 'domains') })
+      await this.ctx.plugin(storageDomain, { backend: 'json' })
+      await this.ctx.plugin({
+        name: 'desktop-schedule-activation',
+        apply(ctx) {
+          ctx.on('schedule/resolve-agent', sessionId => sessions.resolveRpcAgent(sessionId))
+          ctx.on('schedule/enqueue', (agent, message) => sessions.enqueueScheduleMessage(agent, message))
+          ctx.on('schedule/create-session', async (sessionId, spec) => {
+            await sessions.createRpcSession({
+              sessionId,
+              cwd: spec.cwd ?? stateDir,
+              ...(spec.agentPreset === undefined ? {} : { agentPreset: spec.agentPreset }),
+            })
+          })
+        },
+      })
+      const schedule = await this.ctx.plugin(ScheduleService, { embeddedSessionCreation: true })
+      this.stopScheduleFiber = async () => { await schedule.dispose() }
+      this.ctx.typert.register(validateTypertManifest('@tzs/schedule', scheduleDescriptors))
+    }
+  }
+
+  /** Stop admission and timers before disposing the Direct Chat Sessions they target. */
+  async stopSchedule(): Promise<void> {
+    const stop = this.stopScheduleFiber
+    this.stopScheduleFiber = undefined
+    await stop?.()
+  }
+
+  /** Durable Schedule service shared by native Remote and desktop HTTP. */
+  get schedule(): ScheduleService {
+    const schedule = this.ctx?.get('schedule')
+    if (schedule === undefined) throw new ApiError('internal', 'Desktop Schedule is not started')
+    return schedule
   }
 
   /**

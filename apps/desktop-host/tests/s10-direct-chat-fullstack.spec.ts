@@ -25,6 +25,7 @@ import * as sessionPersistenceSqlite from '@tzs/session-persistence-sqlite'
 import { sessionLayout, TurnCheckpointRecorder } from '@tzs/turn-checkpoint'
 import { AgentRunStore, type CodingAgentLlmPort } from '@tzs/worker-runtime'
 import { DirectChatService, type DirectChatServiceOptions } from '../src/direct-chat.ts'
+import { desktopSchedulePort } from '../src/schedule-http.ts'
 import { DesktopPluginHost } from '../src/plugin-host.ts'
 import { loadTaintRuntime, type TaintRuntime } from '../src/taint-runtime.ts'
 
@@ -163,6 +164,7 @@ function makeHarness(
 
     const pluginHost = sessionRpc ? new DesktopPluginHost(stateDir) : undefined
     const host = await startHost({
+      ...(pluginHost === undefined ? {} : { schedule: desktopSchedulePort(() => pluginHost.schedule, () => directChat.port.listSchedules()) }),
       stateDirectory: stateDir,
       spillDirectory: spillDir,
       activeSessions: () => directChat.countActiveSessions(),
@@ -205,6 +207,7 @@ function makeHarness(
       cleanup: async () => {
         detachWs()
         await detachRemote?.()
+        await pluginHost?.stopSchedule()
         await directChat.dispose()
         await host.shutdown()
         await pluginHost?.dispose()
@@ -223,6 +226,69 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
       const fn = cleanups.pop()!
       await fn()
     }
+  })
+
+  it('routes Schedule CRUD and run-now through the desktop Host and delivers through Direct Chat', async () => {
+    const harness = await makeHarness(async function* () {
+      yield { type: 'text-delta', text: 'schedule-fixture-complete' }
+      yield { type: 'finish', finishReason: 'stop' }
+    }, true)
+    cleanups.push(harness.cleanup)
+    const path = '/api/v1/schedules'
+    await harness.directChat.port.createSchedule({
+      name: 'Old rule', prompt: 'Should never execute on upgrade', workspaceDir: harness.workspaceDir,
+      cron: '* * * * *',
+    })
+    const legacy = await apiJson(harness, 'GET', path)
+    expect(legacy.data).toMatchObject({ items: [], invalidItems: [{ title: 'Old rule', migrationError: expect.any(String) }] })
+    const unauthorized = await fetch(harness.baseUrl + path, { headers: { 'x-tzs-request': '1' } })
+    expect(unauthorized.status).toBe(401)
+    expect((await apiJson(harness, 'POST', path, {
+      title: 'bad', prompt: 'fixture', cron: '* * * * *', runAt: '2030-01-01T00:00:00Z',
+    })).status).toBe(400)
+    const created = await apiJson<{ id: string; updatedAt: string }>(harness, 'POST', path, {
+      title: 'Desktop fixture', prompt: 'Return a plain text response without tools.',
+      timing: { kind: 'after', after_seconds: 600 },
+    })
+    expect(created.status, JSON.stringify(created.data)).toBe(201)
+    const task = path + '/' + created.data.id
+    const paused = await apiJson<{ updatedAt: string; status: string }>(harness, 'POST', task + '/pause', {
+      expectedUpdatedAt: created.data.updatedAt,
+    })
+    expect(paused.status).toBe(200)
+    expect(paused.data.status).toBe('paused')
+    expect((await apiJson(harness, 'POST', task + '/resume', { expectedUpdatedAt: created.data.updatedAt })).status).toBe(409)
+    const input = { clientRequestId: 'same-run' }
+    const first = await apiJson(harness, 'POST', task + '/run-now', input)
+    expect(first.status, JSON.stringify(first.data)).toBe(200)
+    expect((await apiJson(harness, 'POST', task + '/run-now', input)).status).toBe(200)
+    await expect.poll(() => harness.requests.length).toBe(1)
+    await expect.poll(async () => {
+      const history = await apiJson(harness, 'GET', task + '/runs')
+      expect(history.status).toBe(200)
+      return history.data
+    }).toMatchObject({ runs: [{ trigger: 'run-now', state: 'succeeded' }] })
+    const list = await apiJson<{ items: { id: string; status: string }[] }>(harness, 'GET', path + '?active=false')
+    expect(list.data.items).toMatchObject([{ id: created.data.id, status: 'paused' }])
+    expect((await apiJson(harness, 'DELETE', task)).status).toBe(200)
+    expect((await apiJson(harness, 'GET', task + '/runs')).status).toBe(404)
+    const remote = await apiJson(harness, 'POST', '/api/schedule/catalog', {
+      type: 'client-request', rpcId: 'schedule-catalog', method: 'schedule/catalog', payload: { args: {} },
+    })
+    expect(remote.status, JSON.stringify(remote.data)).toBe(200)
+    expect(remote.data).toMatchObject({ result: { ok: true } })
+
+    const timed = await apiJson<{ id: string }>(harness, 'POST', path, {
+      title: 'Timer fixture', prompt: 'Return a plain text response without tools.',
+      timing: { kind: 'after', after_seconds: 2 },
+    })
+    expect(timed.status).toBe(201)
+    const timedPath = path + '/' + timed.data.id
+    await expect.poll(async () => {
+      const history = await apiJson(harness, 'GET', timedPath + '/runs')
+      return history.data
+    }, { timeout: 8_000 }).toMatchObject({ runs: [{ trigger: 'scheduled', state: 'succeeded' }] })
+    expect(harness.requests).toHaveLength(2)
   })
 
   it('checkpoints file writes, rolls back and redoes, and pages the same durable session history', async () => {

@@ -601,6 +601,13 @@ export function createLlmManagementPort(
 }
 
 /** What the routes need from the process around them. */
+/** Adapter for the durable desktop Schedule service; HTTP owns authentication and body limits. */
+export interface ScheduleManagementPort {
+  list(query: URLSearchParams): Promise<unknown>
+  create(body: unknown): Promise<unknown>
+  action(id: string, action: 'edit' | 'delete' | 'pause' | 'resume' | 'run-now' | 'runs', body: unknown, query: URLSearchParams): Promise<unknown>
+}
+
 export interface ApiDeps {
   /** The single writer (`§3.7`), narrowed to the commands the wire may issue. */
   readonly engine: Pick<
@@ -639,6 +646,7 @@ export interface ApiDeps {
   readonly onTicketStopped?: (ticketId: string) => Promise<void> | void
   /** Optional §6.2 Direct Chat, Attachment, PTY, Browser, LSP, and Schedule port. */
   readonly directChat?: DirectChatPort
+  readonly schedule?: ScheduleManagementPort
   readonly v03?: V03ManagementPort
   /** Optional `§14.2/G1` readiness report; absent means `/capabilities` answers `503`. */
   readonly capabilities?: () => unknown
@@ -1501,6 +1509,37 @@ export class Api {
     }
     if (first === 'lsp' && second === 'status' && third === undefined && call.method === 'GET') {
       return this.getLspStatus(call)
+    }
+    if (first === 'schedules' && this.deps.schedule !== undefined) {
+      const schedule = this.deps.schedule
+      if (second === undefined && call.method === 'GET') {
+        requirePrincipal(call, TICKET_READ_PRINCIPALS)
+        return { status: 200, body: await schedule.list(call.query) }
+      }
+      if (second === undefined && call.method === 'POST') {
+        requirePrincipal(call, HUMAN_PRINCIPALS)
+        return { status: 201, body: await schedule.create(await this.body(call)) }
+      }
+      if (second !== undefined && fourth === undefined) {
+        const id = safeDecodeSegment(second, 'scheduleId')
+        if (third === 'runs' && call.method === 'GET') {
+          requirePrincipal(call, TICKET_READ_PRINCIPALS)
+          return { status: 200, body: await schedule.action(id, 'runs', undefined, call.query) }
+        }
+        if (third === undefined && call.method === 'PATCH') {
+          requirePrincipal(call, HUMAN_PRINCIPALS)
+          return { status: 200, body: await schedule.action(id, 'edit', await this.body(call), call.query) }
+        }
+        if (third === undefined && call.method === 'DELETE') {
+          requirePrincipal(call, HUMAN_PRINCIPALS)
+          return { status: 200, body: await schedule.action(id, 'delete', undefined, call.query) }
+        }
+        if ((third === 'pause' || third === 'resume' || third === 'run-now') && call.method === 'POST') {
+          requirePrincipal(call, HUMAN_PRINCIPALS)
+          return { status: 200, body: await schedule.action(id, third, await this.body(call), call.query) }
+        }
+      }
+      throw new ApiError('not-found', 'Schedule endpoint not found')
     }
     if (first === 'schedules') {
       if (second === undefined && call.method === 'GET') return this.listSchedules(call)

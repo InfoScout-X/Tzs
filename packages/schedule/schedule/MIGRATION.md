@@ -1,6 +1,6 @@
 # Schedule v3：迁移、回滚与接线请求
 
-本文件属于 A11「自动化 Schedule 与运行历史」任务，记录 `@tzs/schedule` 从 v2 到 v3 的持久化变化、回滚办法，以及尚未接线（由唯一集成人合入）的部分。
+本文件属于 A11「自动化 Schedule 与运行历史」任务，记录 `@tzs/schedule` 从 v2 到 v3 的持久化变化、回滚办法，以及桌面 Host 集成。
 
 ## 1. 持久化变化（v2 → v3）
 
@@ -30,41 +30,16 @@ v3 的 `runs` 是新增表，任务行没有改写；但旧 Host（v2 描述符�
 - **删除/取消**：删除前把该任务 `queued`/`running` 的 run 记为 `cancelled` 并删除其 run 行。已投递的消息仍在目标 Session 中——Host 只记录取消，**不声称撤销已发生的副作用**。
 - **状态可证明范围**：`succeeded` 只代表“投递被 Session 持久化确认，且目标 Agent 到达 whole-agent idle”（`completion: turn-idle`；不观察 turn 的 `new` 目标为 `delivery-ack`）。turn 内部工具/模型失败不会表现为拒绝，因此不据此判 `failed`。
 
-## 4. 接线请求（交唯一集成人）
+## 4. Desktop Host integration
 
-### 4.1 Host 注册（“无法加载任务”的根因）
+- The installed Host mounts the storage hub, JSON backend and schedule domain under its isolated state directory (\`domains/schedule\`), and registers the native \`schedule/*\` manifest. It stops the runner before tearing down its Direct Chat Sessions.
+- Both timed and manual jobs use the target Session's existing Direct Chat turn admission (tool permissions, approval, capacity and cancellation), and acknowledge through that Session's owning store. Jobs with no explicit workspace use the Host state directory; an explicit cwd goes through the existing Direct Chat workspace validation.
+- Authenticated HTTP at \`/api/v1/schedules\` uses that same service for list/create/edit/delete/pause/resume/run-now/runs. Only human principals may mutate. Conflicting or in-flight writes return 409, missing records return 404, and invalid timing or cursors return 400. Legacy \`cron\` and \`runAt\` input remain mutually exclusive and cannot be combined with typed \`timing\`.
+- Former HTTP-only \`tzs_direct_schedules\` settings remain unchanged and are visible as disabled legacy entries requiring explicit recreation. They are never armed on upgrade because the old Host had no executor. This is separate from the durable v1/v2 schedule-domain migration above.
+- The frontend keeps scheduled tasks, queue metrics and Watchdog findings in separate loading and failure boundaries.
 
-`apps/desktop-host` 目前没有注册 `@tzs/schedule`，因此客户端 `remote.schedule.catalog/list` 得到方法缺失错误，任务页显示“无法加载任务”。需要：
+## 5. Verification scope
 
-- 在 desktop-host 的插件清单中注册 `@tzs/schedule`（`ScheduleService`，`inject: agents/sessions/storageDomain/sessionPersistence` 均已在 Host 中存在）。
-- Host 停机时依赖现有的 `ctx.effect` 释放；无需额外注册。
-- 不要为本任务新建 Agent Loop 或执行器：`run-now` 与定时运行都复用 `ScheduleRuntime` 向目标 Session 投递，由既有 Direct Chat 轮次执行。
+The Desktop Host full-stack test uses a temporary state directory and a deterministic local model double. It exercises real loopback HTTP, native Remote catalog, Direct Chat runtime and storage. It does not claim installed-Electron or release-candidate validation; those still require the integrated signed-off artifact.
 
-### 4.2 HTTP 路由（`packages/orchestration/api/src/routes.ts`）
-
-现有 `/api/v1/schedules` 只是 `runStore` 设置里的内存数组（`sched-` 前缀、`name/cron/runAt/enabled/workspaceDir`），没有 runner，也没有运行历史。请替换为对 `ctx.schedule` 的委托，并按下表映射状态：
-
-| 方法与路径 | 委托 | 状态映射 |
-| --- | --- | --- |
-| `GET /api/v1/schedules?active=&limit=&offset=` | `list()` | 200 |
-| `POST /api/v1/schedules` | `create({title,prompt,timing,target?})` | 输入错误 400 |
-| `PATCH /api/v1/schedules/{id}` | `edit({id,action:'update',patch,expectedUpdatedAt})`（`enabled` ↔ `active`） | 404 / 409 |
-| `DELETE /api/v1/schedules/{id}` | `edit({id,action:'delete'})` | 404 |
-| `POST /api/v1/schedules/{id}/pause`、`/resume` | `pause()` / `resume()` | 404 / 409 |
-| `POST /api/v1/schedules/{id}/run-now` | `run({id,clientRequestId})` | 404 / 409(执行中) |
-| `GET /api/v1/schedules/{id}/runs?limit=&cursor=` | `runs()` | 404 / 400 |
-
-`cause.code` 映射：`schedule_conflict → 409`，`schedule_not_found → 404`，`schedule_execution_pending → 409`，`schedule/input-invalid → 400`。
-
-服务层只接受单一 `timing` 联合（`cron` 与 `runAt` 结构上互斥）。HTTP 层在归一化请求体时必须**同时拒绝**携带 `cron` 与 `runAt` 的请求（400，`invalid_rule`），并只接受 IANA 时区名或 `UTC`（`canonicalizeTimeZone` 已做校验，非法值返回 `invalid_time_zone`）。
-
-响应体建议直接透传服务结果；`apps/web` 的 `AutomationsView` 同时兼容 `{items}` 与裸数组、`id` 与 `scheduleId`、`title` 与 `name`，以降低接线期的形状风险。
-
-### 4.3 客户端页面
-
-- `apps/web/src/views/AutomationsView.tsx` 已拆成「计划任务 / 队列指标 / Watchdog」三块，各自加载、各自报错，并有渲染错误边界；无需 Web 顶层改动。
-- 桌面侧 `packages/client/ui-schedule` 的 `pause/resume/run` 仍走原有 Remote 名称，本次未破坏；新增 `runs` 只增不改。
-
-## 5. 未改动范围
-
-`pnpm-lock.yaml`、根 `package.json`、根 tsconfig/vitest 配置、持久化目录 `docs/persistence`、`D:\Tzs` 安装产物、R15 与真实 Profile 均未改动。Host 注册与 HTTP 路由接线不在本分支内（见 §4），因此本分支不声称实机页面已可用。
+Only the Desktop Host workspace import edges change in the lockfile. The installed app and any real profile remain untouched.

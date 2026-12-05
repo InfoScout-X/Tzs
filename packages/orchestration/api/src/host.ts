@@ -37,6 +37,7 @@ import type {
   ContextHealthPort,
   PluginInstallHandler,
   RateLimitOptions,
+  ScheduleManagementPort,
   TaskRuntimePort,
   WorkbenchManagementPort,
 } from './routes.ts'
@@ -114,6 +115,7 @@ export interface HostOptions {
   readonly workbench?: WorkbenchManagementPort
   /** Optional §6.2 Direct Chat, Attachment, PTY, Browser, LSP, and Schedule port. */
   readonly directChat?: DirectChatPort
+  readonly schedule?: ScheduleManagementPort
   readonly v03?: V03ManagementPort
   /** Optional `§14.2/G1` readiness report served by `GET /capabilities`. */
   readonly capabilities?: () => unknown
@@ -297,6 +299,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       ...(options.taskRuntime === undefined ? {} : { taskRuntime: options.taskRuntime }),
       ...(options.workbench === undefined ? {} : { workbench: options.workbench }),
       ...(options.directChat === undefined ? {} : { directChat: options.directChat }),
+      ...(options.schedule === undefined ? {} : { schedule: options.schedule }),
       ...(options.v03 === undefined ? {} : { v03: options.v03 }),
       ...(options.capabilities === undefined ? {} : { capabilities: options.capabilities }),
       ...(options.interventionOptions === undefined

@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from 'node:util'
 import z from '@tzs/schemastery'
 import { Context, Service } from '@tzs/cordis'
 import type { Agent } from '@tzs/agent'
-import { createUserMessage } from '@tzs/llm'
+import { createUserMessage, type UserMessage } from '@tzs/llm'
 import { RemoteError, TypertRemoteService, Remote } from '@tzs/typert-protocol'
 import type { Domain } from '@tzs/storage-domain'
 import { delegationDepthOf } from '@tzs/subagent'
@@ -64,6 +64,13 @@ export {
 } from './domain.ts'
 
 
+import type { ContextFormed } from '@tzs/llm'
+declare module '@tzs/llm' {
+  interface MessageSourceMap {
+    'schedule': { kind: 'schedule' } & ContextFormed
+  }
+}
+
 declare module '@tzs/cordis' {
   interface Events {
     /**
@@ -73,6 +80,10 @@ declare module '@tzs/cordis' {
      * @mode waterfall
      */
     'schedule/resolve-agent'(sessionId: SessionId, next: () => Promise<Agent>): Promise<Agent>
+    /** Create the reserved Session through its embedding's owning controller. @mode waterfall */
+    'schedule/create-session'(sessionId: SessionId, create: ScheduleSessionCreateSpec, next: () => Promise<void>): Promise<void>
+    /** Admit a delivery through the Session owner's normal turn controls. @mode waterfall */
+    'schedule/enqueue'(agent: Agent, message: UserMessage, next: () => Promise<void>): Promise<void>
   }
   interface Context {
     /** Durable Host-wide reminder management. */
@@ -99,6 +110,8 @@ export interface Config {
   newSessionIntervalSeconds?: number
   /** Run attempts retained per task; omission defaults to 200. The newest survive. */
   runHistoryRecords?: number
+  /** The embedding supplies the schedule/create-session hook. */
+  embeddedSessionCreation?: boolean
 }
 
 /** Retained delivery-history window applied when the deployment states none. */
@@ -245,6 +258,7 @@ export class ScheduleService extends TypertRemoteService {
     newSessionIntervalSeconds: z.number().step(1).min(MIN_EVERY_INTERVAL_SECONDS).max(604_800)
       .default(DEFAULT_NEW_SESSION_INTERVAL_SECONDS),
     runHistoryRecords: z.number().step(1).min(1).max(10_000).default(DEFAULT_RUN_HISTORY_RECORDS),
+    embeddedSessionCreation: z.boolean().default(false),
   })
 
   /** Resolved retention and admission limits shared with the runtime that appends acknowledgments. */
@@ -258,6 +272,7 @@ export class ScheduleService extends TypertRemoteService {
   private runtime: ScheduleRuntime | undefined
   private resolveWebAgent: ((sessionId: SessionId) => Promise<Agent>) | undefined
   private stopping = false
+  private readonly embeddedSessionCreation: boolean
 
   /**
    * @param ctx - Host services owning storage, dispatch, and Session restoration.
@@ -265,6 +280,7 @@ export class ScheduleService extends TypertRemoteService {
    */
   constructor(ctx: Context, config: Config) {
     super(ctx, 'schedule')
+    this.embeddedSessionCreation = config.embeddedSessionCreation === true
     ctx.inject(['sessionController'], (webCtx) => {
       webCtx.effect(() => {
         this.resolveWebAgent = async (sessionId) => {
@@ -754,7 +770,7 @@ export class ScheduleService extends TypertRemoteService {
 
   /** New destinations require a provider before a task can be armed. */
   private requireSessionCreation(): void {
-    if (this.ctx.get('sessionController') === undefined) {
+    if (!this.embeddedSessionCreation && this.ctx.get('sessionController') === undefined) {
       throw new ScheduleInputError('invalid_rule', 'This Host cannot create Sessions; choose an existing Session target.')
     }
   }

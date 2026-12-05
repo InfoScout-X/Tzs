@@ -64,6 +64,7 @@ import {
   createPonytailWiring,
   type PonytailPort,
 } from './direct-chat.ts'
+import { desktopSchedulePort } from './schedule-http.ts'
 import { DesktopPluginHost, resolveDesktopBundle } from './plugin-host.ts'
 import { capabilityHealth, capabilityPayload } from './capability-manifest.ts'
 import { LocalManifestResolver } from './plugin-resolver.ts'
@@ -439,6 +440,7 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
       detachRemoteStreams = undefined
       cua?.close()
       await autoloop?.close()
+      await pluginHost?.stopSchedule()
     } finally {
       try {
         await activeDirectChat?.dispose()
@@ -829,6 +831,7 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
       taskRuntime,
       workbench,
       directChat: directChat.port,
+      schedule: desktopSchedulePort(() => activePluginHost.schedule, () => directChat.port.listSchedules()),
       v03: {
         checkpoints: directChat.v03Checkpoints(checkpoints),
         history: directChat.v03History(),

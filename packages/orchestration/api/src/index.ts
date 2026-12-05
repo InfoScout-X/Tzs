@@ -34,6 +34,7 @@ export {
   type PluginInstallHandler,
   type PluginSummaryView,
   type RateLimitOptions,
+  type ScheduleManagementPort,
   type SuperAgentDefaultModelView,
   type TaskRuntimePort,
   type TicketExecutionBindingView,

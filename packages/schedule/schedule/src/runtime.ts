@@ -1,12 +1,6 @@
 /** Host timer over standalone tasks; target Session activation is a delivery operation. */
 import { randomUUID } from 'node:crypto'
 import { createUserMessage } from '@tzs/llm'
-import type { ContextFormed } from '@tzs/llm'
-declare module '@tzs/llm' {
-  interface MessageSourceMap {
-    'schedule': { kind: 'schedule' } & ContextFormed
-  }
-}
 import { brandString } from '@tzs/brand'
 import type { SessionId as SessionIdType } from '@tzs/session/types'
 import type { Context } from '@tzs/cordis'
@@ -523,9 +517,9 @@ export class ScheduleRuntime {
         // same identity at the next-turn tail so followup opens its driver
         // without creating a second logical delivery or Session.
         agent.inbox.remove(message.id)
-        agent.followup(message)
+        await this.enqueue(agent, message)
         const execution = held.length > 0 ? agent.whenIdle() : undefined
-        const flushed = await this.ctx.sessions.flush(agent.session)
+        const flushed = await (agent.ctx?.sessions ?? this.ctx.sessions).flush(agent.session)
         if (!flushed) throw new Error('Session persistence did not acknowledge the recovered reminder')
         if (execution !== undefined) this.watchExecution(held, execution)
       } else if (held.length > 0) {
@@ -546,17 +540,22 @@ export class ScheduleRuntime {
     const message = createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'schedule' } })
     for (const id of held) this.executing.add(id)
     try {
-      agent.followup(message)
+      await this.enqueue(agent, message)
       // Capture the activity immediately after wakeup. Waiting for durable flush
       // can miss the whole lifecycle of a fast target Agent.
       const execution = held.length > 0 ? agent.whenIdle() : undefined
-      const flushed = await this.ctx.sessions.flush(agent.session)
+      const flushed = await (agent.ctx?.sessions ?? this.ctx.sessions).flush(agent.session)
       if (!flushed) throw new Error('Session persistence did not acknowledge the reminder')
       return { messageId: message.id, deliveredAt: new Date(Date.now()).toISOString(), execution }
     } catch (error: unknown) {
       for (const id of held) this.executing.delete(id)
       throw error
     }
+  }
+
+  /** Reuse the embedding's guarded turn admission when it owns the target. */
+  private async enqueue(agent: Agent, message: ReturnType<typeof createUserMessage>): Promise<void> {
+    await this.ctx.waterfall('schedule/enqueue', agent, message, async () => { agent.followup(message) })
   }
 
   /** Release each uncommitted held slot now and each committed one at the target Agent's whole-agent idle boundary. */
@@ -671,12 +670,14 @@ export class ScheduleRuntime {
 
   /** Create a reserved Session with the target's working directory and Agent preset, then resolve its live Agent. */
   private async createAgent(sessionId: SessionIdType, create: ScheduleSessionCreateSpec): Promise<Agent> {
-    const controller = this.ctx.get('sessionController')
-    if (controller === undefined) throw new Error('schedule: no Session creation provider')
-    await controller.create({
-      sessionId,
-      ...(create.cwd === undefined ? {} : { cwd: create.cwd }),
-      ...(create.agentPreset === undefined ? {} : { agentPreset: create.agentPreset }),
+    await this.ctx.waterfall('schedule/create-session', sessionId, create, async () => {
+      const controller = this.ctx.get('sessionController')
+      if (controller === undefined) throw new Error('schedule: no Session creation provider')
+      await controller.create({
+        sessionId,
+        ...(create.cwd === undefined ? {} : { cwd: create.cwd }),
+        ...(create.agentPreset === undefined ? {} : { agentPreset: create.agentPreset }),
+      })
     })
     return this.activate(sessionId)
   }
