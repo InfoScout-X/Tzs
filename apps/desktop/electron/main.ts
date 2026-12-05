@@ -16,7 +16,7 @@
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import {
-  appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync,
+  appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync,
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import {
@@ -79,6 +79,7 @@ import {
 } from '../src/cua-kill-switch.ts'
 import { checkTitlebarLayout, WINDOWS_TITLEBAR_HEIGHT } from '../src/titlebar-layout.ts'
 import { createUpdateBootGuard } from '@tzs/updater/src/boot-guard.ts'
+import { CUA_TRACE_DIR_ENV, createCuaTrace, type CuaTraceSink } from '@tzs/desktop-cua/src/trace.ts'
 import {
   attachQaCapture,
   qaCaptureDir,
@@ -152,6 +153,8 @@ let recoveryPage: { window: BrowserWindow; kind: RecoveryPageKind; route: string
 let manualReopenRoute: string | undefined
 let initialWindowPending = true
 let bootProbe: BootProbe | undefined
+let cuaTrace: CuaTraceSink | undefined
+let cuaTraceDir: string | undefined
 let killSwitch: CuaKillSwitch | undefined
 let cuaHostLaunch: ReturnType<typeof createCuaHostLaunchGate> | undefined
 let rollbackRelaunched = false
@@ -462,7 +465,7 @@ function createSupervisor(): HostSupervisor {
         `--tzs-secret=${secret}`,
         ...(webDistDir === undefined ? [] : ['--web-dist', webDistDir]),
       ], {
-        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+        env: { ...process.env, [CUA_TRACE_DIR_ENV]: cuaArgs.length === 0 ? undefined : cuaTraceDir, ELECTRON_RUN_AS_NODE: '1' },
         stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
         windowsHide: true,
       })
@@ -1177,7 +1180,10 @@ if (!gotSingleInstanceLock) {
     setupTray()
     killSwitch = createCuaKillSwitch({
       shortcuts: globalShortcut,
-      kill: triggerCuaKill,
+      kill: () => {
+        cuaTrace?.('esc-callback')
+        return triggerCuaKill()
+      },
       onError: () => { recordCrash({ kind: 'main', processType: 'Main', reason: 'cua-kill-failed' }) },
     })
     bootProbe = createBootProbe({
@@ -1204,9 +1210,19 @@ if (!gotSingleInstanceLock) {
       }
       if (allowlist === undefined) console.warn('CUA remains disabled: no readable local allowlist file')
     }
+    // A local launch flag alone never arms CUA; diagnostics require the same readable allowlist.
+    if (allowlist !== undefined && process.argv.includes('--desktop-cua-trace')) {
+      try {
+        const profile = app.getPath('userData')
+        mkdirSync(profile, { recursive: true, mode: 0o700 })
+        cuaTraceDir = mkdtempSync(join(profile, 'cua-trace-'))
+        cuaTrace = createCuaTrace(cuaTraceDir, 'shell')
+      } catch { /* optional diagnostics must not change startup or safety */ }
+    }
     cuaHostLaunch = createCuaHostLaunchGate(allowlist, {
       arm: () => {
         const armed = killSwitch?.arm() === true
+        cuaTrace?.(armed ? 'armed' : 'arm-refused')
         if (!armed) recordCrash({ kind: 'main', processType: 'Main', reason: 'cua-hotkey-unavailable' })
         return armed
       },
