@@ -30,7 +30,7 @@ import type {} from '@tzs/session'
 import type {} from '@tzs/session-persistence'
 import type {} from '@tzs/session-projection-cache'
 import type { SessionId } from '@tzs/session/types'
-import { Remote, RemoteError, TypertRemoteService, type TypertLookup } from '@tzs/typert-protocol'
+import { Remote, RemoteError, TypertRemoteService, remoteMethods, type TypertLookup } from '@tzs/typert-protocol'
 import type {} from '@tzs/working-directory'
 import { WorkspaceChangeFeed } from './changes.ts'
 import { searchWorkspace, type SearchLimits } from './search.ts'
@@ -54,7 +54,28 @@ declare module '@tzs/cordis' {
   interface Context {
     /** Host owner of the `workspaceFiles` Remote namespace. */
     workspaceFiles: WorkspaceFiles
+    /** Optional Host-owned Session → workspace root resolution; see {@link WorkspaceFileScopeResolver}. */
+    workspaceFileScopes: WorkspaceFileScopeResolver
   }
+}
+
+/**
+ * Host-owned resolution of a Session identity to the workspace root its file views use.
+ *
+ * <p>A Host that owns Sessions outside the Session store must provide this service: the desktop
+ * Host keeps Direct Chat sessions in its own index, so `sessions.get` never sees them and
+ * `sessionPersistence.stat` has no header before the Session's first turn. Without it every
+ * panel call answers `gateway/lookup-not-found` even though the Remote is mounted and admitted.
+ * A Host that only uses the Session store needs nothing — resolution stays with the store, then
+ * persistence, then the sandbox policy root.
+ */
+export interface WorkspaceFileScopeResolver {
+  /**
+   * @param sessionId - Session identity received on the wire.
+   * @param signal - caller cancellation.
+   * @returns the scope, or undefined to fall back to the store and persistence.
+   */
+  resolve(sessionId: SessionId, signal?: AbortSignal): WorkspaceFileScope | undefined | Promise<WorkspaceFileScope | undefined>
 }
 
 /** Header-derived file resolution context for one Session identity. */
@@ -81,6 +102,13 @@ export interface WorkspaceFileScope {
 async function workspaceFileScopeOf(
   ctx: Context, sessionId: SessionId, signal?: AbortSignal,
 ): Promise<WorkspaceFileScope | undefined> {
+  // A Host that owns its Sessions answers first; it is the only party that knows a Session the
+  // store has never seen (the desktop Host's Direct Chat index).
+  const host = ctx.get('workspaceFileScopes')
+  if (host !== undefined) {
+    const resolved = await host.resolve(sessionId, signal)
+    if (resolved !== undefined) return resolved
+  }
   const live = ctx.get('sessions')?.get(sessionId)
   if (live !== undefined) return { sessionId, workspaceRoot: ctx.sandboxPolicy.resolve({ session: live }).workspaceRoot }
   const stored = await ctx.get('sessionPersistence')?.stat(sessionId, signal === undefined ? undefined : { signal })
@@ -546,6 +574,61 @@ export class WorkspaceFiles extends TypertRemoteService {
  */
 function isNotTextRefusal(error: unknown): boolean {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === 'FS_NOT_TEXT'
+}
+
+/**
+ * The endpoints the file panel calls, in the order a Host reports them missing.
+ * A Host that exports the namespace without one of these answers the panel with
+ * a transport failure that reads like a missing file.
+ */
+export const WORKSPACE_FILE_METHODS = ['list', 'search', 'read', 'readBytes', 'stat', 'changes'] as const
+
+/**
+ * The `workspaceFiles` endpoints this Host has not exported. A Host that mounts
+ * the service but answers with a transport failure for one of these is a Host
+ * whose panel cannot list, search, read, stat, or follow a change.
+ * @param ctx - Host context that may or may not carry the Service.
+ * @returns the missing methods, or an empty list when all six are exported.
+ */
+export function missingWorkspaceFileMethods(ctx: Context): readonly string[] {
+  const service = ctx.get('workspaceFiles')
+  if (service === undefined) return [...WORKSPACE_FILE_METHODS]
+  const exported = new Set(remoteMethods(service).map(marker => marker.exportName ?? marker.method))
+  return WORKSPACE_FILE_METHODS.filter(method => !exported.has(method))
+}
+
+/**
+ * The `workspaceFiles` endpoints the Host's Typert registry does not carry.
+ *
+ * A desktop Host admits `/api/<namespace>/<method>` only when its registry owns
+ * the endpoint, so a mounted Service without a registered manifest is still a
+ * 404 to the panel. The packaged build registers it from the package's `./typert`
+ * export; a Host that composes Services by hand must register the same manifest.
+ * @param ctx - Host context whose Typert registry is mounted.
+ * @returns the endpoints absent from the registry, or an empty list.
+ */
+export function unregisteredWorkspaceFileMethods(ctx: Context): readonly string[] {
+  const local = ctx.get('typert')?.local
+  if (local === undefined) return [...WORKSPACE_FILE_METHODS]
+  return WORKSPACE_FILE_METHODS.filter(method => local.get(`workspaceFiles/${method}`) === undefined)
+}
+
+/**
+ * Mount the workspace file Remote a desktop Host serves to the file panel, and
+ * refuse readiness when any endpoint it calls is absent, so a Host that cannot
+ * read files fails at startup instead of on the panel's first listing. The Host
+ * still owns the Typert registration that makes its own gate admit the namespace;
+ * {@link unregisteredWorkspaceFileMethods} is the probe for that half.
+ * @param ctx - Host context carrying the filesystem, sandbox policy, Sessions and Typert registry.
+ * @param config - deployment caps; omitted takes the defaults.
+ * @throws when one of {@link WORKSPACE_FILE_METHODS} is still unexported after mounting.
+ */
+export async function mountWorkspaceFiles(ctx: Context, config?: Config): Promise<void> {
+  await ctx.plugin(WorkspaceFiles, config)
+  const missing = missingWorkspaceFileMethods(ctx)
+  if (missing.length > 0) {
+    throw new Error(`workspaceFiles Remote is incomplete; missing: ${missing.join(', ')}`)
+  }
 }
 
 export default WorkspaceFiles
