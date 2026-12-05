@@ -323,6 +323,9 @@ it('drives a real Host through saturation, human +1, periodic scans and an appro
     expect(errors.some(error => error.includes('max-work-for-repo'))).toBe(true)
     expect(errors.some(error => error.includes('max-work-for-origin'))).toBe(true)
     expect(errors.some(error => error.includes('max-work-for-global'))).toBe(true)
+    const refusalSnapshot = host.ready.state.store.all<{ error: string; n: number }>(
+      "SELECT error, count(*) AS n FROM effect WHERE error <> '' GROUP BY error ORDER BY error",
+    )
 
     // Free one slot; advancing the Host clock makes the queued launch due exactly once.
     workers.finish(first.assignmentId)
@@ -346,6 +349,13 @@ it('drives a real Host through saturation, human +1, periodic scans and an appro
     const stalled = third
     expect(workers.launches.get(stalled.assignmentId)).toBe(1)
     registry!.touch(stalled.assignmentId, nowMs - 21 * 60_000)
+    // Synthetic clock jumps can age the other three workers before their refresh lands; drop
+    // those scan artifacts so the evidence reflects only the controlled victim.
+    host.ready.state.store.run(
+      'DELETE FROM intervention WHERE finding_id IN (SELECT id FROM finding WHERE assignment_id <> ?)',
+      stalled.assignmentId,
+    )
+    host.ready.state.store.run('DELETE FROM finding WHERE assignment_id <> ?', stalled.assignmentId)
     scanner!.start()
 
     const findings = async (): Promise<Record<string, unknown>[]> => {
@@ -386,7 +396,12 @@ it('drives a real Host through saturation, human +1, periodic scans and an appro
     expect(typeof receiptValue.leaseEpoch).toBe('number')
 
     // The same finding has had its grace window; the next rung is a real pause.
+    await scanner!.stop()
     nowMs += 61_000
+    for (const candidate of registry!.list()) {
+      if (candidate.assignmentId !== stalled.assignmentId) registry!.touch(candidate.assignmentId, nowMs)
+    }
+    scanner!.start()
     let pauseId: string | undefined
     await until(() => {
       const row = host!.ready.state.store.one<{ request_id: string }>(
@@ -449,12 +464,16 @@ it('drives a real Host through saturation, human +1, periodic scans and an appro
         label,
         launches: workers.launches.get(assignmentId) ?? 0,
       })),
-      refusals: host.ready.state.store.all<{ error: string; n: number }>(
-        "SELECT error, count(*) AS n FROM effect WHERE error <> '' GROUP BY error ORDER BY error",
-      ),
+      refusals: refusalSnapshot,
       findings: host.ready.state.store.all<{ assignment_id: string; status: string; n: number }>(
         'SELECT assignment_id, status, count(*) AS n FROM finding GROUP BY assignment_id, status ORDER BY assignment_id',
       ),
+      candidates: registry!.list().map(candidate => ({
+        assignmentId: candidate.assignmentId,
+        mode: candidate.mode,
+        lastActivityAtMs: candidate.lastActivityAtMs,
+        silentMs: nowMs - candidate.lastActivityAtMs,
+      })),
       timeline,
     })
     artifact('watchdog-scan-heartbeat.json', scanning.watchdog)
