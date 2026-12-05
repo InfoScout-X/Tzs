@@ -120,6 +120,7 @@ import { readTurns, sessionLayout, type TurnCheckpointRecorder } from '@tzs/turn
 import SessionTitleService, { foldSessionTitle, normalizeSessionTitle } from '@tzs/session-title'
 import * as filesystemSkills from '@tzs/skill-filesystem'
 import { SkillService } from '@tzs/skills'
+import { resolveBundledPresetDirs } from './skill-resources.ts'
 import SystemPrompt, { PONYTAIL_RULES_SECTION, type PromptSectionOrderName } from '@tzs/system-prompt'
 import TokenMeter from '@tzs/token-meter'
 import * as nativeToolExecutor from '@tzs/tool-executor-native'
@@ -3594,9 +3595,12 @@ export class DirectChatService {
         await ctx.plugin(SessionTitleService, SESSION_TITLE_CONFIG)
         await ctx.plugin(FileUploads)
         await ctx.plugin(SkillService)
+        // Presets resolve from the running module's resource root, never from a
+        // fixed `../../..` depth: the packaged Host lives at
+        // `resources/primary-runtime/`, a source run at `apps/desktop-host/src/`.
         await ctx.plugin(filesystemSkills, {
           tzsHome: this.options.stateDir,
-          customSkillDirs: filesystemSkills.resolveBundledSkillDirs(resolve(import.meta.dirname, '../../..')),
+          bundledSkillDirs: resolveBundledPresetDirs(import.meta.dirname),
           watch: false,
         })
         ctx.effect(() => ctx.fileUploads.registerAgentResolver(id => this.resolveRpcAgent(id)), 'direct-chat file upload ownership')
