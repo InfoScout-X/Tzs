@@ -12,6 +12,7 @@ import {
 } from '@tzs/client-ui-primitives'
 import type { TzsHostClient } from '../api/host-client.ts'
 import type { Locale } from '../shell/AppShell.tsx'
+import { McpServersPanel } from './McpServersPanel.tsx'
 
 export interface SkillsMcpViewProps {
   readonly client: TzsHostClient
@@ -155,6 +156,8 @@ export function SkillsMcpView({ client, locale }: SkillsMcpViewProps): React.Rea
         {error !== null && (
           <div style={{ fontSize: 13, color: 'var(--dsw-alias-state-error-primary)' }}>{error}</div>
         )}
+
+        {tab === 'mcp' && <McpServersPanel client={client} locale={locale} />}
 
         <div id="sm-panel" className="tzs-card-grid">
           {tab === 'skills'
