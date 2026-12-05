@@ -231,7 +231,7 @@ interface ServerRuntime {
   state: McpConnectionState
   generation: number
   configHash?: string | undefined
-  transport?: McpTransport | undefined | undefined
+  transport?: McpTransport | undefined
   tools: ReadonlyMap<string, McpToolDescriptor>
   serverInfo?: { readonly name?: string; readonly version?: string } | undefined
   protocolVersion?: string | undefined
