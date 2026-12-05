@@ -21,8 +21,21 @@ import {
 } from './domain.ts'
 import { formatScheduleLocalTime } from './domain.ts'
 import { appendDelivery } from './delivery-history.ts'
+import { boundedRunError, findRun, interruptedRuns, runNowRequestKey, scheduledRunKey } from './runs.ts'
 import type { ScheduleTask } from './storage.ts'
-import type { DeliveryRetentionBounds, ScheduleDeliveryReceipt, ScheduleId, ScheduleSessionCreateSpec } from './types.ts'
+import type {
+  DeliveryRetentionBounds, ScheduleDeliveryReceipt, ScheduleId, ScheduleRunRecord, ScheduleSessionCreateSpec,
+} from './types.ts'
+
+/** Durable run ledger the runtime writes through; the service owns storage and retention. */
+export interface ScheduleRunLedger {
+  /** Every retained run of one task. */
+  read(scheduleId: ScheduleId): Promise<ScheduleRunRecord[]>
+  /** Store one run and apply retention. */
+  write(run: ScheduleRunRecord): Promise<void>
+  /** Close an interrupted or in-flight run only while it is still non-terminal. */
+  closeIfActive(runId: string, patch: Partial<ScheduleRunRecord>): Promise<ScheduleRunRecord | undefined>
+}
 
 /** Largest delay Node timers represent without clamping. */
 export const MAX_TIMER_DELAY_MS = 2_147_483_647
@@ -63,6 +76,24 @@ function batchSessionOf(task: ScheduleTask): SessionIdType | undefined {
     : undefined
 }
 
+/**
+ * Advance a task past an occurrence the Host was not running for, without delivering it.
+ * @param task - Task whose stored occurrence is at or before the Host start time.
+ * @param now - Host start time in epoch milliseconds.
+ * @returns The task at its next occurrence, or ended when the rule has none.
+ */
+function advanceMissed(task: ScheduleTask, now: number): ScheduleTask {
+  const occurrence: RecurringOccurrence = isRecurringScheduleRecord(task.record)
+    ? resolveRecurringOccurrence(task.record, now)
+    : { occurrenceAt: task.record.scheduledAt }
+  return {
+    ...task,
+    record: { ...task.record, scheduledAt: occurrence.nextScheduledAt ?? occurrence.occurrenceAt },
+    status: occurrence.nextScheduledAt === undefined ? 'ended' : 'active',
+    updatedAt: new Date(Math.max(now, task.updatedAt === undefined ? now : Date.parse(task.updatedAt) + 1)).toISOString(),
+  }
+}
+
 /** Owns at most one timer across recomputations; delivery and management share the serialized operation. */
 export class ScheduleRuntime {
   private timer: ReturnType<typeof setTimeout> | undefined
@@ -70,6 +101,9 @@ export class ScheduleRuntime {
   private readonly executing = new Set<ScheduleId>()
   private stopping = false
   private requested = false
+  /** Host start time; an occurrence at or before it was missed while the Host was down. */
+  private readonly startedAt = Date.now()
+  private reconciled = false
 
   /**
    * @param ctx - Host services used to resume and enqueue.
@@ -88,6 +122,7 @@ export class ScheduleRuntime {
     private readonly changed: () => void,
     private readonly limits: ScheduleRuntimeLimits,
     private readonly resolveAgent: (sessionId: SessionIdType) => Promise<Agent>,
+    private readonly runs: ScheduleRunLedger,
   ) {}
 
   /**
@@ -133,38 +168,61 @@ export class ScheduleRuntime {
 
   /**
    * Queue one manual execution without consuming or moving its scheduled occurrence.
+   *
+   * The run is identified by the caller's request, so a repeated request answers with the run it
+   * already created instead of delivering twice. run-now never changes `enabled`/`status`: a
+   * paused task is refused here, and a task that is already executing records a skipped run.
    * @param id - Canonical task identity resolved again inside the shared transaction.
+   * @param clientRequestId - Caller idempotency key; omission allocates one run per call.
    * @param signal - Cancellation checked after entering the transaction and before delivery.
-   * @returns Admission and task state after durable Session inbox acknowledgement, or undefined when deleted first.
+   * @returns The task, the run this request owns, or undefined when the task was deleted first.
    */
-  async runNow(id: ScheduleId, signal?: AbortSignal): Promise<
-    { readonly task: ScheduleTask; readonly admitted: boolean } | undefined
+  async runNow(id: ScheduleId, clientRequestId: string | undefined, signal?: AbortSignal): Promise<
+    { readonly task: ScheduleTask; readonly run: ScheduleRunRecord } | undefined
   > {
     return this.ctx.agents.withoutInitiator(() => this.transact(async () => {
       signal?.throwIfAborted()
       const task = this.tasks().find(candidate => candidate.record.id === id)
       if (task === undefined) return
+      const now = Date.now()
+      const requestId = clientRequestId?.trim() ?? ''
+      const requestKey = runNowRequestKey(id, requestId.length > 0 ? requestId : randomUUID())
+      const existing = findRun(await this.runs.read(id), requestKey)
+      if (existing !== undefined) return { task, run: existing }
+      const occurrenceAt = new Date(now).toISOString()
       if (this.executing.has(id)
-        || this.nextAdmissionAt(task) > Date.now()
+        || this.nextAdmissionAt(task) > now
         || await this.recoverOutstandingExecution(task)) {
-        return { task, admitted: false }
+        const skipped = this.skippedRun(task, 'run-now', requestKey, occurrenceAt, now, 'overlap')
+        await this.runs.write(skipped)
+        return { task, run: skipped }
       }
       const target = await this.resolveTarget(task)
       if (this.stopping) throw new Error('Schedule runtime is stopping')
       // Sample the occurrence after Session restoration, which can take longer than one recurrence interval.
-      const occurrenceAt = new Date(Date.now()).toISOString()
+      const admittedAt = Date.now()
+      const scheduledInstant = new Date(admittedAt).toISOString()
+      const queued = this.newRun(task, 'run-now', requestKey, scheduledInstant, admittedAt)
+      const running = { ...queued, state: 'running' as const, startedAt: new Date(admittedAt).toISOString() }
+      await this.runs.write(running)
       const held = task.target.kind !== 'new' ? [id] : []
-      const sent = await this.send(target.agent, renderReminderFraming({ ...task.record, scheduledAt: occurrenceAt }), held)
-      const committed = new Set<ScheduleId>()
       try {
-        const delivered = this.delivered(task, {
-          scheduledAt: occurrenceAt, deliveredAt: sent.deliveredAt, messageId: sent.messageId, targetSessionId: target.sessionId,
-        })
-        await this.commit(delivered)
-        committed.add(id)
-        return { task: delivered, admitted: true }
-      } finally {
-        this.settle(held, committed, sent.execution)
+        const sent = await this.send(target.agent, renderReminderFraming({ ...task.record, scheduledAt: scheduledInstant }), held)
+        const committed = new Set<ScheduleId>()
+        try {
+          const delivered = this.delivered(task, {
+            scheduledAt: scheduledInstant, deliveredAt: sent.deliveredAt, messageId: sent.messageId, targetSessionId: target.sessionId,
+          })
+          await this.commit(delivered)
+          committed.add(id)
+          const run = this.settleRun(running, sent.execution)
+          return { task: delivered, run }
+        } finally {
+          this.settle(held, committed, sent.execution)
+        }
+      } catch (error: unknown) {
+        await this.failRun(running, error)
+        throw error
       }
     }))
   }
@@ -193,8 +251,115 @@ export class ScheduleRuntime {
     this.timer = undefined
   }
 
+  /**
+   * Build the queued record of one admitted run.
+   * @param task - Owning task.
+   * @param trigger - What admitted the run.
+   * @param requestKey - Idempotency key.
+   * @param scheduledInstant - Occurrence the run accounts for.
+   * @param now - Admission time in epoch milliseconds.
+   * @returns A queued run ready to store.
+   */
+  private newRun(
+    task: ScheduleTask, trigger: ScheduleRunRecord['trigger'], requestKey: string, scheduledInstant: string, now: number,
+  ): ScheduleRunRecord {
+    return {
+      runId: randomUUID(),
+      scheduleId: task.record.id,
+      trigger,
+      requestKey,
+      scheduledInstant,
+      state: 'queued',
+      attempts: 1,
+      queuedAt: new Date(now).toISOString(),
+    }
+  }
+
+  /**
+   * Build a run that delivered nothing.
+   * @param task - Owning task.
+   * @param trigger - What admitted the run.
+   * @param requestKey - Idempotency key.
+   * @param scheduledInstant - Occurrence the run accounts for.
+   * @param now - Decision time in epoch milliseconds.
+   * @param reason - Overlap, missed while stopped, or paused.
+   * @returns A terminal skipped run.
+   */
+  private skippedRun(
+    task: ScheduleTask, trigger: ScheduleRunRecord['trigger'], requestKey: string, scheduledInstant: string,
+    now: number, reason: 'overlap' | 'missed' | 'paused',
+  ): ScheduleRunRecord {
+    const at = new Date(now).toISOString()
+    return { ...this.newRun(task, trigger, requestKey, scheduledInstant, now), state: 'skipped', skipReason: reason, endedAt: at }
+  }
+
+  /**
+   * Close an admitted run once its delivery was acknowledged.
+   * @param running - The stored running record.
+   * @param execution - The target Agent's whole-agent idle promise, absent for an unwatched delivery.
+   * @returns The terminal record returned to the caller; the durable close follows `execution`.
+   */
+  private settleRun(running: ScheduleRunRecord, execution: Promise<void> | undefined): ScheduleRunRecord {
+    const completion = execution === undefined ? 'delivery-ack' : 'turn-idle'
+    const now = new Date().toISOString()
+    const done: ScheduleRunRecord = { ...running, state: 'succeeded', completion, endedAt: now }
+    if (execution === undefined) {
+      void this.runs.closeIfActive(running.runId, { state: 'succeeded', completion, endedAt: now })
+        .catch((error: unknown) => { this.ctx.logger.warn(`schedule: run ${running.runId} was not closed: ${String(error)}`) })
+      return done
+    }
+    void execution.then(
+      () => this.runs.closeIfActive(running.runId, { state: 'succeeded', completion, endedAt: new Date().toISOString() }),
+      (error: unknown) => this.runs.closeIfActive(running.runId, {
+        state: 'failed', errorCode: 'SCHEDULE_TURN_FAILED', errorMessage: boundedRunError(String(error)), endedAt: new Date().toISOString(),
+      }),
+    ).catch((error: unknown) => { this.ctx.logger.warn(`schedule: run ${running.runId} was not closed: ${String(error)}`) })
+    return done
+  }
+
+  /**
+   * Close an admitted run whose delivery failed.
+   * @param running - The stored running record.
+   * @param error - Delivery failure.
+   */
+  private async failRun(running: ScheduleRunRecord, error: unknown): Promise<void> {
+    const code = error instanceof RemoteError ? error.code : 'SCHEDULE_DELIVERY_FAILED'
+    await this.runs.closeIfActive(running.runId, {
+      state: 'failed', errorCode: code, errorMessage: boundedRunError(String(error)), endedAt: new Date().toISOString(),
+    }).catch((closeError: unknown) => {
+      this.ctx.logger.warn(`schedule: failed run ${running.runId} was not closed: ${String(closeError)}`)
+    })
+  }
+
+  /**
+   * Close the runs a restart interrupted, then account for occurrences missed while the Host
+   * was down. Missed occurrences are recorded and advanced without delivering: a restart must
+   * not release a backlog of side effects.
+   */
+  private async reconcileStartup(): Promise<void> {
+    if (this.reconciled) return
+    this.reconciled = true
+    const at = new Date(this.startedAt).toISOString()
+    for (const task of this.tasks()) {
+      for (const run of interruptedRuns(await this.runs.read(task.record.id), at)) {
+        await this.runs.write(run)
+        this.ctx.logger.warn(`schedule: run ${run.runId} of task "${task.record.id}" was interrupted by a Host restart`)
+      }
+    }
+    for (const task of this.tasks()) {
+      if (task.status !== 'active') continue
+      const occurrenceAt = task.record.scheduledAt
+      if (Date.parse(occurrenceAt) > this.startedAt) continue
+      const key = scheduledRunKey(task.record.id, occurrenceAt)
+      if (findRun(await this.runs.read(task.record.id), key) !== undefined) continue
+      await this.runs.write(this.skippedRun(task, 'scheduled', key, occurrenceAt, this.startedAt, 'missed'))
+      await this.commit(advanceMissed(task, this.startedAt))
+    }
+  }
+
   private async drive(): Promise<void> {
     this.clearTimer()
+    await this.reconcileStartup()
     const failed = new Set<ScheduleId>()
     const handled = new Set<ScheduleId>()
     const scanNow = Date.now()
@@ -249,10 +414,23 @@ export class ScheduleRuntime {
       const now = Date.now()
       // Session restoration can span a wall-clock rollback; future members keep their timer obligation.
       admitted = admitted.filter(member => Date.parse(member.record.scheduledAt) <= now)
-      const deliveries = admitted.map(task => ({
+      const planned = admitted.map(task => ({
         task, occurrence: isRecurringScheduleRecord(task.record)
           ? resolveRecurringOccurrence(task.record, now) : { occurrenceAt: task.record.scheduledAt },
       }))
+      // One scheduledInstant owns one run: a member whose instant already has a run was accounted
+      // for (a crash between the run write and the task advance), so it is advanced, not re-sent.
+      const deliveries: typeof planned = []
+      for (const member of planned) {
+        const key = scheduledRunKey(member.task.record.id, member.occurrence.occurrenceAt)
+        const existing = findRun(await this.runs.read(member.task.record.id), key)
+        if (existing === undefined) {
+          deliveries.push(member)
+          continue
+        }
+        await this.commit(this.advanceOnly(member.task, member.occurrence, now))
+        committed.add(member.task.record.id)
+      }
       const single = deliveries[0]
       if (single === undefined) return []
       const text = batch
@@ -261,7 +439,21 @@ export class ScheduleRuntime {
         })))
         : renderReminderFraming({ ...single.task.record, scheduledAt: single.occurrence.occurrenceAt })
       const held = deliveries.filter(({ task }) => task.target.kind !== 'new').map(({ task }) => task.record.id)
-      const sent = await this.send(target.agent, text, held)
+      const running: { readonly task: ScheduleTask; readonly run: ScheduleRunRecord }[] = []
+      const startedAt = new Date().toISOString()
+      for (const { task, occurrence } of deliveries) {
+        const run = this.newRun(task, 'scheduled', scheduledRunKey(task.record.id, occurrence.occurrenceAt), occurrence.occurrenceAt, now)
+        const admittedRun = { ...run, state: 'running' as const, startedAt }
+        await this.runs.write(admittedRun)
+        running.push({ task, run: admittedRun })
+      }
+      let sent: SentReminder
+      try {
+        sent = await this.send(target.agent, text, held)
+      } catch (error: unknown) {
+        for (const { run } of running) await this.failRun(run, error)
+        throw error
+      }
       try {
         for (const { task, occurrence } of deliveries) {
           await this.commit(this.advanced(task, occurrence, {
@@ -271,6 +463,7 @@ export class ScheduleRuntime {
           committed.add(task.record.id)
         }
       } finally {
+        for (const { run } of running) this.settleRun(run, sent.execution)
         this.settle(held, committed, sent.execution)
       }
       return []
@@ -401,6 +594,16 @@ export class ScheduleRuntime {
       )).toISOString(),
       pendingDelivery: undefined,
       ...appendDelivery(task, receipt, this.limits.retention),
+    }
+  }
+
+  /** Advance a rule whose occurrence was already accounted for, without recording another delivery. */
+  private advanceOnly(task: ScheduleTask, occurrence: RecurringOccurrence, now: number): ScheduleTask {
+    return {
+      ...task,
+      record: { ...task.record, scheduledAt: occurrence.nextScheduledAt ?? occurrence.occurrenceAt },
+      status: occurrence.nextScheduledAt === undefined ? 'ended' : 'active',
+      updatedAt: new Date(Math.max(now, task.updatedAt === undefined ? now : Date.parse(task.updatedAt) + 1)).toISOString(),
     }
   }
 
