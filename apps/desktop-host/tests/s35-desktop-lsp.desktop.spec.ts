@@ -128,8 +128,9 @@ async function startModelStub(): Promise<{
   readonly requests: number
   readonly probes: number
   readonly toolOutputs: readonly string[]
+  readonly toolRequests: readonly string[]
 }> {
-  const state = { requests: 0, probes: 0, toolOutputs: [] as string[] }
+  const state = { requests: 0, probes: 0, toolOutputs: [] as string[], toolRequests: [] as string[] }
   const server = createServer((request, response) => {
     if (request.method === 'GET' && request.url === '/api/v1/models') {
       state.probes += 1
@@ -157,6 +158,10 @@ async function startModelStub(): Promise<{
         // language server answered through Host → Agent Loop rather than the stub guessing.
         for (const message of messages) {
           if (message.role === 'tool') state.toolOutputs.push(JSON.stringify(message.content))
+          // Assistant tool_calls the Agent Loop actually sent to the `lsp` tool.
+          for (const call of (message as { tool_calls?: Array<{ function?: { name?: string; arguments?: string } }> }).tool_calls ?? []) {
+            if (call.function?.name === 'lsp') state.toolRequests.push(call.function.arguments ?? '')
+          }
         }
         const toolCount = messages.filter(message => message.role === 'tool').length
         const firstUser = messages.find(message => message.role === 'user')
@@ -198,6 +203,7 @@ async function startModelStub(): Promise<{
     get requests() { return state.requests },
     get probes() { return state.probes },
     get toolOutputs() { return state.toolOutputs },
+    get toolRequests() { return state.toolRequests },
   }
 }
 
@@ -419,17 +425,24 @@ describe('s35 desktop G-LSP: home composer reaches real TypeScript and Python la
       }
 
       const tsFrom = stub.toolOutputs.length
+      const tsReqFrom = stub.toolRequests.length
       const typescript = await runTurn('Navigate computeSum with the lsp tool.', 'TypeScript LSP verified.')
       await session.screenshot('s35-desktop-01-typescript')
       const tsOutputs = stub.toolOutputs.slice(tsFrom).join('\n')
+      const tsRequests = stub.toolRequests.slice(tsReqFrom).join('\n')
       expect(tsOutputs).toContain('src/shapes.ts:10:')
       expect(tsOutputs).toContain('src/shapes.ts:14:')
       expect(tsOutputs).toContain('computeSum')
+      expect(tsRequests).toContain('"operation":"goToDefinition"')
+      expect(tsRequests).toContain('"operation":"findReferences"')
+      expect(tsRequests).toContain('"operation":"hover"')
 
       const pyFrom = stub.toolOutputs.length
+      const pyReqFrom = stub.toolRequests.length
       const python = await runTurn('Navigate add with the lsp tool for python.', 'Python LSP verified.')
       await session.screenshot('s35-desktop-02-python')
       const pyOutputs = stub.toolOutputs.slice(pyFrom).join('\n')
+      const pyRequests = stub.toolRequests.slice(pyReqFrom).join('\n')
       expect(pyOutputs).toContain('lib.py:1:')
       expect(pyOutputs).toContain('app.py:3:')
       expect(pyOutputs).toContain('int')
@@ -440,8 +453,14 @@ describe('s35 desktop G-LSP: home composer reaches real TypeScript and Python la
       if (EVIDENCE_DIR !== undefined) {
         mkdirSync(EVIDENCE_DIR, { recursive: true })
         writeFileSync(join(EVIDENCE_DIR, 's35-lsp-tool-results.txt'), [
+          'TS lsp tool calls (arguments as the Agent Loop sent them):',
+          tsRequests.split(workspace).join('<workspace>'),
+          '',
           'TS tool results (workspace path redacted):',
           tsOutputs.split(workspace).join('<workspace>'),
+          '',
+          'PY lsp tool calls:',
+          pyRequests.split(workspace).join('<workspace>'),
           '',
           'PY tool results (workspace path redacted):',
           pyOutputs.split(workspace).join('<workspace>'),
