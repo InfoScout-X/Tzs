@@ -100,9 +100,13 @@ it.skipIf(process.platform !== 'win32' || process.env['TZS_MAKENSIS_PATH'] === u
     expect(fixture).not.toMatch(/\$(?:DESKTOP|SMPROGRAMS|LOCALAPPDATA)|CurrentVersion\\Uninstall/u)
     writeFileSync(nsi, fixture)
 
-    const runNsis = (exe: string, lastArg: string) => execFileSync(exe, ['/S', lastArg], {
-      timeout: 30_000, windowsHide: true, windowsVerbatimArguments: true, stdio: 'pipe',
-    })
+    const runNsis = (exe: string, lastArg: string) => {
+      const result = spawnSync(exe, ['/S', lastArg], {
+        timeout: 30_000, windowsHide: true, windowsVerbatimArguments: true, stdio: 'pipe',
+      })
+      if (result.error !== undefined) throw result.error
+      if (result.status !== 0) throw new Error('NSIS fixture failed: ' + String(result.status ?? result.signal))
+    }
     const shortcuts = [
       join(desktop, 'Tzs.lnk'), join(menu, 'Tzs', 'Tzs.lnk'), join(menu, 'Tzs', 'Uninstall Tzs.lnk'),
     ]
