@@ -71,6 +71,8 @@ export interface InputView {
 
 /** `GET /tickets/{id}` response (`§8.3`). */
 export interface TicketDetail extends TicketSummary {
+  readonly acceptanceEligible?: boolean
+  readonly verification?: import('./delivery.ts').DeliveryVerification
   /**
    * The ticket's revision, which is the value `§8.4` and `§8.6` compare against.
    *

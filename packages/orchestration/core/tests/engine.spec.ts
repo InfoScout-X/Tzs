@@ -568,6 +568,27 @@ describe('decisions', () => {
     expect(settled.ticket.ended?.by).toBe('human')
   })
 
+  it('blocks model claims without contract evidence and refuses terminal reports from a stale lease', () => {
+    const engine = engineWith({ store: openStore() })
+    const { ticketId } = engine.intake(trigger({
+      deliveryContract: { revision: 1, checks: [{ kind: 'file', path: 'sa-smoke.txt', expectedText: 'SA-QA-20261204' }] },
+    }), command())
+    const id = String(ticketId)
+    const assignmentId = firstAttemptId(engine, id)
+    engine.assignmentStarted(assignmentId, command())
+    const leaseEpoch = engine.ticket(id).assignments[0]!.leaseEpoch
+    expect(() => engine.turnEnded(assignmentId, 'ready', 'File written', command(), undefined, {
+      leaseEpoch: leaseEpoch + 1,
+    })).toThrow(expect.objectContaining({ code: 'lease-epoch-mismatch' }))
+    expect(engine.ticket(id).assignments[0]?.state).toBe('running')
+    engine.turnEnded(assignmentId, 'ready', 'File written', command(), undefined, { leaseEpoch })
+    expect(engine.ticket(id).assignments[0]?.report?.state).toBe('blocked')
+    expect(() => engine.decide(id, { action: 'accept' }, command())).toThrow(
+      expect.objectContaining({ code: 'TICKET_ACCEPTANCE_NOT_READY' }),
+    )
+    expect(engine.ticket(id).ended).toBeUndefined()
+  })
+
   it('drops a ticket without calling the work completed', () => {
     const opened = { store: openStore() }
     const engine = engineWith(opened)
@@ -609,6 +630,9 @@ describe('decisions', () => {
     const opened = { store: openStore() }
     const engine = engineWith(opened)
     const { ticketId } = engine.intake(trigger(), command())
+    const assignmentId = firstAttemptId(engine, String(ticketId))
+    engine.assignmentStarted(assignmentId, command())
+    engine.turnEnded(assignmentId, 'ready', 'Verified report', command())
     const seen = engine.ticket(String(ticketId)).revision
 
     expect(() => engine.decide(String(ticketId), { action: 'accept', expectedRevision: seen }, command())).not.toThrow()
@@ -918,6 +942,9 @@ describe('idempotent writes', () => {
     const opened = { store: openStore() }
     const engine = engineWith(opened)
     const { ticketId } = engine.intake(trigger(), command())
+    const assignmentId = firstAttemptId(engine, String(ticketId))
+    engine.assignmentStarted(assignmentId, command())
+    engine.turnEnded(assignmentId, 'ready', 'Verified report', command())
     const view = engine.ticket(String(ticketId)).revision
     const verdict = { action: 'accept' as const, expectedRevision: view }
     const first = engine.decide(String(ticketId), verdict, command({ idempotencyKey: 'accept-1' }))
@@ -938,6 +965,9 @@ describe('idempotent writes', () => {
     const opened = { store: openStore() }
     const engine = engineWith(opened)
     const { ticketId } = engine.intake(trigger(), command())
+    const assignmentId = firstAttemptId(engine, String(ticketId))
+    engine.assignmentStarted(assignmentId, command())
+    engine.turnEnded(assignmentId, 'ready', 'Verified report', command())
     engine.decide(String(ticketId), { action: 'accept' }, command({ idempotencyKey: 'verdict-1' }))
     expect(() => engine.decide(String(ticketId), { action: 'drop' }, command({ idempotencyKey: 'verdict-1' }))).toThrow(
       /already used for a different request/u,

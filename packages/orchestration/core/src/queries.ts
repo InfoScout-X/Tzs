@@ -36,6 +36,7 @@ import {
   type TicketRecordValue,
 } from '@tzs/contracts'
 import type { Store } from '@tzs/orchestration-store'
+import { readDeliveryAcceptance } from './delivery-acceptance.ts'
 import type { HealthBoard } from './health.ts'
 import { latestReport, ticketStage, waitsForPerson, type InputMarker } from './stage.ts'
 import type { HeartbeatStatus, WatchdogHeartbeat } from './watchdog-service.ts'
@@ -220,9 +221,10 @@ export class Queries {
     if (row === undefined) throw new ApiError('not-found', `no ticket ${ticketId}`)
     const ticket = parseTicket(row.value)
     const inputs = this.markers([ticketId]).get(ticketId) ?? []
-    const stage = stageView(ticketStage(ticket, inputs))
+    const stage = ticketStage(ticket, inputs)
     return {
-      ...summaryOf(ticket, stage, inputs),
+      ...summaryOf(ticket, stageView(stage), inputs),
+      ...readDeliveryAcceptance(this.store, ticket, stage),
       // The domain's own optimistic-concurrency token, the same number `If-Match` carries.
       // `§8.3`'s field list omits it, and without it a client cannot use the check `§8.4` and
       // `§8.6` exist to provide: every write would be unconditional, and two people pressing

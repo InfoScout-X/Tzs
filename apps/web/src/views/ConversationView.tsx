@@ -27,6 +27,7 @@ import {
   UserMessageBubble,
   languageForPath,
 } from '@tzs/client-ui-primitives'
+import type { ToolReceipt } from '@tzs/contracts'
 import type { TicketDetail, TicketRunEvent, TicketRunLog, TzsHostClient } from '../api/host-client.ts'
 import { CheckpointControls, checkpointAnchors, useCheckpoints } from './CheckpointControls.tsx'
 import { ViewportMessage } from './ViewportHistory.tsx'
@@ -54,6 +55,7 @@ interface GroupedToolEntry {
   readonly finished: boolean
   readonly ok: boolean
   readonly durationMs?: number | undefined
+  readonly receipt?: ToolReceipt | undefined
   readonly outputPreview: string
   readonly error?: string | undefined
 }
@@ -120,7 +122,7 @@ function ToolEventCard({
         />
       )
     }
-    if (entry.toolName === 'read_file' && typeof argsObj?.['path'] === 'string') {
+    if (entry.finished && entry.ok && entry.toolName === 'read_file' && typeof argsObj?.['path'] === 'string') {
       const filePath = argsObj['path']
       const lines = output.split(/\r?\n/u).map((text, idx) => ({ number: idx + 1, text }))
       return (
@@ -133,7 +135,7 @@ function ToolEventCard({
         />
       )
     }
-    if ((entry.toolName === 'edit_file' || entry.toolName === 'write_file') && typeof argsObj?.['path'] === 'string') {
+    if (entry.finished && entry.ok && (entry.toolName === 'edit_file' || entry.toolName === 'write_file') && typeof argsObj?.['path'] === 'string') {
       const filePath = argsObj['path']
       const oldText = entry.toolName === 'edit_file' && typeof argsObj?.['old_text'] === 'string' ? argsObj['old_text'] : null
       const newText =
@@ -144,7 +146,7 @@ function ToolEventCard({
             : output
       return <DiffBlock diffs={[{ path: filePath, oldText, newText }]} labels={labels.diff} />
     }
-    if (entry.toolName === 'search_text') {
+    if (entry.finished && entry.ok && entry.toolName === 'search_text') {
       const rawLines = output.split(/\r?\n/u).filter((l) => l.trim().length > 0)
       return <SearchBlock kind="paths" paths={rawLines} total={rawLines.length} truncated={false} labels={labels.search} />
     }
@@ -182,16 +184,24 @@ function ToolEventCard({
       expandable
       running={!entry.finished}
       onToggle={() => setOpen((o) => !o)}
+      keepContentWhenOpen
       collapsedContent={
         entry.finished ? (
           <span style={{ fontSize: 12, color: 'var(--dsw-alias-label-caption)' }}>
-            {entry.ok ? (zh ? '完成' : 'OK') : zh ? '失败' : 'Failed'}
+            {entry.receipt?.status === 'denied'
+              ? (zh ? '策略拒绝' : 'Denied by policy')
+              : entry.receipt?.status === 'cancelled'
+                ? (zh ? '已取消' : 'Cancelled')
+                : entry.ok ? (zh ? '完成' : 'OK') : zh ? '失败' : 'Failed'}
             {entry.durationMs !== undefined ? ` · ${String(entry.durationMs)}ms` : ''}
           </span>
         ) : undefined
       }
     >
       <div style={{ paddingTop: 6 }}>{renderedBody}</div>
+      {entry.receipt?.errorCode && (
+        <span>{[entry.receipt.errorCode, entry.receipt.policyId, entry.receipt.ruleId].filter(Boolean).join(' · ')}</span>
+      )}
     </DisclosureRow>
   )
 }
@@ -199,9 +209,17 @@ function ToolEventCard({
 // Run logs carry the redaction envelope; older senders may emit the payload directly.
 function conversationEvent(event: TicketRunEvent): TicketRunEvent {
   const { redacted, value } = event.payload
-  return typeof redacted === 'boolean' && value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? { ...event, payload: value as Readonly<Record<string, unknown>> }
-    : event
+  const payload = typeof redacted === 'boolean' && value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? value as Readonly<Record<string, unknown>>
+    : event.payload
+  return {
+    ...event,
+    payload: {
+      ...payload,
+      toolCallId: payload['toolCallId'] ?? payload['callId'],
+      arguments: payload['arguments'] ?? payload['argsPreview'],
+    },
+  }
 }
 
 export function ConversationView({
@@ -336,6 +354,7 @@ export function ConversationView({
             durationMs: typeof ev.payload['durationMs'] === 'number' ? ev.payload['durationMs'] : undefined,
             outputPreview: typeof ev.payload['outputPreview'] === 'string' ? ev.payload['outputPreview'] : cur.streamOutput,
             error: typeof ev.payload['error'] === 'string' ? ev.payload['error'] : undefined,
+            receipt: ev.payload['receipt'] as ToolReceipt | undefined,
           }
         }
       } else if (ev.kind === 'compaction') {
@@ -399,7 +418,7 @@ export function ConversationView({
   }
 
   const performDecide = async (action: 'accept' | 'rework' | 'drop'): Promise<void> => {
-    if (busy || detail === null) return
+    if (busy || detail?.ticketId !== ticketId || (action === 'accept' && detail.acceptanceEligible !== true)) return
     setBusy(true)
     setActionError(null)
     try {
@@ -439,6 +458,8 @@ export function ConversationView({
 
   const isRunning = detail?.stage.stage === 'working'
   const isEnded = detail?.stage.stage === 'ended'
+  const canAccept = detail?.ticketId === ticketId && detail.acceptanceEligible === true
+  const checks = detail?.ticketId === ticketId ? detail.verification?.checks ?? [] : []
   const isWaitingPerson = detail?.stage.stage === 'person'
   const workspaceDir = runLog?.config?.workspaceDir ?? ''
 
@@ -494,7 +515,13 @@ export function ConversationView({
           )}
           {!isEnded && (
             <>
-              <Button variant="primary" size="sm" disabled={busy} onClick={() => void performDecide('accept')}>
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={busy || !canAccept}
+                aria-describedby={!canAccept ? 'tzs-delivery-status' : undefined}
+                onClick={() => void performDecide('accept')}
+              >
                 <IconCheckCircleOutlineRegular size={14} />
                 <span style={{ marginLeft: 4 }}>{zh ? '验收通过' : 'Accept'}</span>
               </Button>
@@ -517,6 +544,16 @@ export function ConversationView({
 
       <div className="tzs-conv-stream">
         <div className="tzs-conv-inner">
+          {detail?.ticketId === ticketId && ((!isEnded && !canAccept) || checks.length > 0) && (
+            <div id="tzs-delivery-status" role="status">
+              {!isEnded && !canAccept && (zh ? '交付尚未达到验收条件。' : 'Delivery is not ready for acceptance.')}
+              {checks.map(check => (
+                <div key={check.path}>
+                  {check.path} · {check.status === 'passed' ? (zh ? '验证通过' : 'Verified') : check.errorCode}
+                </div>
+              ))}
+            </div>
+          )}
           {detail !== null && (
             <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
               <UserMessageBubble>{detail.title}</UserMessageBubble>

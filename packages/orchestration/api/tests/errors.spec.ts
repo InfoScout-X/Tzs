@@ -155,6 +155,7 @@ const REACHABLE: readonly ErrorCode[] = [
   'empty-query',
   'not-found',
   'ticket-ended',
+  'TICKET_ACCEPTANCE_NOT_READY',
   'not-terminal',
   'stale-revision',
   'lease-epoch-mismatch',

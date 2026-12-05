@@ -118,6 +118,110 @@ const messageEnv = (origin: string) => ({
   ANTHROPIC_API_KEY: 'loopback-fixture-key',
 })
 
+it.each(['SUCCESS', 'DENIED', 'MISSING'] as const)('G-SA-%s: verifies the declared delivery through the built Host', async (scenario) => {
+  const { state, workspace, dir } = await scratch()
+  const path = 'sa-smoke.txt'
+  const content = 'SA-QA-20261204'
+  let call = 0
+  let sawDeclaredCheck = false
+  const server = await startLoopbackServer(async (req, res) => {
+    const chunks: Buffer[] = []
+    for await (const chunk of req) chunks.push(Buffer.from(chunk))
+    const body = Buffer.concat(chunks).toString('utf8')
+    sawDeclaredCheck ||= body.includes('Declared file delivery checks') && body.includes(content)
+    call += 1
+    if (scenario !== 'MISSING' && call === 1) {
+      sendMessages(res, toolCall(0, 'toolu_sa_smoke', 'write_file', {
+        path: scenario === 'DENIED' ? '../sa-smoke.txt' : path, content,
+      }), 'tool_use')
+      return
+    }
+    sendMessages(res, [textFrame('Created and verified sa-smoke.txt')])
+  })
+  onTestFinished(() => server.close())
+
+  const hostOptions = { env: messageEnv(server.origin) }
+  const host = await startHost(state, hostOptions)
+  const provider = createMessagesProvider({ baseUrl: server.origin, apiKey: 'loopback-fixture-key', models: [] }).id
+  const created = await json(await host.call('/tasks', 'POST', {
+    workspaceDir: workspace, provider, modelId: 'fixture', text: 'Create the requested smoke file.',
+    deliveryContract: { revision: 1, checks: [{ kind: 'file', path, expectedText: content }] },
+  }), 202)
+  const ticket = '/tickets/' + String(created['ticketId'])
+  const eligible = scenario === 'SUCCESS'
+  await expect.poll(async () => {
+    const snapshot = await json(await host.call(ticket))
+    return (snapshot['latestReport'] as { state?: string } | undefined)?.state
+  }, { timeout: 15_000 }).toBe(eligible ? 'ready' : 'blocked')
+  expect(sawDeclaredCheck).toBe(true)
+  const finished = await json(await host.call(ticket))
+  expect(finished).toMatchObject({
+    acceptanceEligible: eligible,
+    verification: {
+      status: eligible ? 'passed' : 'failed', contractRevision: 1,
+      checks: [eligible ? { kind: 'file', path, status: 'passed' }
+        : { kind: 'file', path, status: 'failed', errorCode: 'ARTIFACT_MISSING' }],
+      changedFiles: eligible ? [path] : [],
+    },
+  })
+  if (eligible) expect(await readFile(join(workspace, path), 'utf8')).toBe(content)
+  else await expect(readFile(join(workspace, path))).rejects.toMatchObject({ code: 'ENOENT' })
+  await expect(readFile(join(dir, path))).rejects.toMatchObject({ code: 'ENOENT' })
+
+  const log = await json(await host.call(ticket + '/run-log'))
+  const events = log['events'] as { kind: string; payload: Record<string, unknown> }[]
+  const toolEvents = events.filter(event => event.kind === 'tool-end')
+  const receipts = toolEvents.map(({ payload }) => {
+    const value = (payload['value'] ?? payload) as Record<string, unknown>
+    return value['receipt']
+  })
+  if (eligible) {
+    expect(receipts).toContainEqual(expect.objectContaining({ toolName: 'write_file', status: 'succeeded', path }))
+  } else if (scenario === 'DENIED') {
+    expect(receipts).toContainEqual(expect.objectContaining({
+      toolName: 'write_file', status: 'denied', errorCode: 'SANDBOX_PATH_DENIED',
+      policyId: 'workspace-fs', ruleId: 'workspace-containment',
+    }))
+  } else {
+    expect(receipts).toHaveLength(0)
+  }
+
+  await host.stop()
+  const restarted = await startHost(state, hostOptions)
+  const review = await json(await restarted.call(ticket))
+  expect(review['verification']).toEqual(finished['verification'])
+  expect(review['acceptanceEligible']).toBe(eligible)
+  const decide = (revision: number, key: string) => fetch(restarted.url + '/api/v1' + ticket + '/decide', {
+    method: 'POST',
+    headers: {
+      'x-tzs-request': '1', 'authorization': 'Bearer ' + restarted.token, 'content-type': 'application/json',
+      'if-match': String(revision), 'idempotency-key': key,
+    },
+    body: JSON.stringify({ action: 'accept' }),
+    signal: AbortSignal.timeout(8_000),
+  })
+  const currentRevision = Number(review['revision'])
+  await json(await decide(currentRevision - 1, 'stale-verdict'), 409)
+  if (eligible) {
+    const [first, duplicate] = await Promise.all([
+      decide(currentRevision, 'qa-verdict').then(response => json(response)),
+      decide(currentRevision, 'qa-verdict').then(response => json(response)),
+    ])
+    expect(duplicate).toEqual(first)
+    expect((await json(await restarted.call(ticket)))['outcome']).toBe('completed')
+  } else {
+    const refusal = await json(await decide(currentRevision, 'qa-verdict'), 409)
+    expect(refusal['error']).toMatchObject({ code: 'TICKET_ACCEPTANCE_NOT_READY' })
+    expect((await json(await restarted.call(ticket)))['outcome']).toBeUndefined()
+  }
+
+  console.info('G-SA-' + scenario, JSON.stringify({
+    toolStatus: eligible ? 'succeeded' : scenario === 'DENIED' ? 'denied' : 'no-call',
+    artifactPresent: eligible, acceptanceEligible: eligible, decideStatus: eligible ? 200 : 409,
+    restartPreservedEvidence: true,
+  }))
+}, 60_000)
+
 it('K/V: rolls back three Host turns across 20 files and serves bounded read-only history', async () => {
   const { state, workspace } = await scratch()
   const names = Array.from({ length: 20 }, (_, i) => 'note-' + String(i).padStart(2, '0') + '.txt')

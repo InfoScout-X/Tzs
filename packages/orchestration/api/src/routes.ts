@@ -15,6 +15,7 @@ import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import {
   ApiError,
+  DeliveryContract,
   FindingListQuery,
   InterventionDecideRequest,
   MemorySearchQuery,
@@ -38,7 +39,6 @@ import {
   type TicketInputRequestValue,
   type TicketListQueryValue,
   type TicketStopRequestValue,
-  type TriggerRequestValue,
 } from '@tzs/contracts'
 import type { CommandContext, Engine, InterventionDecideOptions, TriggerInput } from '@tzs/core'
 import { computeModelContextProfile, type LlmProviderAdapter, type ModelDescriptor } from '@tzs/llm'
@@ -1531,7 +1531,7 @@ export class Api {
   /** `§8.1 POST /triggers`. */
   private async createTrigger(call: Call): Promise<Reply> {
     requirePrincipal(call, HUMAN_PRINCIPALS)
-    const body = parseRequest<TriggerRequestValue>(TriggerRequest, await this.body(call))
+    const body = parseRequest(TriggerRequest.extend({ deliveryContract: DeliveryContract.optional() }), await this.body(call))
     const trigger: TriggerInput = {
       source: body.source,
       thread: body.thread,
@@ -1544,6 +1544,7 @@ export class Api {
       human: true,
       addressed: 'direct',
       ...(body.sender === undefined ? {} : { meta: { sender: body.sender } }),
+      ...(body.deliveryContract === undefined ? {} : { deliveryContract: body.deliveryContract }),
     }
     const result = this.deps.engine.intake(
       trigger,
@@ -1988,6 +1989,7 @@ export class Api {
       ? obj['externalId'].trim()
       : `task-${randomUUID()}`
     const inBodyKey = typeof obj['idempotencyKey'] === 'string' ? obj['idempotencyKey'] : undefined
+    const deliveryContract = parseRequest(DeliveryContract.optional(), obj['deliveryContract'])
 
     const result = this.deps.engine.intake(
       {
@@ -1995,6 +1997,7 @@ export class Api {
         thread,
         externalId,
         text,
+        ...(deliveryContract === undefined ? {} : { deliveryContract }),
         actor: { source: 'local', id: call.principal },
         human: true,
         addressed: 'direct',
