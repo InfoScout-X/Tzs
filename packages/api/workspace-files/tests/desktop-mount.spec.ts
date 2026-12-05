@@ -265,3 +265,43 @@ describe('changes', () => {
     await after.return?.()
   })
 })
+
+describe('a Host that owns its Sessions', () => {
+  it('resolves the scope through the Host resolver, not the Session store', async () => {
+    await mountWorkspaceFiles(harness.ctx, CAPS)
+    // The desktop Host's Direct Chat sessions live in its own index: the Session
+    // store has never seen this identity, so the store path alone answers
+    // `gateway/lookup-not-found` even though the Remote is mounted and admitted.
+    const storeOnly = await rpc.call('/api', 'workspaceFiles/list', {
+      args: { workspaceFileScopeId: 'desktop-owned', path: '' },
+    }, signal())
+    expect(storeOnly.ok).toBe(false)
+    if (storeOnly.ok) throw new Error('expected the store path to miss')
+    expect(storeOnly.error.code).toBe('gateway/lookup-not-found')
+
+    const release = harness.ctx.provide('workspaceFileScopes', {
+      resolve: id => id === 'desktop-owned'
+        ? { sessionId: id, workspaceRoot: harness.workspace }
+        : undefined,
+    })
+    try {
+      const listed = await rpc.call('/api', 'workspaceFiles/list', {
+        args: { workspaceFileScopeId: 'desktop-owned', path: harness.workspace },
+      }, signal())
+      expect(listed.ok, JSON.stringify(listed)).toBe(true)
+      if (!listed.ok) throw new Error('expected the Host resolver to answer')
+      const names = (listed.value as { entries: { name: string }[] }).entries.map(entry => entry.name)
+      expect(names).toContain('README.md')
+
+      // Declining keeps the store and persistence fallbacks in charge.
+      const declined = await rpc.call('/api', 'workspaceFiles/list', {
+        args: { workspaceFileScopeId: 'nobody-owns-this', path: '' },
+      }, signal())
+      expect(declined.ok).toBe(false)
+      if (declined.ok) throw new Error('expected a declined identity to fail')
+      expect(declined.error.code).toBe('gateway/lookup-not-found')
+    } finally {
+      release()
+    }
+  })
+})

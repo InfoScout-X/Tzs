@@ -54,7 +54,28 @@ declare module '@tzs/cordis' {
   interface Context {
     /** Host owner of the `workspaceFiles` Remote namespace. */
     workspaceFiles: WorkspaceFiles
+    /** Optional Host-owned Session → workspace root resolution; see {@link WorkspaceFileScopeResolver}. */
+    workspaceFileScopes: WorkspaceFileScopeResolver
   }
+}
+
+/**
+ * Host-owned resolution of a Session identity to the workspace root its file views use.
+ *
+ * <p>A Host that owns Sessions outside the Session store must provide this service: the desktop
+ * Host keeps Direct Chat sessions in its own index, so `sessions.get` never sees them and
+ * `sessionPersistence.stat` has no header before the Session's first turn. Without it every
+ * panel call answers `gateway/lookup-not-found` even though the Remote is mounted and admitted.
+ * A Host that only uses the Session store needs nothing — resolution stays with the store, then
+ * persistence, then the sandbox policy root.
+ */
+export interface WorkspaceFileScopeResolver {
+  /**
+   * @param sessionId - Session identity received on the wire.
+   * @param signal - caller cancellation.
+   * @returns the scope, or undefined to fall back to the store and persistence.
+   */
+  resolve(sessionId: SessionId, signal?: AbortSignal): WorkspaceFileScope | undefined | Promise<WorkspaceFileScope | undefined>
 }
 
 /** Header-derived file resolution context for one Session identity. */
@@ -81,6 +102,13 @@ export interface WorkspaceFileScope {
 async function workspaceFileScopeOf(
   ctx: Context, sessionId: SessionId, signal?: AbortSignal,
 ): Promise<WorkspaceFileScope | undefined> {
+  // A Host that owns its Sessions answers first; it is the only party that knows a Session the
+  // store has never seen (the desktop Host's Direct Chat index).
+  const host = ctx.get('workspaceFileScopes')
+  if (host !== undefined) {
+    const resolved = await host.resolve(sessionId, signal)
+    if (resolved !== undefined) return resolved
+  }
   const live = ctx.get('sessions')?.get(sessionId)
   if (live !== undefined) return { sessionId, workspaceRoot: ctx.sandboxPolicy.resolve({ session: live }).workspaceRoot }
   const stored = await ctx.get('sessionPersistence')?.stat(sessionId, signal === undefined ? undefined : { signal })
