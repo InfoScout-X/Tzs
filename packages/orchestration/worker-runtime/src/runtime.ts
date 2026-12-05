@@ -18,11 +18,13 @@ import {
   workerSessionId,
   type AssignmentRecordValue,
   type DeliveryRecordValue,
+  type DeliveryContract,
   type TicketRecordValue,
 } from '@tzs/contracts'
 import {
   EffectQueue,
   latestReport,
+  readDeliveryContract,
   recover,
   recoveryOrder,
   residualsFrom,
@@ -94,6 +96,7 @@ export interface LaunchTurnContext {
   /** Deterministic worker session identifier (`worker-<ticketId>`). */
   readonly sessionId: string
   readonly ticket: TicketRecordValue
+  readonly deliveryContract?: DeliveryContract
   /** Queued inputs waiting for this attempt, in ascending sequence order. */
   readonly inputs: readonly WorkerInputItem[]
   /** Physically trimmed tool names exposed to this worker (`06 §2`, `§9.1.2`). */
@@ -677,6 +680,7 @@ export class WorkerRuntime implements Executor {
       let turnResult: WorkerTurnResult | undefined
       let turnError: unknown
       try {
+        const deliveryContract = readDeliveryContract(this.store, ticketId)
         turnResult = await this.adapter.launchTurn({
           ticketId,
           assignmentId: assignment.id,
@@ -684,6 +688,7 @@ export class WorkerRuntime implements Executor {
           leaseEpoch: latestRecord.leaseEpoch,
           sessionId,
           ticket: freshTicket,
+          ...(deliveryContract === undefined ? {} : { deliveryContract }),
           inputs,
           toolSurface: surface.tools,
           ...(recoveryNote === undefined ? {} : { recoveryNote }),
@@ -709,6 +714,10 @@ export class WorkerRuntime implements Executor {
               assignmentId: assignment.id,
             }),
             turnResult.ask,
+            {
+              leaseEpoch: latestRecord.leaseEpoch,
+              ...(turnResult.payload?.delivery === undefined ? {} : { payload: turnResult.payload.delivery }),
+            },
           )
         } else if (!runState.stopping) {
           const message = turnError instanceof Error ? turnError.message : String(turnError)

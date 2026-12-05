@@ -17,6 +17,7 @@ export {
 
 export { V03_ERROR_CODES, type V03ErrorCode, type V03ErrorId } from './v03-errors.ts'
 export * from './v03-ports.ts'
+export * from './delivery.ts'
 
 export {
   DECIDE_ACTIONS,

@@ -11,9 +11,11 @@
  * @module @tzs/worker-runtime/react-loop-adapter
  */
 
+import { randomUUID } from 'node:crypto'
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { isAbsolute, join, relative, resolve } from 'node:path'
+import { deliveryPath, type ToolReceipt } from '@tzs/contracts'
 import { Context } from '@tzs/cordis'
 import {
   AgentRegistry,
@@ -48,6 +50,7 @@ import {
 import * as nativeToolExecutor from '@tzs/tool-executor-native'
 import { TokenCalibrator, createCompactionSnapshotPolicy } from '@tzs/context-forge'
 import type { AmeMemoryStore, MemorySearchable } from '@tzs/ame-memory'
+import { verifyDelivery } from './delivery-verifier.ts'
 import type { AgentRunStore } from './run-store.ts'
 import type {
   LaunchTurnContext,
@@ -120,6 +123,7 @@ interface ActiveTurnState {
   readonly textChunks: string[]
   readonly reasoningChunks: string[]
   readonly changedFiles: Set<string>
+  readonly toolReceipts: ToolReceipt[]
   readonly toolCallsRun: string[]
   stepCount: number
   stepLimitReached: boolean
@@ -341,10 +345,19 @@ export class ReactLoopWorkerAdapter implements WorkerSessionAdapter {
       }
     }
 
+    const ticketConfig = this.options.runStore?.getTicketConfig(ctx.ticketId)
+    if (ctx.deliveryContract !== undefined && ticketConfig?.workspaceDir === undefined) {
+      const delivery = await verifyDelivery(undefined, ctx.deliveryContract, [], new Set())
+      const summary = 'A bounded workspace is required to verify this delivery.'
+      this.options.runStore?.appendEvent({
+        ticketId: ctx.ticketId, assignmentId: ctx.assignmentId, kind: 'run-finished', step: 0,
+        payload: { state: 'blocked', summary, verification: delivery.verification },
+      })
+      return { report: 'blocked', summary, payload: { delivery } }
+    }
+
     const runtimeCtx = await this.ensureContext()
     this.syncProvidersToContext(runtimeCtx)
-
-    const ticketConfig = this.options.runStore?.getTicketConfig(ctx.ticketId)
     const workspaceRoot = resolve(ticketConfig?.workspaceDir ?? process.cwd())
     const explicitSelection =
       ticketConfig?.provider !== undefined && ticketConfig?.modelId !== undefined
@@ -388,6 +401,7 @@ export class ReactLoopWorkerAdapter implements WorkerSessionAdapter {
       textChunks: [],
       reasoningChunks: [],
       changedFiles: new Set<string>(),
+      toolReceipts: [],
       toolCallsRun: [],
       stepCount: 0,
       stepLimitReached: false,
@@ -562,6 +576,7 @@ export class ReactLoopWorkerAdapter implements WorkerSessionAdapter {
 
       const finalText = turnState.textChunks.join('').trim()
       const endReason = turnEndEvent?.data.reason
+      const delivery = await verifyDelivery(turnState.toolExecutor.guard, ctx.deliveryContract, turnState.toolReceipts, turnState.changedFiles)
 
       if (turnState.cancelled || endReason?.kind === 'aborted') {
         const reason = turnState.cancelReason ?? 'Worker turn cancelled.'
@@ -570,11 +585,12 @@ export class ReactLoopWorkerAdapter implements WorkerSessionAdapter {
           assignmentId: ctx.assignmentId,
           kind: 'run-cancelled',
           step: turnState.stepCount,
-          payload: { reason, steps: turnState.stepCount },
+          payload: { reason, steps: turnState.stepCount, verification: delivery.verification },
         })
         return {
           report: 'dropped',
           summary: reason,
+          payload: { delivery },
         }
       }
 
@@ -586,12 +602,13 @@ export class ReactLoopWorkerAdapter implements WorkerSessionAdapter {
           assignmentId: ctx.assignmentId,
           kind: 'run-finished',
           step: turnState.stepCount,
-          payload: { state: 'waiting', steps: turnState.stepCount, summary },
+          payload: { state: 'waiting', steps: turnState.stepCount, summary, verification: delivery.verification },
         })
         return {
           report: 'waiting',
           summary,
           ask: { question },
+          payload: { delivery },
         }
       }
 
@@ -604,17 +621,17 @@ export class ReactLoopWorkerAdapter implements WorkerSessionAdapter {
           assignmentId: ctx.assignmentId,
           kind: 'run-failed',
           step: turnState.stepCount,
-          payload: { error: errorMsg, steps: turnState.stepCount },
+          payload: { error: errorMsg, steps: turnState.stepCount, verification: delivery.verification },
         })
         return {
           report: 'failed',
           summary: errorMsg,
+          payload: { delivery },
         }
       }
 
-      const summary = finalText !== ''
-        ? finalText
-        : `Completed worker turn in ${String(turnState.stepCount)} step(s).`
+      const report = delivery.verification.status === 'failed' || finalText === '' ? 'blocked' : 'ready'
+      const summary = finalText || 'The worker returned no delivery report.'
 
       const endSeq = Math.max(startSeq, Number(agent.session.seq))
       this.captureAmeEpisode(ctx, startSeq, endSeq, summary, turnState)
@@ -625,29 +642,33 @@ export class ReactLoopWorkerAdapter implements WorkerSessionAdapter {
         kind: 'run-finished',
         step: turnState.stepCount,
         payload: {
-          state: 'ready',
+          state: report,
           steps: turnState.stepCount,
-          changedFiles: [...turnState.changedFiles],
+          changedFiles: delivery.verification.changedFiles,
+          verification: delivery.verification,
           summary: summary.slice(0, 500),
         },
       })
 
       return {
-        report: 'ready',
+        report,
         summary,
+        payload: { delivery },
       }
     } catch (error: unknown) {
       const errorMsg = error instanceof Error ? error.message : String(error)
+      const delivery = await verifyDelivery(turnState.toolExecutor.guard, ctx.deliveryContract, turnState.toolReceipts, turnState.changedFiles)
       this.options.runStore?.appendEvent({
         ticketId: ctx.ticketId,
         assignmentId: ctx.assignmentId,
         kind: 'run-failed',
         step: turnState.stepCount,
-        payload: { error: errorMsg, steps: turnState.stepCount },
+        payload: { error: errorMsg, steps: turnState.stepCount, verification: delivery.verification },
       })
       return {
         report: 'failed',
         summary: errorMsg,
+        payload: { delivery },
       }
     } finally {
       for (let i = disposers.length - 1; i >= 0; i -= 1) {
@@ -932,7 +953,6 @@ export class ReactLoopWorkerAdapter implements WorkerSessionAdapter {
       execute: async (args, exec) => {
         const callId = String(exec.callId)
         const rawArgs = JSON.stringify(args ?? {})
-        const startedAt = Date.now()
         turnState.toolCallsRun.push(toolDef.name)
 
         this.options.runStore?.appendEvent({
@@ -963,14 +983,28 @@ export class ReactLoopWorkerAdapter implements WorkerSessionAdapter {
           },
         })
 
-        if (
-          result.ok
-          && (toolDef.name === 'write_file' || toolDef.name === 'edit_file')
-          && args !== null
-          && typeof args === 'object'
-          && typeof (args as { path?: unknown }).path === 'string'
-        ) {
-          turnState.changedFiles.add((args as { path: string }).path)
+        const rawPath = (args as { path?: unknown } | null)?.path
+        const path = typeof rawPath === 'string'
+          ? deliveryPath(isAbsolute(rawPath) ? relative(turnState.workspaceRoot, rawPath) : rawPath)
+          : undefined
+        const receipt: ToolReceipt = {
+          receiptId: randomUUID(),
+          ticketId: turnState.ticketId,
+          assignmentId: turnState.assignmentId,
+          callId,
+          toolName: toolDef.name,
+          status: result.status,
+          ...(result.errorCode === undefined ? {} : { errorCode: result.errorCode }),
+          ...(result.policyId === undefined ? {} : { policyId: result.policyId }),
+          ...(result.ruleId === undefined ? {} : { ruleId: result.ruleId }),
+          ...(path === undefined ? {} : { path }),
+          retryable: false,
+          durationMs: result.durationMs,
+          at: new Date().toISOString(),
+        }
+        turnState.toolReceipts.push(receipt)
+        if (result.ok && path !== undefined && (toolDef.name === 'write_file' || toolDef.name === 'edit_file')) {
+          turnState.changedFiles.add(path)
         }
 
         this.options.runStore?.appendEvent({
@@ -982,7 +1016,8 @@ export class ReactLoopWorkerAdapter implements WorkerSessionAdapter {
             callId,
             toolName: toolDef.name,
             ok: result.ok,
-            durationMs: Date.now() - startedAt,
+            durationMs: receipt.durationMs,
+            receipt,
             outputPreview: result.output.slice(0, 500),
           },
         })

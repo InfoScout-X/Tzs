@@ -74,6 +74,8 @@ export {
   type TriggerInput,
 } from './engine.ts'
 
+export { readDeliveryContract } from './delivery-acceptance.ts'
+
 export {
   type AssignmentSignal,
   type AssignmentSnapshot,

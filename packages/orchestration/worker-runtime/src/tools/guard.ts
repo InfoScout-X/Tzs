@@ -17,7 +17,11 @@ import { TzsError } from '@tzs/error'
 export class WorkspacePathError extends TzsError {
   override readonly code: 'workspace-path-denied'
 
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly ruleId?: string,
+    readonly missing = false,
+  ) {
     super(message, 'workspace-path-denied')
     this.name = 'WorkspacePathError'
     this.code = 'workspace-path-denied'
@@ -50,12 +54,12 @@ function isWithinRoot(rootPath: string, candidatePath: string): boolean {
 
 function assertSafeSegments(rawPath: string): void {
   if (rawPath.includes('\0')) {
-    throw new WorkspacePathError('Path must not contain NUL bytes')
+    throw new WorkspacePathError('Path must not contain NUL bytes', 'safe-path-segments')
   }
   const segments = rawPath.split(/[/\\]+/u).filter((s) => s.length > 0)
   for (const segment of segments) {
     if (process.platform === 'win32' && WINDOWS_RESERVED_BASENAME_RE.test(segment)) {
-      throw new WorkspacePathError(`Path segment ${JSON.stringify(segment)} is a reserved Windows device name`)
+      throw new WorkspacePathError(`Path segment ${JSON.stringify(segment)} is a reserved Windows device name`, 'safe-path-segments')
     }
   }
 }
@@ -149,7 +153,7 @@ export class WorkspaceGuard {
 
     const lexicalTarget = isAbsolute(trimmed) ? resolve(trimmed) : resolve(rootReal, trimmed)
     if (!isWithinRoot(rootReal, lexicalTarget)) {
-      throw new WorkspacePathError(`Path escapes workspace root: ${inputPath}`)
+      throw new WorkspacePathError(`Path escapes workspace root: ${inputPath}`, 'workspace-containment')
     }
 
     if (options.mustExist === true) {
@@ -159,29 +163,29 @@ export class WorkspaceGuard {
       } catch (error) {
         const code = (error as NodeJS.ErrnoException | null)?.code
         if (code === 'ENOENT') {
-          throw new WorkspacePathError(`Path does not exist in workspace: ${inputPath}`)
+          throw new WorkspacePathError(`Path does not exist in workspace: ${inputPath}`, undefined, true)
         }
         throw error
       }
       if (!isWithinRoot(rootReal, realTarget)) {
-        throw new WorkspacePathError(`Symlink target escapes workspace root: ${inputPath}`)
+        throw new WorkspacePathError(`Symlink target escapes workspace root: ${inputPath}`, 'workspace-containment')
       }
       if (options.allowRoot === false && normalizeForComparison(realTarget) === normalizeForComparison(rootReal)) {
-        throw new WorkspacePathError('Operation cannot target the workspace root itself')
+        throw new WorkspacePathError('Operation cannot target the workspace root itself', 'disallow-workspace-root')
       }
       return realTarget
     }
 
     const { existingReal, remainder } = await resolveExistingAncestorRealpath(lexicalTarget)
     if (!isWithinRoot(rootReal, existingReal)) {
-      throw new WorkspacePathError(`Symlink ancestor escapes workspace root: ${inputPath}`)
+      throw new WorkspacePathError(`Symlink ancestor escapes workspace root: ${inputPath}`, 'workspace-containment')
     }
     const finalPath = remainder.length === 0 ? existingReal : resolve(existingReal, remainder)
     if (!isWithinRoot(rootReal, finalPath)) {
-      throw new WorkspacePathError(`Resolved path escapes workspace root: ${inputPath}`)
+      throw new WorkspacePathError(`Resolved path escapes workspace root: ${inputPath}`, 'workspace-containment')
     }
     if (options.allowRoot === false && normalizeForComparison(finalPath) === normalizeForComparison(rootReal)) {
-      throw new WorkspacePathError('Operation cannot target the workspace root itself')
+      throw new WorkspacePathError('Operation cannot target the workspace root itself', 'disallow-workspace-root')
     }
     return finalPath
   }

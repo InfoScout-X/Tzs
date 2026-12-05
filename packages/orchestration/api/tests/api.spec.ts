@@ -517,6 +517,28 @@ describe('§8.5 POST /tickets/{id}/stop', () => {
 })
 
 describe('§8.6 POST /tickets/{id}/decide', () => {
+  it('T05 refuses accept before any delivery is verified', async () => {
+    const test = await harness()
+    const response = await test.call('/triggers', {
+      method: 'POST',
+      body: JSON.stringify({
+        source: 'local', thread: 'delivery-test', externalId: 'missing',
+        text: 'Create sa-smoke.txt containing SA-QA-20261204',
+      }),
+    })
+    expect(response.status).toBe(202)
+    const ticketId = String((await json(response))['ticketId'])
+    const verdict = await test.call(`/tickets/${ticketId}/decide`, {
+      method: 'POST',
+      body: JSON.stringify({ action: 'accept' }),
+    })
+    const detail = await test.call(`/tickets/${ticketId}`)
+    expect((await json(detail))['acceptanceEligible']).toBe(false)
+    expect(verdict.status).toBe(409)
+    expect((await json(verdict))['error']).toMatchObject({ code: 'TICKET_ACCEPTANCE_NOT_READY' })
+    expect(test.engine.ticket(ticketId).ended).toBeUndefined()
+  })
+
   it('reports the decision the domain made, not the verb the person clicked', async () => {
     const test = await harness()
     const opened = await test.engine.intake(
@@ -559,8 +581,12 @@ describe('§8.6 POST /tickets/{id}/decide', () => {
       },
       command(),
     )
+    const ticketId = String(opened.ticketId)
+    const assignment = test.engine.ticket(ticketId).assignments[0]!
+    test.engine.assignmentStarted(assignment.id, command())
+    test.engine.turnEnded(assignment.id, 'ready', 'Verified report', command())
     const body = await json(
-      await test.call(`/tickets/${String(opened.ticketId)}/decide`, {
+      await test.call(`/tickets/${ticketId}/decide`, {
         method: 'POST',
         body: JSON.stringify({ action: 'accept' }),
       }),
