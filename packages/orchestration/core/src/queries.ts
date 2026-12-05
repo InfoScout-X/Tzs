@@ -37,6 +37,7 @@ import {
 } from '@tzs/contracts'
 import type { Store } from '@tzs/orchestration-store'
 import type { HealthBoard } from './health.ts'
+import { THRESHOLDS } from './limits.ts'
 import { latestReport, ticketStage, waitsForPerson, type InputMarker } from './stage.ts'
 import type { HeartbeatStatus, WatchdogHeartbeat } from './watchdog-service.ts'
 
@@ -65,7 +66,21 @@ export interface TraceEvent {
  * runtime telemetry counters when supplied by the host.
  */
 export interface RuntimeStateResponse extends StateResponse {
-  readonly watchdog: { readonly status: HeartbeatStatus; readonly activeFindings: number }
+  readonly watchdog: {
+    readonly status: HeartbeatStatus
+    readonly activeFindings: number
+    readonly lastScanAt?: string
+    readonly lastScanStartedAt?: string
+    readonly scanTotal?: number
+    readonly overlapSkipped?: number
+    readonly activeWorkers?: number
+    readonly lastResult?: string
+  }
+  readonly workers: {
+    readonly running: number
+    readonly queued: number
+    readonly limits: { readonly global: number; readonly perOrigin: number; readonly perRepo: number }
+  }
   readonly tokenUsage?: {
     readonly input: number
     readonly output: number
@@ -373,6 +388,15 @@ export class Queries {
       'SELECT resource_ref FROM residual ORDER BY recorded_at DESC, id ASC',
     )
     const watchdogStatus = this.resolveWatchdogStatus()
+    const heartbeat = this.options.watchdogHeartbeat?.()
+    const workerCounts = this.store.one<{ running: number; queued: number }>(
+      `SELECT
+         coalesce(sum(CASE WHEN a.state = 'running' THEN 1 ELSE 0 END), 0) AS running,
+         coalesce(sum(CASE WHEN a.state = 'pending' THEN 1 ELSE 0 END), 0) AS queued
+         FROM assignment a
+         JOIN ticket t ON t.id = a.ticket_id
+        WHERE t.ended = 0`,
+    ) ?? { running: 0, queued: 0 }
     const memory = this.options.memoryStats?.() ?? { episodes: 0, operations: 0 }
     return {
       version: this.options.version,
@@ -382,7 +406,29 @@ export class Queries {
       tickets: { byStage: Object.fromEntries(counts) },
       queueDepth: queued?.n ?? 0,
       effects,
-      watchdog: { status: watchdogStatus, activeFindings: active?.n ?? 0 },
+      watchdog: {
+        status: watchdogStatus,
+        activeFindings: active?.n ?? 0,
+        ...(heartbeat?.lastScanAt === undefined ? {} : { lastScanAt: heartbeat.lastScanAt }),
+        ...(heartbeat?.lastScanStartedAt === undefined
+          ? {}
+          : { lastScanStartedAt: heartbeat.lastScanStartedAt }),
+        ...(heartbeat?.scanTotal === undefined ? {} : { scanTotal: heartbeat.scanTotal }),
+        ...(heartbeat?.overlapSkipped === undefined
+          ? {}
+          : { overlapSkipped: heartbeat.overlapSkipped }),
+        ...(heartbeat?.activeCount === undefined ? {} : { activeWorkers: heartbeat.activeCount }),
+        ...(heartbeat?.lastResult === undefined ? {} : { lastResult: heartbeat.lastResult }),
+      },
+      workers: {
+        running: workerCounts.running,
+        queued: workerCounts.queued,
+        limits: {
+          global: THRESHOLDS.maxWorkersGlobal,
+          perOrigin: THRESHOLDS.maxWorkersPerOrigin,
+          perRepo: THRESHOLDS.maxWorkersPerRepo,
+        },
+      },
       memory: { episodes: memory.episodes, operations: memory.operations },
       residuals: residuals.map(row => row.resource_ref),
       ...(this.options.tokenUsage === undefined ? {} : { tokenUsage: this.options.tokenUsage() }),

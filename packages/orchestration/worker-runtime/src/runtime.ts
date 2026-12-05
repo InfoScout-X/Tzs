@@ -42,6 +42,7 @@ import {
   type WorkerSlots,
 } from '@tzs/core'
 import type { DeliveryState, ReportState, Store } from '@tzs/orchestration-store'
+import type { WorkerProcessRegistry } from './worker-process-registry.ts'
 import {
   BACKGROUND_STOP_TIMEOUT_MS,
   persistResiduals,
@@ -100,6 +101,18 @@ export interface LaunchTurnContext {
   readonly toolSurface: readonly string[]
   /** Recovery continuation note when this attempt restarts after a crash (`§9.1.4`). */
   readonly recoveryNote?: string
+  /** Optional progress tick for the Watchdog's `no_progress` measurement. */
+  readonly onActivity?: () => void
+  /** Optional real child-process facts once the adapter has spawned one. */
+  readonly onProcess?: (process: WorkerProcessHandle) => void
+}
+
+/** Process facts a worker adapter reports after spawning or attaching to a real child. */
+export interface WorkerProcessHandle {
+  readonly pid: number
+  /** `pid@start`-style identity; must change when the OS reuses the PID. */
+  readonly processIdentity: string
+  readonly mode?: 'process' | 'in-process'
 }
 
 /** Outcome returned by {@link WorkerSessionAdapter.launchTurn}. */
@@ -137,6 +150,14 @@ export interface SteerReceipt {
 }
 
 /** Pluggable host session adapter operated by {@link WorkerRuntime}. */
+/** Context handed to {@link WorkerSessionAdapter.requestStatus} on an approved status request. */
+export interface WorkerStatusContext {
+  readonly ticketId: string
+  readonly assignmentId: string
+  readonly sessionId: string
+  readonly leaseEpoch: number
+}
+
 export interface WorkerSessionAdapter {
   /** Launch and run one worker turn for the assignment. */
   launchTurn(context: LaunchTurnContext): Promise<WorkerTurnResult>
@@ -146,6 +167,8 @@ export interface WorkerSessionAdapter {
   cancelTurn(sessionId: string, ticketId: string): Promise<void>
   /** Check whether a live worker session exists for `sessionId` (`§9.1.4`, `§11.5`). */
   hasLiveSession(sessionId: string): Promise<boolean> | boolean
+  /** Optional: answer an approved `request_status` intervention (`§8.8`). */
+  requestStatus?(context: WorkerStatusContext): Promise<void> | void
 }
 
 /** Error thrown when {@link WorkerSlots} refuses to admit a worker due to `§9.4` capacity limits. */
@@ -218,6 +241,8 @@ export interface WorkerRuntimeOptions {
   ) => Omit<SlotRequest, 'assignmentId'>
   /** Optional wall clock returning epoch milliseconds. */
   readonly now?: () => number
+  /** Optional live process registry the Watchdog scans and an intervention re-checks. */
+  readonly processes?: WorkerProcessRegistry
 }
 
 interface ActiveWorkerRun {
@@ -293,6 +318,7 @@ export class WorkerRuntime implements Executor {
     | ((ticket: TicketRecordValue, assignment: AssignmentRecordValue) => Omit<SlotRequest, 'assignmentId'>)
     | undefined
   private readonly now: () => number
+  private readonly processes: WorkerProcessRegistry | undefined
 
   private readonly activeRuns = new Map<string, ActiveWorkerRun>()
   private readonly pendingRecoveryNotes = new Map<string, string>()
@@ -317,6 +343,7 @@ export class WorkerRuntime implements Executor {
     this.backgroundStopTimeoutMs = options.backgroundStopTimeoutMs ?? BACKGROUND_STOP_TIMEOUT_MS
     this.commandFactory = options.commandFactory ?? defaultWorkerCommandFactory
     this.resolveSlotRequest = options.resolveSlotRequest
+    this.processes = options.processes
   }
 
   /**
@@ -554,7 +581,24 @@ export class WorkerRuntime implements Executor {
         if (recoveryNote !== undefined) {
           this.pendingRecoveryNotes.set(assignment.id, recoveryNote)
         }
-        await this.startWithFactory(assignment, commandFactory)
+        let admitted = false
+        const run = this.startWithFactory(assignment, commandFactory, () => {
+          admitted = true
+        })
+        if (!admitted) {
+          await run
+          return
+        }
+        // `launchTurn` lives for the whole turn. Detach it so the effect queue can admit
+        // the remaining workers and the pass loop is never held by one long-running child.
+        void run.catch((error: unknown) => {
+          this.healthBoard.report(
+            'worker',
+            'degraded',
+            `launch failed for ${assignment.id}: ${error instanceof Error ? error.message : String(error)}`,
+            new Date(this.now()).toISOString(),
+          )
+        })
       },
       delivery: async (task: EffectTask): Promise<void> => {
         const ticketId = readStringPayload(task.payload, 'ticketId')
@@ -594,6 +638,74 @@ export class WorkerRuntime implements Executor {
   }
 
   /**
+   * Interrupt the live turn owned by `assignmentId` at `leaseEpoch` (`§8.8`).
+   *
+   * This is the only destructive control an approved Watchdog intervention may reach: it marks
+   * the run stopping and asks the adapter to cancel its own session. It never signals a PID.
+   * @param assignmentId - Assignment the intervention was approved for.
+   * @param leaseEpoch - Lease the finding observed; a newer lease is refused.
+   * @returns The session and ticket the cancel was sent to.
+   * @throws ApiError `lease-epoch-mismatch` when the live run no longer matches.
+   */
+  interrupt(assignmentId: string, leaseEpoch: number): { readonly sessionId: string; readonly ticketId: string } {
+    const run = [...this.activeRuns.values()].find(candidate => candidate.assignmentId === assignmentId)
+    if (run === undefined) {
+      throw new ApiError('watchdog-action-failed', `assignment ${assignmentId} is not running here`)
+    }
+    if (run.leaseEpoch !== leaseEpoch) {
+      throw new ApiError(
+        'lease-epoch-mismatch',
+        `assignment ${assignmentId} runs lease ${String(run.leaseEpoch)} != ${String(leaseEpoch)}`,
+      )
+    }
+    run.stopping = true
+    void this.adapter.cancelTurn(run.sessionId, run.ticketId).catch((error: unknown) => {
+      this.healthBoard.report(
+        'worker',
+        'degraded',
+        `cancel failed for ${assignmentId}: ${error instanceof Error ? error.message : String(error)}`,
+        new Date(this.now()).toISOString(),
+      )
+    })
+    return { sessionId: run.sessionId, ticketId: run.ticketId }
+  }
+
+  /** Ask the adapter for a status report when it supports one; the cancel path is separate. */
+  requestStatus(
+    assignmentId: string,
+    leaseEpoch: number,
+  ): { readonly sessionId: string; readonly ticketId: string; readonly dispatched: boolean } {
+    const run = [...this.activeRuns.values()].find(candidate => candidate.assignmentId === assignmentId)
+    if (run === undefined) {
+      throw new ApiError('watchdog-action-failed', `assignment ${assignmentId} is not running here`)
+    }
+    if (run.leaseEpoch !== leaseEpoch) {
+      throw new ApiError(
+        'lease-epoch-mismatch',
+        `assignment ${assignmentId} runs lease ${String(run.leaseEpoch)} != ${String(leaseEpoch)}`,
+      )
+    }
+    const dispatch = this.adapter.requestStatus
+    if (dispatch === undefined) {
+      return { sessionId: run.sessionId, ticketId: run.ticketId, dispatched: false }
+    }
+    void Promise.resolve(dispatch.call(this.adapter, {
+      ticketId: run.ticketId,
+      assignmentId: run.assignmentId,
+      sessionId: run.sessionId,
+      leaseEpoch: run.leaseEpoch,
+    })).catch((error: unknown) => {
+      this.healthBoard.report(
+        'worker',
+        'degraded',
+        `status request failed for ${assignmentId}: ${error instanceof Error ? error.message : String(error)}`,
+        new Date(this.now()).toISOString(),
+      )
+    })
+    return { sessionId: run.sessionId, ticketId: run.ticketId, dispatched: true }
+  }
+
+  /**
    * Read a pending recovery note queued for an upcoming assignment, if any.
    * @param assignmentId - Pending assignment identifier.
    * @returns Recovery note string or `undefined`.
@@ -607,6 +719,7 @@ export class WorkerRuntime implements Executor {
   private async startWithFactory(
     assignment: AssignmentRecordValue,
     commandFactory: CommandFactory,
+    onAdmitted?: () => void,
   ): Promise<void> {
     const owner = this.store.one<{ ticket_id: string }>(
       'SELECT ticket_id FROM assignment WHERE id = ?',
@@ -632,11 +745,13 @@ export class WorkerRuntime implements Executor {
     const slotMeta = this.resolveSlotMeta(ticket, latestRecord)
     const outcome = this.slots.admit({
       assignmentId: assignment.id,
+      leaseEpoch: latestRecord.leaseEpoch,
       ...slotMeta,
     })
     if (!outcome.admitted) {
       throw new WorkerCapacityError(outcome.refusal, assignment.id, ticketId)
     }
+    onAdmitted?.()
 
     const sessionId = workerSessionId(ticketId)
     const runState: ActiveWorkerRun = {
@@ -648,6 +763,14 @@ export class WorkerRuntime implements Executor {
       stopping: false,
     }
     this.activeRuns.set(ticketId, runState)
+    this.processes?.register({
+      assignmentId: assignment.id,
+      ticketId,
+      leaseEpoch: latestRecord.leaseEpoch,
+      mode: 'in-process',
+      processIdentity: `host:${String(process.pid)}`,
+      lastActivityAtMs: this.now(),
+    })
 
     try {
       if (latestRecord.state === 'pending') {
@@ -687,6 +810,12 @@ export class WorkerRuntime implements Executor {
           inputs,
           toolSurface: surface.tools,
           ...(recoveryNote === undefined ? {} : { recoveryNote }),
+          onActivity: () => {
+            this.processes?.touch(assignment.id, this.now())
+          },
+          onProcess: handle => {
+            this.processes?.attach(assignment.id, handle)
+          },
         })
       } catch (error) {
         turnError = error
@@ -743,7 +872,8 @@ export class WorkerRuntime implements Executor {
       if (this.activeRuns.get(ticketId)?.assignmentId === assignment.id) {
         this.activeRuns.delete(ticketId)
       }
-      this.slots.release(assignment.id)
+      this.processes?.unregister(assignment.id, latestRecord.leaseEpoch)
+      this.slots.release(assignment.id, latestRecord.leaseEpoch)
     }
   }
 

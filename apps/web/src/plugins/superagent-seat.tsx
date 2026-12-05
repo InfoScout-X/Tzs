@@ -10,10 +10,45 @@ import {
 
 const PANEL = 'tzs.superagent' as MainPanelId
 const TicketConversation = lazy(async () => ({ default: (await import('../views/ConversationView.tsx')).ConversationView }))
-interface WorkbenchState {
+export interface WorkbenchState {
   readonly queueDepth: number
   readonly effects: { readonly pending: number; readonly running: number; readonly failed: number }
-  readonly watchdog?: { readonly status: string; readonly activeFindings: number }
+  readonly workers?: {
+    readonly running: number
+    readonly queued: number
+    readonly limits: { readonly global: number; readonly perOrigin: number; readonly perRepo: number }
+  }
+  readonly watchdog?: {
+    readonly status: string
+    readonly activeFindings: number
+    readonly lastScanAt?: string
+    readonly scanTotal?: number
+    readonly overlapSkipped?: number
+    readonly lastResult?: string
+  }
+}
+
+/** Worker/queue/scan tags shared by the seat and its render test. */
+export function WorkerStatusTags({ state, zh }: { readonly state: WorkbenchState; readonly zh: boolean }) {
+  const workers = state.workers
+  const watchdog = state.watchdog
+  const queued = workers?.queued ?? state.queueDepth
+  const running = workers?.running ?? state.effects.running
+  return <>
+    <Tag tone="outline">{zh ? '执行中' : 'Workers'} {running}{workers === undefined ? '' : `/${workers.limits.global}`}</Tag>
+    <Tag tone="outline">{zh ? '排队' : 'Queued'} {queued}</Tag>
+    {workers !== undefined && <Tag tone="outline">
+      {zh ? `限额 ${workers.limits.global}/${workers.limits.perOrigin}/${workers.limits.perRepo}`
+        : `Limits ${workers.limits.global}/${workers.limits.perOrigin}/${workers.limits.perRepo}`}
+    </Tag>}
+    {watchdog?.activeFindings !== undefined && watchdog.activeFindings > 0 &&
+      <Tag tone="warning">{zh ? '运行异常' : 'Watchdog findings'} {watchdog.activeFindings}</Tag>}
+    {watchdog?.lastScanAt !== undefined && <Tag tone="outline">
+      {zh ? '最近扫描' : 'Last scan'} {new Date(watchdog.lastScanAt).toLocaleTimeString()}
+      {watchdog.scanTotal === undefined ? '' : ` · ${String(watchdog.scanTotal)}`}
+      {watchdog.overlapSkipped ? ` · ${zh ? '跳过' : 'skipped'} ${String(watchdog.overlapSkipped)}` : ''}
+    </Tag>}
+  </>
 }
 
 export function mountSuperAgentSeat(ctx: Context, connection: HostConnection): void {
@@ -144,12 +179,9 @@ export function mountSuperAgentSeat(ctx: Context, connection: HostConnection): v
         <Button variant="outline" size="sm" onClick={() => changeMode('direct-chat')}>Direct Chat</Button>
       </header>
       {status !== undefined && <div className="tzs-superagent-status" role="status">
-        <Tag tone="outline">{zh ? '队列' : 'Queue'} {status.queueDepth}</Tag>
-        <Tag tone="outline">{zh ? '执行中' : 'Running'} {status.effects.running}</Tag>
+        <WorkerStatusTags state={status} zh={zh} />
         <Tag tone="outline">{zh ? '待处理' : 'Attention'} {tickets.filter(item => item.stage.stage === 'person').length}</Tag>
         {status.effects.failed > 0 && <Tag tone="danger">{zh ? '失败' : 'Failed'} {status.effects.failed}</Tag>}
-        {status.watchdog !== undefined && status.watchdog.activeFindings > 0 &&
-          <Tag tone="warning">{zh ? '运行异常' : 'Watchdog findings'} {status.watchdog.activeFindings}</Tag>}
       </div>}
       {loadError !== undefined && <p className="tzs-superagent-error" role="alert">{loadError}</p>}
       <details className="tzs-settings-card tzs-superagent-list" open={ticket === null}>

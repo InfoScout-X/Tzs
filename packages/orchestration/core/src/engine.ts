@@ -213,6 +213,7 @@ interface StoredDeliveryRecord extends DeliveryRecordValue {
 
 interface StoredInterventionRecord extends InterventionRecordValue {
   readonly expectedLeaseEpoch?: number
+  readonly expectedProcessIdentity?: string
 }
 
 interface DeliveryRow {
@@ -1489,7 +1490,11 @@ export class Engine implements EngineForSources, EngineForExecutor, EngineForPeo
             throw error
           }
 
-          const { expectedLeaseEpoch: _epoch, ...coreRequestFields } = stored
+          const {
+            expectedLeaseEpoch: _epoch,
+            expectedProcessIdentity: _processIdentity,
+            ...coreRequestFields
+          } = stored
           const coreRequest = parseRecord(InterventionRecord, 'intervention', coreRequestFields)
 
           try {
@@ -2456,11 +2461,12 @@ function serializeDelivery(record: StoredDeliveryRecord): string {
  * optional `expectedLeaseEpoch` metadata when carried by a stored intervention row.
  */
 function serializeIntervention(record: StoredInterventionRecord): string {
-  const { expectedLeaseEpoch, ...core } = record
+  const { expectedLeaseEpoch, expectedProcessIdentity, ...core } = record
   const validated = parseRecord(InterventionRecord, 'intervention', core)
   return JSON.stringify({
     ...validated,
     ...(expectedLeaseEpoch === undefined ? {} : { expectedLeaseEpoch }),
+    ...(expectedProcessIdentity === undefined ? {} : { expectedProcessIdentity }),
   })
 }
 

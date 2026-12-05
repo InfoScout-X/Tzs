@@ -136,4 +136,56 @@ describe('WorkerSlots', () => {
       human: false,
     })
   })
+
+  it('releases only the lease epoch that took the slot', () => {
+    const slots = new WorkerSlots()
+    slots.admit(request({ assignmentId: 'a1', leaseEpoch: 7 }))
+
+    // A late finally from an older attempt must not free the slot the new lease now owns.
+    expect(slots.release('a1', 6)).toBe(false)
+    expect(slots.load().global).toBe(1)
+    expect(slots.snapshot().staleReleases).toBe(1)
+
+    expect(slots.release('a1', 7)).toBe(true)
+    expect(slots.release('a1', 7)).toBe(false)
+    expect(slots.load().global).toBe(0)
+    expect(slots.snapshot()).toMatchObject({ admissions: 1, releases: 1, staleReleases: 1 })
+  })
+
+  it('counts each refusal reason it actually returned', () => {
+    const slots = new WorkerSlots()
+    slots.admit(request({ assignmentId: 'a1', origin: 'one', repo: 'r1' }))
+    slots.admit(request({ assignmentId: 'a2', origin: 'one', repo: 'r2' }))
+    expect(slots.admit(request({ assignmentId: 'a3', origin: 'one', repo: 'r3' }))).toStrictEqual({
+      admitted: false,
+      refusal: 'max-work-for-origin',
+    })
+    expect(slots.snapshot().refusals['max-work-for-origin']).toBe(1)
+
+    const global = new WorkerSlots()
+    for (let index = 0; index < THRESHOLDS.maxWorkersGlobal; index += 1) {
+      global.admit(request({ assignmentId: `g${String(index)}`, origin: `o${String(index)}`, repo: `r${String(index)}` }))
+    }
+    expect(global.admit(request({ assignmentId: 'fourth', origin: 'new', repo: 'new' }))).toStrictEqual({
+      admitted: false,
+      refusal: 'max-work-for-global',
+    })
+    expect(global.snapshot().refusals['max-work-for-global']).toBe(1)
+  })
+
+  it('takes one human slot past the cap, then reports the same caps as everyone else', () => {
+    const slots = new WorkerSlots()
+    for (let index = 0; index < THRESHOLDS.maxWorkersGlobal; index += 1) {
+      slots.admit(request({ assignmentId: `a${String(index)}`, origin: `o${String(index)}`, repo: `r${String(index)}`, leaseEpoch: index }))
+    }
+    expect(slots.admit(request({ assignmentId: 'human', origin: 'human', repo: 'human', human: true, leaseEpoch: 9 }))).toStrictEqual({ admitted: true })
+    expect(slots.snapshot()).toMatchObject({
+      running: 4,
+      limits: { global: 3, perOrigin: 2, perRepo: 2 },
+    })
+    expect(slots.admit(request({ assignmentId: 'human-2', origin: 'human-2', repo: 'human-2', human: true, leaseEpoch: 10 }))).toStrictEqual({
+      admitted: false,
+      refusal: 'max-work-for-global',
+    })
+  })
 })
