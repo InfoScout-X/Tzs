@@ -585,6 +585,8 @@ export interface ApiDeps {
   /** Optional §6.2 Direct Chat, Attachment, PTY, Browser, LSP, and Schedule port. */
   readonly directChat?: DirectChatPort
   readonly v03?: V03ManagementPort
+  /** Optional `§14.2/G1` readiness report; absent means `/capabilities` answers `503`. */
+  readonly capabilities?: () => unknown
 }
 
 /** A route's answer, before it becomes HTTP. */
@@ -1417,6 +1419,14 @@ export class Api {
     }
     if (first === 'state' && second === undefined && call.method === 'GET') {
       return { status: 200, body: this.deps.queries.state() }
+    }
+    if (first === 'capabilities' && second === undefined && call.method === 'GET') {
+      // Readiness is owned by the composition that mounts the Remotes; this route only
+      // carries its live report so a page can tell "not mounted" from "not permitted".
+      if (this.deps.capabilities === undefined) {
+        throw new ApiError('capability-report-unavailable', 'Capability reporting is not wired on this host')
+      }
+      return { status: 200, body: this.deps.capabilities() }
     }
     throw new ApiError('not-found', `no route for ${call.method} ${call.segments.join('/')}`)
   }

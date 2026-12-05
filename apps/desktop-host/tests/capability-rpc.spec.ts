@@ -231,6 +231,34 @@ describe('production entry: declared capabilities against the built Host', () =>
         expect(result.body, result.endpoint).not.toContain('gateway/invocation-unavailable')
       }
 
+      const capabilities = await fetch(`${first.origin}/api/v1/capabilities`, {
+        headers: { 'x-tzs-request': '1', authorization: `Bearer ${first.token}` },
+        signal: AbortSignal.timeout(10_000),
+      })
+      expect(capabilities.status).toBe(200)
+      const report = await capabilities.json() as {
+        status: string; readiness: { ready: boolean }; required: Array<{ endpoint: string; state: string }>
+        optional: Array<{ endpoint: string; state: string; reason?: string; requestPolicy: string }>
+      }
+      expect(report.status).toBe('ready')
+      expect(report.readiness.ready).toBe(true)
+      expect(report.required.every(entry => entry.state === 'available')).toBe(true)
+      for (const endpoint of ['web/listProviders', 'dynamicCordisRunner/inventory', 'dynamicCordisRunner/syncInspectManifest']) {
+        expect(report.optional.find(entry => entry.endpoint === endpoint)).toMatchObject({
+          state: 'unavailable', reason: 'not-registered', requestPolicy: 'do-not-send',
+        })
+      }
+      expect(report.optional.find(entry => entry.endpoint === 'agentPresets/list')).toMatchObject({
+        state: 'unavailable', reason: 'service-not-mounted', requestPolicy: 'do-not-send',
+      })
+
+      const health = await fetch(`${first.origin}/api/v1/health`, {
+        headers: { 'x-tzs-request': '1', authorization: `Bearer ${first.token}` },
+        signal: AbortSignal.timeout(10_000),
+      })
+      const healthBody = await health.json() as { checks: Array<{ name: string; status: string }> }
+      expect(healthBody.checks.find(check => check.name === 'capabilities')?.status).toBe('ok')
+
       const optional = await Promise.all(
         DESKTOP_CAPABILITIES.filter(candidate => candidate.requirement === 'optional')
           .map(async candidate => ({ endpoint: candidate.endpoint, ...await probeRemote(first.origin, first.token, candidate.endpoint) })),

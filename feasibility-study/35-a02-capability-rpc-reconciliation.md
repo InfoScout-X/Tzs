@@ -79,33 +79,34 @@ readiness 只看必需项：缺失即 `status: 'failed'`，`diagnostics` 只含�
 1. **Cordis inventory / syncInspectManifest**：`tzs-base` 与 desktop 组合都没有挂 `@tzs/cordis-host-runner`，Gateway 只认领已挂载 Service，自然 404。`ui-cordis` 在每次 `connection/reset` 无条件 `refresh()`，于是每次启动都打一条 404；面板入口 `sidebar.footer.action/cordis-panel` 仍照常注册。
 2. **Web provider 列表**：`@tzs/web` 未进入 desktop 组合，`/api/web/listProviders` 404。设置页在每次 `connection/reset` 调 `refreshProviders()`，失败只落一句 “菜单可能不完整” 的软提示，列表仍以空集合呈现。3. **agentPresets**：描述符已注册但 Service 未挂载，返回 `gateway/service-unavailable`；而 `ui-agent-preset` 把 `gateway/invocation-unavailable` 与 `gateway/service-unavailable` 都折算成 **空 roster 成功**（`settings-store.ts:76-78`），这正是需要用能力状态替换的“假成功/空数组”。
 
-## 4. 请求的接线（未在本分支改动）
+## 4. 接线
 
-Host（`apps/desktop-host/src/plugin-host.ts` / `index.ts`，由集成人合入）：
+已在本分支合入（Host 侧，最小改动）：
 
-1. 启动完成后 `const report = readCapabilities(hostCtx)`；`healthBoard.report(...capabilityHealth(report))`。`status: 'failed'` 时 Shell 显示 `diagnostics`，不显示“全部正常”。
-2. 在已认证的 loopback 路由上挂 `createCapabilityHttpHandler({ read: () => readCapabilities(hostCtx) })`，路径 `GET /api/v1/capabilities`（`cache-control: no-store`）。路由需在 API 前缀之后、静态回退之前。
+1. `apps/desktop-host/src/index.ts`：`startHost({ capabilities: () => capabilityPayload(activePluginHost.capabilityReport()) })`；启动完成后把 `capabilityHealth(report)` 写入 `host.healthBoard`，`/health` 于是带一行 `capabilities`（ready=`ok`，缺失=`down`）。
+2. `packages/orchestration/api/src/routes.ts`：新增 `GET /api/v1/capabilities`，返回能力报告本体 + `readiness`；该组合未接报告时答 `503 capability-report-unavailable`（错误表新增同名码，闭集按仓规登记，`packages/client/panel/src/copy.ts` 补中英文案）。
+3. `packages/orchestration/api/src/host.ts`：`HostOptions.capabilities?: () => unknown` 透传到 `ApiDeps`。
+4. `apps/desktop-host/src/plugin-host.ts`：`capabilityReport()` 每次现算，挂载/卸载后下一次请求即反映。
 
-Web 顶层（由集成人合入）：
+仍交唯一集成人：
 
-3. 连接建立后拉一次 `/api/v1/capabilities`，暴露为客户端能力快照；断线重连后重拉（状态随挂载变化）。
-
-消费方（对应 owner 改，A02 不代写业务）：
-
-4. `ui-cordis`：注册 `sidebar.footer.action` 与 `connection/reset → inventory.refresh()` 前先看 `requestPolicy`；`do-not-send` 时入口置灰并写明“本安装包未接入动态插件执行”，不发请求。
-5. `ui-settings-web-search`：`connection/reset` 前同样判 `web/listProviders`；不可用时空列表改为明确的“未接入”，而不是“可能不完整”。
-6. `cordis-client-runner`：`syncInspectManifest` 前判可用性。
-7. `ui-agent-preset`：删掉 `settings-store.ts:76-78` 的空 roster 折算；不可用时展示“本安装包无预设名册”，不发 `list()`。
+5. Web 顶层：连接建立后拉一次 `/api/v1/capabilities`，暴露为客户端能力快照；`connection/reset` 后重拉。
+6. 消费方（对应 owner 改，A02 不代写业务）：
+   - `ui-cordis`：注册 `sidebar.footer.action` 与 `connection/reset → inventory.refresh()` 前先看 `requestPolicy`；`do-not-send` 时入口置灰并写明“本安装包未接入动态插件执行”，不发请求。
+   - `ui-settings-web-search`：`connection/reset` 前同样判 `web/listProviders`；不可用时空列表改为明确的“未接入”，而不是“可能不完整”。
+   - `cordis-client-runner`：`syncInspectManifest` 前判可用性。
+   - `ui-agent-preset`：删掉 `settings-store.ts:76-78` 的空 roster 折算；不可用时展示“本安装包无预设名册”，不发 `list()`。
 
 ## 5. 验证
 
-- 构建：`tsx scripts/build.ts --scope artifacts`，4 gate 全过（host-typert 270 s、host-references 142 s、client-references 247 s、bundle 30 s）。
+- 构建：`tsx scripts/build.ts --scope artifacts`，4 gate 全过（host-typert ~212–230 s、host-references 2–142 s、client-references 28–247 s、bundle ~30 s）。
 - 类型：`tsc -p tsconfig.host.json`，退出 0。
-- 定向 Vitest：`apps/desktop-host/tests/capability-rpc.spec.ts`，6/6 通过（含真实 Host 子进程、真实状态目录、重启复测）。
+- 定向 Vitest：`apps/desktop-host/tests/capability-rpc.spec.ts` 6/6 通过（含真实 Host 子进程、真实状态目录、重启复测）；`packages/orchestration/api/tests/errors.spec.ts` 13/13 通过（错误码闭集与可达表）。
 - 实机证据：`work/tzs35-a02-evidence.json`（脱敏，仅状态码与错误码），关键三条——`web/listProviders`/`dynamicCordisRunner.inventory`/`syncInspectManifest` = 404；`agentPresets/list` = 200 `gateway/service-unavailable`；`session/list` = 200 `gateway/arguments-invalid`。
+- 路由实测：`GET /api/v1/capabilities` 200（`status: ready`、`readiness.ready: true`、4 个可选项 `requestPolicy: do-not-send`）；`GET /api/v1/health` 的 `checks` 含 `capabilities: ok`。
 
 ## 6. 未覆盖 / 阻塞
 
 - 候选安装包（installer）本机未构建，只验证了源码构建产物；安装包内入口的同类 404 需在候选包上复测。
-- 上述 4 处消费方接线未合入，因此“界面不发请求”目前只到契约层（`requestPolicy` + `canRequest`），不是实机行为。
-- 未改 Host 注册、Web 顶层、共享类型、锁文件、根配置、持久化 schema。
+- Web 顶层快照与 4 处消费方门禁未合入，因此“界面不发请求”目前只到契约层（`requestPolicy` + `canRequest`），不是实机行为；Host 侧入口已可用。
+- 未改锁文件、根配置、持久化 schema；共享改动仅限 `GET /api/v1/capabilities` 路由所需的 `ApiDeps`/`HostOptions` 透传、错误表一行与对应文案、错误表可达清单一行。
