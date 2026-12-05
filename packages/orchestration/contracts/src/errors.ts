@@ -43,6 +43,10 @@ export const ERROR_CODES = [
   'bundle-not-found',
   'bundle-patch-missing',
   'bundle-install-failed',
+  // Spec 35 §7.8 plugin settings / upstream classification
+  'PLUGIN_INTEGRITY_MISMATCH',
+  'UPSTREAM_AUTH_FAILED',
+  'UPSTREAM_RATE_LIMITED',
 ] as const
 
 /** One of the codes in {@link ERROR_CODES}. */
@@ -102,6 +106,10 @@ export const ERROR_TABLE = {
   'bundle-not-found': { status: 404, message: 'Bundle is not installed in this profile', retry: { retryable: false } },
   'bundle-patch-missing': { status: 422, message: 'Bundle patch file is missing from the package', retry: { retryable: false } },
   'bundle-install-failed': { status: 422, message: 'Bundle installation failed; the profile was restored', retry: { retryable: false } },
+  PLUGIN_INTEGRITY_MISMATCH: { status: 422, message: 'Plugin package integrity check failed; enablement blocked', retry: { retryable: false } },
+  UPSTREAM_AUTH_FAILED: { status: 401, message: 'Upstream sign-in failed; sign in again or update the credentials', retry: { retryable: false } },
+  // The delay is not in the table: a caller obeys the upstream `Retry-After` and nothing else.
+  UPSTREAM_RATE_LIMITED: { status: 429, message: 'Upstream rate limit reached; retry after the stated delay', retry: { retryable: true } },
 } as const satisfies Record<ErrorCode, ErrorDescriptor>
 
 /** The error envelope `§8.0` requires for every failed request. */

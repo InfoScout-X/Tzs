@@ -20,6 +20,7 @@ import { pathToFileURL } from 'node:url'
 import { Context, FiberState, Service, type Fiber, type Plugin } from '@tzs/cordis'
 import { ApiError } from '@tzs/contracts'
 import { readPackageTzsManifest, type TzsPackageManifest } from '@tzs/package-manifest'
+import { describePluginIntegrityFailure, verifyPluginPackageIntegrity, type PluginIntegrityReport } from './integrity.ts'
 import { installDshModuleAliasHook } from './module-aliases.ts'
 import { parsePluginPermissions, requiresInstallApproval } from './permissions.ts'
 import { assertCompatible } from './preflight.ts'
@@ -373,6 +374,8 @@ export interface LoadedExternalPluginRecord {
   readonly routes: readonly string[]
   readonly generation?: string
   readonly lastError?: string
+  /** Present only when the package declared an integrity manifest and the check failed. */
+  readonly integrity?: PluginIntegrityReport
 }
 
 /** Optional Schemastery-compatible schema & live config accessor exposed for Host settings forms. */
@@ -638,6 +641,26 @@ export class ExternalPluginHostLoader {
         })
         throw error
       }
+    }
+
+    // Stage 1b: Package integrity (`§7.8 PLUGIN_INTEGRITY_MISMATCH`). Only packages that
+    // declare a manifest are checked; a missing or mismatched listed file blocks enablement.
+    const integrity = verifyPluginPackageIntegrity(entry.rootDir, manifest)
+    if (!integrity.ok) {
+      const message = describePluginIntegrityFailure(integrity)
+      setRecord({
+        ...baseInfo,
+        state: 'failed',
+        hostLoaded: false,
+        routes: [],
+        lastError: message,
+        integrity,
+      })
+      throw new ApiError('PLUGIN_INTEGRITY_MISMATCH', message, {
+        pluginId: entry.id,
+        manifestPath: integrity.manifestPath,
+        issues: integrity.issues,
+      })
     }
 
     // Stage 2: Permission gate (`10 §3`)

@@ -41,6 +41,7 @@ import type { ConfigLedger } from './config-ledger.ts'
 import type { PluginTabInstall, PluginTabUpdate } from './slot-contract.ts'
 import type { PluginTab } from './tab-ledger.ts'
 import { shortName } from './presentation.ts'
+import { classifyPluginFailure } from './failure-taxonomy.ts'
 import { BundleDetailController, type BundleDetailsState } from './detail-store.ts'
 import type { LocaleSnapshot } from '@tzs/client-locale/client'
 
@@ -557,8 +558,15 @@ function failureOf(
 function failedNotice(error: unknown, subject: { action: FailedAction; packageName?: string }, seq: number): ManagerNotice {
   const code = error instanceof RemoteAnswerError ? error.code : undefined
   const incompatible = error instanceof RemoteAnswerError ? error.incompatible : undefined
+  // §7.8: an integrity refusal, an upstream 401/429 and a local save failure must read differently.
+  const classified = classifyPluginFailure({
+    ...code === undefined ? {} : { code },
+    message: reasonOf(error),
+    ...subject.action === 'enable' ? { operation: 'plugin-toggle' as const } : {},
+  })
   return {
-    kind: 'failed', reason: reasonOf(error), ...code === undefined ? {} : { code },
+    kind: 'failed', reason: classified.code === 'PLUGIN_UNKNOWN' ? reasonOf(error) : classified.message,
+    ...code === undefined ? {} : { code },
     ...incompatible === undefined ? {} : { incompatible }, ...subject, seq,
   }
 }
