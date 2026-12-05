@@ -172,6 +172,10 @@ const REACHABLE: readonly ErrorCode[] = [
   'bundle-patch-missing',
   // §14.2/G1 `GET /capabilities`: the route exists, but this composition wires no report.
   'capability-report-unavailable',
+  // A04 plugin load integrity gate and A12 upstream 401/429 classification.
+  'PLUGIN_INTEGRITY_MISMATCH',
+  'UPSTREAM_AUTH_FAILED',
+  'UPSTREAM_RATE_LIMITED',
   'internal',
 ]
 
