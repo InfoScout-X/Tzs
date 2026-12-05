@@ -1,7 +1,7 @@
 // 复用形态: F2 | 来源: apps/web/src/shell/AppShell.tsx:606
 import { lazy, Suspense, useEffect, useState } from 'react'
 import type { Context } from '@tzs/cordis'
-import { deliveryPath, type DeliveryContract } from '@tzs/contracts'
+import type { DeliveryContract } from '@tzs/contracts'
 import { Button, IconChevronDownOutlineRegular, IconFolderOpenOutlineRegular, IconLayersOutlineRegular, Input, Menu, Tag } from '@tzs/client-ui-primitives'
 import type { MainPanelId } from '../../../../packages/client/ui-layout/src/client/index.ts'
 import type {} from '../../../../packages/client/ui-sidebar/src/client/contract/slots.ts'
@@ -126,14 +126,13 @@ export function mountSuperAgentSeat(ctx: Context, connection: HostConnection): v
     const submit = async (): Promise<void> => {
       if (busy || picking || !workspace || !text.trim()) return
       setSubmitError(undefined)
-      const rawPath = artifactPath.trim()
-      const path = deliveryPath(rawPath)
-      if (path === undefined && (rawPath !== '' || expectedText !== '')) {
+      const path = artifactPath.trim().replaceAll('\\', '/')
+      if (path === '' && expectedText !== '') {
         setSubmitError(zh ? '请输入工作区内的文件相对路径，例如 sa-smoke.txt。'
           : 'Enter a file path relative to the workspace, such as sa-smoke.txt.')
         return
       }
-      const deliveryContract: DeliveryContract | undefined = path === undefined ? undefined : {
+      const deliveryContract: DeliveryContract | undefined = path === '' ? undefined : {
         revision: 1,
         checks: [{ kind: 'file', path, ...(expectedText === '' ? {} : { expectedText }) }],
       }

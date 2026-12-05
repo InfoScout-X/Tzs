@@ -12,7 +12,7 @@ export function deliveryPath(value: string): string | undefined {
   return path
 }
 
-const path = z.string().refine(value => deliveryPath(value) === value)
+const path = z.string().refine(value => deliveryPath(value) === value, 'Expected a workspace-relative file path')
 const revision = z.number().int().positive()
 const instant = z.iso.datetime()
 
