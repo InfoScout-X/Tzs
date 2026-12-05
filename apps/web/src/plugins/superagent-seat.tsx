@@ -1,7 +1,8 @@
 // 复用形态: F2 | 来源: apps/web/src/shell/AppShell.tsx:606
 import { lazy, Suspense, useEffect, useState } from 'react'
 import type { Context } from '@tzs/cordis'
-import { Button, IconChevronDownOutlineRegular, IconFolderOpenOutlineRegular, IconLayersOutlineRegular, Menu, Tag } from '@tzs/client-ui-primitives'
+import { deliveryPath, type DeliveryContract } from '@tzs/contracts'
+import { Button, IconChevronDownOutlineRegular, IconFolderOpenOutlineRegular, IconLayersOutlineRegular, Input, Menu, Tag } from '@tzs/client-ui-primitives'
 import type { MainPanelId } from '../../../../packages/client/ui-layout/src/client/index.ts'
 import type {} from '../../../../packages/client/ui-sidebar/src/client/contract/slots.ts'
 import {
@@ -58,6 +59,8 @@ export function mountSuperAgentSeat(ctx: Context, connection: HostConnection): v
     const [workspace, setWorkspace] = useState('')
     const [workspaceMenu, setWorkspaceMenu] = useState(false)
     const [text, setText] = useState('')
+    const [artifactPath, setArtifactPath] = useState('')
+    const [expectedText, setExpectedText] = useState('')
     const [status, setStatus] = useState<WorkbenchState>()
     const [loadError, setLoadError] = useState<string>()
     const [submitError, setSubmitError] = useState<string>()
@@ -122,11 +125,27 @@ export function mountSuperAgentSeat(ctx: Context, connection: HostConnection): v
 
     const submit = async (): Promise<void> => {
       if (busy || picking || !workspace || !text.trim()) return
-      setBusy(true)
       setSubmitError(undefined)
+      const rawPath = artifactPath.trim()
+      const path = deliveryPath(rawPath)
+      if (path === undefined && (rawPath !== '' || expectedText !== '')) {
+        setSubmitError(zh ? '请输入工作区内的文件相对路径，例如 sa-smoke.txt。'
+          : 'Enter a file path relative to the workspace, such as sa-smoke.txt.')
+        return
+      }
+      const deliveryContract: DeliveryContract | undefined = path === undefined ? undefined : {
+        revision: 1,
+        checks: [{ kind: 'file', path, ...(expectedText === '' ? {} : { expectedText }) }],
+      }
+      setBusy(true)
       try {
-        const result = await client.post<{ readonly ticketId: string }>('/api/v1/tasks', { text: text.trim(), workspaceDir: workspace })
+        const result = await client.post<{ readonly ticketId: string }>('/api/v1/tasks', {
+          text: text.trim(), workspaceDir: workspace,
+          ...(deliveryContract === undefined ? {} : { deliveryContract }),
+        })
         setText('')
+        setArtifactPath('')
+        setExpectedText('')
         showTicket(result.ticketId)
       } catch (error) {
         setSubmitError(error instanceof Error ? error.message
@@ -188,6 +207,19 @@ export function mountSuperAgentSeat(ctx: Context, connection: HostConnection): v
           <label className="tzs-superagent-field">{zh ? '工单说明' : 'Task description'}
             <textarea required rows={4} value={text} onChange={event => setText(event.currentTarget.value)} />
           </label>
+          <details className="tzs-superagent-field">
+            <summary>{zh ? '交付文件（可选）' : 'Delivery file (optional)'}</summary>
+            <label className="tzs-superagent-field">
+              {zh ? '工作区内的文件相对路径' : 'File path relative to the workspace'}
+              <Input name="deliveryPath" maxLength={1024} value={artifactPath}
+                onChange={event => setArtifactPath(event.currentTarget.value)} />
+            </label>
+            <label className="tzs-superagent-field">
+              {zh ? '期望文件内容（可选）' : 'Expected file contents (optional)'}
+              <textarea name="expectedText" rows={2} maxLength={65_536} value={expectedText}
+                onChange={event => setExpectedText(event.currentTarget.value)} />
+            </label>
+          </details>
           <Button className="tzs-superagent-submit" variant="primary" type="submit" disabled={busy || picking || !workspace || !text.trim()}>
             {busy ? (zh ? '正在提交…' : 'Submitting…') : (zh ? '提交工单' : 'Submit ticket')}
           </Button>

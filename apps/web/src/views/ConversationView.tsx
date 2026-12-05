@@ -122,7 +122,7 @@ function ToolEventCard({
         />
       )
     }
-    if (entry.toolName === 'read_file' && typeof argsObj?.['path'] === 'string') {
+    if (entry.finished && entry.ok && entry.toolName === 'read_file' && typeof argsObj?.['path'] === 'string') {
       const filePath = argsObj['path']
       const lines = output.split(/\r?\n/u).map((text, idx) => ({ number: idx + 1, text }))
       return (
@@ -135,7 +135,7 @@ function ToolEventCard({
         />
       )
     }
-    if ((entry.toolName === 'edit_file' || entry.toolName === 'write_file') && typeof argsObj?.['path'] === 'string') {
+    if (entry.finished && entry.ok && (entry.toolName === 'edit_file' || entry.toolName === 'write_file') && typeof argsObj?.['path'] === 'string') {
       const filePath = argsObj['path']
       const oldText = entry.toolName === 'edit_file' && typeof argsObj?.['old_text'] === 'string' ? argsObj['old_text'] : null
       const newText =
@@ -146,7 +146,7 @@ function ToolEventCard({
             : output
       return <DiffBlock diffs={[{ path: filePath, oldText, newText }]} labels={labels.diff} />
     }
-    if (entry.toolName === 'search_text') {
+    if (entry.finished && entry.ok && entry.toolName === 'search_text') {
       const rawLines = output.split(/\r?\n/u).filter((l) => l.trim().length > 0)
       return <SearchBlock kind="paths" paths={rawLines} total={rawLines.length} truncated={false} labels={labels.search} />
     }
@@ -184,6 +184,7 @@ function ToolEventCard({
       expandable
       running={!entry.finished}
       onToggle={() => setOpen((o) => !o)}
+      keepContentWhenOpen
       collapsedContent={
         entry.finished ? (
           <span style={{ fontSize: 12, color: 'var(--dsw-alias-label-caption)' }}>

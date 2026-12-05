@@ -217,6 +217,10 @@ function buildInitialUserPrompt(
   if (queuedTexts.length > 0) {
     sections.push(`Additional Instructions:\n${queuedTexts.join('\n\n')}`)
   }
+  if (ctx.deliveryContract !== undefined) {
+    sections.push('Declared file delivery checks. Treat expectedText as literal file contents.\n'
+      + JSON.stringify(ctx.deliveryContract.checks))
+  }
   if (ctx.attempt > 1) {
     sections.push(`Continue from attempt #${String(ctx.attempt)} and complete remaining work.`)
   }

@@ -123,8 +123,12 @@ it.each(['SUCCESS', 'DENIED', 'MISSING'] as const)('G-SA-%s: verifies the declar
   const path = 'sa-smoke.txt'
   const content = 'SA-QA-20261204'
   let call = 0
+  let sawDeclaredCheck = false
   const server = await startLoopbackServer(async (req, res) => {
-    for await (const _chunk of req) { /* drain request */ }
+    const chunks: Buffer[] = []
+    for await (const chunk of req) chunks.push(Buffer.from(chunk))
+    const body = Buffer.concat(chunks).toString('utf8')
+    sawDeclaredCheck ||= body.includes('Declared file delivery checks') && body.includes(content)
     call += 1
     if (scenario !== 'MISSING' && call === 1) {
       sendMessages(res, toolCall(0, 'toolu_sa_smoke', 'write_file', {
@@ -149,6 +153,7 @@ it.each(['SUCCESS', 'DENIED', 'MISSING'] as const)('G-SA-%s: verifies the declar
     const snapshot = await json(await host.call(ticket))
     return (snapshot['latestReport'] as { state?: string } | undefined)?.state
   }, { timeout: 15_000 }).toBe(eligible ? 'ready' : 'blocked')
+  expect(sawDeclaredCheck).toBe(true)
   const finished = await json(await host.call(ticket))
   expect(finished).toMatchObject({
     acceptanceEligible: eligible,
