@@ -28,6 +28,7 @@ import type { WorkspaceSearchPreferenceBook } from './search-preferences.ts'
 import { enabledPaths, type WorkspaceSearchPreferences } from './search-rules.ts'
 import type { SearchWorkspace } from './search-workspace.ts'
 import { buildSearchTree } from './search-tree.ts'
+import { callFailure } from './workspace-tree.ts'
 
 /**
  * The box an element is laid out in: its nearest ancestor that generates one,
@@ -449,7 +450,16 @@ export function filesFace(
       // A closed node has nothing left to write, and its pane's tree may be gone.
       if (aborted()) return undefined
       actions.loading(paneId, path)
-      const result = await list(sessionId, path, signal)
+      let result: RemoteResult<DirLevel>
+      try {
+        result = await list(sessionId, path, signal)
+      } catch (error: unknown) {
+        // A Remote call rejects only when the carrier fails, which a Host that
+        // does not export the endpoint reports as HTTP 404. Draw that as the
+        // missing service it is, instead of leaving the level loading forever.
+        if (!aborted()) actions.failed(paneId, path, callFailure(error))
+        return undefined
+      }
       if (aborted()) return undefined
       if (result.ok) actions.loaded(paneId, path, result.value)
       else actions.failed(paneId, path, result.error)
