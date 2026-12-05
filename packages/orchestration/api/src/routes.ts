@@ -353,6 +353,14 @@ export interface ContextHealthPort {
   contextHealth(): Promise<ContextHealthView> | ContextHealthView
 }
 
+/** Query accepted by `GET /skills`; mirrors the Desktop Host skill catalog view. */
+export interface SkillCatalogQueryView {
+  readonly source?: string
+  readonly includeErrors?: boolean
+  readonly cursor?: string
+  readonly limit?: number
+}
+
 /** Optional workbench management port (plugins, skills, MCP presets). */
 export interface WorkbenchManagementPort {
   listPlugins(): Promise<readonly PluginSummaryView[]> | readonly PluginSummaryView[]
@@ -365,6 +373,11 @@ export interface WorkbenchManagementPort {
     generation?: string,
   ): Promise<PluginSummaryView> | PluginSummaryView
   listSkills?(): readonly Readonly<Record<string, unknown>>[]
+  /**
+   * Skill catalog page with per-source counts and diagnostics (`§7.4`).
+   * Hosts that only implement `listSkills` keep the flat `{ items }` shape.
+   */
+  listSkillCatalog?(query: SkillCatalogQueryView): unknown
   listMcpPresets?(): readonly Readonly<Record<string, unknown>>[]
   getPreferences?(): UserPreferencesView
   updatePreferences?(patch: UpdateUserPreferencesRequest): UserPreferencesView
@@ -2248,11 +2261,46 @@ export class Api {
     return { status: 200, body: updated }
   }
 
-  /** `GET /skills`. */
+  /** `GET /skills`: catalog page, or the flat legacy list for hosts without a catalog. */
   private listSkills(call: Call): Reply {
     requirePrincipal(call, TICKET_READ_PRINCIPALS)
+    const source = call.query.get('source')?.trim()
+    const rawIncludeErrors = call.query.get('includeErrors')
+    let includeErrors: boolean | undefined
+    if (rawIncludeErrors !== null) {
+      const normalized = rawIncludeErrors.trim().toLowerCase()
+      if (normalized !== 'true' && normalized !== 'false') {
+        throw new ApiError('invalid-params', "includeErrors must be 'true' or 'false'", { field: 'includeErrors' })
+      }
+      includeErrors = normalized === 'true'
+    }
+    const cursor = call.query.get('cursor')?.trim()
+    const rawLimit = call.query.get('limit')
+    let limit: number | undefined
+    if (rawLimit !== null && rawLimit.trim().length > 0) {
+      const parsed = Number(rawLimit.trim())
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 200) {
+        throw new ApiError('invalid-params', 'limit must be an integer between 1 and 200', { field: 'limit' })
+      }
+      limit = parsed
+    }
+    const query: SkillCatalogQueryView = {
+      ...(source === undefined || source.length === 0 ? {} : { source }),
+      ...(includeErrors === undefined ? {} : { includeErrors }),
+      ...(cursor === undefined || cursor.length === 0 ? {} : { cursor }),
+      ...(limit === undefined ? {} : { limit }),
+    }
+    try {
+      const page = this.deps.workbench?.listSkillCatalog?.(query)
+      if (page !== undefined) return { status: 200, body: page }
+    } catch (error) {
+      if (error instanceof Error && error.name === 'SkillCatalogCursorError') {
+        throw new ApiError('invalid-params', error.message, { field: 'cursor' })
+      }
+      throw error
+    }
     const items = this.deps.workbench?.listSkills?.() ?? []
-    return { status: 200, body: { items } }
+    return { status: 200, body: { skills: items, items, sources: [], diagnostics: [], nextCursor: null, total: items.length } }
   }
 
   /** `GET /mcp`. */

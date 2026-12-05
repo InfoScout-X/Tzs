@@ -22,7 +22,14 @@ import type {
 import { resolvePluginEntrypoints, type ResolvedPluginEntrypoints } from '@tzs/compat'
 import { ApiError } from '@tzs/contracts'
 import { DEFAULT_MCP_CATALOG_PATH, loadMcpPresetCatalog } from '@tzs/mcp-presets'
-import { SkillRegistry } from '@tzs/skills'
+import {
+  buildSkillCatalog,
+  presentSkillCatalog,
+  type SkillCatalogEntry,
+  type SkillCatalogPage,
+  type SkillCatalogQuery,
+} from './skill-catalog.ts'
+import { skillCatalogRoots } from './skill-resources.ts'
 import type { AgentRunStore } from '@tzs/worker-runtime'
 import type { DesktopPluginHost } from './plugin-host.ts'
 import type { ClientModuleRegistration } from './web-frontend.ts'
@@ -81,6 +88,7 @@ const BUILTIN_PLUGINS: readonly BuiltinPluginDef[] = [
 
 export interface DesktopWorkbench extends WorkbenchManagementPort {
   listPlugins(): readonly PluginSummaryView[]
+  listSkillCatalog(query?: SkillCatalogQuery): SkillCatalogPage
   registerLocalPlugin(dirPath: string): Promise<PluginSummaryView>
   reportClientPluginStatus(id: string, ok: boolean, error?: string, generation?: string): Promise<PluginSummaryView>
   getClientModules(): readonly ClientModuleRegistration[]
@@ -90,7 +98,10 @@ export interface DesktopWorkbench extends WorkbenchManagementPort {
 export function createDesktopWorkbench(options: {
   readonly stateDir: string
   readonly runStore: AgentRunStore
+  /** Explicit project root whose `presets/skills` is the middle precedence tier. */
   readonly repoRoot?: string
+  /** Overrides the shared agents home (`~/.agents`); tests point it at a fixture. */
+  readonly agentsHome?: string
   readonly pluginHost?: DesktopPluginHost
 }): DesktopWorkbench {
   const pluginsRootDir = join(resolve(options.stateDir), 'plugins')
@@ -182,38 +193,17 @@ export function createDesktopWorkbench(options: {
     return items
   }
 
-  const loadSkillsList = (): readonly Readonly<Record<string, unknown>>[] => {
-    const registry = new SkillRegistry()
-    const searchDirs = [
-      join(resolve(options.stateDir), 'skills'),
-      ...(options.repoRoot === undefined
-        ? []
-        : [
-            join(resolve(options.repoRoot), 'skills'),
-            join(resolve(options.repoRoot), 'presets', 'skills'),
-          ]),
-      resolve(import.meta.dirname, '../presets/skills'),
-      resolve(import.meta.dirname, '../../../skills'),
-      resolve(import.meta.dirname, '../../skills'),
-      resolve(import.meta.dirname, '../../../presets/skills'),
-      resolve(import.meta.dirname, '../../presets/skills'),
-    ]
-    for (const dir of searchDirs) {
-      if (existsSync(dir)) {
-        try {
-          registry.discover(dir)
-        } catch {
-          // ignore invalid or partial skill dirs
-        }
-      }
-    }
-    return registry.listSkills().map((skill) => ({
-      name: skill.name,
-      description: skill.description,
-      license: skill.license ?? null,
-      disableModelInvocation: skill.disableModelInvocation === true,
-    }))
+  const loadSkillCatalog = (query: SkillCatalogQuery = {}): SkillCatalogPage => {
+    const roots = skillCatalogRoots({
+      stateDir: options.stateDir,
+      startDir: import.meta.dirname,
+      ...(options.agentsHome === undefined ? {} : { agentsHome: options.agentsHome }),
+      ...(options.repoRoot === undefined ? {} : { projectRoot: options.repoRoot }),
+    })
+    return presentSkillCatalog(buildSkillCatalog(roots), query)
   }
+
+  const loadSkillsList = (): readonly SkillCatalogEntry[] => loadSkillCatalog({ limit: 200 }).items
 
   const loadMcpList = (): readonly Readonly<Record<string, unknown>>[] => {
     const candidates = [
@@ -331,7 +321,10 @@ export function createDesktopWorkbench(options: {
       return toExternalSummary(ext, ok)
     },
     listSkills(): readonly Readonly<Record<string, unknown>>[] {
-      return loadSkillsList()
+      return loadSkillsList().map((entry) => ({ ...entry }) as Readonly<Record<string, unknown>>)
+    },
+    listSkillCatalog(query: SkillCatalogQuery = {}): SkillCatalogPage {
+      return loadSkillCatalog(query)
     },
     listMcpPresets(): readonly Readonly<Record<string, unknown>>[] {
       return loadMcpList()
