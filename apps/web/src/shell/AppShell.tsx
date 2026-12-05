@@ -601,14 +601,13 @@ export function AppShell({ ctx }: AppShellProps): React.ReactElement {
     setSubmitting(true)
     setErrorBanner(null)
     try {
-      const [provider, modelId] = selectedModelKey.split('::')
+      // SuperAgent tickets bind the SuperAgent default (or an explicit per-ticket override),
+      // never the Direct Chat selector: the two modes keep independent model settings.
       const res = await clientRef.current.post<{ readonly ticketId?: string }>(
         '/api/v1/tasks',
         {
           text,
           workspaceDir: targetWorkspace,
-          ...(provider ? { provider } : {}),
-          ...(modelId ? { modelId } : {}),
         },
       )
       setPromptText('')

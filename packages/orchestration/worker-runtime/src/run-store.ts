@@ -14,6 +14,12 @@ import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { CanonicalEffort } from '@tzs/llm'
 import { redactUnknown } from '@tzs/outbound-guard'
+import type {
+  ModelBindingSource,
+  ModelSelection,
+  SuperAgentModelDefault,
+  TicketModelSnapshot,
+} from './model-binding.ts'
 
 /** Current schema version of `agent-runs.sqlite`. */
 // Version 1 databases predate workspace_registry. Reapply the idempotent DDL on upgrade.
@@ -124,6 +130,14 @@ interface RunEventRow {
 
 const DEFAULT_MAX_STEPS = 48
 const SETTING_KEY_DEFAULT_LLM = 'default_llm'
+const SETTING_KEY_SUPERAGENT_DEFAULT_LLM = 'superagent_default_llm'
+const SETTING_KEY_TICKET_MODEL_SNAPSHOT_PREFIX = 'ticket_model_snapshot/'
+const MODEL_BINDING_SOURCES: ReadonlySet<string> = new Set<ModelBindingSource>([
+  'ticket_override',
+  'superagent_default',
+  'legacy_default',
+  'system_fallback',
+])
 
 const AGENT_RUNS_DDL: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS ticket_execution_config (
@@ -450,6 +464,88 @@ export class AgentRunStore {
       )
       .run(SETTING_KEY_DEFAULT_LLM, JSON.stringify(payload), nowIso)
     return payload
+  }
+
+  /**
+   * Read the SuperAgent default model, which is independent of Direct Chat's `default_llm`.
+   * @returns the persisted default, or `undefined` before the first migration/explicit set.
+   */
+  getSuperAgentDefaultLlmConfig(): SuperAgentModelDefault | undefined {
+    const stored = this.getSetting<SuperAgentModelDefault>(SETTING_KEY_SUPERAGENT_DEFAULT_LLM)
+    if (stored === undefined || typeof stored.provider !== 'string' || typeof stored.modelId !== 'string') {
+      return undefined
+    }
+    if (stored.provider.trim().length === 0 || stored.modelId.trim().length === 0) return undefined
+    return {
+      provider: stored.provider,
+      modelId: stored.modelId,
+      ...(stored.reasoningEffort === undefined ? {} : { reasoningEffort: stored.reasoningEffort }),
+      updatedAt: stored.updatedAt,
+      ...(stored.migratedFrom === undefined ? {} : { migratedFrom: stored.migratedFrom }),
+    }
+  }
+
+  /** Persist the SuperAgent default model; Direct Chat's shared default is untouched. */
+  setSuperAgentDefaultLlmConfig(
+    config: ModelSelection & { readonly migratedFrom?: 'direct_chat_default' },
+  ): SuperAgentModelDefault {
+    const payload: SuperAgentModelDefault = {
+      provider: config.provider.trim(),
+      modelId: config.modelId.trim(),
+      ...(config.reasoningEffort === undefined ? {} : { reasoningEffort: config.reasoningEffort }),
+      updatedAt: new Date(this.clock()).toISOString(),
+      ...(config.migratedFrom === undefined ? {} : { migratedFrom: config.migratedFrom }),
+    }
+    this.setSetting(SETTING_KEY_SUPERAGENT_DEFAULT_LLM, payload)
+    return payload
+  }
+
+  /**
+   * Return the SuperAgent default, copying the pre-35 shared default exactly once.
+   *
+   * The migration is written back with `migratedFrom: direct_chat_default`, so a later
+   * Direct Chat model change cannot move SuperAgent tickets created from now on.
+   * @param legacyDefault - the shared default to copy when no SuperAgent default exists.
+   * @returns the effective default plus the source that supplied it.
+   */
+  ensureSuperAgentDefaultLlmConfig(legacyDefault?: ModelSelection): {
+    readonly config: SuperAgentModelDefault
+    readonly source: 'superagent_default' | 'legacy_default'
+    readonly migrated: boolean
+  } | undefined {
+    const existing = this.getSuperAgentDefaultLlmConfig()
+    if (existing !== undefined) {
+      return { config: existing, source: 'superagent_default', migrated: false }
+    }
+    if (legacyDefault === undefined) return undefined
+    const config = this.setSuperAgentDefaultLlmConfig({ ...legacyDefault, migratedFrom: 'direct_chat_default' })
+    return { config, source: 'legacy_default', migrated: true }
+  }
+
+  /** Persist the immutable model snapshot written when a ticket is created. */
+  setTicketModelSnapshot(ticketId: string, snapshot: TicketModelSnapshot): void {
+    this.setSetting(SETTING_KEY_TICKET_MODEL_SNAPSHOT_PREFIX + ticketId, snapshot)
+  }
+
+  /**
+   * Read the ticket's model snapshot. Rows created before 35号方案 have no snapshot row;
+   * those are reported as `legacy_default` with the binding time as `boundAt`.
+   */
+  getTicketModelSnapshot(ticketId: string): TicketModelSnapshot | undefined {
+    const stored = this.getSetting<TicketModelSnapshot>(SETTING_KEY_TICKET_MODEL_SNAPSHOT_PREFIX + ticketId)
+    if (stored !== undefined && typeof stored.provider === 'string' && typeof stored.modelId === 'string'
+      && typeof stored.boundAt === 'string' && MODEL_BINDING_SOURCES.has(stored.source)) {
+      return stored
+    }
+    const config = this.getTicketConfig(ticketId)
+    if (config === undefined) return undefined
+    return {
+      provider: config.provider,
+      modelId: config.modelId,
+      ...(config.reasoningEffort === undefined ? {} : { reasoningEffort: config.reasoningEffort }),
+      source: 'legacy_default',
+      boundAt: config.createdAt,
+    }
   }
 
   /**

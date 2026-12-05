@@ -106,6 +106,34 @@ function findMatchingModel(
 }
 
 /**
+ * Resolve exactly one `(provider, model)` selection, without falling back to any other model.
+ *
+ * Workers must use this: a deleted or unauthorized snapshot model has to fail the run
+ * instead of silently continuing on a different model (`§8.4`).
+ * @param llm - LLM registry/service surface.
+ * @param selection - the bound provider/model pair.
+ * @returns the resolved selection, or `undefined` when that exact model is unavailable.
+ */
+export function resolveExactModel(
+  llm: Pick<CodingAgentLlmPort, 'listModels' | 'resolveModel'>,
+  selection: Pick<DefaultLlmConfig, 'provider' | 'modelId'>,
+): ResolvedLlmSelection | undefined {
+  const direct = llm.resolveModel(selection.provider, selection.modelId)
+  if (direct !== undefined) {
+    return { provider: selection.provider, model: direct }
+  }
+  // Support alias normalization for `hy4flash` <-> `hy4-flash` on WorkBuddy routes.
+  if (selection.provider === 'workbuddy' || selection.provider === 'workbuddy-global') {
+    const providerModels = llm.listModels({ provider: selection.provider, includeHidden: false })
+    if (/^hy4[-_]?flash$/iu.test(selection.modelId)) {
+      const hy4Flash = findMatchingModel(providerModels, WORKBUDDY_HY4_FLASH_PATTERNS)
+      if (hy4Flash !== undefined) return { provider: selection.provider, model: hy4Flash }
+    }
+  }
+  return undefined
+}
+
+/**
  * Resolve the preferred LLM `(provider, model)` selection across all registered sources.
  *
  * Resolution priority:
@@ -125,18 +153,8 @@ export function resolvePreferredModel(
   override?: Pick<DefaultLlmConfig, 'provider' | 'modelId'>,
 ): ResolvedLlmSelection | undefined {
   if (override !== undefined) {
-    const direct = llm.resolveModel(override.provider, override.modelId)
-    if (direct !== undefined) {
-      return { provider: override.provider, model: direct }
-    }
-    // Support alias normalization for `hy4flash` <-> `hy4-flash` on WorkBuddy routes.
-    if (override.provider === 'workbuddy' || override.provider === 'workbuddy-global') {
-      const providerModels = llm.listModels({ provider: override.provider, includeHidden: false })
-      if (/^hy4[-_]?flash$/iu.test(override.modelId)) {
-        const hy4Flash = findMatchingModel(providerModels, WORKBUDDY_HY4_FLASH_PATTERNS)
-        if (hy4Flash !== undefined) return { provider: override.provider, model: hy4Flash }
-      }
-    }
+    const exact = resolveExactModel(llm, override)
+    if (exact !== undefined) return exact
   }
 
   const wbCnModels = llm.listModels({ provider: 'workbuddy', includeHidden: false })
@@ -373,20 +391,34 @@ export class CodingAgentSessionAdapter implements WorkerSessionAdapter {
       return { report: 'failed', summary: reason }
     }
 
-    const savedDefault = this.runStore.getDefaultLlmConfig()
-    const explicitSelection =
-      ticketConfig !== undefined
-        ? { provider: ticketConfig.provider, modelId: ticketConfig.modelId }
-        : savedDefault
-    const resolved = resolvePreferredModel(this.llm, explicitSelection)
-    if (resolved === undefined) {
-      const reason = 'No LLM provider or model is currently available in the registry.'
+    // The ticket's own snapshot is the only model source: no shared default fallback, and no
+    // substitution when the snapshot model has been deleted or lost permission (`§8.4`).
+    const snapshot = this.runStore.getTicketModelSnapshot(context.ticketId)
+    const resolved = snapshot === undefined
+      ? undefined
+      : resolveExactModel(this.llm, snapshot)
+    if (snapshot === undefined || resolved === undefined) {
+      const errorCode = snapshot === undefined ? 'MODEL_NOT_BOUND' : 'MODEL_UNAVAILABLE'
+      const reason = snapshot === undefined
+        ? 'No model snapshot is bound to this ticket. Create the task again so a SuperAgent model is bound.'
+        : `Bound model ${snapshot.provider} · ${snapshot.modelId} is unavailable. The run was not switched to another model.`
       this.runStore.appendEvent({
         ticketId: context.ticketId,
         assignmentId: context.assignmentId,
         kind: 'run-failed',
         step: 0,
-        payload: { error: reason },
+        payload: {
+          error: reason,
+          errorCode,
+          ...(snapshot === undefined
+            ? {}
+            : {
+                provider: snapshot.provider,
+                modelId: snapshot.modelId,
+                modelSource: snapshot.source,
+                boundAt: snapshot.boundAt,
+              }),
+        },
       })
       return { report: 'failed', summary: reason }
     }
@@ -411,8 +443,7 @@ export class CodingAgentSessionAdapter implements WorkerSessionAdapter {
     const allowedTools = new Set(context.toolSurface)
     const toolDefs = toolExecutor.definitions(context.toolSurface)
     const maxSteps = ticketConfig?.maxSteps ?? this.defaultMaxSteps
-    const requestedEffort: CanonicalEffort | undefined =
-      ticketConfig?.reasoningEffort ?? savedDefault?.reasoningEffort
+    const requestedEffort: CanonicalEffort | undefined = snapshot.reasoningEffort
 
     const abortController = new AbortController()
     const session: ActiveCodingSession = {
@@ -433,6 +464,9 @@ export class CodingAgentSessionAdapter implements WorkerSessionAdapter {
         workspaceDir,
         provider: resolved.provider,
         modelId: resolved.model.id,
+        modelSource: snapshot.source,
+        boundAt: snapshot.boundAt,
+        ...(requestedEffort === undefined ? {} : { reasoningEffort: requestedEffort }),
         maxSteps,
         tools: toolDefs.map((t) => t.name),
       },

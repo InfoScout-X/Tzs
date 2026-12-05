@@ -16,7 +16,13 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { delimiter, join, resolve } from 'node:path'
 import { Context } from '@tzs/cordis'
 import LocalAttachmentStore from '@tzs/attachment-local'
-import { createLlmManagementPort, type CredentialSealingHealth, type LlmDefaultSelection, type LlmManagementPort } from '@tzs/api'
+import {
+  createLlmManagementPort,
+  type CredentialSealingHealth,
+  type LlmDefaultSelection,
+  type LlmManagementPort,
+  type SuperAgentDefaultModelView,
+} from '@tzs/api'
 import { planModelContextBudget } from '@tzs/context-forge'
 import { ApiError, type OsSealBackend, type OsSealPolicyMode } from '@tzs/contracts'
 import LocalCredentialProvider from '@tzs/credentials-local'
@@ -439,6 +445,46 @@ export async function startDesktopLlmRuntime(
           })
         }
         return input
+      },
+      getSuperAgentDefaultModel: (): SuperAgentDefaultModelView => {
+        const store = options.runStore
+        if (store === undefined) return { model: null, source: 'unset' }
+        const saved = store.getSuperAgentDefaultLlmConfig()
+        if (saved !== undefined) {
+          return {
+            model: {
+              provider: saved.provider,
+              modelId: saved.modelId,
+              ...(saved.reasoningEffort === undefined ? {} : { reasoningEffort: saved.reasoningEffort }),
+            },
+            source: saved.migratedFrom === 'direct_chat_default' ? 'legacy_default' : 'superagent_default',
+          }
+        }
+        // Before the first SuperAgent ticket the shared default is only a migration candidate;
+        // the GET stays read-only and labels it so the UI can explain the provenance.
+        const legacy = resolveEffectiveDefault()
+        return { model: legacy ?? null, source: legacy === undefined ? 'unset' : 'legacy_default' }
+      },
+      setSuperAgentDefaultModel: (input): SuperAgentDefaultModelView => {
+        const store = options.runStore
+        if (store === undefined) {
+          throw new Error('SuperAgent default model persistence is not configured')
+        }
+        const saved = store.setSuperAgentDefaultLlmConfig({
+          provider: input.provider,
+          modelId: input.modelId,
+          ...(input.reasoningEffort === undefined
+            ? {}
+            : { reasoningEffort: input.reasoningEffort as CanonicalEffort }),
+        })
+        return {
+          model: {
+            provider: saved.provider,
+            modelId: saved.modelId,
+            ...(saved.reasoningEffort === undefined ? {} : { reasoningEffort: saved.reasoningEffort }),
+          },
+          source: 'superagent_default',
+        }
       },
     }),
     workbuddyCnPool,

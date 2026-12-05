@@ -22,6 +22,7 @@ import {
 } from '@tzs/agent'
 import { AgentLoop, reconcileContextCheckpoints, type ContextForgeBridgeState } from '@tzs/agent-loop'
 import {
+  ReasoningEffortId,
   LlmService,
   createUserMessage,
   type LlmCompletionResult,
@@ -62,7 +63,7 @@ import {
   CodingToolExecutor,
 } from './tools/index.ts'
 import {
-  resolvePreferredModel,
+  resolveExactModel,
   type CodingAgentLlmPort,
 } from './coding-agent.ts'
 
@@ -346,22 +347,38 @@ export class ReactLoopWorkerAdapter implements WorkerSessionAdapter {
 
     const ticketConfig = this.options.runStore?.getTicketConfig(ctx.ticketId)
     const workspaceRoot = resolve(ticketConfig?.workspaceDir ?? process.cwd())
-    const explicitSelection =
-      ticketConfig?.provider !== undefined && ticketConfig?.modelId !== undefined
-        ? { provider: ticketConfig.provider, modelId: ticketConfig.modelId }
-        : undefined
-    const selection = resolvePreferredModel(this.options.llm, explicitSelection)
-    if (selection === undefined) {
-      const error = 'No LLM provider/model is currently registered for SuperAgent Worker execution.'
+    // The ticket snapshot is the only model source. A missing/deleted model fails this turn
+    // with an explicit reason instead of silently switching to another model (`§8.4`).
+    const snapshot = this.options.runStore?.getTicketModelSnapshot(ctx.ticketId)
+    const selection = snapshot === undefined
+      ? undefined
+      : resolveExactModel(this.options.llm, snapshot)
+    if (snapshot === undefined || selection === undefined) {
+      const errorCode = snapshot === undefined ? 'MODEL_NOT_BOUND' : 'MODEL_UNAVAILABLE'
+      const error = snapshot === undefined
+        ? 'No model snapshot is bound to this ticket. Create the task again so a SuperAgent model is bound.'
+        : `Bound model ${snapshot.provider} · ${snapshot.modelId} is unavailable. The run was not switched to another model.`
       this.options.runStore?.appendEvent({
         ticketId: ctx.ticketId,
         assignmentId: ctx.assignmentId,
         kind: 'run-failed',
         step: 0,
-        payload: { error },
+        payload: {
+          error,
+          errorCode,
+          ...(snapshot === undefined
+            ? {}
+            : {
+                provider: snapshot.provider,
+                modelId: snapshot.modelId,
+                modelSource: snapshot.source,
+                boundAt: snapshot.boundAt,
+              }),
+        },
       })
       return { report: 'failed', summary: error }
     }
+    const reasoningEffort = snapshot?.reasoningEffort
 
     // Ensure the chosen provider is registered on the Cordis LlmService.
     this.ensureProviderRegistered(runtimeCtx, selection.provider)
@@ -409,6 +426,9 @@ export class ReactLoopWorkerAdapter implements WorkerSessionAdapter {
         attempt: ctx.attempt,
         provider: selection.provider,
         modelId: selection.model.id,
+        modelSource: snapshot.source,
+        boundAt: snapshot.boundAt,
+        ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
         workspaceRoot,
         maxSteps: effectiveMaxSteps,
         allowedTools,
@@ -436,8 +456,13 @@ export class ReactLoopWorkerAdapter implements WorkerSessionAdapter {
         currentModel === undefined
         || currentModel.provider !== selection.provider
         || currentModel.model !== selection.model.id
+        || (reasoningEffort !== undefined && currentModel.reasoningEffort !== ReasoningEffortId(reasoningEffort))
       ) {
-        agent.model.select({ provider: selection.provider, model: selection.model.id })
+        agent.model.select({
+          provider: selection.provider,
+          model: selection.model.id,
+          ...(reasoningEffort === undefined ? {} : { reasoningEffort: ReasoningEffortId(reasoningEffort) }),
+        })
       }
 
       // 2. Scope system prompt for this turn.
