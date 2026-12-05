@@ -304,8 +304,9 @@ export interface SessionForkRequest {
   /** Exact inclusive source event seq; omission selects the latest completed-turn prefix. */
   readonly atSeq?: number
   /**
-   * Client-minted idempotency key. A repeated key returns the same child,
-   * including after a Host restart, instead of cutting a second branch.
+   * Client-minted idempotency key scoped to (source Session, requested atSeq).
+   * Repeating that exact request returns the same child, even after restart.
+   * Omission of atSeq is distinct from pinning an explicit event seq.
    */
   readonly clientRequestId?: string
   /** False asks the Host to check for required migration before forking. Defaults to true. */

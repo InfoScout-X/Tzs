@@ -1242,7 +1242,7 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
       sessionId: string; forkRequest?: { clientRequestId: string; parentId: string; forkPoint: number; inheritedEventCount: number }
     }[]
     expect(receipts.filter(row => row.forkRequest?.clientRequestId === key)).toEqual([
-      expect.objectContaining({ sessionId: child.sessionId, forkRequest: { clientRequestId: key, parentId: sessionId, forkPoint: cut, inheritedEventCount: cut + 1 } }),
+      expect.objectContaining({ sessionId: child.sessionId, forkRequest: { clientRequestId: key, parentId: sessionId, requestedAtSeq: cut, forkPoint: cut, inheritedEventCount: cut + 1 } }),
     ])
     await harness.directChat.dispose()
     const restarted = new DirectChatService({
@@ -1325,7 +1325,7 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
     expect((await harness.directChat.port.getSession(childId)).messageCount).toBe(1)
   })
 
-  it('forks a 20-event Direct Chat at seq 10 and reports its inherited count', async () => {
+  it('scopes a fork request key to its source and exact cut, including across restart', async () => {
     const harness = await makeHarness(async function* (_request, turn) {
       yield { type: 'text-delta', text: `answer-${turn}` }
       yield { type: 'finish', finishReason: 'stop' }
@@ -1350,7 +1350,7 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
     }
     const source = await harness.directChat.rpcEvents({ address: parent }, signal)
     expect(source.records).toHaveLength(20)
-    // G-FORK names the cut by log seq: the 20-event log is seq 0..19 and seq 10 is its eleventh node.
+    // The API uses a zero-based, inclusive cut: atSeq=10 is the eleventh event.
     expect(source.records.map(row => row.event.seq)).toEqual(Array.from({ length: 20 }, (_, index) => index))
     const eleventh = 10
     const forked = await call<{ result: { ok: true; value: { sessionId: string; parentId: string; forkPoint: number; inheritedEventCount: number } } }>(
@@ -1365,12 +1365,28 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
     )
     const childEvents = await harness.directChat.rpcEvents({ address: childAddress }, signal)
     expect(childEvents.records.filter(row => row.event.seq <= eleventh)).toHaveLength(11)
-    // Cutting before the eleventh node is the G-FORK reading of "10 inherited events".
-    const tenth = await call<{ result: { ok: true; value: { inheritedEventCount: number; forkPoint: number } } }>(
-      'fork', { sessionId, atSeq: source.records[9]!.event.seq },
-    )
-    expect(tenth.result.value).toMatchObject({ forkPoint: source.records[9]!.event.seq, inheritedEventCount: 10 })
+    // The golden fixture wants ten inherited events; use the tenth node (atSeq=9).
+    const tenthRequest = { sessionId: SessionId(sessionId), atSeq: 9, clientRequestId: 'fork-20-events' }
+    const tenth = await call<{ result: { ok: true; value: typeof child } }>('fork', tenthRequest)
+    expect(tenth.result.value).toMatchObject({ forkPoint: 9, inheritedEventCount: 10 })
+    expect(tenth.result.value.sessionId).not.toBe(child.sessionId)
+    const otherSourceRequest = { ...tenthRequest, sessionId: SessionId(child.sessionId) }
+    const otherSource = await call<{ result: { ok: true; value: typeof child } }>('fork', otherSourceRequest)
+    expect(otherSource.result.value).toMatchObject({ parentId: child.sessionId, forkPoint: 9, inheritedEventCount: 10 })
+    expect(otherSource.result.value.sessionId).not.toBe(tenth.result.value.sessionId)
+    expect(await call('fork', { ...tenthRequest, atSeq: -1 })).toMatchObject({ result: { ok: false, error: { code: 'gateway/bad-request' } } })
     expect(await harness.directChat.rpcEvents({ address: parent }, signal)).toEqual(source)
+    await harness.directChat.dispose()
+    const restarted = new DirectChatService({
+      stateDir: harness.stateDir, spillDir: join(harness.tmpDir, 'spill'), runStore: harness.runStore, llm: harness.llm,
+    })
+    try {
+      expect(await restarted.rpcFork(tenthRequest)).toEqual(tenth.result.value)
+      expect(await restarted.rpcFork({ ...tenthRequest, atSeq: 10 })).toEqual(child)
+      expect(await restarted.rpcFork(otherSourceRequest)).toEqual(otherSource.result.value)
+    } finally {
+      await restarted.dispose()
+    }
   })
 
   it('ends a desktop Session history stream when the session is deleted', async () => {
