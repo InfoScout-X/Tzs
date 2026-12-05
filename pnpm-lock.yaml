@@ -390,6 +390,9 @@ importers:
       '@tzs/api-workspace-controller':
         specifier: workspace:*
         version: link:../../packages/api/workspace-controller
+      '@tzs/api-workspace-files':
+        specifier: workspace:*
+        version: link:../../packages/api/workspace-files
       '@tzs/app-boot':
         specifier: workspace:*
         version: link:../../packages/platform/app-boot
@@ -477,6 +480,9 @@ importers:
       '@tzs/file-reference-local':
         specifier: workspace:*
         version: link:../../packages/context/file-reference-local
+      '@tzs/fs-local':
+        specifier: workspace:*
+        version: link:../../packages/fs/fs-local
       '@tzs/host-webserver':
         specifier: workspace:*
         version: link:../../packages/host/webserver
@@ -12268,6 +12274,9 @@ importers:
       '@tzs/api-settings-controller':
         specifier: workspace:*
         version: link:../../api/settings-controller
+      '@tzs/api-workspace-files':
+        specifier: workspace:*
+        version: link:../../api/workspace-files
       '@tzs/bash-sandbox':
         specifier: workspace:*
         version: link:../../shell/bash-sandbox
@@ -12283,6 +12292,9 @@ importers:
       '@tzs/config-editor':
         specifier: workspace:*
         version: link:../../platform/config-editor
+      '@tzs/fs-local':
+        specifier: workspace:*
+        version: link:../../fs/fs-local
       '@tzs/llm':
         specifier: workspace:*
         version: link:../../agent/llm
