@@ -128,3 +128,5 @@ export {
 } from './records.ts'
 
 export { selectMany, selectOne, valueColumn } from './persistence.ts'
+
+export type { DirectActor, DirectGoal, DirectGoalPlanTodoCard, DirectGoalPlanTodoSnapshot, DirectPlan, DirectPlanApproval, DirectPlanStep, DirectTodo, GoalStatus, PlanStatus, TodoCompletion, DirectPlanDecision, DirectPlanDecisionRequest } from './direct-goal-plan-todo.ts'

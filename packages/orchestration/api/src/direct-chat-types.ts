@@ -7,6 +7,8 @@
  * @module @tzs/api/direct-chat-types
  */
 
+import type { DirectActor, DirectGoalPlanTodoSnapshot, DirectPlanDecisionRequest } from '@tzs/contracts'
+
 /** Permission presets available in Direct Chat (`§5.2`, `§7`). */
 export type PermissionPreset =
   | 'read-only'
@@ -229,6 +231,8 @@ export interface DirectChatPort {
   }>
   createSession(input: CreateDirectSessionRequest): Promise<DirectSessionDetailView>
   getSession(sessionId: string): Promise<DirectSessionDetailView>
+  readGoalPlanTodo?(sessionId: string): DirectGoalPlanTodoSnapshot
+  decideGoalPlan?(sessionId: string, input: DirectPlanDecisionRequest, actor: DirectActor): Promise<DirectGoalPlanTodoSnapshot>
   /** Live decisions only; never serializes the session history. */
   getPendingInteractions?(sessionId: string): Pick<DirectSessionDetailView, 'sessionId' | 'pendingApprovals' | 'pendingQuestions'>
   updateSession(

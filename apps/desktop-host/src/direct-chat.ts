@@ -850,6 +850,9 @@ export class DirectChatService {
       listSessions: (query) => this.listSessions(query),
       createSession: (input) => this.createSession(input),
       getSession: (sessionId) => this.getSession(sessionId),
+      readGoalPlanTodo: (sessionId) => this.readGoalPlanTodo(sessionId),
+      decideGoalPlan: (sessionId, input, actor) =>
+        this.decideGoalPlan(sessionId, input.planId, input.decision, input.revision, actor, input.note),
       getPendingInteractions: (sessionId) => this.pendingInteractions(this.requireLiveSession(sessionId)),
       updateSession: (sessionId, patch) => this.updateSession(sessionId, patch),
       deleteSession: (sessionId) => this.deleteSession(sessionId),
@@ -3900,6 +3903,29 @@ export class DirectChatService {
             )].join('\n'),
           }),
         })
+        for (const { name, description, hint } of [
+          { name: 'goal', description: 'Show or update this session goal', hint: 'Objective or action' },
+          { name: 'plan', description: 'Show, draft or decide this session plan', hint: 'Objective or action' },
+          { name: 'todo', description: 'Show or update this session todo list', hint: 'Task or action' },
+        ]) {
+          ctx.commands.register({
+            name,
+            description,
+            input: { hint },
+            recordInput: false,
+            handler: async ({ agent, rawInput, signal }) => {
+              signal.throwIfAborted()
+              const sessionId = agent.session.id
+              const live = this.sessions.get(sessionId)
+              if (live === undefined || live.deleting || live.handle?.agent !== agent) {
+                return { kind: 'error', text: 'The Direct Chat session is no longer available.' }
+              }
+              const command = parseDirectSlashCommand('/' + name + rawInput)
+              if (command === undefined) return { kind: 'error', text: 'This plan action is not supported.' }
+              return { kind: 'success', text: await this.runGoalPlanTodoCommand(live, command) }
+            },
+          })
+        }
         await ctx.plugin(AgentRegistry)
         await ctx.plugin(AgentLoop)
         await this.options.configureContext?.(ctx)

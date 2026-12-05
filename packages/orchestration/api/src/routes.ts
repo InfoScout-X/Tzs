@@ -1457,6 +1457,15 @@ export class Api {
       if (second !== undefined && third === 'messages' && fourth === undefined && call.method === 'POST') {
         return this.sendDirectMessage(call, safeDecodeSegment(second, 'sessionId'))
       }
+      if (second !== undefined && third === 'goal-plan-todo' && fourth === undefined && call.method === 'GET') {
+        requirePrincipal(call, HUMAN_PRINCIPALS)
+        const directChat = this.requireDirectChat()
+        if (directChat.readGoalPlanTodo === undefined) throw new ApiError('not-found')
+        return { status: 200, body: directChat.readGoalPlanTodo(safeDecodeSegment(second, 'sessionId')) }
+      }
+      if (second !== undefined && third === 'plan' && fourth === 'decide' && fifth === undefined && call.method === 'POST') {
+        return this.decideDirectPlan(call, safeDecodeSegment(second, 'sessionId'))
+      }
       if (second !== undefined && third === 'interactions' && fourth === undefined && call.method === 'GET') {
         requirePrincipal(call, HUMAN_PRINCIPALS)
         const directChat = this.requireDirectChat()
@@ -2802,6 +2811,38 @@ export class Api {
     requirePrincipal(call, TICKET_READ_PRINCIPALS)
     const session = await this.requireDirectChat().getSession(sessionId)
     return { status: 200, body: session }
+  }
+
+  private async decideDirectPlan(call: Call, sessionId: string): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    const directChat = this.requireDirectChat()
+    if (directChat.decideGoalPlan === undefined) throw new ApiError('not-found')
+    const raw = await this.body(call)
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new ApiError('invalid-params', 'Plan decision must be a JSON object', { field: 'body' })
+    }
+    const { planId, decision, revision, note } = raw as Record<string, unknown>
+    if (Object.keys(raw).some(key => key !== 'planId' && key !== 'decision' && key !== 'revision' && key !== 'note')) {
+      throw new ApiError('invalid-params', 'Plan decision accepts only planId, decision, revision and note')
+    }
+    if (typeof planId !== 'string' || planId.trim() === '' || planId.length > 128) {
+      throw new ApiError('invalid-params', 'Invalid planId', { field: 'planId' })
+    }
+    if (decision !== 'approve' && decision !== 'reject' && decision !== 'revise') {
+      throw new ApiError('invalid-params', 'Invalid plan decision', { field: 'decision' })
+    }
+    if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 1) {
+      throw new ApiError('invalid-params', 'revision must be a positive integer', { field: 'revision' })
+    }
+    if (note !== undefined && (typeof note !== 'string' || note.length > 4096)) {
+      throw new ApiError('invalid-params', 'note must not exceed 4096 characters', { field: 'note' })
+    }
+    // The local Direct Chat owner is the root user; caller bodies cannot choose a role.
+    const actor = { id: call.principal, role: call.principal === 'admin' ? 'admin' : 'owner' } as const
+    return {
+      status: 200,
+      body: await directChat.decideGoalPlan(sessionId, { planId, decision, revision, ...(note === undefined ? {} : { note }) }, actor),
+    }
   }
 
   private async updateDirectSession(call: Call, sessionId: string): Promise<Reply> {

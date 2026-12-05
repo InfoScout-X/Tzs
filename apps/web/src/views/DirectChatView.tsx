@@ -57,6 +57,7 @@ import type {
 import { CheckpointControls, checkpointAnchors, useCheckpoints } from './CheckpointControls.tsx'
 import { ApprovalPromptCard as ApprovalRequestCard, QuestionPromptCard } from "./DirectInteractionCards.tsx"
 import { ChatFailureBanner } from './ChatFailureBanner.tsx'
+import { GoalPlanTodoPanel } from './GoalPlanTodoPanel.tsx'
 import { PagedHistory, ViewportMessage } from './ViewportHistory.tsx'
 import { chatFailure, type ChatFailure, type ModelRoute } from '../api/wave2.ts'
 import type { Locale } from '../shell/AppShell.tsx'
@@ -1103,6 +1104,7 @@ export function DirectChatView({
       {/* Main conversation timeline */}
       <div className="tzs-conv-stream">
         <div className="tzs-conv-inner">
+          <GoalPlanTodoPanel key={sessionId} client={client} sessionId={sessionId} zh={zh} />
           {otherCheckpoints.length > 0 && <details className="tzs-wave2-disclosure">
             <summary>{zh ? '其他工作区检查点' : 'Other workspace checkpoints'}</summary>
             {otherCheckpoints.map(item => <CheckpointControls key={item.checkpointId} api={client.wave2}

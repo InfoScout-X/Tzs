@@ -3,7 +3,10 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
+import { startHost } from '@tzs/api'
+import type { DirectGoalPlanTodoSnapshot } from '@tzs/contracts'
 import type { LlmRequest, ModelDescriptor } from '@tzs/llm'
+import { SessionId } from '@tzs/session'
 import { AgentRunStore, type CodingAgentLlmPort } from '@tzs/worker-runtime'
 import { DirectChatService } from '../src/direct-chat.ts'
 import {
@@ -267,4 +270,84 @@ it('forks a deep copy of goal, plan and todos so the child cannot rewrite the pa
   const ticked = applyDirectSlashCommand(child, { kind: 'todo', action: 'done', argument: '1' }, { actor: owner })
   expect(withTodos.state.todos[0]?.done).toBe(false)
   expect(ticked.state.todos[0]?.done).toBe(true)
+})
+
+
+it('exposes Goal/Plan/Todo over authenticated Host HTTP with server identity and durable stale-revision protection', async () => {
+  const { root, requests, service, open } = boot()
+  const sessionId = await session(root, service)
+  let host = await startHost({ stateDirectory: root, directChat: service.port })
+  const read = '/api/v1/sessions/' + sessionId + '/goal-plan-todo'
+  const approve = '/api/v1/sessions/' + sessionId + '/plan/decide'
+  const call = (path: string, method = 'GET', body?: unknown, authorized = true): Promise<Response> =>
+    fetch(host.ready.origin + path, {
+      method,
+      headers: {
+        'x-tzs-request': '1',
+        ...(authorized ? { authorization: 'Bearer ' + host.ready.token } : {}),
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    })
+
+  let reopened: DirectChatService | undefined
+  try {
+    expect((await call(read, 'GET', undefined, false)).status).toBe(401)
+    const empty = await call(read)
+    expect(empty.status).toBe(200)
+    expect(await empty.json()).toMatchObject({ goal: null, plan: null, todos: [] })
+    for (const text of ['/goal Verify transport', '/todo add Inspect response', '/plan Deliver verified response']) {
+      expect((await call('/api/v1/sessions/' + sessionId + '/messages', 'POST', { text })).status).toBe(202)
+    }
+    const response = (await (await call(read)).json()) as DirectGoalPlanTodoSnapshot
+    expect(response.goal?.objective).toBe('Verify transport')
+    expect(response.todos.map(item => item.text)).toEqual(['Inspect response'])
+    expect(response.plan?.status).toBe('awaiting_approval')
+    const input = { planId: response.plan?.planId, decision: 'approve', revision: response.plan?.revision }
+    expect((await call(approve, 'POST', input, false)).status).toBe(401)
+    expect((await call(approve, 'POST', { ...input, actor: { role: 'admin' } })).status).toBe(400)
+    expect((await call(approve, 'POST', { ...input, revision: 0 })).status).toBe(400)
+    const approved = await call(approve, 'POST', input)
+    expect(approved.status).toBe(200)
+    expect(await approved.json()).toMatchObject({
+      plan: { status: 'approved', approvals: [{ actorId: 'root_user', actorRole: 'owner', decision: 'approved' }] },
+    })
+    const stale = await call(approve, 'POST', { ...input, decision: 'reject' })
+    expect(stale.status).toBe(409)
+    expect(await stale.json()).toMatchObject({ error: { code: 'stale-revision' } })
+    expect(requests).toHaveLength(0)
+
+    await host.shutdown()
+    await service.dispose()
+    reopened = open()
+    host = await startHost({ stateDirectory: root, directChat: reopened.port })
+    expect(await (await call(read)).json()).toMatchObject({
+      goal: { objective: 'Verify transport' },
+      plan: { status: 'approved' },
+      completion: { done: 0, total: 1 },
+    })
+  } finally {
+    await host.shutdown()
+    await reopened?.dispose()
+  }
+})
+
+
+it('mounts Goal/Plan/Todo in the native composer command registry without invoking a model', async () => {
+  const { root, requests, service } = boot()
+  const sessionId = SessionId(await session(root, service))
+  const agent = await service.resolveRpcAgent(sessionId)
+  expect((await service.rpcCommandList(agent)).map(command => command.name)).toEqual(
+    expect.arrayContaining(['goal', 'plan', 'todo']),
+  )
+  const signal = new AbortController().signal
+  for (const line of ['/goal Native composer', '/todo add Verify UI', '/plan Native release']) {
+    expect(await service.rpcCommandExecute(agent, line, [], signal)).toMatchObject({ result: { kind: 'success' } })
+  }
+  expect(service.readGoalPlanTodo(sessionId)).toMatchObject({
+    goal: { objective: 'Native composer' },
+    plan: { objective: 'Native release', status: 'awaiting_approval' },
+    todos: [{ text: 'Verify UI', done: false }],
+  })
+  expect(requests).toHaveLength(0)
 })

@@ -16,6 +16,7 @@ import { mountClient } from '@tzs/client-web/src/mount.ts'
 import { installHostTransport } from './api/host-transport.ts'
 import { mountWave2Seats } from './plugins/wave2-seats.tsx'
 import { mountDirectInteractions } from './plugins/direct-interactions.tsx'
+import { mountGoalPlanTodo } from './plugins/goal-plan-todo-seat.tsx'
 import { mountSuperAgentSeat } from './plugins/superagent-seat.tsx'
 import { mountMcpSettingsSeat } from './plugins/mcp-settings-seat.tsx'
 import { installDesktopPluginCatalog, mountHostClientPlugins } from './plugins/kernel-plugins.ts'
@@ -95,6 +96,7 @@ async function boot(container: HTMLElement): Promise<void> {
       ctx.plugin(TzsBrandPlugin)
       mountWave2Seats(ctx, connection)
       mountDirectInteractions(ctx, connection)
+      mountGoalPlanTodo(ctx, connection)
       mountSuperAgentSeat(ctx, connection)
       mountMcpSettingsSeat(ctx, connection)
       await mountClient(ctx, container)
