@@ -49,7 +49,10 @@ import {
   DEFAULT_WORKER_MAX_STEPS,
   ProcessStallDetector,
   ReactLoopWorkerAdapter,
+  WatchdogScanner,
   WorkspaceGuard,
+  WorkerInterventionExecutor,
+  WorkerProcessRegistry,
   WorkerRuntime,
   bindSuperAgentTicketModel,
   inspectWorkspaceGit,
@@ -413,6 +416,7 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
   let runStore: AgentRunStore | undefined
   let runStoreClosed = false
   let workerAdapter: ReactLoopWorkerAdapter | undefined
+  let workerInterventions: WorkerInterventionExecutor | undefined
   let activeDirectChat: DirectChatService | undefined
   let detachTerminalWs: (() => void) | undefined
   let detachRemoteStreams: (() => Promise<void>) | undefined
@@ -853,6 +857,14 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
       build: args.build,
       ...(ipcChannel === undefined ? {} : { channel: ipcChannel }),
       ...(args.secret === undefined ? {} : { secret: args.secret }),
+      interventionOptions: () => ({
+        execute: request => {
+          if (workerInterventions === undefined) {
+            throw new ApiError('watchdog-action-failed', 'No live Worker runtime for this intervention')
+          }
+          workerInterventions.execute(request)
+        },
+      }),
       configureRuntime: async ({ store, engine, healthBoard, watchdog, effects }) => {
         await activePluginHost.start(directChat)
         await workbench.bootstrapEnabledExternalPlugins()
@@ -864,6 +876,7 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
             },
           }
         }
+        const processes = new WorkerProcessRegistry()
         const stallDetector = new ProcessStallDetector({ watchdog })
         workerAdapter = new ReactLoopWorkerAdapter({
           llm: activeLlm.llm,
@@ -903,9 +916,13 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
           background: noOpBackgroundPort,
           adapter: workerAdapter,
           effects,
+          processes,
           availableTools: [...CODING_TOOL_NAMES],
         })
+        workerInterventions = new WorkerInterventionExecutor({ store, watchdog, processes, runtime: workerRuntime })
+        const watchdogScanner = new WatchdogScanner({ store, watchdog, processes, detector: stallDetector })
         return {
+          watchdogScanner,
           effectHandlers: {
             ...workerRuntime.createEffectHandlers(),
             'memory-consolidate': memoryHandler,
@@ -941,12 +958,14 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
   if (llmStartupError !== undefined) {
     runningHost.healthBoard.report('llm', 'down', `LLM runtime degraded on startup: ${llmStartupError}`)
   }
-  // Complete the initial Watchdog health scan so `GET /api/v1/state` reports `watchdog.status: 'healthy'`.
-  runningHost.watchdog.observe({
-    ticketId: 'watchdog:boot',
-    assignmentId: 'watchdog:boot',
-    leaseEpoch: 0,
-  })
+  if (workerInterventions === undefined) {
+    // No Worker runtime: keep the legacy boot heartbeat. A live scanner owns its own heartbeat.
+    runningHost.watchdog.observe({
+      ticketId: 'watchdog:boot',
+      assignmentId: 'watchdog:boot',
+      leaseEpoch: 0,
+    })
+  }
   return await new Promise<number>((resolveExit) => {
     let stopping = false
     const triggerShutdown = (): void => {
