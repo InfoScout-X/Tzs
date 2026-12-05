@@ -92,7 +92,21 @@ export {
 } from './run-store.ts'
 
 export {
+  SYSTEM_FALLBACK_MODEL,
+  bindSuperAgentTicketModel,
+  type BindSuperAgentTicketModelInput,
+  type BindSuperAgentTicketModelResult,
+  type ModelBindingSource,
+  type ModelSelection,
+  type SuperAgentModelDefault,
+  type TicketModelBindingStore,
+  type TicketModelBindingView,
+  type TicketModelSnapshot,
+} from './model-binding.ts'
+
+export {
   CodingAgentSessionAdapter,
+  resolveExactModel,
   resolvePreferredModel,
   type CodingAgentLlmPort,
   type CodingAgentSessionAdapterOptions,

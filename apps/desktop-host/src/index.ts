@@ -51,8 +51,9 @@ import {
   ReactLoopWorkerAdapter,
   WorkspaceGuard,
   WorkerRuntime,
+  bindSuperAgentTicketModel,
   inspectWorkspaceGit,
-  resolvePreferredModel,
+  resolveExactModel,
   type BackgroundResourcePort,
 } from '@tzs/worker-runtime'
 import { startDesktopLlmRuntime, type DesktopLlmRuntime } from './llm-runtime.ts'
@@ -510,36 +511,39 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
         }
       },
       bindTicketExecution(input) {
-        const savedDefault = activeRunStore.getDefaultLlmConfig()
-        const resolved =
-          activeLlm === undefined
-            ? undefined
-            : resolvePreferredModel(
-                activeLlm.llm,
-                input.provider !== undefined && input.modelId !== undefined
-                  ? { provider: input.provider, modelId: input.modelId }
-                  : savedDefault,
-              )
-        const provider = input.provider ?? resolved?.provider ?? savedDefault?.provider ?? 'workbuddy'
-        const modelId = input.modelId ?? resolved?.model.id ?? savedDefault?.modelId ?? 'hy4-preview'
-        const stored = activeRunStore.setTicketConfig({
+        // Precedence (`§8.4`): single-ticket override > SuperAgent default > migrated legacy
+        // default > system fallback. The shared `default_llm` is read only for the one-time
+        // migration, never followed afterwards, so Direct Chat model changes stay isolated.
+        const explicit = input.provider !== undefined && input.modelId !== undefined
+          ? {
+              provider: input.provider,
+              modelId: input.modelId,
+              ...(input.reasoningEffort === undefined
+                ? {}
+                : { reasoningEffort: input.reasoningEffort as CanonicalEffort }),
+            }
+          : undefined
+        const legacyDefault = activeRunStore.getDefaultLlmConfig()
+        const bound = bindSuperAgentTicketModel(activeRunStore, {
           ticketId: input.ticketId,
           workspaceDir: input.workspaceDir,
-          provider,
-          modelId,
-          ...(input.reasoningEffort === undefined
-            ? {}
-            : { reasoningEffort: input.reasoningEffort as CanonicalEffort }),
+          ...(explicit === undefined ? {} : { override: explicit }),
+          ...(legacyDefault === undefined ? {} : { legacyDefault }),
           ...(input.maxSteps === undefined ? {} : { maxSteps: input.maxSteps }),
+          resolveExact: (selection) => {
+            const exact = activeLlm === undefined ? undefined : resolveExactModel(activeLlm.llm, selection)
+            return exact === undefined ? undefined : { provider: exact.provider, modelId: exact.model.id }
+          },
         })
-        return {
-          ticketId: stored.ticketId,
-          workspaceDir: stored.workspaceDir,
-          provider: stored.provider,
-          modelId: stored.modelId,
-          ...(stored.reasoningEffort === undefined ? {} : { reasoningEffort: stored.reasoningEffort }),
-          maxSteps: stored.maxSteps,
+        // An explicit model that does not exist is a creation error; a configured default that
+        // went stale is bound as-is and fails the Worker with `MODEL_UNAVAILABLE`.
+        if (explicit !== undefined && bound.available === false && activeLlm !== undefined) {
+          throw new ApiError(
+            'not-found',
+            `LLM model "${explicit.modelId}" was not found on provider "${explicit.provider}"`,
+          )
         }
+        return bound.ticket
       },
       async getTicketRunLog(ticketId, options) {
         const config = activeRunStore.getTicketConfig(ticketId)
