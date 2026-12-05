@@ -1012,6 +1012,24 @@ export class DirectChatService {
     return items.sort((a, b) => b.updatedAt - a.updatedAt)
   }
 
+  /**
+   * The workspace root a Direct Chat session's file views use.
+   *
+   * <p>`workspaceFiles` resolves a Session through the Session store, which never sees these
+   * sessions; the Host publishes this as its `workspaceFileScopes` resolver so the file panel,
+   * and every other reader of `session/<id>/<path>`, gets the Workspace this session was made in.
+   * @param sessionId - Session identity received on the wire.
+   * @returns the scope, or undefined when this Host owns no such session.
+   */
+  workspaceFileScopeOf(sessionId: string): { sessionId: SessionId; workspaceRoot: string } | undefined {
+    const live = this.sessions.get(sessionId)
+    if (live === undefined) {
+      const fork = this.pendingForks.get(sessionId)
+      return fork === undefined ? undefined : { sessionId: SessionId(sessionId), workspaceRoot: fork.workspaceDir }
+    }
+    return { sessionId: SessionId(sessionId), workspaceRoot: live.record.workspaceDir }
+  }
+
   async renameSession(sessionId: string, title: string): Promise<SessionRenameValue> {
     const live = this.sessions.get(sessionId)
     if (live === undefined) throw new RemoteError('session/not-found', 'Session not found', { sessionId: SessionId(sessionId) })
