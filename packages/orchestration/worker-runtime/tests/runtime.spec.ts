@@ -3,11 +3,12 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { workerSessionId } from '@tzs/contracts'
+import { workerSessionId, type AssignmentRecordValue } from '@tzs/contracts'
 import {
   EffectQueue,
   Engine,
   HealthBoard,
+  THRESHOLDS,
   WatchdogService,
   WorkerSlots,
   ticketStage,
@@ -63,6 +64,18 @@ function workerCmdFactory() {
   }
 }
 
+function until(predicate: () => boolean, timeoutMs = 3_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  return new Promise((resolve, reject) => {
+    const poll = (): void => {
+      if (predicate()) { resolve(); return }
+      if (Date.now() >= deadline) { reject(new Error('condition not reached')); return }
+      setTimeout(poll, 5)
+    }
+    poll()
+  })
+}
+
 function cleanBackgroundPort(log?: string[]): BackgroundResourcePort {
   return {
     async killJobs(ticketId) {
@@ -109,6 +122,145 @@ describe('worker tool surface trimming (06 §2, §9.1.2)', () => {
 })
 
 describe('WorkerRuntime', () => {
+  it('dispatches exactly one queued assignment when a slot frees', async () => {
+    const { store, cleanup } = openTempStore()
+    const now = Date.parse('2026-11-26T12:00:00.000Z')
+    const engine = new Engine(store, { now: () => now })
+    const slots = new WorkerSlots()
+    const healthBoard = new HealthBoard({ now: () => now })
+    const watchdog = new WatchdogService(store, { now: () => now, healthBoard })
+    const launches = new Map<string, number>()
+    const resolvers = new Map<string, (result: WorkerTurnResult) => void>()
+    const adapter: WorkerSessionAdapter = {
+      launchTurn(context) {
+        launches.set(context.assignmentId, (launches.get(context.assignmentId) ?? 0) + 1)
+        return new Promise<WorkerTurnResult>(resolve => {
+          resolvers.set(context.assignmentId, resolve)
+        })
+      },
+      async steer(ctx) {
+        return { hostMessageId: `msg:${ctx.inputId}` }
+      },
+      async cancelTurn() {},
+      hasLiveSession() {
+        return true
+      },
+    }
+    const runtime = new WorkerRuntime({
+      engine, store, slots, healthBoard, watchdog,
+      background: cleanBackgroundPort(), adapter, now: () => now,
+    })
+
+    try {
+      const assignments: AssignmentRecordValue[] = []
+      for (let index = 0; index < 5; index += 1) {
+        const disposition = engine.intake(
+          {
+            source: 'local',
+            thread: `origin-${String(index)}`,
+            externalId: `e${String(index)}`,
+            text: `Task ${String(index)}`,
+            actor: { source: 'local', id: 'bot' },
+            human: false,
+            addressed: 'direct',
+          },
+          rootCmd(),
+        )
+        assignments.push(engine.ticket(disposition.ticketId!).assignments[0]!)
+      }
+
+      const refusals: unknown[] = []
+      const starts = assignments.map(assignment => runtime.start(assignment).catch((error: unknown) => {
+        refusals.push(error)
+      }))
+      await until(() => launches.size === THRESHOLDS.maxWorkersGlobal)
+      await until(() => refusals.length === 2)
+      expect(slots.load().global).toBe(3)
+      expect(refusals).toHaveLength(2)
+      expect(refusals.every(error => error instanceof WorkerCapacityError)).toBe(true)
+
+      const first = assignments[0]!
+      resolvers.get(first.id)!({ report: 'ready', summary: 'first done' })
+      await starts[0]
+      expect(slots.load().global).toBe(2)
+
+      // Two queued workers both ask now; exactly one may take the free slot.
+      const queued = assignments.slice(3)
+      const lateRefusals: unknown[] = []
+      for (const assignment of queued) {
+        void runtime.start(assignment).catch((error: unknown) => { lateRefusals.push(error) })
+      }
+      await until(() => launches.size === 4)
+      await until(() => lateRefusals.length === 1)
+      expect(lateRefusals).toHaveLength(1)
+      expect(lateRefusals[0]).toBeInstanceOf(WorkerCapacityError)
+      expect([...launches.values()].every(count => count === 1)).toBe(true)
+
+      const second = assignments[1]!
+      resolvers.get(second.id)!({ report: 'ready', summary: 'second done' })
+      await starts[1]
+      expect(slots.load().global).toBe(2)
+
+      const pending = queued.find(assignment => !launches.has(assignment.id))!
+      const finalStart = runtime.start(pending)
+      await until(() => launches.has(pending.id))
+      expect(launches.get(pending.id)).toBe(1)
+      expect([...launches.values()].every(count => count === 1)).toBe(true)
+      resolvers.get(pending.id)!({ report: 'ready', summary: 'last done' })
+      await finalStart
+    } finally {
+      for (const resolve of resolvers.values()) resolve({ report: 'failed', summary: 'test teardown' })
+      watchdog.stop('test done')
+      cleanup()
+    }
+  })
+
+  it('releases a stopped or failed turn once for its own lease epoch', async () => {
+    const { store, cleanup } = openTempStore()
+    const now = Date.parse('2026-11-26T12:00:00.000Z')
+    const engine = new Engine(store, { now: () => now })
+    const slots = new WorkerSlots()
+    const healthBoard = new HealthBoard({ now: () => now })
+    const watchdog = new WatchdogService(store, { now: () => now, healthBoard })
+    let reject!: (error: Error) => void
+    const adapter: WorkerSessionAdapter = {
+      launchTurn() {
+        return new Promise<WorkerTurnResult>((_resolve, deny) => { reject = deny })
+      },
+      async steer(ctx) {
+        return { hostMessageId: `msg:${ctx.inputId}` }
+      },
+      async cancelTurn() {},
+      hasLiveSession() {
+        return true
+      },
+    }
+    const runtime = new WorkerRuntime({
+      engine, store, slots, healthBoard, watchdog,
+      background: cleanBackgroundPort(), adapter, now: () => now,
+    })
+    try {
+      const disposition = engine.intake(
+        {
+          source: 'local', thread: 'origin-one', externalId: 'e1', text: 'Task',
+          actor: { source: 'local', id: 'bot' }, human: false, addressed: 'direct',
+        },
+        rootCmd(),
+      )
+      const assignment = engine.ticket(disposition.ticketId!).assignments[0]!
+      const running = runtime.start(assignment)
+      await Promise.resolve()
+      reject(new Error('adapter exploded'))
+      await running
+      expect(slots.snapshot()).toMatchObject({ running: 0, releases: 1, staleReleases: 0 })
+      expect(slots.release(assignment.id, assignment.leaseEpoch)).toBe(false)
+      expect(slots.snapshot().releases).toBe(1)
+    } finally {
+      watchdog.stop('test done')
+      cleanup()
+    }
+  })
+
   it('enforces WorkerSlots concurrency limits (global 3, per-origin 2, human +1) and releases slot in finally', async () => {
     const { store, cleanup } = openTempStore()
     const now = Date.parse('2026-11-26T12:00:00.000Z')

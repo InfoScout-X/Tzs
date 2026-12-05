@@ -74,8 +74,32 @@ export {
   type WorkerInputItem,
   type WorkerRuntimeOptions,
   type WorkerSessionAdapter,
+  type WorkerStatusContext,
   type WorkerTurnResult,
 } from './runtime.ts'
+
+export {
+  WorkerProcessRegistry,
+  type WorkerProcessAttachment,
+  type WorkerProcessCandidate,
+  type WorkerProcessMode,
+} from './worker-process-registry.ts'
+
+export {
+  WatchdogScanner,
+  type WatchdogAssignmentClass,
+  type WatchdogAssignmentObservation,
+  type WatchdogScannerOptions,
+  type WatchdogScannerPort,
+  type WatchdogScanReportWithObservations,
+  type WorkerStallProbe,
+} from './watchdog-scanner.ts'
+
+export {
+  WorkerInterventionExecutor,
+  type WorkerControlPort,
+  type WorkerInterventionExecutorOptions,
+} from './intervention-executor.ts'
 
 export {
   AGENT_RUNS_SCHEMA_VERSION,

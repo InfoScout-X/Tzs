@@ -10,7 +10,7 @@
  * process cannot outlive a restart — rows would only be stale on the next start, which is
  * exactly what `§9.1.4` recovery is for.
  */
-import { refuseWorker, type CapacityRefusal, type WorkerLoad } from './limits.ts'
+import { THRESHOLDS, refuseWorker, type CapacityRefusal, type WorkerLoad } from './limits.ts'
 
 /** What one running worker occupies. */
 export interface SlotRequest {
@@ -21,12 +21,34 @@ export interface SlotRequest {
   readonly repo?: string
   /** A person is waiting on this one (`§9.4`: they may take one slot past each cap). */
   readonly human: boolean
+  /** Lease epoch this admission belongs to (`§9.1.5`, `§7.6`); a release must match it. */
+  readonly leaseEpoch?: number
 }
 
 /** What happened when a slot was requested. */
 export type SlotOutcome =
   | { readonly admitted: true }
   | { readonly admitted: false; readonly refusal: CapacityRefusal }
+
+/** Read-only view of the ledger for `/state` and the acceptance evidence. */
+export interface WorkerSlotSnapshot {
+  readonly running: number
+  readonly queued: number
+  readonly limits: { readonly global: number; readonly perOrigin: number; readonly perRepo: number }
+  readonly held: readonly SlotRequest[]
+  readonly admissions: number
+  readonly releases: number
+  readonly duplicateAdmits: number
+  readonly staleReleases: number
+  readonly refusals: Readonly<Record<CapacityRefusal, number>>
+}
+
+const REFUSALS: readonly CapacityRefusal[] = [
+  'max-work-for-global',
+  'max-work-for-origin',
+  'max-work-for-repo',
+  'queue-full',
+]
 
 /**
  * Counts of running workers, and the queue depth the caller reports.
@@ -36,6 +58,11 @@ export type SlotOutcome =
  */
 export class WorkerSlots {
   private readonly held = new Map<string, SlotRequest>()
+  private readonly refusalCounts = new Map<CapacityRefusal, number>(REFUSALS.map(refusal => [refusal, 0]))
+  private admissions = 0
+  private releases = 0
+  private duplicateAdmits = 0
+  private staleReleases = 0
 
   /** Queue depth as the caller last reported it. */
   private queued = 0
@@ -55,16 +82,36 @@ export class WorkerSlots {
    * start would otherwise refuse itself after as many attempts as the installation has slots.
    */
   admit(request: SlotRequest): SlotOutcome {
-    if (this.held.has(request.assignmentId)) return { admitted: true }
+    if (this.held.has(request.assignmentId)) {
+      this.duplicateAdmits += 1
+      return { admitted: true }
+    }
     const refusal = refuseWorker(this.measure(request))
-    if (refusal !== undefined) return { admitted: false, refusal }
+    if (refusal !== undefined) {
+      this.refusalCounts.set(refusal, (this.refusalCounts.get(refusal) ?? 0) + 1)
+      return { admitted: false, refusal }
+    }
     this.held.set(request.assignmentId, request)
+    this.admissions += 1
     return { admitted: true }
   }
 
-  /** Give a slot back. Unknown assignments are ignored, not an error. */
-  release(assignmentId: string): boolean {
-    return this.held.delete(assignmentId)
+  /**
+   * Give a slot back. Unknown assignments are ignored, not an error.
+   *
+   * When `leaseEpoch` is supplied it must match the admission: a late `finally` from an older
+   * attempt must not release the slot a newer lease now owns (`§9.1.5`).
+   */
+  release(assignmentId: string, leaseEpoch?: number): boolean {
+    const held = this.held.get(assignmentId)
+    if (held === undefined) return false
+    if (leaseEpoch !== undefined && held.leaseEpoch !== undefined && held.leaseEpoch !== leaseEpoch) {
+      this.staleReleases += 1
+      return false
+    }
+    this.held.delete(assignmentId)
+    this.releases += 1
+    return true
   }
 
   /** What the ledger currently holds, for `/state` and the reaper. */
@@ -79,14 +126,39 @@ export class WorkerSlots {
     return [...this.held.values()]
   }
 
-  private measure(request: SlotRequest): WorkerLoad {
+  /** Counts and held slots for the panel, including why admissions were refused. */
+  snapshot(): WorkerSlotSnapshot {
     return {
-      global: this.held.size,
-      perOrigin: [...this.held.values()].filter(held => held.origin === request.origin).length,
+      running: this.held.size,
+      queued: this.queued,
+      limits: {
+        global: THRESHOLDS.maxWorkersGlobal,
+        perOrigin: THRESHOLDS.maxWorkersPerOrigin,
+        perRepo: THRESHOLDS.maxWorkersPerRepo,
+      },
+      held: [...this.held.values()],
+      admissions: this.admissions,
+      releases: this.releases,
+      duplicateAdmits: this.duplicateAdmits,
+      staleReleases: this.staleReleases,
+      refusals: Object.fromEntries(this.refusalCounts) as Record<CapacityRefusal, number>,
+    }
+  }
+
+  private measure(request: SlotRequest): WorkerLoad {
+    // A human's extra slot is theirs alone: it must not permanently consume one of the three
+    // agent slots. Non-human requests therefore count only non-human holders, while a human
+    // request counts every holder and may go exactly one past each cap.
+    const peers = request.human
+      ? [...this.held.values()]
+      : [...this.held.values()].filter(held => !held.human)
+    return {
+      global: peers.length,
+      perOrigin: peers.filter(held => held.origin === request.origin).length,
       perRepo:
         request.repo === undefined
           ? 0
-          : [...this.held.values()].filter(held => held.repo === request.repo).length,
+          : peers.filter(held => held.repo === request.repo).length,
       queued: this.queued,
       human: request.human,
     }

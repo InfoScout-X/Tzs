@@ -81,6 +81,8 @@ export interface AssignmentSnapshot {
   readonly observedAt?: string
   /** Whether a person is actively working on the ticket (`§9.1.5`: observe only, never intervene). */
   readonly userActive?: boolean
+  /** Process identity observed with this snapshot (`pid@start`); an intervention must re-check it. */
+  readonly processIdentity?: string
   /** Whether the grace period since the previous intervention elapsed without progress. */
   readonly graceElapsed?: boolean
   /** Milliseconds elapsed since the last worker heartbeat (`no_heartbeat`). */

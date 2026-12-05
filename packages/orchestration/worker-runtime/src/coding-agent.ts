@@ -491,6 +491,7 @@ export class CodingAgentSessionAdapter implements WorkerSessionAdapter {
 
     try {
       for (let step = 1; step <= maxSteps; step += 1) {
+        context.onActivity?.()
         if (abortController.signal.aborted) {
           this.runStore.appendEvent({
             ticketId: context.ticketId,

@@ -61,6 +61,11 @@ export interface HostRuntimeContext {
 export interface HostRuntimeWiring {
   readonly effectHandlers?: EffectHandlers
   readonly onTicketStopped?: (ticketId: string) => Promise<void> | void
+  /** Optional periodic Watchdog scan; the Host owns its start and strictly-ordered stop. */
+  readonly watchdogScanner?: {
+    start(): void
+    stop(): Promise<void>
+  }
 }
 
 /** What a Host needs before it can serve. */
@@ -201,6 +206,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
   let speaker: HostSpeaker | undefined
   let passes: Passes | undefined
   let watchdog: WatchdogService | undefined
+  let watchdogScanner: HostRuntimeWiring['watchdogScanner']
   try {
     const healthBoard = new HealthBoard({ now: clock })
     watchdog = new WatchdogService(state.store, { now: clock, healthBoard })
@@ -256,6 +262,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     if (runtimeWiring?.effectHandlers !== undefined) {
       Object.assign(effectHandlers, runtimeWiring.effectHandlers)
     }
+    watchdogScanner = runtimeWiring?.watchdogScanner
 
     const queries = new Queries(state.store, {
       version: options.version ?? '0.0.0',
@@ -319,6 +326,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     }
 
     passes.start()
+    watchdogScanner?.start()
 
     const ready: HostReady = { origin: bound.origin, token, state }
     options.onReady?.(ready)
@@ -339,6 +347,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       shutdown(): Promise<void> {
         // Strictly ordered per `§8.13` and idempotent when called more than once.
         stopping ??= (async () => {
+          await watchdogScanner?.stop()
           activeWatchdog.stop('Host shutting down')
           await activePasses.stop()
           await bound?.close()
@@ -351,6 +360,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     }
   } catch (error) {
     // Every branch above opened something; a refused start must not leave a port or a lock behind.
+    await watchdogScanner?.stop().catch(() => undefined)
     watchdog?.stop('Host startup aborted')
     await passes?.stop()
     speaker?.detach()
