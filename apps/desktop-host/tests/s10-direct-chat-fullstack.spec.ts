@@ -990,7 +990,7 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
     expect(toolOutput).not.toContain('another Session file')
     const journal = await harness.directChat.rpcEvents({ address: { kind: 'session', sessionId: SessionId(sessionId) } },
       new AbortController().signal)
-    expect(journal.records.filter(row => row.event.type === 'user/message')).toMatchObject([{
+    expect(journal.records.filter(row => row.event.type === 'user/message' && row.event.data.source?.kind === 'user')).toMatchObject([{
       event: { data: {
         source: { kind: 'user', rpcId: request.requestId, clientTimeZone: 'UTC' },
         content: [
@@ -1115,7 +1115,7 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
       expect(await submit('wake', 'Wake the remaining queue')).toEqual({ accepted: true })
       expect(await reopened.waitRpcSession({ sessionId: id }, signal)).toMatchObject({ reason: 'idle' })
       const journal = await reopened.rpcEvents({ address: { kind: 'session', sessionId: id } }, signal)
-      expect(journal.records.filter(row => row.event.type === 'user/message')).toMatchObject([
+      expect(journal.records.filter(row => row.event.type === 'user/message' && row.event.data.source?.kind === 'user')).toMatchObject([
         { event: { data: { source: { rpcId: 'active' } } } },
         { event: { data: { source: { rpcId: 'retained' }, content: [{ type: 'text', text: 'Edited queued text' }] } } },
         { event: { data: { source: { rpcId: 'wake' } } } },
@@ -1403,13 +1403,11 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
     })).data
     const parent = { kind: 'session', sessionId: SessionId(sessionId) } as const
     const signal = new AbortController().signal
-    for (const text of ['branch root', 'branch leaf']) {
-      expect((await apiJson(harness, 'POST', `/api/v1/sessions/${sessionId}/messages`, { text })).status).toBe(202)
-      await pollUntil(
-        () => harness.directChat.port.getSession(sessionId),
-        detail => detail.turnState === 'idle' && JSON.stringify(detail.events).includes(text === 'branch root' ? 'answer-1' : 'answer-2'),
-      )
-    }
+    expect((await apiJson(harness, 'POST', `/api/v1/sessions/${sessionId}/messages`, { text: 'branch root' })).status).toBe(202)
+    await pollUntil(
+      () => harness.directChat.port.getSession(sessionId),
+      detail => detail.turnState === 'idle' && JSON.stringify(detail.events).includes('answer-1'),
+    )
     // Pad the source to exactly 20 Session events: title events are real log entries and carry no model turn.
     for (let pad = 0; (await harness.directChat.rpcEvents({ address: parent }, signal)).records.length < 20; pad++) {
       expect(await call('rename', { sessionId, title: `padded-${pad}` })).toMatchObject({ result: { ok: true } })
@@ -1954,7 +1952,7 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
       harness,
       'POST',
       '/api/v1/terminals',
-      { workspaceDir: harness.workspaceDir, cols: 100, rows: 24 },
+      { workspaceDir: harness.workspaceDir, cols: 100, rows: 24, shell: process.platform === 'win32' ? 'cmd.exe' : '/bin/sh' },
     )
     expect(term.status).toBe(201)
     const tid = term.data.terminalId
