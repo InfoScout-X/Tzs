@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { startHost, type RunningHost } from '@tzs/api'
+import { startHost, type RunningHost, type SuperAgentDefaultModelView } from '@tzs/api'
 import { LlmRegistry, type ModelDescriptor } from '@tzs/llm'
 import {
   AgentRunStore,
@@ -89,12 +89,53 @@ describe('POST /api/v1/tasks binds the SuperAgent model at creation', () => {
       })(),
     })
 
-    // Direct Chat default = A; SuperAgent default = B.
+    // Direct Chat default = A. SuperAgent default starts unset and is set to B through the API.
     runStore.setDefaultLlmConfig({ provider: 'workbuddy', modelId: 'direct-a' })
-    runStore.setSuperAgentDefaultLlmConfig({ provider: 'workbuddy', modelId: 'superagent-b' })
+
+    const llmPort = {
+      listProviders: () => [{ id: 'workbuddy', displayName: 'workbuddy', routes: ['workbuddy'] }],
+      listModels: () => [model('direct-a'), model('superagent-b'), model('ticket-c')],
+      resolveModel: (provider: string, modelId: string) => registry.resolveModel(provider, modelId),
+      listPoolStatuses: () => ({}),
+      getDefaultModel: () => runStore.getDefaultLlmConfig(),
+      setDefaultModel: (input: { provider: string; modelId: string }) => {
+        runStore.setDefaultLlmConfig({ provider: input.provider, modelId: input.modelId })
+        return input
+      },
+      getSuperAgentDefaultModel: (): SuperAgentDefaultModelView => {
+        const saved = runStore.getSuperAgentDefaultLlmConfig()
+        if (saved !== undefined) {
+          return {
+            model: {
+              provider: saved.provider,
+              modelId: saved.modelId,
+              ...(saved.reasoningEffort === undefined ? {} : { reasoningEffort: saved.reasoningEffort }),
+            },
+            source: saved.migratedFrom === 'direct_chat_default' ? 'legacy_default' : 'superagent_default',
+          }
+        }
+        const legacy = runStore.getDefaultLlmConfig()
+        return { model: legacy ?? null, source: legacy === undefined ? 'unset' : 'legacy_default' }
+      },
+      setSuperAgentDefaultModel: (input: { provider: string; modelId: string }): SuperAgentDefaultModelView => {
+        const saved = runStore.setSuperAgentDefaultLlmConfig({
+          provider: input.provider,
+          modelId: input.modelId,
+        })
+        return {
+          model: {
+            provider: saved.provider,
+            modelId: saved.modelId,
+            ...(saved.reasoningEffort === undefined ? {} : { reasoningEffort: saved.reasoningEffort }),
+          },
+          source: 'superagent_default',
+        }
+      },
+    }
 
     const host = await startHost({
       stateDirectory: stateDir,
+      llm: llmPort,
       taskRuntime: {
         validateWorkspaceDir: async (dir: string) => await new WorkspaceGuard(dir).ensureRoot(),
         bindTicketExecution: (input) => {
@@ -132,6 +173,29 @@ describe('POST /api/v1/tasks binds the SuperAgent model at creation', () => {
 
     try {
       const { origin, token } = host.ready
+
+      // The settings endpoint exists (no 404) and marks the pre-migration shared default.
+      const initial = await call(origin, token, '/api/v1/settings/superagent-model')
+      expect(initial.status).toBe(200)
+      expect(await initial.json()).toMatchObject({
+        model: { provider: 'workbuddy', modelId: 'direct-a' },
+        source: 'legacy_default',
+      })
+
+      // Saving B through the real interface writes only the SuperAgent default.
+      const save = await call(origin, token, '/api/v1/settings/superagent-model', {
+        method: 'PUT',
+        body: JSON.stringify({ provider: 'workbuddy', modelId: 'superagent-b' }),
+      })
+      expect(save.status).toBe(200)
+      expect(await save.json()).toMatchObject({
+        model: { provider: 'workbuddy', modelId: 'superagent-b' },
+        source: 'superagent_default',
+      })
+      const afterSave = await call(origin, token, '/api/v1/settings/superagent-model')
+      expect(await afterSave.json()).toMatchObject({ model: { modelId: 'superagent-b' } })
+      expect(runStore.getDefaultLlmConfig()?.modelId).toBe('direct-a')
+
       const create = async (body: Record<string, unknown>) => {
         const response = await call(origin, token, '/api/v1/tasks', {
           method: 'POST',

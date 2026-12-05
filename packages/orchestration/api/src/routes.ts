@@ -194,6 +194,18 @@ export interface LlmManagementPort {
   setDefaultModel?(
     input: LlmDefaultSelection,
   ): Promise<LlmDefaultSelection> | LlmDefaultSelection
+  /** Read the SuperAgent default model, which is independent of Direct Chat's default. */
+  getSuperAgentDefaultModel?(): Promise<SuperAgentDefaultModelView> | SuperAgentDefaultModelView
+  /** Persist the SuperAgent default model; only new tickets are affected. */
+  setSuperAgentDefaultModel?(
+    input: LlmDefaultSelection,
+  ): Promise<SuperAgentDefaultModelView> | SuperAgentDefaultModelView
+}
+
+/** SuperAgent default model plus where the value came from (`§6.2 modelBinding.source`). */
+export interface SuperAgentDefaultModelView {
+  readonly model: LlmDefaultSelection | null
+  readonly source: 'superagent_default' | 'legacy_default' | 'unset'
 }
 
 /** One persisted workspace directory entry returned by `/api/v1/workspaces`. */
@@ -447,6 +459,10 @@ export interface CreateLlmManagementPortOptions {
   readonly importExistingPools?: () => Promise<Readonly<Record<string, unknown>>>
   readonly getDefaultModel?: () => Promise<LlmDefaultSelection | undefined> | LlmDefaultSelection | undefined
   readonly setDefaultModel?: (input: LlmDefaultSelection) => Promise<LlmDefaultSelection> | LlmDefaultSelection
+  readonly getSuperAgentDefaultModel?: () => Promise<SuperAgentDefaultModelView> | SuperAgentDefaultModelView
+  readonly setSuperAgentDefaultModel?: (
+    input: LlmDefaultSelection,
+  ) => Promise<SuperAgentDefaultModelView> | SuperAgentDefaultModelView
 }
 
 const POOL_HOST_PATH_FIELDS: ReadonlySet<string> = new Set([
@@ -542,6 +558,12 @@ export function createLlmManagementPort(
       : { importExistingPools: options.importExistingPools }),
     ...(options?.getDefaultModel === undefined ? {} : { getDefaultModel: options.getDefaultModel }),
     ...(options?.setDefaultModel === undefined ? {} : { setDefaultModel: options.setDefaultModel }),
+    ...(options?.getSuperAgentDefaultModel === undefined
+      ? {}
+      : { getSuperAgentDefaultModel: options.getSuperAgentDefaultModel }),
+    ...(options?.setSuperAgentDefaultModel === undefined
+      ? {}
+      : { setSuperAgentDefaultModel: options.setSuperAgentDefaultModel }),
   }
 }
 
@@ -1276,6 +1298,10 @@ export class Api {
     if (first === 'preferences' && second === undefined) {
       if (call.method === 'GET') return this.getPreferences(call)
       if (call.method === 'PUT') return this.updatePreferences(call)
+    }
+    if (first === 'settings' && second === 'superagent-model' && third === undefined) {
+      if (call.method === 'GET') return this.getSuperAgentModel(call)
+      if (call.method === 'PUT') return this.setSuperAgentModel(call)
     }
     if (first === 'llm') {
       if (call.method === 'GET') {
@@ -2072,6 +2098,49 @@ export class Api {
       ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
     })
     return { status: 200, body: { defaults: saved } }
+  }
+
+  /** `GET /settings/superagent-model`. */
+  private async getSuperAgentModel(call: Call): Promise<Reply> {
+    requirePrincipal(call, TICKET_READ_PRINCIPALS)
+    const llm = this.requireLlm()
+    if (llm.getSuperAgentDefaultModel === undefined) {
+      throw new ApiError('internal', 'SuperAgent default model persistence is not configured on this host')
+    }
+    return { status: 200, body: await llm.getSuperAgentDefaultModel() }
+  }
+
+  /** `PUT /settings/superagent-model`; affects tickets created afterwards only. */
+  private async setSuperAgentModel(call: Call): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    const llm = this.requireLlm()
+    if (llm.setSuperAgentDefaultModel === undefined) {
+      throw new ApiError('internal', 'SuperAgent default model persistence is not configured on this host')
+    }
+    const raw = await this.body(call)
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new ApiError('invalid-params', 'Request body must be a JSON object', { field: 'body' })
+    }
+    const obj = raw as Record<string, unknown>
+    const provider = typeof obj['provider'] === 'string' ? obj['provider'].trim() : ''
+    const modelId = typeof obj['modelId'] === 'string' ? obj['modelId'].trim() : ''
+    const reasoningEffort = typeof obj['reasoningEffort'] === 'string' && obj['reasoningEffort'].trim().length > 0
+      ? obj['reasoningEffort'].trim()
+      : undefined
+    if (provider.length === 0 || modelId.length === 0) {
+      throw new ApiError('invalid-params', 'provider and modelId must be non-empty strings', {
+        field: provider.length === 0 ? 'provider' : 'modelId',
+      })
+    }
+    if (llm.resolveModel(provider, modelId) === undefined) {
+      throw new ApiError('not-found', `LLM model "${modelId}" was not found on provider "${provider}"`)
+    }
+    const saved = await llm.setSuperAgentDefaultModel({
+      provider,
+      modelId,
+      ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+    })
+    return { status: 200, body: saved }
   }
 
   /** `GET /tickets/bindings`. */

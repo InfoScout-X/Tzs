@@ -204,6 +204,11 @@ export function SettingsModal({
   const [contextProfile, setContextProfile] = useState<Record<string, unknown> | null>(null)
   const [savingModel, setSavingModel] = useState(false)
   const [modelMessage, setModelMessage] = useState<string | null>(null)
+  // SuperAgent keeps its own default; the Direct Chat selector above must not move it.
+  const [superAgentModelKey, setSuperAgentModelKey] = useState('')
+  const [superAgentModelSource, setSuperAgentModelSource] = useState<string | null>(null)
+  const [savingSuperAgentModel, setSavingSuperAgentModel] = useState(false)
+  const [superAgentModelMessage, setSuperAgentModelMessage] = useState<string | null>(null)
 
   // Pools & OAuth state
   const [poolsMap, setPoolsMap] = useState<Readonly<Record<string, unknown>>>({})
@@ -312,6 +317,22 @@ export function SettingsModal({
   }, [open, client, activeTab, selectedModelKey])
 
   useEffect(() => {
+    if (!open || client === null || activeTab !== 'models') return
+    void client
+      .get<{
+        readonly model?: { readonly provider: string; readonly modelId: string } | null
+        readonly source?: string
+      }>('/api/v1/settings/superagent-model')
+      .then((res) => {
+        setSuperAgentModelSource(res.source ?? null)
+        if (res.model !== null && res.model !== undefined) {
+          setSuperAgentModelKey(`${res.model.provider}::${res.model.modelId}`)
+        }
+      })
+      .catch(() => {})
+  }, [open, client, activeTab])
+
+  useEffect(() => {
     if (!open || client === null || oauthSession === null) return
     const timer = setInterval(() => {
       void client
@@ -343,6 +364,15 @@ export function SettingsModal({
 
   if (!open) return null
 
+  const superAgentSourceText =
+    superAgentModelSource === 'superagent_default'
+      ? (zh ? '来源：独立默认' : 'Source: SuperAgent default')
+      : superAgentModelSource === 'legacy_default'
+        ? (zh
+            ? '来源：迁移前的共享默认（首次建单时复制，之后不再跟随 Direct Chat）'
+            : 'Source: legacy shared default (copied once at first ticket, not followed afterwards)')
+        : (zh ? '来源：未设置' : 'Source: unset')
+
   const handleSaveDefaultModel = async (): Promise<void> => {
     if (client === null) return
     const [provider, modelId] = selectedModelKey.split('::')
@@ -360,6 +390,31 @@ export function SettingsModal({
       setModelMessage(error instanceof Error ? error.message : String(error))
     } finally {
       setSavingModel(false)
+    }
+  }
+
+  const handleSaveSuperAgentModel = async (): Promise<void> => {
+    if (client === null) return
+    const [provider, modelId] = superAgentModelKey.split('::')
+    if (!provider || !modelId) return
+    setSavingSuperAgentModel(true)
+    setSuperAgentModelMessage(null)
+    try {
+      const res = await client.request<{
+        readonly model: { readonly provider: string; readonly modelId: string }
+        readonly source: string
+      }>('PUT', '/api/v1/settings/superagent-model', { provider, modelId })
+      setSuperAgentModelSource(res.source)
+      onRefreshCatalog()
+      setSuperAgentModelMessage(
+        zh
+          ? `SuperAgent 默认已保存为 ${res.model.provider} · ${res.model.modelId}（只影响新工单）`
+          : `Saved SuperAgent default: ${res.model.provider} · ${res.model.modelId} (new tickets only)`,
+      )
+    } catch (error) {
+      setSuperAgentModelMessage(error instanceof Error ? error.message : String(error))
+    } finally {
+      setSavingSuperAgentModel(false)
     }
   }
 
@@ -773,6 +828,49 @@ export function SettingsModal({
                   </div>
                   {modelMessage !== null && (
                     <div style={{ fontSize: 12.5, color: 'var(--dsw-alias-state-business-primary)' }}>{modelMessage}</div>
+                  )}
+                </div>
+
+                <div className="tzs-settings-card">
+                  <div style={{ fontWeight: 500 }}>
+                    {zh ? 'SuperAgent 默认模型（与 Direct Chat 独立）' : 'SuperAgent Default Model (independent)'}
+                  </div>
+                  <div style={{ fontSize: 12.5, color: 'var(--dsw-alias-label-tertiary)' }}>
+                    {zh
+                      ? '只影响新建工单；已有工单沿用创建时的模型快照，Direct Chat 切换模型不会改动这里。'
+                      : 'Applies to new tickets only; existing tickets keep their creation snapshot. Direct Chat switching never moves it.'}
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <select
+                      className="tzs-chip-select"
+                      style={{ flex: 1, minWidth: 260, height: 36 }}
+                      value={superAgentModelKey}
+                      onChange={(e) => setSuperAgentModelKey(e.target.value)}
+                    >
+                      <option value="">{zh ? '（未设置，使用系统回退）' : '(unset, system fallback)'}</option>
+                      {models.map((m) => {
+                        const key = `${m.provider}::${m.id}`
+                        return (
+                          <option key={key} value={key}>
+                            {`${m.provider} · ${m.displayName ?? m.id}`}
+                          </option>
+                        )
+                      })}
+                    </select>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      disabled={savingSuperAgentModel || superAgentModelKey.length === 0}
+                      onClick={() => void handleSaveSuperAgentModel()}
+                    >
+                      {zh ? '设为 SuperAgent 默认' : 'Save SuperAgent Default'}
+                    </Button>
+                  </div>
+                  <div style={{ fontSize: 12.5, color: 'var(--dsw-alias-label-tertiary)' }}>
+                    {superAgentSourceText}
+                  </div>
+                  {superAgentModelMessage !== null && (
+                    <div style={{ fontSize: 12.5, color: 'var(--dsw-alias-state-business-primary)' }}>{superAgentModelMessage}</div>
                   )}
                 </div>
 
