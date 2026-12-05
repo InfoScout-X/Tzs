@@ -109,7 +109,13 @@ import {
   type UserMessage,
 } from '@tzs/llm'
 import * as llmRetry from '@tzs/llm-retry'
-import { discoverLocalLspServers } from '@tzs/lsp-stdio'
+import { brandString } from '@tzs/brand'
+import Lsp, { LspError, finalExtension, type LspProviderId } from '@tzs/lsp'
+import * as lspStdio from '@tzs/lsp-stdio'
+import LocalFileSystem from '@tzs/fs-local'
+import LocalSubprocessRuntime from '@tzs/subprocess-local'
+import * as toolLsp from '@tzs/tool-lsp'
+import WorkingDirectoryService from '@tzs/working-directory'
 import { redactSecrets, redactUnknown } from '@tzs/outbound-guard'
 import { resolveSessionOwnerKind, SessionId, SessionStore, type SessionEvent } from '@tzs/session'
 import * as sessionPersistenceSqlite from '@tzs/session-persistence-sqlite'
@@ -2659,8 +2665,37 @@ export class DirectChatService {
 
   // ----------------------------------------------------------------------- lsp
 
+  /**
+   * Publish one refusing route for every language whose server was not discovered.
+   *
+   * Without it the seam answers `no LSP provider handles "x.py"`, which sends an operator looking
+   * for a file extension problem instead of the missing executable. The discovery hint (install
+   * path or `PATH`) is the actionable sentence, and a refusal is never an empty success.
+   * @param ctx - the Direct Chat tree being booted.
+   * @param missing - discovery entries whose server is absent.
+   */
+  private registerLspDiagnostics(ctx: Context, missing: readonly lspStdio.MissingLspLanguage[]): void {
+    const extensionToLanguage: Record<string, string> = {}
+    const hints = new Map<string, string>()
+    for (const entry of missing) {
+      for (const extension of entry.extensions) {
+        extensionToLanguage[extension] = entry.id
+        hints.set(extension, entry.hint)
+      }
+    }
+    const fallback = missing[0]?.hint ?? 'no local language server is installed'
+    ctx.effect(() => ctx.lsp.registerProvider({
+      id: brandString<LspProviderId>('unavailable'),
+      extensionToLanguage,
+      query: async request => {
+        const hint = hints.get(finalExtension(request.filePath)) ?? fallback
+        throw new LspError(`language server unavailable: ${hint}`, 'LSP_SERVER_UNAVAILABLE')
+      },
+    }), 'direct-chat lsp diagnostics')
+  }
+
   private async getLspStatus(): Promise<{ readonly servers: readonly LspServerStatusView[] }> {
-    const result = discoverLocalLspServers()
+    const result = lspStdio.discoverLocalLspServers()
     const servers: LspServerStatusView[] = [
       ...result.detected.map(d => ({
         language: d.id,
@@ -3577,6 +3612,19 @@ export class DirectChatService {
         await ctx.plugin(ToolsService)
         await ctx.plugin(nativeToolExecutor)
         await ctx.plugin(TokenMeter)
+        // §12.1 G-LSP: the `lsp` tool stands on `fs`/`subprocess`/`workingDirectory`, and discovery
+        // is the only server source, so the stack mounts only when an operator opted in with
+        // `TZS_LSP_TOOLS_DIR` (or a server is already on PATH).
+        const lspDiscovery = lspStdio.discoverLocalLspServers()
+        if (lspDiscovery.detected.length > 0) {
+          await ctx.plugin(LocalFileSystem)
+          await ctx.plugin(LocalSubprocessRuntime)
+          await ctx.plugin(WorkingDirectoryService)
+          await ctx.plugin(Lsp)
+          await ctx.plugin(lspStdio, { servers: lspDiscovery.servers })
+          if (lspDiscovery.missing.length > 0) this.registerLspDiagnostics(ctx, lspDiscovery.missing)
+          await ctx.plugin(toolLsp)
+        }
         await ctx.plugin(CommandRuntime)
         ctx.commands.register({
           name: 'help',
