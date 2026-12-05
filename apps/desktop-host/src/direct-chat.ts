@@ -139,6 +139,18 @@ import {
   type CodingAgentLlmPort,
 } from '@tzs/worker-runtime'
 import { ATTACHMENT_PATH_PREFIX, readSessionFile } from './attachment-read.ts'
+import {
+  applyDirectSlashCommand,
+  emptyGoalPlanTodoState,
+  goalPlanTodoSnapshot,
+  inheritGoalPlanTodoState,
+  markPlanExecuting,
+  parseDirectSlashCommand,
+  type DirectActor,
+  type DirectGoalPlanTodoSnapshot,
+  type DirectGoalPlanTodoState,
+  type DirectSlashCommand,
+} from './direct-chat-goal-plan-todo.ts'
 import { checkpointPaths, rollbackWithConflicts, sessionEventSource } from './session-v03.ts'
 import type { ByokRuntime } from './byok-runtime.ts'
 import type { TaintRuntime } from './taint-runtime.ts'
@@ -318,6 +330,8 @@ interface PersistedDirectSession {
   nextSeq: number
   events: DirectSessionEventView[]
   pendingNativeTitle?: { readonly title: string; readonly offset: number }
+  /** `/goal`, `/plan`, `/todo` state; absent on records written before the commands had state. */
+  goalPlanTodo?: DirectGoalPlanTodoState
 }
 
 interface PendingApprovalEntry {
@@ -1464,6 +1478,8 @@ export class DirectChatService {
       workspaceDir: parent.workspaceDir, provider: parent.provider, modelId: parent.modelId,
       reasoningEffort: parent.reasoningEffort, permissionPreset: parent.permissionPreset, maxSteps: parent.maxSteps,
       turnState: 'idle', messageCount: 0, createdAt: now, updatedAt: now, nextSeq: 1, events: [],
+      // A fork inherits a snapshot; later commands in either session stay local (agreed with A06).
+      ...(parent.goalPlanTodo === undefined ? {} : { goalPlanTodo: inheritGoalPlanTodoState(parent.goalPlanTodo) }),
     }
     const child = this.createLiveEntry(record)
     for (const event of plan.seed) {
@@ -2238,8 +2254,10 @@ export class DirectChatService {
     const delivery: DirectMessageDelivery = input.delivery ?? (live.running ? 'steer' : 'prompt')
 
     const queuedCommand = live.running && /^\/compact(?:\s|$)/iu.test(input.text)
-    if (input.text.startsWith('/') && (!live.running || queuedCommand)) {
-      const handled = await this.handleSlashCommand(live, input.text)
+    // Goal/plan/todo commands own persistent state and never reach the model, even mid-turn.
+    const stateCommand = parseDirectSlashCommand(input.text)
+    if (input.text.startsWith('/') && (stateCommand !== undefined || !live.running || queuedCommand)) {
+      const handled = await this.handleSlashCommand(live, input.text, input.clientRequestId)
       if (handled !== undefined) {
         return {
           accepted: true,
@@ -2754,6 +2772,7 @@ export class DirectChatService {
   private async handleSlashCommand(
     live: LiveDirectSession,
     rawText: string,
+    clientRequestId?: string,
   ): Promise<string | undefined> {
     const trimmed = rawText.trim()
     const [cmdRaw, ...restParts] = trimmed.split(/\s+/u)
@@ -2770,6 +2789,8 @@ export class DirectChatService {
         '- `/permission <read-only|workspace-write|auto-review|full-access>` — Switch permission preset',
         '- `/plan <goal>` — Start structured planning turn',
         '- `/goal <objective>` — Start multi-step goal turn',
+        '- `/todo` — List, add, tick or remove persisted todos',
+        '- Plan decisions: `/plan approve [revision]`, `/plan reject [note]`, `/plan revise [note]`',
       ].join('\n')
       this.appendEvent(live, 'system-notice', 0, { command: '/help', text: msg })
       return msg
@@ -2810,6 +2831,11 @@ export class DirectChatService {
 
     // A mounted mod owns the commands it registered; the built-ins above win so
     // a mod can never take over /clear or /permission.
+    const stateCommand = parseDirectSlashCommand(trimmed)
+    if (stateCommand !== undefined) {
+      return await this.runGoalPlanTodoCommand(live, stateCommand, clientRequestId)
+    }
+
     const mount = this.ponytailMounts.get(live.record.sessionId)
     const modCommand = cmd.startsWith('/') ? cmd.slice(1) : ''
     if (mount !== undefined && modCommand.length > 0) {
@@ -2826,6 +2852,92 @@ export class DirectChatService {
     }
 
     return undefined
+  }
+
+  /**
+   * Apply one goal/plan/todo command to the session record and answer with its card.
+   * The caller already authenticated the session, so the actor is its owner; a
+   * plan decision through the Remote contract passes an explicit actor instead.
+   */
+  private async runGoalPlanTodoCommand(
+    live: LiveDirectSession,
+    command: DirectSlashCommand,
+    clientRequestId?: string,
+  ): Promise<string> {
+    const current = live.record.goalPlanTodo ?? emptyGoalPlanTodoState()
+    const actor: DirectActor = { id: 'session-owner', role: 'owner' }
+    const requestId = clientRequestId?.trim() ?? ''
+    const key = requestId === '' ? undefined : `command:${live.record.sessionId}:${requestId}`
+    const outcome = applyDirectSlashCommand(current, command, {
+      actor,
+      ...(key === undefined ? {} : { idempotencyKey: key }),
+    })
+    if (outcome.replayed) {
+      this.appendEvent(live, 'system-notice', live.activeStep, {
+        command: outcome.result.command,
+        text: `${outcome.result.text}\n(replayed by idempotency key)`,
+        card: outcome.result.card,
+      })
+      return outcome.result.text
+    }
+    live.record.goalPlanTodo = outcome.state
+    this.appendEvent(live, 'system-notice', live.activeStep, {
+      command: outcome.result.command,
+      text: outcome.result.text,
+      card: outcome.result.card,
+    })
+    try {
+      this.persistSessions()
+    } catch (error) {
+      live.record.goalPlanTodo = current
+      throw error
+    }
+    return outcome.result.text
+  }
+
+  /** Contract `goal.get` / `plan.get` / `todo.list` (`35 §7.3`); the HTTP route is wired by the integrator. */
+  readGoalPlanTodo(sessionId: string): DirectGoalPlanTodoSnapshot {
+    const live = this.requireLiveSession(sessionId)
+    return goalPlanTodoSnapshot(live.record.goalPlanTodo ?? emptyGoalPlanTodoState())
+  }
+
+  /**
+   * Contract `plan.decide(planId, decision, revision)` (`35 §7.3`).
+   * Only the session owner or an administrator may decide; a repeated decision
+   * replays, a stale revision is a 409.
+   */
+  async decideGoalPlan(
+    sessionId: string,
+    planId: string,
+    decision: 'approve' | 'reject' | 'revise',
+    revision: number,
+    actor: DirectActor,
+    note?: string,
+  ): Promise<DirectGoalPlanTodoSnapshot> {
+    const live = this.requireLiveSession(sessionId)
+    const current = live.record.goalPlanTodo ?? emptyGoalPlanTodoState()
+    if (current.plan === undefined || current.plan.planId !== planId) {
+      throw new ApiError('not-found', `Plan "${planId}" not found`)
+    }
+    const command: DirectSlashCommand = {
+      kind: 'plan',
+      action: decision,
+      ...(note === undefined || note.trim() === '' ? {} : { argument: note }),
+    }
+    const outcome = applyDirectSlashCommand(current, command, { actor, revision })
+    live.record.goalPlanTodo = outcome.state
+    this.appendEvent(live, 'system-notice', live.activeStep, {
+      command: `plan ${decision}`,
+      text: outcome.result.text,
+      card: outcome.result.card,
+    })
+    try {
+      this.persistSessions()
+    } catch (error) {
+      live.record.goalPlanTodo = current
+      throw error
+    }
+    return goalPlanTodoSnapshot(outcome.state)
   }
 
   private async compactSession(live: LiveDirectSession, text: string): Promise<string> {
@@ -3310,6 +3422,25 @@ export class DirectChatService {
     submission?: DirectPromptSubmission,
   ): void {
     if (this.checkpointMutations.has(live.record.workspaceDir)) throw new ApiError('conflict', 'The workspace is restoring a checkpoint')
+    // Approval alone runs nothing: the plan enters `executing` when its turn starts,
+    // and this turn keeps the session's existing permission, taint and CUA gates.
+    const planned = live.record.goalPlanTodo
+    if (planned !== undefined) {
+      const executing = markPlanExecuting(planned)
+      if (executing !== undefined) {
+        live.record.goalPlanTodo = executing
+        this.appendEvent(live, 'system-notice', live.activeStep, {
+          command: 'plan executing',
+          text: 'Approved plan is now executing; its tools still pass the normal permission gates.',
+        })
+        try {
+          this.persistSessions()
+        } catch (error) {
+          live.record.goalPlanTodo = planned
+          throw error
+        }
+      }
+    }
     const turn: DirectTurn = { ready: Promise.withResolvers<void>(), accepting: false }
     live.turn = turn
     if (submission === undefined) this.setTurnState(live, 'preparing_context')
@@ -3841,7 +3972,10 @@ export class DirectChatService {
     const redacted = redactUnknown(payload)
     const facts = redacted.value as Readonly<Record<string, unknown>>
     // Keep the legacy envelope while giving new consumers typed checkpoint and routing facts.
-    const view = kind === 'workspace/checkpoint_ready' || (kind === 'turn-error' && 'manualCandidates' in facts)
+    // `system-notice` is flattened too: the composer renders its `text`, and the goal/plan/todo
+    // cards need `command`/`card` beside it instead of inside the envelope.
+    const view = kind === 'workspace/checkpoint_ready' || kind === 'system-notice'
+      || (kind === 'turn-error' && 'manualCandidates' in facts)
       ? { ...redacted, ...facts } : redacted
     const event: DirectSessionEventView = {
       seq: live.record.nextSeq++,
