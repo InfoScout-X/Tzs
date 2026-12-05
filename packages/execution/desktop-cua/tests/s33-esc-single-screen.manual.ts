@@ -31,7 +31,7 @@ interface Event { readonly t: number; readonly ev: string; readonly [key: string
 const events: Event[] = []
 let source = 'harness'
 const record = (event: Omit<Event, 't'>): void => {
-  const line = { t: Date.now(), ...event }
+  const line: Event = { t: Date.now(), ...event }
   events.push(line)
   appendFileSync(evidenceFile, JSON.stringify({ source, ...line }) + '\n')
 }

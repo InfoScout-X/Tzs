@@ -7,7 +7,8 @@ import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { startHost, type RunningHost } from '@tzs/api'
 import { WorkerSlots } from '@tzs/core'
-import { FindingRecord, type CommandContext } from '@tzs/contracts'
+import { FindingRecord } from '@tzs/contracts'
+import { type CommandContext } from '@tzs/core'
 import {
   ProcessStallDetector,
   WatchdogScanner,
@@ -208,7 +209,7 @@ it('drives a real Host through saturation, human +1, periodic scans and an appro
         })
         return {
           effectHandlers: runtime.createEffectHandlers(),
-          onTicketStopped: ticketId => runtime.stopAndReap(ticketId),
+          onTicketStopped: ticketId => runtime.stopAndReap(ticketId).then(() => undefined),
           watchdogScanner: scanner,
         }
       },

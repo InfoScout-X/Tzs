@@ -164,7 +164,7 @@ async function save(origin: string, value: unknown, signal?: AbortSignal): Promi
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ field: 'regions', value }),
-    signal,
+    ...(signal !== undefined ? { signal } : {}),
   })
 }
 
