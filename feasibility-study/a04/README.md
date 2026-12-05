@@ -55,3 +55,22 @@ node node_modules/tsx/dist/cli.mjs feasibility-study/a04/rebuild-review-package.
 - 启动时 `resolveInitialConfig` 从同一文档回读，重启后值一致。
 
 证据：`apps/desktop-host/tests/a04-workbuddy-regions.spec.ts` 第 1 例保存嵌套 `cn`/`global` 两个 region → 200 → `describe()` 读回 → 重启 Host → 值相等；另两例覆盖未批准包 404、`auth: 'deny'` 403。全部合成 id，不触碰真实账号池。
+
+### 真实插件实跑（2026-12-05）
+
+真实包整包复制到临时目录后装载，安装树保持只读；只写 `regions.cn/global` 的合成目录名，不带账号、凭据、套餐或配额。
+
+```powershell
+$env:TZS_A04_WB_PLUGIN='D:\Tzs\local-plugins\dsh-connect-workbuddy'
+$env:TZS_A04_WB_DIR='<已复制并修好 pnpm 链接的临时包目录>'   # 可省略，省略时测试自行复制
+node node_modules/vitest/vitest.mjs run --pool=forks --maxWorkers=1 apps/desktop-host/tests/a04-workbuddy-real.spec.ts
+```
+
+结果：**1 passed**（8.9 s），`__save` 返回 200，`describe()` 读回 `regions.cn.directory='synthetic-real-cn'`，重启 Host 后值一致。
+
+复制件必须先补齐一件事：安装树的 pnpm 布局只保留了 `.pnpm/` 存储，缺 211 个顶层链接（如 `typebox@1.3.7`、`partial-json@0.1.7`），插件自带的 `@earendil-works/pi-ai` 会在运行时按顶层名导入。测试在**复制件**里重建这些链接（`healHoistedLinks`），安装件不动。这是打包缺陷：真实安装树本身按现有链接无法独立装载该插件，需发布方或安装器补齐 pnpm 链接。
+
+## 5. 安装件完整性：当前处置
+
+- OFM 安装件按官方签名清单仍为缺 9 / 不符 6 / 签名不通过，未启用 `tzs.integrity` 所以 Host 仍会装载它。要让这类包 fail-closed，需要把“包自带签名清单校验”接成门禁；这是新策略，需集成人批准，本任务不擅自打开。
+- WorkBuddy 无官方清单，只能按 211 个缺失 pnpm 链接这一事实记入打包缺陷，不判定为篡改。
