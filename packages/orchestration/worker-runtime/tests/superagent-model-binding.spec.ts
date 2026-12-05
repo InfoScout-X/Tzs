@@ -312,11 +312,16 @@ describe('SuperAgent worker executes the ticket snapshot, not the Direct Chat mo
 
       await effects.drain()
       await effects.drain()
-      expect(requests).toEqual(['superagent-b', 'ticket-c'])
-      expect(engine.ticket(ticketB).assignments.at(-1)?.report?.state).toBe('ready')
-      expect(engine.ticket(ticketC).assignments.at(-1)?.report?.state).toBe('ready')
+      // The admission effect now returns before the concurrent Worker turns settle.
+      await expect.poll(() => [
+        engine.ticket(ticketB).assignments.at(-1)?.report?.state,
+        engine.ticket(ticketC).assignments.at(-1)?.report?.state,
+      ], { timeout: 5000 }).toEqual(['ready', 'ready'])
+      expect(requests.toSorted()).toEqual(['superagent-b', 'ticket-c'])
       expect(runStore.listEvents(ticketB).find(event => event.kind === 'run-started')?.payload)
         .toMatchObject({ value: { modelId: 'superagent-b', modelSource: 'superagent_default' } })
+      expect(runStore.listEvents(ticketC).find(event => event.kind === 'run-started')?.payload)
+        .toMatchObject({ value: { modelId: 'ticket-c', modelSource: 'ticket_override' } })
 
       // Direct Chat moves to C; the next ticket still binds B, and ticket B stays B.
       runStore.setDefaultLlmConfig({ provider: 'workbuddy', modelId: 'ticket-c' })
