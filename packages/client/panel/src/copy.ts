@@ -56,6 +56,9 @@ const ERROR_COPY = {
     'bundle-patch-missing': '插件组合声明的补丁文件不存在',
     'bundle-install-failed': '插件组合安装失败，已回滚到安装前的状态',
     'capability-report-unavailable': '当前宿主未提供能力清单，无法判断哪些入口可用',
+    PLUGIN_INTEGRITY_MISMATCH: '插件包完整性校验未通过，已阻止加载',
+    UPSTREAM_AUTH_FAILED: '上游服务认证失败，请检查密钥或登录状态',
+    UPSTREAM_RATE_LIMITED: '上游服务正在限流，稍后会自动重试',
   },
   en: {
     unauthorized: 'The connection credential is no longer valid. Restart the app.',
@@ -90,6 +93,9 @@ const ERROR_COPY = {
     'bundle-patch-missing': 'A patch file the plugin bundle declares is missing.',
     'bundle-install-failed': 'The plugin bundle could not be installed and was rolled back.',
     'capability-report-unavailable': 'This host does not publish a capability report, so no entry can be checked.',
+    PLUGIN_INTEGRITY_MISMATCH: 'The plugin package failed its integrity check and was blocked.',
+    UPSTREAM_AUTH_FAILED: 'The upstream service rejected our credentials. Check the key or sign-in.',
+    UPSTREAM_RATE_LIMITED: 'The upstream service is rate limiting. It will be retried.',
   },
 } as const satisfies Readonly<Record<Locale, Readonly<Record<ErrorCode, string>>>>
 
