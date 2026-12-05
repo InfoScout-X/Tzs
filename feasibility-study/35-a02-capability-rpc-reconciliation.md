@@ -90,12 +90,32 @@ readiness 只看必需项：缺失即 `status: 'failed'`，`diagnostics` 只含�
 
 仍交唯一集成人：
 
-5. Web 顶层：连接建立后拉一次 `/api/v1/capabilities`，暴露为客户端能力快照；`connection/reset` 后重拉。
-6. 消费方（对应 owner 改，A02 不代写业务）：
-   - `ui-cordis`：注册 `sidebar.footer.action` 与 `connection/reset → inventory.refresh()` 前先看 `requestPolicy`；`do-not-send` 时入口置灰并写明“本安装包未接入动态插件执行”，不发请求。
-   - `ui-settings-web-search`：`connection/reset` 前同样判 `web/listProviders`；不可用时空列表改为明确的“未接入”，而不是“可能不完整”。
-   - `cordis-client-runner`：`syncInspectManifest` 前判可用性。
-   - `ui-agent-preset`：删掉 `settings-store.ts:76-78` 的空 roster 折算；不可用时展示“本安装包无预设名册”，不发 `list()`。
+5. ~~Web 顶层：连接建立后拉一次 `/api/v1/capabilities`~~ —— 已改为在本分支实现，**不需要改 Web 顶层、模块名册或 `packages/api/remotes` 的贡献清单**：读取与门禁都放在每个客户端本来就会加载的 `@tzs/api-gateway/client`（共享 Client 面）里，见下一节。
+6. 消费方入口的“呈现”（置灰/隐藏/文案）仍属各 owner；本次在他们调用链的公共汇合点把请求拦下，入口本身不动。
+
+### 4.1 Web 侧接入（本分支）
+
+为什么放在 `@tzs/api-gateway/client` 而不是新 Remote 命名空间：新命名空间要新增 package、`pnpm` 依赖与锁文件、`packages/api/remotes/src/client/index.ts` 的贡献清单和客户端模块名册——四样都超出“只改本任务模块”，且会把本次改动变成 Web 顶层改动。放到 Client Remote 面则只有一处：
+
+- `packages/api/gateway/src/client/capabilities.ts`（新增）：读 `GET /api/v1/capabilities`，解析成按 endpoint 索引的快照，给出 `decide()`；载体优先用页面已发布的 `globalThis.__DSH_TRANSPORT__.fetch`（带 `x-tzs-request` 与 bearer，且只允许绑定的 Host origin），没有就退回裸 `fetch`。
+- `packages/api/gateway/src/client/index.ts`：
+  - `onConnected` 先重读报告，再发 `connection/reset`——各面板的 `reset` 重拉因此一定发生在快照更新之后，这就是“404 第一次不再出现在线上”的落点；
+  - `invoke()` 在 `connection.rpc.call` 之前看快照：`do-not-send` 直接返回 `gateway/invocation-unavailable`（details 带 endpoint，消息写明 `no request was sent`），不发请求；
+  - `ctx.remote.$capabilities` / `$capabilitiesRefresh()` 供入口层读状态。
+
+门禁的口径（都不放宽）：
+
+| 情形 | 行为 |
+| --- | --- |
+| 报告明确 `state: unavailable` + `do-not-send` | 本地拒绝，零请求，返回类型化不可用 |
+| 报告声明 `available` / `send` | 正常发请求，与时序无关（同步进入 `rpc.call`） |
+| 报告未声明的 endpoint | 发请求（Host 没说它不能服务，不能凭猜测禁） |
+| Host 不提供报告（404/503/坏 body） | 发请求，且每 `retryMs`（30 s）最多问一次，不把失败变成每次调用的延迟 |
+| 重连 / Host 重启 | `onConnected` 重读后再 reset，快照随新组合更新 |
+| 会话中插件后挂载 | 被拒调用在后台按 `refusalFloorMs`（1 s）最多重读一次，下一次调用即放行 |
+
+不覆盖：流式端点（`session/*` 等必需项本来都可用；本次声明的可选端点全是一元调用），见代码注释。
+
 
 ## 5. 验证
 
@@ -105,8 +125,15 @@ readiness 只看必需项：缺失即 `status: 'failed'`，`diagnostics` 只含�
 - 实机证据：`work/tzs35-a02-evidence.json`（脱敏，仅状态码与错误码），关键三条——`web/listProviders`/`dynamicCordisRunner.inventory`/`syncInspectManifest` = 404；`agentPresets/list` = 200 `gateway/service-unavailable`；`session/list` = 200 `gateway/arguments-invalid`。
 - 路由实测：`GET /api/v1/capabilities` 200（`status: ready`、`readiness.ready: true`、4 个可选项 `requestPolicy: do-not-send`）；`GET /api/v1/health` 的 `checks` 含 `capabilities: ok`。
 
+### 5.1 Web 侧门禁的验证（本分支）
+
+- 新增 `packages/api/gateway/tests/capabilities.client.spec.ts` 10/10：真实 Client Remote 面 + 真实 `ctx.remote.$mount`；`do-not-send` 时 `connection.rpc.call` 零调用；`available`/未声明/无报告时正常发；**发放仍同步进入载体**（回归本任务引入的第一个实现缺陷：await 读取会让调用晚一个 tick，`gateway.client.spec.ts` 的 3465 行立刻抓到）；重连后放行；会话中后挂载时下一次调用放行；坏 body 拒绝解析。
+- 回归：`packages/api/gateway/tests` 15 文件 448/448 通过（含 `gateway.client.spec.ts` 134/134）。
+- 回归：`packages/util/tzs-base/tests` 17/17；`packages/api/remotes/tests` 6/6。
+- `packages/client/web/tests`：5 失败 / 19 通过 / 5 跳过 / 4 个 worker 起不来（宿主超时 15 s、内存不足）。在**未改动的**主工作树 `Tzs`（`053efd5`）上单跑 `plugin-client-loader.spec.ts` 同样 2/2 失败（`Host timeout`），故这组是基线既有失败，不是本分支引入。
+
 ## 6. 未覆盖 / 阻塞
 
 - 候选安装包（installer）本机未构建，只验证了源码构建产物；安装包内入口的同类 404 需在候选包上复测。
-- Web 顶层快照与 4 处消费方门禁未合入，因此“界面不发请求”目前只到契约层（`requestPolicy` + `canRequest`），不是实机行为；Host 侧入口已可用。
-- 未改锁文件、根配置、持久化 schema；共享改动仅限 `GET /api/v1/capabilities` 路由所需的 `ApiDeps`/`HostOptions` 透传、错误表一行与对应文案、错误表可达清单一行。
+- 入口呈现（`ui-cordis` 的 `sidebar.footer.action` 置灰/隐藏、`ui-settings-web-search` 的“未接入”文案、`ui-agent-preset` 删掉空 roster 折算）仍未改：这些是各 owner 的 UI 决策。当前状态是**请求不再发出**、面板拿到 `gateway/invocation-unavailable` 的明确错误，但入口本身仍会呈现。
+- 未改锁文件、根配置、持久化 schema；共享改动只到：`GET /api/v1/capabilities` 路由所需的 `ApiDeps`/`HostOptions` 透传、错误表一行与文案、错误表可达清单一行、Client Remote 面的门禁与其单测。

@@ -33,6 +33,7 @@ import {
   RemoteStream,
   type RemoteStreamOptions,
 } from './remote-stream.ts'
+import { ClientCapabilities, type ClientCapabilitySnapshot } from './capabilities.ts'
 
 export { isRemoteStreamCarrierFailure, RemoteStreamCarrierError } from './stream-client.ts'
 export type { RemoteStreamCarrierFailure } from './stream-client.ts'
@@ -115,6 +116,17 @@ export interface ClientRemote extends TypertClientRemote {
    * the latest one afterwards.
    */
   readonly $host: RemoteHostFacts
+  /**
+   * The Host's capability report, or undefined when this Host never answered
+   * one. Optional on the face so a stand-in does not have to model it.
+   */
+  readonly $capabilities?: ClientCapabilitySnapshot | undefined
+  /**
+   * Re-read the capability report; resolves with the fresh snapshot, or with
+   * the held one when the read failed.
+   * @returns the snapshot after the attempt.
+   */
+  $capabilitiesRefresh?(): Promise<ClientCapabilitySnapshot | undefined>
 }
 
 /** The fixed Host facts exposed on `ctx.remote.$host`. */
@@ -150,6 +162,7 @@ class ClientRemoteService extends Service implements ClientRemote {
   private hostFacts: RemoteHostFacts | undefined
   private readonly streams: RemoteStreamMuxClient
   private readonly events: ClientRemoteEvents | undefined
+  private readonly capabilities = new ClientCapabilities()
   private mutations = Promise.resolve()
 
   constructor(ctx: Context) {
@@ -177,7 +190,14 @@ class ClientRemoteService extends Service implements ClientRemote {
       if (disposed || connection.interactions === 'none') return
       if (connection.rpc.open === undefined) this.streams.start()
       loop = connection.start({
-        onConnected: () => { this.ownerCtx.emit('connection/reset') },
+        onConnected: () => {
+          // Every new generation may serve a different set of mounted plugins,
+          // so the capability picture is re-read before consumers repull: the
+          // repull is what would otherwise become the 404 the report exists to
+          // prevent. The reset is still delivered when the read fails, and the
+          // read is bounded, so a Host without the report delays nothing else.
+          void this.capabilities.refresh().finally(() => { this.ownerCtx.emit('connection/reset') })
+        },
         onReconnectRequested: () => {
           if (connection.rpc.open === undefined) this.streams.reconnect()
         },
@@ -210,6 +230,19 @@ class ClientRemoteService extends Service implements ClientRemote {
       this.hostFacts = { home, isLoopback: this.connection.isLoopback }
     }
     return this.hostFacts
+  }
+
+  /** Latest Host capability report; undefined until this page has read one. */
+  get $capabilities(): ClientCapabilitySnapshot | undefined {
+    return this.capabilities.snapshot
+  }
+
+  /**
+   * Re-read the Host's capability report.
+   * @returns the snapshot after the attempt, or undefined when none was ever read.
+   */
+  async $capabilitiesRefresh(): Promise<ClientCapabilitySnapshot | undefined> {
+    return this.capabilities.refresh()
   }
 
   async $mount(contribution: TypertRemoteContribution): ReturnType<TypertClientRemote['$mount']> {
@@ -442,6 +475,28 @@ class ClientRemoteService extends Service implements ClientRemote {
     return this.invoke(descriptor, projection, token, callerCtx, values, boundIdentity)
   }
 
+  /**
+   * Ask the Host's capability report whether this endpoint may be called.
+   *
+   * Synchronous by contract: a dispatch must reach `connection.rpc.call` in the
+   * same turn it was made, so this reads the held picture only. The report is
+   * read at every connection generation and, when this refuses, once more in
+   * the background, so a plugin mounted mid-session heals the next call rather
+   * than blocking this one. Streams stay ungated: a long-lived stream owns its
+   * own reconnect baseline, and every optional entry this build declares is
+   * unary.
+   * @param endpoint - canonical `<namespace>/<method>`.
+   * @returns the refusal, or undefined when the call may reach the wire.
+   */
+  private refuseUndispatchable(
+    endpoint: string,
+  ): Extract<RemoteResult<never>, { readonly ok: false }> | undefined {
+    const decision = this.capabilities.decide(endpoint)
+    if (decision.send) return undefined
+    void this.capabilities.ensureFreshBeforeRefusal()
+    return this.capabilities.refusal(endpoint, decision.detail)
+  }
+
   private async invoke(
     descriptor: InvocationDescriptor,
     projection: ScopedProjection | undefined,
@@ -451,6 +506,9 @@ class ClientRemoteService extends Service implements ClientRemote {
     boundIdentity?: BoundContextIdentity,
   ): Promise<RemoteResult<unknown>> {
     const endpoint = endpointOf(descriptor)
+    if (!token.active) return withdrawn(endpoint)
+    const refused = this.refuseUndispatchable(endpoint)
+    if (refused !== undefined) return refused
     if (!token.active) return withdrawn(endpoint)
     const prepared = this.prepareInvocation(descriptor, projection, token, callerCtx, values, boundIdentity)
     const connection = this.ownerCtx.get('connection') as ConnectionHandle | undefined
