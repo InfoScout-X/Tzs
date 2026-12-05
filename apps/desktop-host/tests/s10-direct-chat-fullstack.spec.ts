@@ -1201,6 +1201,178 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
     }
   })
 
+  it('replays one Direct Chat fork per clientRequestId across concurrent retries and a restart', async () => {
+    const harness = await makeHarness(async function* (_request, turn) {
+      yield { type: 'text-delta', text: `answer-${turn}` }
+      yield { type: 'finish', finishReason: 'stop' }
+    }, true)
+    cleanups.push(harness.cleanup)
+    const { sessionId } = await harness.directChat.port.createSession({ workspaceDir: harness.workspaceDir })
+    type ForkValue = { sessionId: string; parentId: string; forkPoint: number; inheritedEventCount: number }
+    const call = async <T>(method: string, request: unknown) => (await apiJson<T>(harness, 'POST', '/api/session/' + method, {
+      type: 'client-request', rpcId: method, method: 'session/' + method, payload: { args: { request } },
+    })).data
+    const parent = { kind: 'session', sessionId: SessionId(sessionId) } as const
+    const signal = new AbortController().signal
+    expect((await apiJson(harness, 'POST', `/api/v1/sessions/${sessionId}/messages`, { text: 'shared root question' })).status).toBe(202)
+    await pollUntil(
+      () => harness.directChat.port.getSession(sessionId),
+      detail => detail.turnState === 'idle' && detail.events.some(event => event.kind === 'text-delta'),
+    )
+    const source = await harness.directChat.rpcEvents({ address: parent }, signal)
+    const cut = source.records.find(row => row.event.type === 'user/message')?.event.seq
+    if (cut === undefined) throw new Error('the source turn wrote no user/message')
+    const fork = (clientRequestId?: string) => call<{ result: { ok: true; value: ForkValue } }>('fork', {
+      sessionId, atSeq: cut, ...clientRequestId === undefined ? {} : { clientRequestId },
+    })
+    const key = 'fork-intent-0001'
+    const concurrent = await Promise.all([fork(key), fork(key), fork(key)])
+    const values = concurrent.map(row => row.result.value)
+    expect(new Set(values.map(value => value.sessionId)).size).toBe(1)
+    const child: ForkValue = values[0]!
+    expect(child).toEqual({ sessionId: child.sessionId, parentId: sessionId, forkPoint: cut, inheritedEventCount: cut + 1 })
+    expect(child.sessionId).not.toBe(sessionId)
+    expect((await fork(key)).result.value.sessionId).toBe(child.sessionId)
+    const second = (await fork('fork-intent-0002')).result.value
+    expect(second.sessionId).not.toBe(child.sessionId)
+    expect(harness.directChat.listSessionMetadata(signal).map(row => row.sessionId).sort())
+      .toEqual([sessionId, child.sessionId, second.sessionId].sort())
+    const index = join(harness.stateDir, 'sessions', 'direct-sessions.json')
+    const receipts = JSON.parse(readFileSync(index, 'utf8')) as {
+      sessionId: string; forkRequest?: { clientRequestId: string; parentId: string; forkPoint: number; inheritedEventCount: number }
+    }[]
+    expect(receipts.filter(row => row.forkRequest?.clientRequestId === key)).toEqual([
+      expect.objectContaining({ sessionId: child.sessionId, forkRequest: { clientRequestId: key, parentId: sessionId, forkPoint: cut, inheritedEventCount: cut + 1 } }),
+    ])
+    await harness.directChat.dispose()
+    const restarted = new DirectChatService({
+      stateDir: harness.stateDir, spillDir: join(harness.tmpDir, 'spill'), runStore: harness.runStore, llm: harness.llm,
+    })
+    // A committed child replays from its recorded receipt, not a second branch.
+    expect(await restarted.rpcFork({ sessionId: SessionId(sessionId), atSeq: cut, clientRequestId: key })).toEqual(child)
+    expect(restarted.listSessionMetadata(signal).map(row => row.sessionId).sort())
+      .toEqual([sessionId, child.sessionId, second.sessionId].sort())
+    await restarted.dispose()
+    // A key staged against an unreadable child is dropped, so the retry cuts exactly one branch.
+    const stagedId = 'dc-absent-staged-fork'
+    const restaged = JSON.parse(readFileSync(index, 'utf8')) as Record<string, unknown>[]
+    writeFileSync(index, JSON.stringify([
+      ...restaged.filter(row => row['sessionId'] !== stagedId),
+      {
+        sessionId: stagedId, ownerKind: 'direct', title: 'Staged', workspaceDir: harness.workspaceDir,
+        provider: FAKE_MODEL.provider, modelId: FAKE_MODEL.id, turnState: 'idle', messageCount: 0,
+        createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', nextSeq: 1, events: [],
+        pendingNativeFork: { inheritedEventCount: 1 },
+        forkRequest: { clientRequestId: 'fork-intent-staged', parentId: sessionId, forkPoint: cut, inheritedEventCount: cut + 1 },
+      },
+    ]))
+    const recovered = new DirectChatService({
+      stateDir: harness.stateDir, spillDir: join(harness.tmpDir, 'spill'), runStore: harness.runStore, llm: harness.llm,
+    })
+    try {
+      await recovered.recoverRpcForks()
+      const retried = await recovered.rpcFork({ sessionId: SessionId(sessionId), atSeq: cut, clientRequestId: 'fork-intent-staged' })
+      expect(retried.sessionId).not.toBe(stagedId)
+      expect(recovered.listSessionMetadata(signal).map(row => row.sessionId)).not.toContain(stagedId)
+      expect((await recovered.rpcFork({ sessionId: SessionId(sessionId), atSeq: cut, clientRequestId: 'fork-intent-staged' })).sessionId)
+        .toBe(retried.sessionId)
+    } finally {
+      await recovered.dispose()
+    }
+  })
+
+  it('keeps the source and its child stable when a fork cut is invalid or the source advances', async () => {
+    const harness = await makeHarness(async function* (_request, turn) {
+      yield { type: 'text-delta', text: `answer-${turn}` }
+      yield { type: 'finish', finishReason: 'stop' }
+    }, true)
+    cleanups.push(harness.cleanup)
+    const { sessionId } = await harness.directChat.port.createSession({ workspaceDir: harness.workspaceDir })
+    const call = async <T>(method: string, request: unknown) => (await apiJson<T>(harness, 'POST', '/api/session/' + method, {
+      type: 'client-request', rpcId: method, method: 'session/' + method, payload: { args: { request } },
+    })).data
+    const parent = { kind: 'session', sessionId: SessionId(sessionId) } as const
+    const signal = new AbortController().signal
+    expect((await apiJson(harness, 'POST', `/api/v1/sessions/${sessionId}/messages`, { text: 'cut root' })).status).toBe(202)
+    await pollUntil(
+      () => harness.directChat.port.getSession(sessionId),
+      detail => detail.turnState === 'idle' && detail.events.some(event => event.kind === 'text-delta'),
+    )
+    const cut = (await harness.directChat.rpcEvents({ address: parent }, signal)).records
+      .find(row => row.event.type === 'user/message')!.event.seq
+    for (const [atSeq, code] of [[99999, 'session/fork-unavailable'], [-1, 'gateway/bad-request'], [1.5, 'gateway/bad-request']] as const) {
+      expect(await call('fork', { sessionId, atSeq, clientRequestId: 'fork-invalid-cut' })).toMatchObject({
+        result: { ok: false, error: { code } },
+      })
+      expect(harness.directChat.listSessionMetadata(signal)).toHaveLength(1)
+    }
+    const forked = await call<{ result: { ok: true; value: { sessionId: string } } }>('fork', { sessionId, atSeq: cut })
+    const childId = forked.result.value.sessionId
+    const child = { kind: 'session', sessionId: SessionId(childId) } as const
+    const before = await harness.directChat.rpcEvents({ address: child }, signal)
+    const parentBefore = await harness.directChat.rpcEvents({ address: parent }, signal)
+    expect((await apiJson(harness, 'POST', `/api/v1/sessions/${sessionId}/messages`, { text: 'parent only after the fork' })).status).toBe(202)
+    await pollUntil(
+      () => harness.directChat.port.getSession(sessionId),
+      detail => detail.turnState === 'idle' && JSON.stringify(detail.events).includes('answer-2'),
+    )
+    expect(await harness.directChat.rpcEvents({ address: child }, signal)).toEqual(before)
+    expect(JSON.stringify(await harness.directChat.rpcEvents({ address: child }, signal))).not.toContain('parent only after the fork')
+    const parentAfter = await harness.directChat.rpcEvents({ address: parent }, signal)
+    expect(parentAfter.records.length).toBeGreaterThan(parentBefore.records.length)
+    expect(parentAfter.records.slice(0, parentBefore.records.length)).toEqual(parentBefore.records)
+    expect((await harness.directChat.port.getSession(sessionId)).messageCount).toBe(2)
+    expect((await harness.directChat.port.getSession(childId)).messageCount).toBe(1)
+  })
+
+  it('forks a 20-event Direct Chat at seq 10 and reports its inherited count', async () => {
+    const harness = await makeHarness(async function* (_request, turn) {
+      yield { type: 'text-delta', text: `answer-${turn}` }
+      yield { type: 'finish', finishReason: 'stop' }
+    }, true)
+    cleanups.push(harness.cleanup)
+    const { sessionId } = await harness.directChat.port.createSession({ workspaceDir: harness.workspaceDir })
+    const call = async <T>(method: string, request: unknown) => (await apiJson<T>(harness, 'POST', '/api/session/' + method, {
+      type: 'client-request', rpcId: method, method: 'session/' + method, payload: { args: { request } },
+    })).data
+    const parent = { kind: 'session', sessionId: SessionId(sessionId) } as const
+    const signal = new AbortController().signal
+    for (const text of ['branch root', 'branch leaf']) {
+      expect((await apiJson(harness, 'POST', `/api/v1/sessions/${sessionId}/messages`, { text })).status).toBe(202)
+      await pollUntil(
+        () => harness.directChat.port.getSession(sessionId),
+        detail => detail.turnState === 'idle' && JSON.stringify(detail.events).includes(text === 'branch root' ? 'answer-1' : 'answer-2'),
+      )
+    }
+    // Pad the source to exactly 20 Session events: title events are real log entries and carry no model turn.
+    for (let pad = 0; (await harness.directChat.rpcEvents({ address: parent }, signal)).records.length < 20; pad++) {
+      expect(await call('rename', { sessionId, title: `padded-${pad}` })).toMatchObject({ result: { ok: true } })
+    }
+    const source = await harness.directChat.rpcEvents({ address: parent }, signal)
+    expect(source.records).toHaveLength(20)
+    // G-FORK names the cut by log seq: the 20-event log is seq 0..19 and seq 10 is its eleventh node.
+    expect(source.records.map(row => row.event.seq)).toEqual(Array.from({ length: 20 }, (_, index) => index))
+    const eleventh = 10
+    const forked = await call<{ result: { ok: true; value: { sessionId: string; parentId: string; forkPoint: number; inheritedEventCount: number } } }>(
+      'fork', { sessionId, atSeq: eleventh, clientRequestId: 'fork-20-events' },
+    )
+    const child = forked.result.value
+    expect(child).toEqual({ sessionId: child.sessionId, parentId: sessionId, forkPoint: eleventh, inheritedEventCount: 11 })
+    expect(child.sessionId).not.toBe(sessionId)
+    const childAddress = { kind: 'session', sessionId: SessionId(child.sessionId) } as const
+    expect(await harness.directChat.rpcEvents({ address: childAddress, throughSeq: eleventh }, signal)).toEqual(
+      await harness.directChat.rpcEvents({ address: parent, throughSeq: eleventh }, signal),
+    )
+    const childEvents = await harness.directChat.rpcEvents({ address: childAddress }, signal)
+    expect(childEvents.records.filter(row => row.event.seq <= eleventh)).toHaveLength(11)
+    // Cutting before the eleventh node is the G-FORK reading of "10 inherited events".
+    const tenth = await call<{ result: { ok: true; value: { inheritedEventCount: number; forkPoint: number } } }>(
+      'fork', { sessionId, atSeq: source.records[9]!.event.seq },
+    )
+    expect(tenth.result.value).toMatchObject({ forkPoint: source.records[9]!.event.seq, inheritedEventCount: 10 })
+    expect(await harness.directChat.rpcEvents({ address: parent }, signal)).toEqual(source)
+  })
+
   it('ends a desktop Session history stream when the session is deleted', async () => {
     const harness = await makeHarness(async function* () {
       yield { type: 'finish', finishReason: 'stop' }

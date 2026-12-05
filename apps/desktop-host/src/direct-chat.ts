@@ -319,10 +319,35 @@ const ASK_USER_SCHEMA: JsonSchemaNode = {
   required: ['prompt'],
 }
 
+/** A blank or whitespace-only key means the caller did not ask for idempotency. */
+function normalizeForkRequestId(value: string | undefined): string | undefined {
+  const key = value?.trim()
+  return key === undefined || key.length === 0 ? undefined : key
+}
+
+/** Prove a committed fork child is readable back through the store the UI reads. */
+async function assertCommittedFork(
+  runtime: Context, sessionId: SessionId, inheritedEventCount: number,
+): Promise<void> {
+  await using reader = await runtime.sessionPersistence.open(sessionId, 'read')
+  const marker = (await reader.read(inheritedEventCount, 1)).events[0]
+  if (reader.inheritedEventCount !== inheritedEventCount
+      || marker?.type !== 'session/end-seed' || marker.data.inherited !== true) {
+    throw new Error(`forked Session "${sessionId}" is not readable at its inherited cut`)
+  }
+}
+
 interface PersistedDirectSession {
   readonly sessionId: string
   readonly ownerKind: 'direct'
   pendingNativeFork?: { readonly inheritedEventCount: number }
+  /** Durable receipt of the fork request that created this child, for idempotent replay. */
+  forkRequest?: {
+    readonly clientRequestId: string
+    readonly parentId: string
+    readonly forkPoint: number
+    readonly inheritedEventCount: number
+  }
   title: string
   readonly workspaceDir: string
   provider: string
@@ -792,6 +817,8 @@ export class DirectChatService {
   /** Coalesces concurrent first-use calls so one profile creates one Workspace. */
   private defaultWorkspaceInFlight: Promise<WorkspaceValue | undefined> | undefined
   private readonly pendingForks = new Map<string, PersistedDirectSession>()
+  /** Single-flight fork attempts by idempotency key; a duplicate request shares one child. */
+  private readonly forkAttempts = new Map<string, Promise<SessionForkValue>>()
   private readonly terminals = new Map<string, LiveTerminalSession>()
   private readonly browserSessions = new Map<string, LiveBrowserSession>()
   private readonly bridgedProviders = new Map<string, () => void>()
@@ -1453,6 +1480,27 @@ export class DirectChatService {
   }
 
   async rpcFork(request: SessionForkRequest): Promise<SessionForkValue> {
+    const clientRequestId = normalizeForkRequestId(request.clientRequestId)
+    if (clientRequestId !== undefined) {
+      const inFlight = this.forkAttempts.get(clientRequestId)
+      if (inFlight !== undefined) return inFlight
+    }
+    const attempt = this.attemptRpcFork(request, clientRequestId)
+    if (clientRequestId !== undefined) {
+      this.forkAttempts.set(clientRequestId, attempt)
+      void attempt.finally(() => {
+        if (this.forkAttempts.get(clientRequestId) === attempt) this.forkAttempts.delete(clientRequestId)
+      }).catch(() => undefined)
+    }
+    return attempt
+  }
+
+  /** Replay the recorded child for one idempotency key, before cutting another branch. */
+  private async attemptRpcFork(request: SessionForkRequest, clientRequestId: string | undefined): Promise<SessionForkValue> {
+    if (clientRequestId !== undefined) {
+      const recorded = await this.replayRecordedFork(clientRequestId)
+      if (recorded !== undefined) return recorded
+    }
     const cursor = resolveSessionForkSeq(request.atSeq)
     const { sessionId } = request
     const address = { kind: 'session', sessionId } as const
@@ -1466,8 +1514,35 @@ export class DirectChatService {
     }
     return scope.controller.usingAddress(address, scope.signal, source => {
       if (resolveSessionOwnerKind(source.header) !== 'direct') rejectNotFound(address)
-      return this.createRpcFork(scope.runtime, live.record, prepareSessionFork(source, cursor), scope.signal)
+      return this.createRpcFork(
+        scope.runtime, live.record, prepareSessionFork(source, cursor), scope.signal, clientRequestId,
+      )
     })
+  }
+
+  /**
+   * Find the child committed for an idempotency key. A staged record whose child never
+   * became readable is dropped by the same recovery pass, so a retry cuts a fresh branch.
+   */
+  private async replayRecordedFork(clientRequestId: string): Promise<SessionForkValue | undefined> {
+    const staged = Array.from(this.pendingForks.values()).find(
+      record => record.forkRequest?.clientRequestId === clientRequestId,
+    )
+    if (staged !== undefined) {
+      await this.recoverRpcForks()
+      if (!this.sessions.has(staged.sessionId)) return undefined
+    }
+    const record = Array.from(this.sessions.values(), live => live.record).find(
+      row => row.forkRequest?.clientRequestId === clientRequestId,
+    ) ?? staged
+    const receipt = record?.forkRequest
+    if (record === undefined || receipt === undefined) return undefined
+    return {
+      sessionId: SessionId(record.sessionId),
+      parentId: SessionId(receipt.parentId),
+      forkPoint: receipt.forkPoint,
+      inheritedEventCount: receipt.inheritedEventCount,
+    }
   }
 
   private async createRpcFork(
@@ -1475,12 +1550,21 @@ export class DirectChatService {
     parent: PersistedDirectSession,
     plan: ReturnType<typeof prepareSessionFork>,
     signal: AbortSignal,
+    clientRequestId: string | undefined,
   ): Promise<SessionForkValue> {
     signal.throwIfAborted()
     const sessionId = SessionId(`dc-${randomUUID()}`)
     const now = new Date().toISOString()
     const record: PersistedDirectSession = {
       sessionId, ownerKind: 'direct', pendingNativeFork: { inheritedEventCount: plan.inheritedEventCount },
+      ...(clientRequestId === undefined ? {} : {
+        forkRequest: {
+          clientRequestId,
+          parentId: parent.sessionId,
+          forkPoint: plan.forkPoint,
+          inheritedEventCount: plan.inheritedEventCount,
+        },
+      }),
       title: foldSessionTitle(plan.seed)?.title ?? 'New Chat',
       workspaceDir: parent.workspaceDir, provider: parent.provider, modelId: parent.modelId,
       reasoningEffort: parent.reasoningEffort, permissionPreset: parent.permissionPreset, maxSteps: parent.maxSteps,
@@ -1514,6 +1598,8 @@ export class DirectChatService {
       })
       await runtime.sessionPersistence.flush()
       this.assertRunning()
+      // The UI may switch only to a child this Host can already read back.
+      await assertCommittedFork(runtime, sessionId, plan.inheritedEventCount)
     } catch (error) {
       await child.handle?.dispose({ keepInbox: true }).catch(() => {})
       if (await runtime.sessionPersistence.stat(sessionId).then(stored => stored === undefined, () => false)) {
@@ -1526,7 +1612,12 @@ export class DirectChatService {
     delete record.pendingNativeFork
     this.sessions.set(sessionId, child)
     try { this.persistSessions() } catch { runtime.logger.warn('Direct Chat fork index will be recovered on restart') }
-    return { sessionId }
+    return {
+      sessionId,
+      parentId: SessionId(parent.sessionId),
+      forkPoint: plan.forkPoint,
+      inheritedEventCount: plan.inheritedEventCount,
+    }
   }
 
   async recoverRpcForks(): Promise<void> {
