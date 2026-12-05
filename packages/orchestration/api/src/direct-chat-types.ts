@@ -141,6 +141,11 @@ export interface SendDirectMessageRequest {
   readonly delivery?: DirectMessageDelivery
   readonly attachments?: readonly string[]
   readonly fileReferences?: readonly string[]
+  /**
+   * Idempotency key for one composer submission (`35 §6.4`:
+   * `command:<sessionId>:<clientRequestId>` for goal/plan/todo commands).
+   */
+  readonly clientRequestId?: string
 }
 
 /** Reply for `POST /api/v1/sessions/:id/messages`. */
