@@ -9,8 +9,9 @@ import { asRecord } from './values.ts'
 const MiB = 1024 * 1024
 const chunkBytes = 64 * 1024
 const zstdChunkBytes = 256 * 1024
-// Bound transient decoder buffers without scheduling a native continuation for every 4 KiB.
-const zstdIndexChunkBytes = 16 * 1024
+// Keep index output at the I/O chunk size: fewer short-lived Buffer views and native
+// continuations than 16 KiB, without the body reader's larger decoder buffers.
+const zstdIndexChunkBytes = chunkBytes
 // Retain enough bytes for a 280-unit preview even when every character is escaped.
 const indexStringBytes = 2048
 const jsonEscapes = [34, 47, 92, 98, 102, 110, 114, 116]
