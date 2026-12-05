@@ -93,7 +93,7 @@
 | `node node_modules/vitest/vitest.mjs run --pool=forks --maxWorkers=1 apps/desktop-host/tests/s35-goal-plan-todo.spec.ts` | 0 | 8 passed / 0 failed / 0 skipped |
 | `node node_modules/vitest/vitest.mjs run --pool=forks --maxWorkers=1 apps/desktop-host/tests/s10-direct-chat-fullstack.spec.ts apps/desktop-host/tests/s13-compaction-wired.spec.ts` | 0 | 35 passed / 0 failed（含 `/help` Golden Sample、恢复、approval、SSE） |
 | `pnpm run typecheck` | 0 | `typecheck PASS — 5 gate(s) in 288966 ms`（`tsconfig.host.json` 覆盖 `apps/desktop-host/tests/**/*.ts`） |
-| `pnpm run build` | 0 | `build PASS — 6 gate(s) in 587251 ms`（在最后一次 payload 扁平化前；其后 `typecheck` 复跑通过） |
+| `pnpm run build` | 0 | `build PASS — 6 gate(s) in 298678 ms`（在提交 `d85b015` 上复跑） |
 | `pnpm run check:reuse` | 0 | `PASS — 检查 1 个新文件`，`direct-chat-goal-plan-todo.ts` 为 F6 |
 | `node node_modules/oxlint/bin/oxlint <4 个改动文件>` | 0 | 0 warnings / 0 errors |
 
