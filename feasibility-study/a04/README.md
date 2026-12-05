@@ -40,6 +40,8 @@ node node_modules/tsx/dist/cli.mjs feasibility-study/a04/rebuild-review-package.
 - 删除 1 个文件 → `missing-file` 阻止；
 - 安装件对这 77 个重建字节：缺失 9、哈希不符 1（仅 `package.json`，因为重建件写入了 `tzs.integrity` 字段）。
 
+同一结论在 Host 门禁里也有测试：`packages/platform/compat/tests/a04-ofm-installed-integrity.spec.ts`（`TZS_A04_OFM_INSTALLED`）以包自带 77 条 pin 校验安装件，得 missing 9 / mismatch 6 → `ok:false`。
+
 ## 3. 结论与边界
 
 - 安装件与 R15 工作树逐字节一致（除 `package.json`），而与 2.8.0 签名清单不一致 → **安装来源是本地工作树打包，不是已签名发布件**；清单签名本身也不通过钉住公钥。这是“来源待发布方确认”的事实陈述，不是“被篡改”的断言。
@@ -58,19 +60,20 @@ node node_modules/tsx/dist/cli.mjs feasibility-study/a04/rebuild-review-package.
 
 ### 真实插件实跑（2026-12-05）
 
-真实包整包复制到临时目录后装载，安装树保持只读；只写 `regions.cn/global` 的合成目录名，不带账号、凭据、套餐或配额。
+真实安装件按只读装载，不复制、不修补；只写 `regions.cn/global` 的合成目录名，不带账号、凭据、套餐或配额。设置写入落在临时 profile 目录。
 
 ```powershell
-$env:TZS_A04_WB_PLUGIN='D:\Tzs\local-plugins\dsh-connect-workbuddy'
-$env:TZS_A04_WB_DIR='<已复制并修好 pnpm 链接的临时包目录>'   # 可省略，省略时测试自行复制
-node node_modules/vitest/vitest.mjs run --pool=forks --maxWorkers=1 apps/desktop-host/tests/a04-workbuddy-real.spec.ts
+$env:TZS_A04_WB_PLUGIN_INSTALLED='D:\Tzs\local-plugins\dsh-connect-workbuddy'
+node node_modules/vitest/vitest.mjs run --pool=forks --maxWorkers=1 apps/desktop-host/tests/a04-workbuddy-installed.spec.ts
 ```
 
-结果：**1 passed**（8.9 s），`__save` 返回 200，`describe()` 读回 `regions.cn.directory='synthetic-real-cn'`，重启 Host 后值一致。
+结果：**1 passed**（7.1 s）。`__save` 200 → `describe()` 读回 `regions.cn/global` → 同 profile 重启后值相等；运行前后对安装树随包文件（`node_modules` 与符号链接除外）做 路径+大小+mtime 快照，断言一致。
 
-复制件必须先补齐一件事：安装树的 pnpm 布局只保留了 `.pnpm/` 存储，缺 211 个顶层链接（如 `typebox@1.3.7`、`partial-json@0.1.7`），插件自带的 `@earendil-works/pi-ai` 会在运行时按顶层名导入。测试在**复制件**里重建这些链接（`healHoistedLinks`），安装件不动。这是打包缺陷：真实安装树本身按现有链接无法独立装载该插件，需发布方或安装器补齐 pnpm 链接。
+早前曾把整包复制到临时目录验证，结果需要在副本里重建 211 个 pnpm 顶层链接（`typebox@1.3.7`、`partial-json@0.1.7`）才能装载，由此误判为安装件不可独立装载。改为原地装载后直接通过，说明 Host 的模块解析上下文足以满足该插件：**211 缺失链接是复制搬迁才暴露的布局问题，不是安装件缺陷**。临时副本与复制件测试已删除。
 
 ## 5. 安装件完整性：当前处置
 
 - OFM 安装件按官方签名清单仍为缺 9 / 不符 6 / 签名不通过，未启用 `tzs.integrity` 所以 Host 仍会装载它。要让这类包 fail-closed，需要把“包自带签名清单校验”接成门禁；这是新策略，需集成人批准，本任务不擅自打开。
-- WorkBuddy 无官方清单，只能按 211 个缺失 pnpm 链接这一事实记入打包缺陷，不判定为篡改。
+- `packages/platform/compat/tests/a04-ofm-installed-integrity.spec.ts` 证明门禁**有能力**拒绝这份安装件：把包自带 `feed/manifest.json` 的 77 条 pin 当作 `tzs.integrity`，镜像目录只复制安装件实际存在的文件，校验得到 missing 9 / hash-mismatch 6 并 `ok:false`。官方清单只读，不改写、不在安装树落地。
+- WorkBuddy 无官方清单，无外部 pin 可依，因此不做哈希级判断；其风险记录为“未签名发布件”。
+
