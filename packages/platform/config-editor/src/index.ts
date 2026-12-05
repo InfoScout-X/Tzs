@@ -9,6 +9,7 @@ import type {} from '@tzs/hmr'
 import { composeEntries, loadProfileDirectory, readProfilePatches, reconcileProfilePatches } from '@tzs/app-boot'
 import { withFileLock, writeFileAtomic } from '@tzs/atomic-write'
 import { isMap, isSeq, parseDocument, Scalar, visit } from 'yaml'
+import { commitVolatileConfig, ExternalPluginSettings } from './external-settings.ts'
 
 declare module '@tzs/cordis' {
   interface Context {
@@ -29,6 +30,31 @@ export class ConfigEditor extends Service {
     super(ownerContext, 'configEditor')
   }
 
+  /** Settings rows for plugins mounted outside the profile Loader tree. */
+  private readonly externalEntries: Entry[] = []
+
+  /** Profile-scoped storage for those rows; they can never be composed into the patch. */
+  private externalStore: ExternalPluginSettings | undefined
+
+  private get externalSettings(): ExternalPluginSettings {
+    return this.externalStore ??= new ExternalPluginSettings(this.ownerContext.profileContext.dir)
+  }
+
+  /** Register an externally mounted plugin fiber as an addressable settings row.
+   * @param entry Loader-shaped view of the fiber, keyed by the plugin id it answers as.
+   */
+  adopt(entry: Entry): void {
+    if (!this.externalEntries.some(row => row.options.id === entry.options.id)) this.externalEntries.push(entry)
+  }
+
+  /** Stored config of an external plugin, for boot-time resolution.
+   * @param id - plugin id.
+   * @returns the saved raw config, or undefined when the plugin never saved one.
+   */
+  externalConfig(id: string): Promise<Record<string, unknown> | undefined> {
+    return this.externalSettings.read(id)
+  }
+
   /** The profile patch edited by this service. */
   get documentPath(): string { return this.ownerContext.profileContext.patchPath }
 
@@ -39,7 +65,8 @@ export class ConfigEditor extends Service {
     const candidates = [...this.ownerContext.loader.entries()].filter(entry => entry.parent.tree.ctx.fiber.entry?.id === 'include')
     const counts = new Map<string, number>()
     for (const entry of candidates) counts.set(entry.options.id, (counts.get(entry.options.id) ?? 0) + 1)
-    return candidates.filter(entry => counts.get(entry.options.id) === 1)
+    const profileRows = candidates.filter(entry => counts.get(entry.options.id) === 1)
+    return [...profileRows, ...this.externalEntries.filter(entry => !profileRows.some(row => row.options.id === entry.options.id))]
   }
 
   /** Read inherited and explicit profile values for the active entries.
@@ -59,9 +86,11 @@ export class ConfigEditor extends Service {
     }
     return entries.map(entry => ({
       entry,
-      inherited: overridden.has(entry.options.id)
-        ? this.inherited(entry, loaded)
-        : structuredClone((composed.get(entry.options.id)?.config ?? {}) as Record<string, unknown>),
+      inherited: this.externalEntries.includes(entry)
+        ? {}
+        : overridden.has(entry.options.id)
+          ? this.inherited(entry, loaded)
+          : structuredClone((composed.get(entry.options.id)?.config ?? {}) as Record<string, unknown>),
       override: structuredClone((loaded.patches.findLast(
         row => row.id === entry.options.id && row.config !== undefined,
       )?.config ?? {}) as Record<string, unknown>),
@@ -87,6 +116,7 @@ export class ConfigEditor extends Service {
     entry: Entry,
     change: (current: Record<string, unknown>, inherited: Record<string, unknown>) => Record<string, unknown>,
   ): Promise<void> {
+    if (this.externalEntries.includes(entry)) return this.editExternal(entry, change)
     const run = async (): Promise<void> => {
       const path = this.documentPath
       await withFileLock(join(this.ownerContext.profileContext.dir, 'package.json'), async () => {
@@ -149,6 +179,28 @@ export class ConfigEditor extends Service {
     }
     const hmr = this.ownerContext.get('hmr')
     await (hmr === undefined ? run() : hmr.runExclusive(run))
+  }
+
+  /** Persist one external plugin's config without touching the profile patch.
+   * The plugin is answering this write, so only its volatile references change.
+   * @param entry - Adopted settings row.
+   * @param change - Derive the next raw config from the stored value.
+   */
+  private async editExternal(
+    entry: Entry,
+    change: (current: Record<string, unknown>, inherited: Record<string, unknown>) => Record<string, unknown>,
+  ): Promise<void> {
+    const fiber = entry.fiber
+    if (fiber === undefined || fiber.state !== FiberState.ACTIVE) {
+      throw new Error(`Configuration plugin "${entry.options.id}" is no longer active`)
+    }
+    const stored = await this.externalSettings.update(entry.options.id, (current) => {
+      const next = change(current, {})
+      fiber.resolveConfig(next)
+      return next
+    })
+    ;(entry.options as { config?: Record<string, unknown> }).config = stored
+    commitVolatileConfig(fiber.effectiveConfig, fiber.resolveConfig(stored))
   }
 }
 
