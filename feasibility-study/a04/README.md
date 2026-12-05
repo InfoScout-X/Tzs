@@ -35,18 +35,25 @@ node node_modules/tsx/dist/cli.mjs feasibility-study/a04/rebuild-review-package.
 
 退出码 0，`ofm-rebuild-verification.json` 记录：
 
-- 按官方清单复制 **77** 个文件 → 生成 `tzs.integrity.json` → `ok: true`；
+- 按官方清单逐字节复制 **77** 个文件、连同 `feed/manifest.json` 本身 → 门禁仍判 `ok: false`：源工作树在 **6** 个文件上与发布 pin 不同（`client.js`、`index.js`、`package.json`、`src/adapter.js`、`src/catalog.js`、`vendor/channel-pack/pack.js`）；本机不存在与发布件逐字节相同的副本；
 - 改动 1 个字节 → `hash-mismatch` 阻止；
 - 删除 1 个文件 → `missing-file` 阻止；
-- 安装件对这 77 个重建字节：缺失 9、哈希不符 1（仅 `package.json`，因为重建件写入了 `tzs.integrity` 字段）。
+- 安装件对这 77 个重建字节：缺失 9、哈希不符 **0** → 安装件就是 R15 源工作树的字节，9 缺与 6 不符都来自源树相对发布清单的偏差，而非安装过程改动。
 
-同一结论在 Host 门禁里也有测试：`packages/platform/compat/tests/a04-ofm-installed-integrity.spec.ts`（`TZS_A04_OFM_INSTALLED`）以包自带 77 条 pin 校验安装件，得 missing 9 / mismatch 6 → `ok:false`。
+Host 门禁的对应测试（`packages/platform/compat/tests/a04-ofm-installed-integrity.spec.ts`）：
+
+- `TZS_A04_OFM_INSTALLED`：直接对安装件跑门禁，`manifestPath=feed/manifest.json`、`checked=77`、missing 9 / mismatch 6、`ok:false`，安装件本身没有 `tzs.integrity` 也照样被拦；
+- `TZS_A04_OFM_SOURCE`：源树重建件同样被拦（6 处不符）；另有一例证明“package.json 另指自证清单”不能绕开发布清单；一例合成包（清单与字节一致）通过，证明正常包不受影响。
+
+`apps/desktop-host/tests/a04-ofm-default-gate.spec.ts`（`TZS_A04_OFM_PLUGIN`）在真正的入口 `DesktopPluginHost.load` 上验证：抛 `PLUGIN_INTEGRITY_MISMATCH`，报文含 `missing 9 file(s)`、`hash mismatch for 6 file(s)`、`feed/manifest.json`，记录状态 `failed`、`hostLoaded:false`、`integrity.checked=77`。
 
 ## 3. 结论与边界
 
-- 安装件与 R15 工作树逐字节一致（除 `package.json`），而与 2.8.0 签名清单不一致 → **安装来源是本地工作树打包，不是已签名发布件**；清单签名本身也不通过钉住公钥。这是“来源待发布方确认”的事实陈述，不是“被篡改”的断言。
-- 本任务不把 OFM 的 `feed/manifest.json` 改写成 `tzs.integrity`，也不为安装件伪造 pin：要让 OFM 走 fail-closed 门，需要发布方给出可验证的签名清单并由集成人决定清单格式。
-- WorkBuddy 包内**没有**任何官方清单（`feed/manifest.json`、`tzs.integrity` 均不存在），因此只能做文件集对比：相对 R15 源缺 376 个开发文件（tests/docs/CHANGELOG/tsconfig/screenshots 等）、多 0 个、共同文件哈希不符 0 个。没有基准就不断言它通过或失败。
+- 门禁默认生效，不需要包声明任何字段：包内**有** `feed/manifest.json` 就按它校验（发布清单优先于 `package.json` 里的自证清单，后者不能用来豁免），只有两者都没有的包才跳过校验。签名不做判定——公钥钉在包内 `src/updater.js`，验签只能证明自洽，因此不把它当作可信来源，也不在报文里声称。
+- 安装件与 R15 工作树逐字节一致（缺失 9 个除外），而与 2.8.0 签名清单不一致 → **安装来源是本地工作树打包，不是已签名发布件**；清单签名本身也不通过钉住公钥。这是“来源待发布方确认”的事实陈述，不是“被篡改”的断言。
+- 默认门禁的直接后果：这份 OFM 现在**无法启用**，会以 422 + 上述报文失败。要恢复使用，需安装与发布清单逐字节一致的发布件，或由发布方重新签发清单；本任务不提供放行开关，也不改写官方清单。
+- WorkBuddy 包内**没有**任何官方清单（`feed/manifest.json`、`tzs.integrity` 均不存在），因此不会被门禁拦，只能做文件集对比：相对 R15 源缺 376 个开发文件（tests/docs/CHANGELOG/tsconfig/screenshots 等）、多 0 个、共同文件哈希不符 0 个。没有基准就不断言它通过或失败。
+
 
 ## 4. WorkBuddy `regions` 保存路径（本任务修复）
 
@@ -67,13 +74,15 @@ $env:TZS_A04_WB_PLUGIN_INSTALLED='D:\Tzs\local-plugins\dsh-connect-workbuddy'
 node node_modules/vitest/vitest.mjs run --pool=forks --maxWorkers=1 apps/desktop-host/tests/a04-workbuddy-installed.spec.ts
 ```
 
-结果：**1 passed**（7.1 s）。`__save` 200 → `describe()` 读回 `regions.cn/global` → 同 profile 重启后值相等；运行前后对安装树随包文件（`node_modules` 与符号链接除外）做 路径+大小+mtime 快照，断言一致。
+结果：**1 passed**（首跑 7.1 s；与 OFM 门禁同盘并跑时 18.6 s）。`__save` 200 → `describe()` 读回 `regions.cn/global` → 同 profile 重启后值相等；运行前后对安装树随包文件（`node_modules` 与符号链接除外）做 路径+大小+mtime 快照，断言一致。
 
 早前曾把整包复制到临时目录验证，结果需要在副本里重建 211 个 pnpm 顶层链接（`typebox@1.3.7`、`partial-json@0.1.7`）才能装载，由此误判为安装件不可独立装载。改为原地装载后直接通过，说明 Host 的模块解析上下文足以满足该插件：**211 缺失链接是复制搬迁才暴露的布局问题，不是安装件缺陷**。临时副本与复制件测试已删除。
 
-## 5. 安装件完整性：当前处置
+## 5. 安装件完整性：门禁已默认生效
 
-- OFM 安装件按官方签名清单仍为缺 9 / 不符 6 / 签名不通过，未启用 `tzs.integrity` 所以 Host 仍会装载它。要让这类包 fail-closed，需要把“包自带签名清单校验”接成门禁；这是新策略，需集成人批准，本任务不擅自打开。
-- `packages/platform/compat/tests/a04-ofm-installed-integrity.spec.ts` 证明门禁**有能力**拒绝这份安装件：把包自带 `feed/manifest.json` 的 77 条 pin 当作 `tzs.integrity`，镜像目录只复制安装件实际存在的文件，校验得到 missing 9 / hash-mismatch 6 并 `ok:false`。官方清单只读，不改写、不在安装树落地。
-- WorkBuddy 无官方清单，无外部 pin 可依，因此不做哈希级判断；其风险记录为“未签名发布件”。
+- `verifyPluginPackageIntegrity` 现在先看包内 `feed/manifest.json`：存在就按它逐文件校验，`package.json` 里的 `tzs.integrity`/`dsh.integrity` 只在没有发布清单时才看。也就是说，包不能再靠换一份自证清单把自己的字节“判为正确”。
+- 因此 `D:\Tzs\local-plugins\dsh-our-free-model` 在 `DesktopPluginHost.load` 处直接 422 `PLUGIN_INTEGRITY_MISMATCH`（missing 9 / mismatch 6），记录落到 `failed` 并带完整报告；这是默认行为，没有放行开关。
+- 恢复使用的条件：安装与发布清单逐字节一致的发布件（当前本机没有），或发布方重签清单。不修改、不伪造任何官方校验数据。
+- WorkBuddy 无官方清单，未受门禁影响，仍按设置读写验证；其风险记录为“未签名发布件”。
+
 

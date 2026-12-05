@@ -652,8 +652,9 @@ export class ExternalPluginHostLoader {
       }
     }
 
-    // Stage 1b: Package integrity (`§7.8 PLUGIN_INTEGRITY_MISMATCH`). Only packages that
-    // declare a manifest are checked; a missing or mismatched listed file blocks enablement.
+    // Stage 1b: Package integrity (`§7.8 PLUGIN_INTEGRITY_MISMATCH`). A package that ships
+    // `feed/manifest.json` is checked against it; otherwise a self-declared manifest. A missing
+    // or mismatched listed file blocks enablement, so a package cannot skip its published pins.
     const integrity = verifyPluginPackageIntegrity(entry.rootDir, manifest)
     if (!integrity.ok) {
       const message = describePluginIntegrityFailure(integrity)

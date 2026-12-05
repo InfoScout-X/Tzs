@@ -3,17 +3,25 @@
  *
  * Package integrity gate for external plugin directories (`§7.8`, T10).
  *
- * A package opts in by naming a file manifest in its `package.json`:
- * `{"tzs": {"integrity": "integrity.json"}}` (or the `dsh` field for a
- * DSH-compatible package). The manifest lists the shipped files and their
- * SHA-256 digests:
- * `{"files": [{"path": "lib/index.js", "sha256": "…"}]}`.
+ * Two kinds of file list are honoured, in this order:
  *
- * Enablement is blocked when a listed file is missing or its digest differs.
- * A package that declares no manifest is left alone, so existing packages keep
- * loading; a declared manifest that cannot be read is itself a failure rather
- * than a silent pass. The messages describe what did not match — they never
- * claim the package was tampered with.
+ * 1. A package that publishes releases ships `feed/manifest.json` (the list its
+ *    updater checks, signed by the publisher). When that file exists it is the
+ *    authority: every listed file must be present with the listed digest.
+ * 2. Otherwise the package may opt in through its `package.json`:
+ *    `{"tzs": {"integrity": "integrity.json"}}` (or `dsh`).
+ *
+ * The shipped list wins over the self-declared one on purpose: a package must
+ * not be able to opt out of its own published pins by declaring a manifest that
+ * matches its bytes. The signature on the shipped list is not checked here — the
+ * public key lives inside the package, so verifying it only proves
+ * self-consistency, and a check that cannot establish who signed is not reported
+ * as one.
+ *
+ * Enablement is blocked when a listed file is missing or its digest differs. A
+ * package with neither list is left alone, so existing packages keep loading.
+ * The messages describe what did not match — they never claim the package was
+ * tampered with.
  */
 
 import { createHash } from 'node:crypto'
@@ -47,8 +55,11 @@ interface IntegrityManifestFile {
 
 const SHA256_HEX = /^[0-9a-f]{64}$/i
 
+/** File list shipped by a package that publishes signed releases. */
+export const OFFICIAL_MANIFEST_PATH = 'feed/manifest.json'
+
 /**
- * Check a plugin package against the manifest its own `package.json` declares.
+ * Check a plugin package against the file list it ships or declares.
  * @param rootDir - package directory.
  * @param manifest - parsed `package.json`.
  * @returns a report; `ok` is false when any listed file is missing or differs.
@@ -57,6 +68,9 @@ export function verifyPluginPackageIntegrity(
   rootDir: string,
   manifest: Readonly<Record<string, unknown>>,
 ): PluginIntegrityReport {
+  // A published file list beats a self-declared one: it cannot be opted out of.
+  if (existsSync(join(rootDir, OFFICIAL_MANIFEST_PATH))) return verifyManifestFile(rootDir, OFFICIAL_MANIFEST_PATH)
+
   const declared = declaredManifestPath(manifest)
   if (declared === undefined) return { ok: true, checked: 0, issues: [] }
 
@@ -71,7 +85,11 @@ export function verifyPluginPackageIntegrity(
     }
   }
 
-  const absoluteManifest = join(rootDir, declared)
+  return verifyManifestFile(rootDir, manifestPath)
+}
+
+function verifyManifestFile(rootDir: string, manifestPath: string): PluginIntegrityReport {
+  const absoluteManifest = join(rootDir, manifestPath)
   if (!existsSync(absoluteManifest)) {
     return {
       ok: false,
