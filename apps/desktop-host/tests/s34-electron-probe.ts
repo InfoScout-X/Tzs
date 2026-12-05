@@ -83,12 +83,12 @@ export async function probeElectron({ state, root, id, env, firstSeq, packagedEx
     const rowSelector = '[data-row-key="session:' + id + '"]'
     const clickButton = async (scope: string, label: string) => evaluate<boolean>(`(() => {
       const node = [...(document.querySelector(${JSON.stringify(scope)})?.querySelectorAll('button') ?? [])]
-        .find(b => !b.disabled && new RegExp(${JSON.stringify(label)}, 'u').test(b.title || b.textContent.trim()))
+        .find(b => !b.disabled && new RegExp(${JSON.stringify(label)}, 'u').test(b.title || b.getAttribute('aria-label') || b.textContent.trim()))
       node?.click()
       return Boolean(node)
     })()`)
     await wait(async () => {
-      if (await clickButton(rowSelector, '会话地图|Session map')) return true
+      if (await clickButton(rowSelector, '会话工具|Session tools|会话地图|Session map')) return true
       await evaluate(`(() => {
         const row = document.querySelector('[data-row-key^="workspace:"][aria-expanded="false"]')
         row?.click()
@@ -98,19 +98,19 @@ export async function probeElectron({ state, root, id, env, firstSeq, packagedEx
       console.info('S34 Electron workspace rows', await evaluate('Array.from(document.querySelectorAll("[data-row-key]"), e => ({ key: e.getAttribute("data-row-key"), text: e.textContent.slice(0, 180) }))'))
       throw error
     })
-    const dialog = 'dialog.tzs-wave2-dialog[open]'
+    const dialog = '[role="dialog"].tzs-wave2-dialog[aria-modal="true"]'
     await wait(async () => await evaluate<boolean>('Boolean(document.querySelector(".tzs-session-map-node"))') ? true : undefined, 'map loaded from Host')
     expect(await clickButton(dialog, '^分页历史$|^Paged history$')).toBe(true)
     await evaluate('performance.setResourceTimingBufferSize(6000)')
     const history = '.tzs-wave2-row .tzs-viewport-message'
-    const mapSnapshot = async () => evaluate('({ dialog: document.querySelector("dialog.tzs-wave2-dialog[open]")?.innerText.slice(0, 600), resources: performance.getEntriesByType("resource").filter(r => /\\/index\\?|\\/fork/.test(r.name)).slice(-6).map(r => [new URL(r.name).pathname, r.responseStatus, r.duration]), map: document.querySelectorAll(".tzs-session-map-node").length })')
+    const mapSnapshot = async () => evaluate('({ dialog: document.querySelector("[role=\\"dialog\\"].tzs-wave2-dialog[aria-modal=\\"true\\"]")?.innerText.slice(0, 600), resources: performance.getEntriesByType("resource").filter(r => /\\/index\\?|\\/fork/.test(r.name)).slice(-6).map(r => [new URL(r.name).pathname, r.responseStatus, r.duration]), map: document.querySelectorAll(".tzs-session-map-node").length })')
     for (let pageNumber = 1; pageNumber <= 11; pageNumber++) {
       await wait(async () => await evaluate<number>(`document.querySelectorAll(${JSON.stringify(history)}).length`) >= Math.min(100 * pageNumber, 1000) ? true : undefined, 'history page ' + pageNumber)
       if (!(await clickButton(dialog, '加载下一页|Load next page'))) break
       if (pageNumber === 10) await wait(async () => await evaluate<number>(`document.querySelectorAll(${JSON.stringify(history)}).length`) > 1000 ? true : undefined, 'final history page')
     }
     expect(await evaluate<number>(`document.querySelectorAll(${JSON.stringify(history)}).length`)).toBeGreaterThanOrEqual(1000)
-    const viewport = await evaluate<{ height: number; rows: number }>('({ height: document.querySelector("dialog.tzs-wave2-dialog[open]").clientHeight, rows: document.querySelectorAll(".tzs-wave2-row").length })')
+    const viewport = await evaluate<{ height: number; rows: number }>('({ height: document.querySelector("[role=\\"dialog\\"].tzs-wave2-dialog[aria-modal=\\"true\\"]").clientHeight, rows: document.querySelectorAll(".tzs-wave2-row").length })')
     console.info('S34 Electron viewport ' + JSON.stringify(viewport))
     expect(viewport.height).toBeGreaterThan(0)
     const required = 1000
@@ -123,7 +123,7 @@ export async function probeElectron({ state, root, id, env, firstSeq, packagedEx
           for (let retries = 0; retries < 12; retries++) {
             row.scrollIntoView({block:'center', behavior:'instant'})
             await new Promise(resolve => setTimeout(resolve, 32))
-            const scroller = row.closest('dialog')
+            const scroller = row.closest('[role="dialog"].tzs-wave2-dialog')
             const box = row.getBoundingClientRect(), bounds = scroller.getBoundingClientRect()
             if (box.top < bounds.bottom && box.bottom > bounds.top) { observed++; break }
           }
@@ -150,6 +150,23 @@ export async function probeElectron({ state, root, id, env, firstSeq, packagedEx
     expect(reclaimed.fragments).toBeGreaterThan(0)
     expect(await clickButton(dialog, '^会话地图$|^Map$')).toBe(true)
     await wait(async () => await evaluate<boolean>('Boolean(document.querySelector(".tzs-session-map-node"))') ? true : undefined, 'map reloaded', 35_000).catch(async (error: unknown) => { console.info('S34 Electron map diagnostic', await mapSnapshot()); throw error })
+    expect(await clickButton(dialog, '^分页历史$|^Paged history$')).toBe(true)
+    for (let pageNumber = 1; pageNumber <= 11; pageNumber++) {
+      await wait(async () => await evaluate<number>(`document.querySelectorAll(${JSON.stringify(history)}).length`) >= Math.min(100 * pageNumber, 1000) ? true : undefined, 'restored history page ' + pageNumber)
+      if (!(await clickButton(dialog, '加载下一页|Load next page'))) break
+    }
+    const restored = await wait(async () => {
+      const result = await evaluate<{ count: number; first: string; last: string }>(`(() => {
+        const rows = [...document.querySelectorAll(${JSON.stringify(history)})]
+        return { count: rows.length, first: rows.slice(0, 10).map(row => row.textContent).join(' ').slice(0, 240), last: rows.at(-1)?.textContent.slice(0, 80) ?? '' }
+      })()`)
+      return result.count >= 1000 ? result : undefined
+    }, 'linear history restored after map', 35_000)
+    expect(restored.count).toBeGreaterThanOrEqual(1000)
+    expect(restored.first).toContain('M22 record 0:')
+    expect(restored.last).toContain('M22 record 999:')
+    expect(await clickButton(dialog, '^会话地图$|^Map$')).toBe(true)
+    await wait(async () => await evaluate<boolean>('Boolean(document.querySelector(".tzs-session-map-node"))') ? true : undefined, 'map reloaded after linear', 35_000).catch(async (error: unknown) => { console.info('S34 Electron map diagnostic', await mapSnapshot()); throw error })
     await evaluate(`[...document.querySelectorAll('.tzs-session-map-node')].find(b => b.textContent.startsWith('#${firstSeq + 1} ')).click()`)
     expect(await clickButton(dialog, '设为对比分支|Set comparison branch')).toBe(true)
     await evaluate(`[...document.querySelectorAll('.tzs-session-map-node')].find(b => b.textContent.startsWith('#${firstSeq + 2} ')).click()`)
@@ -168,7 +185,7 @@ export async function probeElectron({ state, root, id, env, firstSeq, packagedEx
       console.info('S34 Electron fork diagnostic', await mapSnapshot(), JSON.stringify(fork))
       throw error
     })
-    console.info('S34 Electron M22 ' + JSON.stringify({ visited, ...reclaimed, switchedMap: true, forked: childSession !== '' }))
+    console.info('S34 Electron M22 ' + JSON.stringify({ visited, ...reclaimed, switchedMap: true, linearRestored: true, forked: childSession !== '' }))
 
   } finally {
     if (browser?.readyState === WebSocket.OPEN) browser.send(JSON.stringify({ id: 1, method: 'Browser.close' }))
