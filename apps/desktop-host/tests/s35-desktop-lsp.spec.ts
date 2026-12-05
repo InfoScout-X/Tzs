@@ -77,20 +77,26 @@ if (!HAS_TOOLS) {
 }
 
 afterEach(async () => {
-  while (cleanups.length > 0) await cleanups.pop()!()
+  const failures: unknown[] = []
+  while (cleanups.length > 0) {
+    try { await cleanups.pop()!() }
+    catch (error) { failures.push(error) }
+  }
   if (previousToolsDir === undefined) delete process.env['TZS_LSP_TOOLS_DIR']
   else process.env['TZS_LSP_TOOLS_DIR'] = previousToolsDir
+  if (failures.length > 0) throw new AggregateError(failures, 'Desktop LSP fixture cleanup failed')
 })
 
 function tempDir(label: string): string {
   const dir = realpathSync.native(mkdtempSync(join(tmpdir(), `tzs-s35-lsp-${label}-`)))
-  cleanups.push(() => { rmSync(dir, { recursive: true, force: true }) })
+  cleanups.push(() => { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 }) })
   return dir
 }
 
 function apiJson<T>(harness: Harness, method: string, path: string, body?: unknown): Promise<{ status: number; data: T }> {
   return fetch(`${harness.baseUrl}${path}`, {
     method,
+    signal: AbortSignal.timeout(10_000),
     headers: {
       authorization: `Bearer ${harness.token}`,
       'x-tzs-request': '1',
@@ -110,6 +116,7 @@ function makeHarness(workspaceDir: string, plan: readonly Turn[], stateDir?: str
     const spillDir = join(root, 'spill')
     mkdirSync(spillDir, { recursive: true })
     const runStore = new AgentRunStore(join(root, 'agent-runs.sqlite'))
+    cleanups.push(() => { runStore.close() })
     const requests: LlmRequest[] = []
 
     const fakeLlm: CodingAgentLlmPort = {
@@ -139,7 +146,7 @@ function makeHarness(workspaceDir: string, plan: readonly Turn[], stateDir?: str
       llm: fakeLlm,
       approvalTimeoutMs: 10_000,
     })
-    const host = await startHost({
+    const hostStart = startHost({
       stateDirectory: root,
       spillDirectory: spillDir,
       activeSessions: () => directChat.countActiveSessions(),
@@ -147,10 +154,11 @@ function makeHarness(workspaceDir: string, plan: readonly Turn[], stateDir?: str
       listen: { port: 0 },
     })
     cleanups.push(async () => {
-      await directChat.dispose()
-      await host.shutdown()
-      runStore.close()
+      const started = await hostStart.catch(() => undefined)
+      await started?.shutdown()
     })
+    cleanups.push(() => directChat.dispose())
+    const host = await hostStart
     return {
       tmpDir: root,
       workspaceDir,
@@ -187,6 +195,7 @@ async function runSession(harness: Harness, text: string, finalText: string): Pr
     const finished = detail.events.some(event => event.kind === 'text-delta'
       && JSON.stringify(event.payload).includes(finalText))
     if (finished && detail.turnState === 'idle') return detail
+    if (detail.turnState === 'idle' || detail.turnState === 'error') break
     await new Promise(resolveDelay => setTimeout(resolveDelay, 100))
   }
   const tail = JSON.stringify(harness.requests.at(-1)?.messages.slice(-2) ?? []).slice(0, 600)
