@@ -39,6 +39,7 @@ export const ERROR_CODES = [
   'plugin-host-load-failed',
   // Bundle management (Spec §6.5)
   'bundle-management-unavailable',
+  'capability-report-unavailable',
   'compaction-unavailable',
   'bundle-not-found',
   'bundle-patch-missing',
@@ -98,6 +99,7 @@ export const ERROR_TABLE = {
   'plugin-host-load-failed': { status: 422, message: 'External plugin failed to load on the host', retry: { retryable: false } },
   // "恢复后" — the executor is restarting or compensating, so a later attempt can succeed.
   'bundle-management-unavailable': { status: 503, message: 'Bundle management is unavailable', retry: { retryable: true } },
+  'capability-report-unavailable': { status: 503, message: 'Capability reporting is not wired on this host', retry: { retryable: false } },
   'compaction-unavailable': { status: 503, message: 'Context compaction is unavailable', retry: { retryable: false } },
   'bundle-not-found': { status: 404, message: 'Bundle is not installed in this profile', retry: { retryable: false } },
   'bundle-patch-missing': { status: 422, message: 'Bundle patch file is missing from the package', retry: { retryable: false } },

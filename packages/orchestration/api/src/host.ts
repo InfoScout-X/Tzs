@@ -110,6 +110,8 @@ export interface HostOptions {
   /** Optional §6.2 Direct Chat, Attachment, PTY, Browser, LSP, and Schedule port. */
   readonly directChat?: DirectChatPort
   readonly v03?: V03ManagementPort
+  /** Optional `§14.2/G1` readiness report served by `GET /capabilities`. */
+  readonly capabilities?: () => unknown
   /** Optional supplier of `§8.8` intervention decision guards and execution callback. */
   readonly interventionOptions?: () => InterventionDecideOptions
   /** Optional cadence override for {@link Passes} in milliseconds (default 2,000 ms). */
@@ -289,6 +291,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       ...(options.workbench === undefined ? {} : { workbench: options.workbench }),
       ...(options.directChat === undefined ? {} : { directChat: options.directChat }),
       ...(options.v03 === undefined ? {} : { v03: options.v03 }),
+      ...(options.capabilities === undefined ? {} : { capabilities: options.capabilities }),
       ...(options.interventionOptions === undefined
         ? {}
         : { interventionOptions: options.interventionOptions }),

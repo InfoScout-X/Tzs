@@ -72,6 +72,7 @@ import { ToolsService } from '@tzs/tools'
 import { validateTypertManifest } from '@tzs/typert-loader'
 import { TypertRegistry } from '@tzs/typert-registry'
 import { mountDesktopSessionRpc } from './session-rpc.ts'
+import { readCapabilities, type CapabilityReport } from './capability-manifest.ts'
 import type { DirectChatService } from './direct-chat.ts'
 
 /**
@@ -172,6 +173,16 @@ export class DesktopPluginHost {
     await sessions.recoverRpcForks()
     await mountDesktopSessionRpc(this.ctx, sessions)
     this.sessions = sessions
+  }
+
+  /**
+   * Live readiness report (`§14.2/G1`). Recomputed on every call so a Service
+   * mounted or disposed after startup is reflected in the next answer.
+   * @throws Error before {@link start} has created the Host context.
+   */
+  capabilityReport(): CapabilityReport {
+    if (this.ctx === undefined) throw new Error('Desktop RPC is not started')
+    return readCapabilities(this.ctx)
   }
 
   /** Load, preflight-check, and mount an external plugin directory onto the Cordis Host context. */

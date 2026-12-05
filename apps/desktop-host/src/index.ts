@@ -64,6 +64,7 @@ import {
   type PonytailPort,
 } from './direct-chat.ts'
 import { DesktopPluginHost, resolveDesktopBundle } from './plugin-host.ts'
+import { capabilityHealth, capabilityPayload } from './capability-manifest.ts'
 import { LocalManifestResolver } from './plugin-resolver.ts'
 import { createWebFrontendHandler, resolveDefaultWebDistDir } from './web-frontend.ts'
 import { createDesktopWorkbench } from './workbench.ts'
@@ -836,6 +837,7 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
           cua.kill()
         },
       },
+      capabilities: () => capabilityPayload(activePluginHost.capabilityReport()),
       listen: {
         port: args.port,
         fallbackHandler: combinedFallback,
@@ -914,6 +916,10 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
     })
     detachRemoteStreams = activePluginHost.attachRemoteStreams(host.server, host.ready.token)
     detachTerminalWs = directChat.attachWebSocketServer(host.server, host.ready.token)
+    // `§14.2/G1`: the health board carries readiness, so a failed capability set is visible
+    // in `/health` instead of the Shell assuming everything is normal.
+    const readiness = capabilityHealth(activePluginHost.capabilityReport())
+    host.healthBoard.report(readiness.name, readiness.status, readiness.detail)
   } catch (error) {
     await closeAuxiliaryResources().catch(() => {})
     await host?.shutdown().catch(() => {})

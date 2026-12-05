@@ -169,6 +169,8 @@ const REACHABLE: readonly ErrorCode[] = [
   'bundle-install-failed',
   // §6.1: a named patch that is absent or escapes the profile.
   'bundle-patch-missing',
+  // §14.2/G1 `GET /capabilities`: the route exists, but this composition wires no report.
+  'capability-report-unavailable',
   'internal',
 ]
 

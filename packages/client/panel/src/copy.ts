@@ -54,6 +54,7 @@ const ERROR_COPY = {
     'bundle-not-found': '该插件组合不在当前 profile 中',
     'bundle-patch-missing': '插件组合声明的补丁文件不存在',
     'bundle-install-failed': '插件组合安装失败，已回滚到安装前的状态',
+    'capability-report-unavailable': '当前宿主未提供能力清单，无法判断哪些入口可用',
   },
   en: {
     unauthorized: 'The connection credential is no longer valid. Restart the app.',
@@ -86,6 +87,7 @@ const ERROR_COPY = {
     'bundle-not-found': 'That plugin bundle is not selected in this profile.',
     'bundle-patch-missing': 'A patch file the plugin bundle declares is missing.',
     'bundle-install-failed': 'The plugin bundle could not be installed and was rolled back.',
+    'capability-report-unavailable': 'This host does not publish a capability report, so no entry can be checked.',
   },
 } as const satisfies Readonly<Record<Locale, Readonly<Record<ErrorCode, string>>>>
 
