@@ -267,7 +267,7 @@ export function writeFailure(
   const stated = api.details?.['retryAfterMs']
   const retryAfterMs = typeof stated === 'number' && Number.isFinite(stated) && stated >= 0
     ? stated
-    : api.retry.retryAfterMs
+    : (api.retry.retryable ? api.retry.retryAfterMs : undefined)
   if (api.retry.retryable && retryAfterMs !== undefined) {
     headers['retry-after'] = String(Math.ceil(retryAfterMs / 1000))
   }
