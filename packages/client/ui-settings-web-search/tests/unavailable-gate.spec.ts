@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest'
 import type { Context } from '@tzs/cordis'
 import { apply, CAPABILITY_ENDPOINT, declaresCapabilityUnavailable } from '../src/client/index.ts'
 import { WebSearchUnavailable } from '../src/client/WebSearchUnavailable.tsx'
+import { en, zh } from '../src/client/locales.ts'
 
 /** One declared endpoint row. */
 const optionalRow = (state: 'available' | 'unavailable') => ({
@@ -70,6 +71,11 @@ describe('declaresCapabilityUnavailable', () => {
 })
 
 describe('web search entry', () => {
+  it('keeps unavailable copy in the selected language', () => {
+    expect(zh.providersUnavailable).toMatch(/[\u4e00-\u9fff]/u)
+    expect(en.providersUnavailable).toBe('Web search providers are unavailable on this Host')
+  })
+
   it('registers the disabled card, builds no controller and reads no provider', async () => {
     const { ctx, registered, providerReads } = harness('unavailable')
     await apply(ctx)
