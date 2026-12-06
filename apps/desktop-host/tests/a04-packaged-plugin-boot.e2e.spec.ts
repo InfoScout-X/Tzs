@@ -5,7 +5,7 @@
  * restart — while broken neighbours are degraded with diagnostics instead of
  * taking the whole Host down.
  *
- * The default fixture is shaped like the real WorkBuddy package: `@deepseek-ai/*`
+ * The default fixture is shaped like the real WorkBuddy package: legacy-scope
  * peer imports resolved through the compat alias hook and a pnpm-style nested
  * `node_modules/.pnpm/...` dependency, so a pure Node-builtins stand-in cannot
  * pass this lane. `TZS_A04_WB_PLUGIN_INSTALLED` additionally runs the read-only
@@ -17,6 +17,7 @@ import { stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { DSH_TO_TZS_PACKAGE_ALIASES } from '@tzs/compat'
 import { afterEach, describe, expect, it } from 'vitest'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../../..')
@@ -60,23 +61,30 @@ function writeNestedDependency(root: string): void {
 
 /**
  * A plugin shaped like WorkBuddy: peer imports that only resolve through the
- * `@deepseek-ai/*` → `@tzs/*` alias hook, plus a dependency reached through the
+ * legacy package names → `@tzs/*` alias hook, plus a dependency reached through the
  * pnpm nested layout instead of a top-level link.
  */
+function legacyPeer(target: string): string {
+  const peer = Object.keys(DSH_TO_TZS_PACKAGE_ALIASES).find(name => DSH_TO_TZS_PACKAGE_ALIASES[name] === target)
+  if (peer === undefined) throw new Error('Missing compatibility alias for ' + target)
+  return peer
+}
 function writePeerFixture(root: string): void {
+  const cordisPeer = legacyPeer('@tzs/cordis')
+  const schemaPeer = legacyPeer('@tzs/schemastery')
   makeDir(root)
   writeFileSync(join(root, 'package.json'), JSON.stringify({
     name: FIXTURE,
     version: '1.0.0',
     main: 'index.js',
     dependencies: { 'a04-fixture-util': '1.0.0' },
-    peerDependencies: { '@deepseek-ai/cordis': '*', '@deepseek-ai/schemastery': '*' },
+    peerDependencies: { [cordisPeer]: '*', [schemaPeer]: '*' },
   }), 'utf8')
   writeNestedDependency(root)
   writeFileSync(join(root, 'index.js'), `import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import * as cordis from '@deepseek-ai/cordis'
-import z from '@deepseek-ai/schemastery'
+import * as cordis from ${JSON.stringify(cordisPeer)}
+import z from ${JSON.stringify(schemaPeer)}
 import { nestedLabel } from 'a04-fixture-util'
 
 const stateFile = join(import.meta.dirname, 'state.json')

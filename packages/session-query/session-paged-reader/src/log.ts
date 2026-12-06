@@ -133,15 +133,13 @@ function hex(byte: number): boolean {
   return (byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 70) || (byte >= 97 && byte <= 102)
 }
 
+// Find the first byte that needs the JSON string scanner, without copying the body.
 function plainStringEnd(line: Buffer, offset: number): number {
-  const quote = line.indexOf(34, offset)
-  if (quote - offset < indexStringBytes) return offset
-  const suffix = line.subarray(offset, quote)
-  if (suffix.includes(92)) return offset
-  for (let control = 0; control < 32; control += 1) {
-    if (suffix.includes(control)) return offset
+  for (; offset < line.length; offset += 1) {
+    const byte = line[offset]!
+    if (byte < 32 || byte === 34 || byte === 92) break
   }
-  return quote
+  return offset
 }
 
 /** Shorten overlong JSON strings for index scans without allocating the full decoded body. */

@@ -129,6 +129,18 @@ it('preserves escaped index prefixes and rejects invalid escapes beyond the prev
   await expect(readSessionIndex(live)).rejects.toMatchObject({ code: 'CORRUPT_SESSION_LOG' })
 })
 
+it('checks the first JSON special byte after a long plain suffix', async () => {
+  const { live } = await fixture()
+  const plain = 'a'.repeat(100_000)
+  const row = (suffix: string) => '{"seq":1,"type":"user/message","data":{"content":"' + plain + suffix + '"}}\n'
+  await writeFile(live, row('\\\"\\\\\\u0001'))
+  expect((await readSessionIndex(live))[0]?.preview).toBe('a'.repeat(280))
+  for (const invalid of ['\0', '\x1f', '\\u00xz', '"']) {
+    await writeFile(live, row(invalid))
+    await expect(readSessionIndex(live)).rejects.toMatchObject({ code: 'CORRUPT_SESSION_LOG' })
+  }
+})
+
 it('preserves content order and correlates reused provider call IDs by native turn and step', async () => {
   const { live } = await fixture()
   const rows = [1, 2].flatMap(turn => [
