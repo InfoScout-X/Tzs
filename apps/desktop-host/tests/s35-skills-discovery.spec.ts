@@ -9,6 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { AgentRunStore } from '@tzs/worker-runtime'
 import {
   buildSkillCatalog,
   presentSkillCatalog,
@@ -18,10 +19,13 @@ import {
 import {
   findResourceRoot,
   resolveBundledPresetDirs,
+  resolveProjectSkillDirs,
   RESOURCE_ROOT_ENV,
+  selectProjectRoot,
   skillCatalogRoots,
   type SkillCatalogRoot,
 } from '../src/skill-resources.ts'
+import { createDesktopWorkbench } from '../src/workbench.ts'
 
 const cleanups: Array<() => void> = []
 
@@ -31,7 +35,11 @@ function tempDir(label: string): string {
   return dir
 }
 
-function writeSkill(dir: string, name: string, options: { description?: string; manualOnly?: boolean } = {}): string {
+function writeSkill(
+  dir: string,
+  name: string,
+  options: { description?: string; manualOnly?: boolean } = {},
+): string {
   const root = join(dir, name)
   mkdirSync(root, { recursive: true })
   const body = [
@@ -46,6 +54,11 @@ function writeSkill(dir: string, name: string, options: { description?: string; 
   ].join('\n')
   writeFileSync(join(root, 'SKILL.md'), body)
   return root
+}
+
+/** Close a run store when the case ends; SQLite keeps the temp dir locked otherwise. */
+function cleanupStore(store: AgentRunStore): void {
+  cleanups.push(() => { store.close() })
 }
 
 afterEach(() => {
@@ -266,6 +279,81 @@ describe('§7.4 catalog pagination, filtering, and error visibility', () => {
     const page = presentSkillCatalog(buildSkillCatalog(roots), { limit: 10_000 })
     expect(page.skills).toHaveLength(2)
     expect(SKILLS_PAGE_MAX_LIMIT).toBe(200)
+  })
+})
+
+describe('§4.1 installed runtime: the bound workspace supplies the project tier', () => {
+  it('discovers the bound workspace with no repo cwd and keeps user > project > packaged', () => {
+    // Shipped payload: the installer's own `resources/presets/skills`.
+    const resources = tempDir('installed-resources')
+    const packagedLeaf = join(resources, 'presets', 'skills', 'ms', 'engineering')
+    writeSkill(packagedLeaf, 'shared-probe', { description: 'packaged copy' })
+    writeSkill(join(resources, 'presets', 'skills', 'egm', 'skills'), 'packaged-only')
+
+    // Bound workspace: same group layout the bundle uses, so `resolveBundledSkillDirs` sees it.
+    const workspace = tempDir('installed-workspace')
+    const projectLeaf = join(workspace, 'presets', 'skills', 'ms', 'engineering')
+    writeSkill(projectLeaf, 'shared-probe', { description: 'project copy' })
+    writeSkill(projectLeaf, 'project-only')
+
+    // The user's own state outranks both.
+    const state = tempDir('installed-state')
+    writeSkill(join(state, 'skills'), 'shared-probe', { description: 'user copy' })
+    const agentsHome = join(resources, 'agents')
+    mkdirSync(join(agentsHome, 'skills'), { recursive: true })
+
+    const store = new AgentRunStore(join(state, 'runs.sqlite'))
+    cleanupStore(store)
+    store.addWorkspace(workspace)
+    expect(store.listWorkspaces()[0]?.path).toBe(workspace)
+    expect(selectProjectRoot({ boundWorkspace: store.listWorkspaces()[0]?.path })).toBe(workspace)
+    expect(resolveProjectSkillDirs(workspace)).toEqual([projectLeaf])
+
+    const workbench = createDesktopWorkbench({
+      stateDir: state,
+      runStore: store,
+      repoRoot: () => selectProjectRoot({ boundWorkspace: store.listWorkspaces()[0]?.path }),
+      agentsHome,
+      resourceRootEnv: { [RESOURCE_ROOT_ENV]: resources },
+    })
+    const page = workbench.listSkillCatalog({ limit: 200 })
+    const byName = new Map(page.items.map((entry) => [entry.name, entry]))
+
+    expect(byName.get('shared-probe')?.tier).toBe('user')
+    expect(byName.get('shared-probe')?.description).toBe('user copy')
+    expect(byName.get('project-only')?.tier).toBe('project')
+    expect(byName.get('project-only')?.source).toBe(projectLeaf)
+    expect(byName.get('packaged-only')?.tier).toBe('bundled')
+
+    // `sources` names the project layer and the shipped layer as separate roots.
+    expect(page.sources.filter((source) => source.tier === 'project')).toEqual([
+      { tier: 'project', path: projectLeaf, exists: true, skillCount: 2 },
+    ])
+    expect(page.sources).toContainEqual({
+      tier: 'bundled',
+      path: join(resources, 'presets', 'skills', 'egm', 'skills'),
+      exists: true,
+      skillCount: 1,
+    })
+
+    // One conflict per shadowed tier, each naming the winner and the losers.
+    expect(
+      page.diagnostics
+        .filter((entry) => entry.code === 'source-conflict' && entry.name === 'shared-probe')
+        .map((entry) => [entry.chosenSource, entry.shadowedSources]),
+    ).toEqual([
+      [join(state, 'skills'), [projectLeaf]],
+      [join(state, 'skills'), [packagedLeaf]],
+    ])
+    expect(page.diagnostics.some((entry) => entry.code === 'missing-root')).toBe(false)
+  })
+
+  it('omits the tier for a plain workspace and keeps an explicit absent root diagnosable', () => {
+    const plain = tempDir('plain-workspace')
+    expect(selectProjectRoot({ boundWorkspace: plain })).toBeUndefined()
+
+    const named = join(tempDir('explicit-root'), 'no-such-project')
+    expect(selectProjectRoot({ explicit: named, boundWorkspace: plain })).toBe(named)
   })
 })
 

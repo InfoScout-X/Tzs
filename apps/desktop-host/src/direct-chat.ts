@@ -465,6 +465,12 @@ export interface DirectChatServiceOptions {
    * platform, which spawns PowerShell on win32.
    */
   readonly documentsDirectory?: string
+  /**
+   * Project-tier skill directories (`<workspace>/presets/skills/*`). Asked once
+   * per session build, so they outrank the bundled presets but stay below the
+   * user's own skills — the same order `/api/v1/skills` presents.
+   */
+  readonly projectSkillDirs?: () => readonly string[]
 }
 
 /**
@@ -836,6 +842,11 @@ export class DirectChatService {
   private webController: WebController | undefined
   private bootPromise: Promise<Context> | undefined
   private disposed = false
+
+  /** Project-tier skill directories for the next session build; empty when unbound. */
+  private get projectSkillDirs(): readonly string[] {
+    return this.options.projectSkillDirs?.() ?? []
+  }
 
   constructor(private readonly options: DirectChatServiceOptions) {
     this.sessionsDir = join(resolve(options.stateDir), 'sessions')
@@ -3938,6 +3949,7 @@ export class DirectChatService {
         await ctx.plugin(filesystemSkills, {
           tzsHome: this.options.stateDir,
           bundledSkillDirs: resolveBundledPresetDirs(import.meta.dirname),
+          ...(this.projectSkillDirs.length === 0 ? {} : { customSkillDirs: [...this.projectSkillDirs] }),
           watch: false,
         })
         ctx.effect(() => ctx.fileUploads.registerAgentResolver(id => this.resolveRpcAgent(id)), 'direct-chat file upload ownership')

@@ -223,8 +223,14 @@ export interface DesktopWorkbench extends WorkbenchManagementPort {
 export function createDesktopWorkbench(options: {
   readonly stateDir: string
   readonly runStore: AgentRunStore
-  /** Explicit project root whose `presets/skills` is the middle precedence tier. */
-  readonly repoRoot?: string
+  /**
+   * Middle precedence tier (`<project>/presets/skills`). A string pins it; a
+   * function is asked on every catalog read so a workspace bound after launch is
+   * picked up without restarting the Host.
+   */
+  readonly repoRoot?: string | (() => string | undefined)
+  /** Overrides how the packaged resource root is found; tests pin `TZS_RESOURCE_ROOT`. */
+  readonly resourceRootEnv?: Readonly<Record<string, string | undefined>>
   /** Overrides the shared agents home (`~/.agents`); tests point it at a fixture. */
   readonly agentsHome?: string
   readonly pluginHost?: DesktopPluginHost
@@ -321,11 +327,13 @@ export function createDesktopWorkbench(options: {
   }
 
   const loadSkillCatalog = (query: SkillCatalogQuery = {}): SkillCatalogPage => {
+    const projectRoot = typeof options.repoRoot === 'function' ? options.repoRoot() : options.repoRoot
     const roots = skillCatalogRoots({
       stateDir: options.stateDir,
       startDir: import.meta.dirname,
       ...(options.agentsHome === undefined ? {} : { agentsHome: options.agentsHome }),
-      ...(options.repoRoot === undefined ? {} : { projectRoot: options.repoRoot }),
+      ...(projectRoot === undefined ? {} : { projectRoot }),
+      ...(options.resourceRootEnv === undefined ? {} : { env: options.resourceRootEnv }),
     })
     return presentSkillCatalog(buildSkillCatalog(roots), query)
   }
