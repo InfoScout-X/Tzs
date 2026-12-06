@@ -67,7 +67,7 @@ describe('workspaceFiles.stat', () => {
     await mkdir(join(harness.workspace, 'src'))
     const endpoint = harness.endpoint()
     expect(await failureOf(endpoint.stat(harness.scope, join(harness.outside, 'secret.txt'), signal())))
-      .toEqual({ code: 'workspace-file/outside-workspace', details: { path: join(harness.outside, 'secret.txt') } })
+      .toEqual({ code: 'workspace-file/outside-workspace', details: {} })
     expect((await failureOf(endpoint.stat(harness.scope, 'src', signal()))).details).toMatchObject({ kind: 'directory' })
     expect((await failureOf(endpoint.stat(harness.scope, 'nope.txt', signal()))).code).toBe('workspace-file/not-found')
     expect((await failureOf(endpoint.stat(harness.scope, '', signal()))).code).toBe('gateway/bad-request')

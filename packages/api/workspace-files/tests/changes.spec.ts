@@ -405,7 +405,7 @@ describe('workspaceFiles.changes — backends and access', () => {
   it('rejects an outside directory before opening a watcher', async () => {
     const stream = open(harness.endpoint(), harness.outside)
     await expect(failureOf(stream.next())).resolves.toEqual({
-      code: 'workspace-file/outside-workspace', details: { path: harness.outside },
+      code: 'workspace-file/outside-workspace', details: {},
     })
     expect(watch).not.toHaveBeenCalled()
   })
@@ -443,7 +443,7 @@ describe('workspaceFiles.changes — backends and access', () => {
     const pending = stream.next()
     changed()
     await expect(failureOf(pending)).resolves.toEqual({
-      code: 'workspace-file/outside-workspace', details: { path },
+      code: 'workspace-file/outside-workspace', details: {},
     })
     expect(stat.mock.calls).toEqual([[target, signal], [target, signal]])
     expect(unwatch).toHaveBeenCalledTimes(1)

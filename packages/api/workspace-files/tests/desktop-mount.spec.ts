@@ -155,7 +155,12 @@ describe('confinement', () => {
       ['list', { path: 'docs/escape/secret.txt' }],
     ]
     for (const [method, args] of calls) {
-      expect(await codeOf(method, args), `${method} ${JSON.stringify(args)}`).toBe('workspace-file/outside-workspace')
+      const result = await call(method, args)
+      expect(result.ok, method).toBe(false)
+      if (result.ok) throw new Error('Expected a workspace denial')
+      expect(result.error.code).toBe('workspace-file/outside-workspace')
+      expect(result.error.message).toBe('Path is outside the workspace')
+      expect(result.error.details).toEqual({})
     }
     // The same endpoint still serves this workspace's own files.
     expect(await ok('read', { path: 'README.md', range: {} })).toMatchObject({ text: 'one\ntwo', eof: false })

@@ -520,7 +520,7 @@ export class WorkspaceFiles extends TypertRemoteService {
   private async confine(root: FsTarget, workspaceRoot: string, path: string, signal: AbortSignal): Promise<FsTarget> {
     const target = await this.ctx.fs.resolve(path, { cwd: workspaceRoot, signal })
     if (!this.ctx.fs.contains(root, target)) {
-      throw new RemoteError('workspace-file/outside-workspace', `"${path}" is outside the workspace`, { path })
+      throw new RemoteError('workspace-file/outside-workspace', 'Path is outside the workspace', {})
     }
     return target
   }

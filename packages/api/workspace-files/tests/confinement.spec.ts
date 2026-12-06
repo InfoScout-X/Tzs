@@ -38,13 +38,13 @@ describe('workspaceFiles confinement — file reads', () => {
     const endpoint = harness.endpoint()
     for (const { name, path } of escapes()) {
       const read = await failureOf(endpoint.read(harness.scope, path, {}, signal()))
-      expect(read, `read via ${name}`).toEqual({ code: 'workspace-file/outside-workspace', details: { path } })
+      expect(read, `read via ${name}`).toEqual({ code: 'workspace-file/outside-workspace', details: {} })
 
       const bytes = await failureOf(endpoint.readBytes(harness.scope, path, { range: { offset: 0, length: 8 } }, signal()))
-      expect(bytes, `readBytes via ${name}`).toEqual({ code: 'workspace-file/outside-workspace', details: { path } })
+      expect(bytes, `readBytes via ${name}`).toEqual({ code: 'workspace-file/outside-workspace', details: {} })
 
       const stat = await failureOf(endpoint.stat(harness.scope, path, signal()))
-      expect(stat, `stat via ${name}`).toEqual({ code: 'workspace-file/outside-workspace', details: { path } })
+      expect(stat, `stat via ${name}`).toEqual({ code: 'workspace-file/outside-workspace', details: {} })
     }
   })
 
@@ -87,7 +87,7 @@ describe('workspaceFiles confinement — list', () => {
     const endpoint = harness.endpoint()
     for (const { name, path } of escapes()) {
       const failure = await failureOf(endpoint.list(harness.scope, path, signal()))
-      expect(failure, `list via ${name}`).toEqual({ code: 'workspace-file/outside-workspace', details: { path } })
+      expect(failure, `list via ${name}`).toEqual({ code: 'workspace-file/outside-workspace', details: {} })
     }
   })
 

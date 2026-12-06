@@ -128,7 +128,7 @@ describe('workspaceFiles.list — gates', () => {
     const endpoint = harness.endpoint()
     for (const path of [join(outside, 'secret.txt'), '../outside/secret.txt', 'escape/secret.txt']) {
       expect(await failureOf(endpoint.list(harness.scope, path, signal())), path)
-        .toEqual({ code: 'workspace-file/outside-workspace', details: { path } })
+        .toEqual({ code: 'workspace-file/outside-workspace', details: {} })
     }
   })
 

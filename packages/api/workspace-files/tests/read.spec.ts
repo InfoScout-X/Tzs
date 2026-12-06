@@ -130,14 +130,14 @@ describe('workspaceFiles.read — read access and file kinds', () => {
     await writeFile(join(outside, 'notes.txt'), 'outside\nread only\n', 'utf8')
     const read = vi.spyOn(harness.ctx.fs, 'streamText')
     const failure = await failureOf(endpoint().read(harness.scope, join(outside, 'notes.txt'), {}, signal()))
-    expect(failure).toEqual({ code: 'workspace-file/outside-workspace', details: { path: join(outside, 'notes.txt') } })
+    expect(failure).toEqual({ code: 'workspace-file/outside-workspace', details: {} })
     expect(read).not.toHaveBeenCalled()
   })
 
   it('refuses a relative file that resolves outside the workspace on the Host', async () => {
     await writeFile(join(outside, 'notes.txt'), 'outside', 'utf8')
     const failure = await failureOf(endpoint().read(harness.scope, '../outside/notes.txt', {}, signal()))
-    expect(failure).toEqual({ code: 'workspace-file/outside-workspace', details: { path: '../outside/notes.txt' } })
+    expect(failure).toEqual({ code: 'workspace-file/outside-workspace', details: {} })
   })
 
   it('refuses an outside file before the filesystem backend is asked to read it', async () => {
