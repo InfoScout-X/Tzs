@@ -9,9 +9,10 @@ import { asRecord } from './values.ts'
 const MiB = 1024 * 1024
 const chunkBytes = 64 * 1024
 const zstdChunkBytes = 256 * 1024
-// Keep index output small enough for Node's default Buffer slab. Large native output
-// buffers allocate independently, and discarded chunks can accumulate before GC.
-const zstdIndexChunkBytes = 8 * 1024
+// Node only pools requests strictly smaller than half its 8 KiB default slab.
+// Exactly 8 KiB bypasses the pool and can retain nearly a full archive's worth
+// of independent native output buffers until GC, especially on Linux.
+const zstdIndexChunkBytes = 4 * 1024 - 1
 // Retain enough bytes for a 280-unit preview even when every character is escaped.
 const indexStringBytes = 2048
 const jsonEscapes = [34, 47, 92, 98, 102, 110, 114, 116]

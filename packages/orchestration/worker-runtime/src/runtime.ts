@@ -989,16 +989,15 @@ export class WorkerRuntime implements Executor {
     if (this.resolveSlotRequest !== undefined) {
       return this.resolveSlotRequest(ticket, assignment)
     }
-    const triggerRow = this.store.one<{ source: string; thread: string; actor_id: string; human: number; value: string }>(
-      'SELECT source, thread, actor_id, human, value FROM trigger WHERE id = ?',
+    const triggerRow = this.store.one<{ source: string; thread: string; human: number; value: string }>(
+      'SELECT source, thread, human, value FROM trigger WHERE id = ?',
       ticket.origin.triggerId,
     )
     const metadata = triggerRow === undefined ? undefined : (JSON.parse(triggerRow.value) as { meta?: { workerRepo?: unknown; workerOrigin?: unknown } }).meta
     const origin =
       triggerRow !== undefined
-        ? (triggerRow.source === 'local' && triggerRow.human === 0
-          ? (typeof metadata?.workerOrigin === 'string' ? metadata.workerOrigin : `automation:${triggerRow.actor_id}`)
-          : `${triggerRow.source}:${triggerRow.thread}`)
+        ? (triggerRow.source === 'local' && triggerRow.human === 0 && typeof metadata?.workerOrigin === 'string'
+          ? metadata.workerOrigin : `${triggerRow.source}:${triggerRow.thread}`)
         : `${ticket.mandate.actor.source}:${ticket.mandate.actor.id}`
     // Only use a quota key attached by a workspace-binding route. Legacy and
     // non-Git workspaces fall back to the validated execution directory.

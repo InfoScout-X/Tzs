@@ -1,4 +1,5 @@
-import { isAbsolute, join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { isAbsolute, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import type { FileSystem, FsDirEntry, FsInfo, FsTarget } from '@tzs/fs'
@@ -18,7 +19,7 @@ function stubFs(root: string, files: Readonly<Record<string, string>>): FileSyst
     resolve: async (path: string) => target(isAbsolute(path) ? path : join(root, path)),
     processPath: (t: FsTarget) => t.targetKey as unknown as string,
     fileUrl: (t: FsTarget) => pathToFileURL(t.targetKey as unknown as string).href,
-    contains: (parent: FsTarget, child: FsTarget) => String(child.targetKey).startsWith(`${String(parent.targetKey)}\\`),
+    contains: (parent: FsTarget, child: FsTarget) => String(child.targetKey).startsWith(`${String(parent.targetKey)}${sep}`),
     stat: async (t: FsTarget): Promise<FsInfo | undefined> =>
       files[String(t.targetKey)] === undefined ? undefined : { type: 'file', version: 'v1' } as FsInfo,
     readText: async (t: FsTarget) => read(String(t.targetKey)),
@@ -38,7 +39,7 @@ function workspaceAt(root: string): HostWorkspace {
 }
 
 describe('alias follow for TypeScript definition results', () => {
-  const root = join('C:', 'probe-ws')
+  const root = resolve(tmpdir(), 'probe-ws')
   const shapesPath = join(root, 'src', 'shapes.ts')
   const appPath = join(root, 'src', 'app.ts')
   const shapesText = [
