@@ -130,13 +130,16 @@ export interface ErrorEnvelope {
  * A failure the management API can answer with. `details` carries the field-level
  * hint the specification asks for; `traceId` is filled in by the handler that owns
  * the request, so the error itself stays transport-agnostic.
+ *
+ * For `UPSTREAM_RATE_LIMITED` — whose table entry deliberately states no delay —
+ * `details.retryAfterMs` is the upstream's own `Retry-After`, forwarded to the
+ * response header and kept in the JSON body for clients that only read the body.
  */
 export class ApiError extends TzsError {
   /** Narrowed so a handler can switch on the code without re-reading the message. */
   declare readonly code: ErrorCode
   /** Field-level hints such as `{field: 'limit'}`. */
   readonly details: Readonly<Record<string, unknown>> | undefined
-
   /**
    * @param code - one of {@link ERROR_CODES}.
    * @param message - operator-facing sentence; defaults to the table's message.

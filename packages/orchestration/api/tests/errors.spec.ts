@@ -116,6 +116,25 @@ describe('retry advice', () => {
     const header = render(new ApiError('conflict')).headers['retry-after']
     expect(header).toBeUndefined()
   })
+
+  it('forwards the upstream Retry-After an UPSTREAM_RATE_LIMITED carried in details', () => {
+    const rendered = render(new ApiError('UPSTREAM_RATE_LIMITED', undefined, { retryAfterMs: 12_000 }))
+    expect(rendered.status).toBe(429)
+    expect(rendered.headers['retry-after']).toBe('12')
+    expect((rendered.body['error'] as Record<string, unknown>)['details']).toStrictEqual({ retryAfterMs: 12_000 })
+  })
+
+  it('keeps 401, 429, integrity refusal and local save failure as four different answers', () => {
+    expect(render(new ApiError('UPSTREAM_AUTH_FAILED')).status).toBe(401)
+    const limited = render(new ApiError('UPSTREAM_RATE_LIMITED', undefined, { retryAfterMs: 4_000 }))
+    expect(limited.status).toBe(429)
+    expect(limited.headers['retry-after']).toBe('4')
+    expect(render(new ApiError('PLUGIN_INTEGRITY_MISMATCH')).status).toBe(422)
+    // A settings write the Host refused is not an upstream problem: a 4xx, no retry advice.
+    const localSave = render(new ApiError('invalid-params', 'settings could not be saved'))
+    expect(localSave.status).toBe(400)
+    expect(localSave.headers['retry-after']).toBeUndefined()
+  })
 })
 
 describe('failures that are not ApiError', () => {

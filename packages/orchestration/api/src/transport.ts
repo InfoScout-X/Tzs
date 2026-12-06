@@ -262,9 +262,14 @@ export function writeFailure(
       ? error
       : new ApiError('internal', undefined, undefined, { cause: error })
   const headers: Record<string, string> = {}
-  const retry = api.retry
-  if (retry.retryable && retry.retryAfterMs !== undefined) {
-    headers['retry-after'] = String(Math.ceil(retry.retryAfterMs / 1000))
+  // An upstream 429 states its own delay; the code table has none, so `details`
+  // carries it from the Host error structure to `Retry-After` and the JSON body.
+  const stated = api.details?.['retryAfterMs']
+  const retryAfterMs = typeof stated === 'number' && Number.isFinite(stated) && stated >= 0
+    ? stated
+    : api.retry.retryAfterMs
+  if (api.retry.retryable && retryAfterMs !== undefined) {
+    headers['retry-after'] = String(Math.ceil(retryAfterMs / 1000))
   }
   Object.assign(headers, extraHeaders)
   writeJson(response, api.status, api.envelope(traceId), headers)

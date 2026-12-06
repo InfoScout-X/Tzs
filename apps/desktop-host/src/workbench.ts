@@ -45,6 +45,7 @@ import {
   type SkillCatalogQuery,
 } from './skill-catalog.ts'
 import { skillCatalogRoots } from './skill-resources.ts'
+import { recordPluginFailure } from './plugin-failure-log.ts'
 import type { AgentRunStore } from '@tzs/worker-runtime'
 import type { DesktopPluginHost } from './plugin-host.ts'
 import type { ClientModuleRegistration } from './web-frontend.ts'
@@ -439,6 +440,7 @@ export function createDesktopWorkbench(options: {
           await options.pluginHost.load(ext.rootDir, { approved: true })
         } catch (error: unknown) {
           const message = error instanceof Error ? error.message : String(error)
+          recordPluginFailure(options.stateDir, ext.id, message)
           process.stderr.write(`tzs-desktop-host: plugin "${ext.id}" failed on startup: ${message}\n`)
         }
       }

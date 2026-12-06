@@ -34,6 +34,8 @@ export interface PluginFailureInput {
   readonly operation?: 'settings-save' | 'plugin-toggle' | 'upstream'
   /** Raw `Retry-After` header value, when the caller read one. */
   readonly retryAfter?: string | null
+  /** A delay the Host already parsed from the upstream response. */
+  readonly retryAfterMs?: number
   /** Clock injection for tests. */
   readonly now?: number
 }
@@ -80,7 +82,7 @@ export function classifyPluginFailure(input: PluginFailureInput): PluginFailure 
     return { code: 'PLUGIN_INTEGRITY_MISMATCH', message: message ?? DEFAULTS.PLUGIN_INTEGRITY_MISMATCH, retryable: false }
   }
   if (input.status === 429 || input.code === 'UPSTREAM_RATE_LIMITED') {
-    const retryAfterMs = parseRetryAfter(input.retryAfter, input.now)
+    const retryAfterMs = input.retryAfterMs ?? parseRetryAfter(input.retryAfter, input.now)
     return {
       code: 'UPSTREAM_RATE_LIMITED',
       message: message ?? DEFAULTS.UPSTREAM_RATE_LIMITED,
