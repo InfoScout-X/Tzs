@@ -68,7 +68,8 @@ export function GoalPlanTodoPanel({ client, sessionId, zh }: {
 
   if (snapshot === undefined || (snapshot.goal === null && snapshot.plan === null && snapshot.todos.length === 0)) return null
   const { goal, plan, todos, completion } = snapshot
-  return <details className="tzs-settings-card" data-testid="direct-goal-plan-todo" open={plan?.status === 'awaiting_approval'}>
+  return <details className="tzs-settings-card" data-testid="direct-goal-plan-todo"
+    open={plan?.status === 'awaiting_approval' || plan?.status === 'drafting'}>
     <summary>{zh ? '目标、计划与待办' : 'Goal, plan and todos'} {completion.total > 0 && `(${completion.done}/${completion.total})`}</summary>
     {goal !== null && <div>
       <strong>{zh ? '目标' : 'Goal'}: {goal.objective}</strong> <Tag tone="outline">{goal.status}</Tag>
@@ -76,6 +77,11 @@ export function GoalPlanTodoPanel({ client, sessionId, zh }: {
     {plan !== null && <div>
       <strong>{zh ? '计划' : 'Plan'}: {plan.objective}</strong> <Tag tone="outline">{plan.status} · v{plan.revision}</Tag>
       {plan.steps.length > 0 && <ol>{plan.steps.map(step => <li key={step.stepId}>{step.text}</li>)}</ol>}
+      {plan.status === 'drafting' && <p data-testid="direct-goal-plan-todo-drafting">
+        {zh
+          ? '计划仍是草稿：可继续修改目标或步骤，准备好后发送 /plan present 呈报审批。'
+          : 'Draft plan: keep refining it, then send /plan present to submit it for approval.'}
+      </p>}
       {plan.status === 'awaiting_approval' && <div>
         {(['approve', 'reject', 'revise'] as const).map((decision, index) => <Button key={decision} variant="outline"
           size="sm" disabled={busy || isStale(plan)} onClick={() => { void decide(decision) }}>
