@@ -9,6 +9,8 @@ import React, { act } from 'react'
 import type { Root } from 'react-dom/client'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HostHttpError, type TzsHostClient } from '../src/api/host-client.ts'
+import type { Context } from '@tzs/cordis'
+import { AUTOMATIONS_PANEL, mountAutomationsSeat } from '../src/plugins/automations-seat.tsx'
 import { AutomationsView, diagnose } from '../src/views/AutomationsView.tsx'
 
 let createRoot: (typeof import('react-dom/client'))['createRoot']
@@ -144,6 +146,7 @@ describe('Automations view panels', () => {
     if (name === null || prompt === null) throw new Error('fixture inputs are missing')
     await act(async () => {
       type(name, '每日晨报')
+      type(element.querySelector<HTMLInputElement>('[aria-label="IANA time zone"]')!, 'Asia/Tokyo')
       type(prompt, '整理晨报')
     })
     await act(async () => button('新建任务').click())
@@ -153,7 +156,7 @@ describe('Automations view panels', () => {
     expect(create?.body).toMatchObject({
       title: '每日晨报',
       prompt: '整理晨报',
-      timing: { kind: 'cron', cron: { expression: '0 9 * * *' } },
+      timing: { kind: 'cron', cron: { expression: '0 9 * * *', time_zone: 'Asia/Tokyo' } },
     })
     expect(element.querySelector('[data-schedule="task-1"]')?.textContent).toContain('每日晨报')
 
@@ -188,5 +191,104 @@ describe('Automations view panels', () => {
     expect(diagnose(true, new HostHttpError(404, { error: { code: 'NOT_FOUND' } }, 'x'))).toContain('资源不存在')
     expect(diagnose(true, new HostHttpError(409, { error: { code: 'schedule_conflict' } }, 'x'))).toContain('其他窗口')
     expect(diagnose(true, new HostHttpError(503, { error: { code: 'RPC_METHOD_MISSING' } }, 'x'))).toContain('未装配')
+  })
+})
+
+describe('packaged kernel automations seat', () => {
+  it('opens the matching main panel and keeps schedule actions live while Watchdog returns 503', async () => {
+    const registered = new Map<string, { readonly id?: string; readonly key?: string; readonly label?: () => string; readonly render: React.ComponentType }>()
+    const ctx = {
+      effect: vi.fn(),
+      slots: {
+        inject: (_name: string, install: () => void) => install(),
+        register: (options: { readonly name: string; readonly id?: string; readonly key?: string; readonly label?: () => string }, render: React.ComponentType) => {
+          registered.set(options.name, { ...options, render })
+        },
+      },
+    } as unknown as Context
+    document.documentElement.lang = 'en'
+    const calls: { readonly path: string; readonly method: string; readonly body?: unknown }[] = []
+    let task: { id: string; title: string; status: string; updatedAt: string; kind: string } | undefined
+    vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+      const url = new URL(input)
+      const method = init?.method ?? 'GET'
+      const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
+      calls.push({ path: url.pathname, method, body })
+      const path = url.pathname
+      if (path === '/api/v1/state') return Response.json({ queueDepth: 0, effects: { pending: 0, running: 0, failed: 0 }, tickets: { byStage: {} } })
+      if (path === '/api/v1/watchdog/findings') return Response.json({ error: { code: 'WATCHDOG_UNAVAILABLE' } }, { status: 503 })
+      if (path === '/api/v1/schedules' && method === 'GET') return Response.json({ items: task === undefined ? [] : [task] })
+      if (path === '/api/v1/schedules' && method === 'POST') {
+        task = { id: 'one', title: 'Once only', status: 'active', updatedAt: 'v1', kind: 'at' }
+        return Response.json(task, { status: 201 })
+      }
+      if (path === '/api/v1/schedules/one/pause' && task !== undefined) {
+        task = { ...task, status: 'paused', updatedAt: 'v2' }
+        return Response.json(task)
+      }
+      if (path === '/api/v1/schedules/one/resume' && task !== undefined) {
+        task = { ...task, status: 'active', updatedAt: 'v3' }
+        return Response.json(task)
+      }
+      if (path === '/api/v1/schedules/one/run-now') return Response.json({ state: 'queued' })
+      if (path === '/api/v1/schedules/one/runs') {
+        if (url.searchParams.get('cursor') === 'missed') {
+          return Response.json({ runs: [{ runId: 'ok', state: 'succeeded', trigger: 'scheduled' }] })
+        }
+        return Response.json({ runs: [
+          { runId: 'failed', state: 'failed', trigger: 'run-now', errorCode: 'EXAMPLE_FAILURE' },
+          { runId: 'missed', state: 'skipped', trigger: 'scheduled', skipReason: 'missed' },
+        ], nextCursor: 'missed' })
+      }
+      if (path === '/api/v1/schedules/one' && method === 'DELETE') {
+        task = undefined
+        return Response.json({ deleted: true })
+      }
+      throw new Error('Unexpected request: ' + method + ' ' + path)
+    }))
+
+    mountAutomationsSeat(ctx, { origin: 'http://localhost:45454', token: 'qa' })
+    const nav = registered.get('sidebar.panellist')
+    const main = registered.get('main')
+    expect(nav?.label?.()).toBe('Scheduled tasks')
+    expect(nav?.id).toBe(AUTOMATIONS_PANEL)
+    expect(main?.key).toBe(nav?.id)
+    if (main === undefined) throw new Error('Desktop panel seat not registered')
+    const Panel = main.render
+    await act(async () => root.render(<Panel />))
+    await settle()
+    expect(element.querySelector('[data-panel-error="watchdog"]')?.textContent).toContain('WATCHDOG_UNAVAILABLE')
+    expect(element.querySelector('[data-panel-error="schedules"]')).toBeNull()
+
+    await act(async () => {
+      type(element.querySelector<HTMLInputElement>('[aria-label="Task name"]')!, 'Once only')
+      type(element.querySelector<HTMLInputElement>('[aria-label="Task prompt"]')!, 'sample')
+      const kind = element.querySelector<HTMLSelectElement>('[aria-label="Schedule kind"]')!
+      kind.value = 'at'
+      kind.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const at = '2099-12-06T14:00'
+    await act(async () => type(element.querySelector<HTMLInputElement>('input[type="datetime-local"]')!, at))
+    await act(async () => button('Create task').click())
+    expect(calls).toContainEqual({ method: 'POST', path: '/api/v1/schedules', body: { title: 'Once only', prompt: 'sample', runAt: new Date(at).toISOString() } })
+    expect(element.querySelector('[data-schedule="one"]')).not.toBeNull()
+
+    await act(async () => button('Pause').click())
+    await act(async () => button('Resume').click())
+    await act(async () => button('Run now').click())
+    await act(async () => button('Runs').click())
+    expect(calls).toContainEqual({ method: 'POST', path: '/api/v1/schedules/one/pause', body: { expectedUpdatedAt: 'v1' } })
+    expect(calls).toContainEqual({ method: 'POST', path: '/api/v1/schedules/one/resume', body: { expectedUpdatedAt: 'v2' } })
+    expect(calls.some(call => call.path === '/api/v1/schedules/one/run-now')).toBe(true)
+    expect(element.querySelector('[data-run="failed"]')?.textContent).toContain('EXAMPLE_FAILURE')
+    expect(element.querySelector('[data-run="missed"]')?.textContent).toMatch(/skipped.*missed/u)
+    await act(async () => button('Older runs').click())
+    expect(element.querySelector('[data-run="ok"]')?.textContent).toContain('succeeded')
+    expect(element.querySelector('[data-run="missed"]')).not.toBeNull()
+    await act(async () => button('Delete').click())
+    expect(calls.at(-2)).toMatchObject({ method: 'DELETE', path: '/api/v1/schedules/one' })
+    expect(element.querySelector('[data-schedule="one"]')).toBeNull()
+    expect(element.querySelector('[data-panel-error="watchdog"]')?.textContent).toContain('WATCHDOG_UNAVAILABLE')
+    expect(element.querySelector('[data-panel-error="schedules"]')).toBeNull()
   })
 })
