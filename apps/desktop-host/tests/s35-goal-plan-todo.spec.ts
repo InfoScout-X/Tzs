@@ -349,9 +349,12 @@ it('mounts Goal/Plan/Todo in the native composer command registry without invoki
   const { root, requests, service } = boot()
   const sessionId = SessionId(await session(root, service))
   const agent = await service.resolveRpcAgent(sessionId)
-  expect((await service.rpcCommandList(agent)).map(command => command.name)).toEqual(
-    expect.arrayContaining(['goal', 'plan', 'todo']),
-  )
+  const catalog = await service.rpcCommandList(agent)
+  for (const name of ['goal', 'plan', 'todo']) {
+    expect(catalog.find(command => command.name === name)).toMatchObject({
+      input: { sessionPrompt: true },
+    })
+  }
   const signal = new AbortController().signal
   for (const line of ['/goal Native composer', '/todo add Verify UI', '/plan Native release']) {
     expect(await service.rpcCommandExecute(agent, line, [], signal)).toMatchObject({ result: { kind: 'success' } })

@@ -3933,7 +3933,7 @@ export class DirectChatService {
           ctx.commands.register({
             name,
             description,
-            input: { hint },
+            input: { hint, sessionPrompt: true },
             recordInput: false,
             handler: async ({ agent, rawInput, signal }) => {
               signal.throwIfAborted()

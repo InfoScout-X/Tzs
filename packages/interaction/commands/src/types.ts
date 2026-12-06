@@ -28,6 +28,8 @@ export interface CommandInputDescriptor {
    * grammar decision, including rejecting sub-commands that cannot use them.
    */
   readonly attachments?: boolean
+  /** Admit this text-only composer claim through the Session prompt contract. */
+  readonly sessionPrompt?: true
 }
 
 /** Expected command outcome rendered directly by the dispatching UI. */
