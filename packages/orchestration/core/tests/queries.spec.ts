@@ -200,7 +200,7 @@ describe('listTickets', () => {
     const [working] = seedTickets(test, ['2026-11-26T08:00:00.000Z'])
     // End the first ticket, then open two more that stay in `working`.
     test.tick('2026-11-26T09:00:00.000Z')
-    test.engine.decide(String(working), { action: 'accept', text: 'done' }, command())
+    test.engine.decide(String(working), { action: 'drop', text: 'closed' }, command())
     seedTickets(test, ['2026-11-26T10:00:00.000Z', '2026-11-26T11:00:00.000Z'])
     const page = test.queries.listTickets({ stage: 'working', limit: 2 })
     expect(page.items).toHaveLength(2)
@@ -473,7 +473,7 @@ describe('state', () => {
     const test = harness()
     const [working, ended] = seedTickets(test, ['2026-11-26T08:00:00.000Z', '2026-11-26T09:00:00.000Z'])
     test.tick('2026-11-26T10:00:00.000Z')
-    test.engine.decide(String(ended), { action: 'accept', text: 'done' }, command())
+    test.engine.decide(String(ended), { action: 'drop', text: 'closed' }, command())
     const attempt = firstAssignmentOf(test.store, String(working))
     test.engine.assignmentStarted(attempt, command())
 

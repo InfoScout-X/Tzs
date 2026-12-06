@@ -61,6 +61,8 @@ export interface ClientSyncFace {
   readonly hooks: { readonly clientSync: ObservableSnapshot<ClientEntryState> }
   /** Retry the latest client graph without changing the Host composition. */
   readonly retryClient: () => void
+  /** Read only the capability metadata; never call the optional Cordis inventory endpoint. */
+  readonly readCordisUnavailable?: () => Promise<boolean>
 }
 
 /** The page's slot renderer, narrowed to the configuration slots. */
@@ -1624,6 +1626,15 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
   const tabs = props.desktopExternalCatalog === true ? [] : contributedTabs
   const bundleDetails = props.useBundleDetails(snapshot => snapshot)
   const language = props.useLocale(snapshot => snapshot.active)
+  const [cordisUnavailable, setCordisUnavailable] = useState(false)
+  const { readCordisUnavailable } = props
+  useEffect(() => {
+    let active = true
+    void readCordisUnavailable?.().then(value => {
+      if (active) setCordisUnavailable(value)
+    })
+    return () => { active = false }
+  }, [readCordisUnavailable])
   const selectedTab = props.useStore(state => state.tab)
   // A contributed tab that left the ledger falls back to Installed, and stays there when it returns.
   const tab = tabs.some(item => item.id === selectedTab) ? selectedTab : INSTALLED_TAB
@@ -1829,6 +1840,13 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
           )
           : null}
         <ClientSyncNotice sync={props.useClientSync(snapshot => snapshot)} t={t} retry={props.retryClient} />
+        {cordisUnavailable && (
+          <p className={css.status} role="status" data-cordis-unavailable>
+            {language.startsWith('zh')
+              ? '当前 Host 不支持动态 Cordis 插件清单。仍可管理本地和内置插件。'
+              : 'Dynamic Cordis plugin inventory is unavailable on this Host. Local and built-in plugins can still be managed.'}
+          </p>
+        )}
         {!onInstalled
           ? (
             <div role="tabpanel" id={`${tabsId}-${tab}-panel`} aria-labelledby={`${tabsId}-${tab}`} className={css.tabPanel}>

@@ -12,6 +12,7 @@ import {
 } from '@tzs/client-ui-primitives'
 import type { TzsHostClient } from '../api/host-client.ts'
 import type { Locale } from '../shell/AppShell.tsx'
+import { McpServersPanel } from './McpServersPanel.tsx'
 
 export interface SkillsMcpViewProps {
   readonly client: TzsHostClient
@@ -23,6 +24,35 @@ interface SkillItem {
   readonly description: string
   readonly license?: string | undefined
   readonly disableModelInvocation?: boolean | undefined
+  /** Precedence tier the winning copy came from (`user` / `project` / `bundled`). */
+  readonly tier?: string | undefined
+}
+
+/** Per-root discovery result reported by the Host skill catalog. */
+interface SkillSource {
+  readonly tier: string
+  readonly path: string
+  readonly exists: boolean
+  readonly skillCount: number
+}
+
+/** A problem attached to one skill or one root, never to the whole catalog. */
+interface SkillDiagnostic {
+  readonly code: string
+  readonly severity: string
+  readonly message: string
+  readonly path?: string | undefined
+}
+
+interface SkillsResponse {
+  /** Canonical `§7.4` key. */
+  readonly skills?: readonly SkillItem[]
+  /** Deprecated alias for hosts that only return the flat list. */
+  readonly items?: readonly SkillItem[]
+  readonly sources?: readonly SkillSource[]
+  readonly diagnostics?: readonly SkillDiagnostic[]
+  readonly nextCursor?: string | null
+  readonly total?: number
 }
 
 interface McpPresetItem {
@@ -42,20 +72,47 @@ export function SkillsMcpView({ client, locale }: SkillsMcpViewProps): React.Rea
   const [tab, setTab] = useState<'skills' | 'mcp'>('skills')
   const [query, setQuery] = useState('')
   const [skills, setSkills] = useState<readonly SkillItem[]>([])
+  const [skillSources, setSkillSources] = useState<readonly SkillSource[]>([])
+  const [skillDiagnostics, setSkillDiagnostics] = useState<readonly SkillDiagnostic[]>([])
+  const [nextCursor, setNextCursor] = useState<string | null>(null)
   const [mcps, setMcps] = useState<readonly McpPresetItem[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+
+  const applySkillsPage = (page: SkillsResponse, append: boolean): void => {
+    const incoming = page.skills ?? page.items ?? []
+    setSkills((current) => (append ? [...current, ...incoming] : incoming))
+    setSkillSources(page.sources ?? [])
+    setSkillDiagnostics(page.diagnostics ?? [])
+    setNextCursor(page.nextCursor ?? null)
+  }
 
   const loadAll = async (): Promise<void> => {
     setLoading(true)
     setError(null)
     try {
       const [sRes, mRes] = await Promise.all([
-        client.get<{ readonly items?: readonly SkillItem[] }>('/api/v1/skills'),
+        client.get<SkillsResponse>('/api/v1/skills'),
         client.get<{ readonly items?: readonly McpPresetItem[] }>('/api/v1/mcp'),
       ])
-      setSkills(sRes.items ?? [])
+      applySkillsPage(sRes, false)
       setMcps(mRes.items ?? [])
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const loadMoreSkills = async (): Promise<void> => {
+    if (nextCursor === null) return
+    setLoading(true)
+    setError(null)
+    try {
+      applySkillsPage(
+        await client.get<SkillsResponse>(`/api/v1/skills?cursor=${encodeURIComponent(nextCursor)}`),
+        true,
+      )
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -156,6 +213,40 @@ export function SkillsMcpView({ client, locale }: SkillsMcpViewProps): React.Rea
           <div style={{ fontSize: 13, color: 'var(--dsw-alias-state-error-primary)' }}>{error}</div>
         )}
 
+        {tab === 'skills' && skillSources.length > 0 && (
+          <div
+            id="sm-skill-sources"
+            style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--dsw-alias-label-tertiary)' }}
+          >
+            {skillSources.map((source) => (
+              <div key={`${source.tier}:${source.path}`} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <Tag tone={source.tier === 'user' ? 'info' : 'neutral'}>{source.tier}</Tag>
+                <span style={{ wordBreak: 'break-all' }}>{source.path}</span>
+                <span>{source.exists ? `${String(source.skillCount)} ${zh ? '项' : 'skills'}` : (zh ? '目录不存在' : 'missing')}</span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {tab === 'skills' && skillDiagnostics.length > 0 && (
+          <ul id="sm-skill-diagnostics" style={{ margin: 0, paddingLeft: 18, fontSize: 12 }}>
+            {skillDiagnostics.map((diagnostic, index) => (
+              <li
+                key={`${diagnostic.code}:${diagnostic.path ?? ''}:${String(index)}`}
+                style={{
+                  color: diagnostic.severity === 'error'
+                    ? 'var(--dsw-alias-state-error-primary)'
+                    : 'var(--dsw-alias-state-warning-primary)',
+                }}
+              >
+                {`${diagnostic.code}: ${diagnostic.message}`}
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {tab === 'mcp' && <McpServersPanel client={client} locale={locale} />}
+
         <div id="sm-panel" className="tzs-card-grid">
           {tab === 'skills'
             ? filteredSkills.map((skill) => (
@@ -163,6 +254,7 @@ export function SkillsMcpView({ client, locale }: SkillsMcpViewProps): React.Rea
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                     <strong style={{ fontSize: 14 }}>{skill.name}</strong>
                     <div style={{ display: 'flex', gap: 4 }}>
+                      {skill.tier && <Tag tone={skill.tier === 'user' ? 'info' : 'neutral'}>{skill.tier}</Tag>}
                       {skill.license && <Tag tone="neutral">{skill.license}</Tag>}
                       {skill.disableModelInvocation && (
                         <Tag tone="warning">{zh ? '仅手动' : 'Manual'}</Tag>
@@ -204,6 +296,14 @@ export function SkillsMcpView({ client, locale }: SkillsMcpViewProps): React.Rea
                 </div>
               ))}
         </div>
+
+        {tab === 'skills' && nextCursor !== null && (
+          <div style={{ display: 'flex', justifyContent: 'center' }}>
+            <Button id="sm-skill-load-more" variant="outline" size="sm" onClick={() => void loadMoreSkills()} disabled={loading}>
+              {zh ? '加载更多技能' : 'Load more skills'}
+            </Button>
+          </div>
+        )}
       </div>
     </div>
   )

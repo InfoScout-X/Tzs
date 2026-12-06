@@ -303,13 +303,26 @@ export interface SessionForkRequest {
   readonly sessionId: SessionId
   /** Exact inclusive source event seq; omission selects the latest completed-turn prefix. */
   readonly atSeq?: number
+  /**
+   * Client-minted idempotency key scoped to (source Session, requested atSeq).
+   * Repeating that exact request returns the same child, even after restart.
+   * Omission of atSeq is distinct from pinning an explicit event seq.
+   */
+  readonly clientRequestId?: string
   /** False asks the Host to check for required migration before forking. Defaults to true. */
   readonly allowMigration?: boolean
 }
 
-/** Identity of a newly forked Session. */
+/** Identity and durable cut of a newly forked Session. */
 export interface SessionForkValue {
+  /** The child Session; the wire-level `child.id`. */
   readonly sessionId: SessionId
+  /** Source Session the child was cut from. */
+  readonly parentId: SessionId
+  /** Inclusive source event seq the child inherited through. */
+  readonly forkPoint: number
+  /** Source events in the inherited prefix; the synthetic fork closer is outside it. */
+  readonly inheritedEventCount: number
 }
 
 /** Session prompt request. */

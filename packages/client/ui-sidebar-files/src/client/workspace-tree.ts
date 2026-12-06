@@ -14,6 +14,7 @@
  * results, whose directories hold only the matches.
  */
 import type { RemoteFailure } from '@tzs/api-remotes/client'
+import { RemoteError } from '@tzs/typert-protocol'
 import type { TreeDirectoryState, TreeEntry } from './FileTree.tsx'
 import type { TranslateNS } from '@tzs/client-ui-slots'
 import type {} from './locales.ts'
@@ -26,11 +27,32 @@ import { childPath, type DirLevel, type FilesTreeState } from './store.ts'
  * @param failure - the settled Remote failure.
  * @returns the line to show under the directory.
  */
+/**
+ * The failure a rejected Remote call stands for. The carrier throws without a
+ * status field, so a 404 is read from its message and reported as the missing
+ * endpoint it is; every other rejection stays a host fault.
+ * shortcut: the 404 is matched on the message text; upgrade when the carrier
+ * reports the HTTP status on the thrown error.
+ * @param error - whatever the Remote call threw.
+ * @returns the failure a listed level shows.
+ */
+export function callFailure(error: unknown): RemoteFailure {
+  const message = error instanceof Error ? error.message : String(error)
+  return /HTTP 404\b/u.test(message)
+    ? new RemoteError('gateway/invocation-unavailable', message, { endpoint: 'workspaceFiles/list' })
+    : new RemoteError('gateway/internal', message, {})
+}
+
+/** The one-line failure a listed level shows for `failure`. */
 export function failureLine(t: TranslateNS<'sidebarFiles'>, failure: RemoteFailure): string {
   switch (failure.code) {
     case 'workspace-file/not-found': return t('error.notFound')
     case 'workspace-file/outside-workspace': return t('error.outsideWorkspace')
     case 'workspace-file/not-directory': return t('error.notDirectory')
+    // The Host answered, but exports no such endpoint: a build problem, not a
+    // directory this reader may not see.
+    case 'gateway/invocation-unavailable':
+    case 'gateway/method-unavailable': return t('error.serviceMissing')
     // Carrier and unclassified host failures reach the reader as themselves:
     // this tree knows nothing useful to add to a transport-level message.
     default: return t('error.unavailable', { message: failure.message })

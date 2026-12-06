@@ -103,7 +103,15 @@ export function AgentPresetSection({
       <h2 className={css.title}>{t('nav')}</h2>
       <p className={css.intro}>{t(state.status === 'ready' && state.rows.length === 0 ? 'emptyRoster' : 'sectionIntro')}</p>
     </div>
-    {state.error === null ? null : <p className={css.error} role="alert">{state.error}</p>}
+    {state.status !== 'unavailable' ? null : (
+      // The Host declared the capability unavailable, so there is nothing to call here: the
+      // placeholder is the whole surface, and the gateway's own sentence stays as its detail.
+      <div className={css.unavailable} role="status" data-agent-preset-unavailable>
+        <p className={css.unavailableTitle}>{t('capabilityUnavailable')}</p>
+        {state.error === null ? null : <p className={css.unavailableDetail}>{state.error}</p>}
+      </div>
+    )}
+    {state.status === 'unavailable' || state.error === null ? null : <p className={css.error} role="alert">{state.error}</p>}
     {([true, false] as const).map((builtIn) => {
       const rows = state.rows.filter(row => isBuiltInPreset(row) === builtIn
         && (developerTools || !requiresCodingTools(row)))

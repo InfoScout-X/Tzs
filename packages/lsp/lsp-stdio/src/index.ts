@@ -22,11 +22,14 @@ import type {
 } from '@tzs/lsp'
 import { MAX_TIMER_DELAY_MS } from '@tzs/timeout'
 import { abortable, abortError } from './abort.ts'
+import { followDefinitionAlias } from './alias.ts'
 import { canonicalizeWorkspace, readHostSource } from './host.ts'
 import type { HostWorkspace } from './host.ts'
 import { LspInstance } from './instance.ts'
 import type { ConnectionSpawner } from './connection.ts'
 import type { InstanceSpec } from './instance.ts'
+import { collectWarmupDocuments } from './warmup.ts'
+import type { WarmDocument } from './warmup.ts'
 import { brandString } from '@tzs/brand'
 
 export {
@@ -247,6 +250,8 @@ class LocalLspProvider implements LspProvider {
   private readonly instances = new Map<WorkspaceKey, LspInstance>()
   /** One complete source-read→open→query→close serialization tail per canonical workspace. */
   private readonly queues = new Map<WorkspaceKey, Promise<void>>()
+  /** One bounded project warm-up per canonical workspace, reused by replacement instances. */
+  private readonly warmups = new Map<WorkspaceKey, Promise<readonly WarmDocument[]>>()
   /** Workspace canonicalizations that have not entered a provider-owned queue yet. */
   private readonly workspaceLookups = new Set<Promise<void>>()
   private readonly lifetime = new AbortController()
@@ -309,6 +314,9 @@ class LocalLspProvider implements LspProvider {
       let instance = this.instanceFor(workspaceKey, workspace)
       let canRetryTransport = true
       for (;;) {
+        // Warm the project before the first query so tsserver can answer cross-file references
+        // immediately; a warm-up problem must never fail the query.
+        await instance.warm(await this.warmupDocuments(workspaceKey, workspace))
         const [queryOutcome] = await Promise.allSettled([
           instance.query(request, source, querySignal),
         ])
@@ -324,7 +332,9 @@ class LocalLspProvider implements LspProvider {
           }
           throw teardownOutcome.reason
         }
-        if (queryOutcome.status === 'fulfilled') return queryOutcome.value
+        if (queryOutcome.status === 'fulfilled') {
+          return await this.withAliasFollow(workspace, request, queryOutcome.value, querySignal)
+        }
         // A selected child can have died while idle or fail during the next write. Queries are
         // read-only, so replace that transport once and retry transparently after clean disposal.
         if (!canRetryTransport || !instance.isTransportFailure(queryOutcome.reason)) {
@@ -335,6 +345,38 @@ class LocalLspProvider implements LspProvider {
         instance = this.instanceFor(workspaceKey, workspace)
       }
     })
+  }
+
+  /** One bounded project warm-up per workspace, reused when a transport replacement spawns a new instance. */
+  private warmupDocuments(workspaceKey: WorkspaceKey, workspace: HostWorkspace): Promise<readonly WarmDocument[]> {
+    let pending = this.warmups.get(workspaceKey)
+    if (pending === undefined) {
+      pending = collectWarmupDocuments(
+        this.fs,
+        workspace,
+        this.extensionToLanguage,
+        this.config.maxDocumentBytes,
+        this.lifetime.signal,
+      ).catch(() => [])
+      this.warmups.set(workspaceKey, pending)
+    }
+    return pending
+  }
+
+  /** Route a definition that landed on an import binding to the declaration it names. */
+  private async withAliasFollow(
+    workspace: HostWorkspace,
+    request: LspProviderQuery,
+    result: LspQueryResult,
+    signal: AbortSignal,
+  ): Promise<LspQueryResult> {
+    if (request.operation !== 'goToDefinition' || result.kind !== 'locations') return result
+    try {
+      return await followDefinitionAlias(this.fs, workspace, result, this.config.maxDocumentBytes, signal)
+    } catch {
+      // Fail open: an unreachable target keeps the server's own answer.
+      return result
+    }
   }
 
   /** Serialize one complete query lifecycle for a canonical workspace. */
@@ -399,6 +441,7 @@ class LocalLspProvider implements LspProvider {
     ])
     this.queues.clear()
     this.workspaceLookups.clear()
+    this.warmups.clear()
     throwTeardownFailures(results, 'lsp-stdio instance teardown failed')
   }
 }

@@ -51,3 +51,30 @@ export {
   type PresetBridgeOptions,
   type PresetBridgeResult,
 } from './bridge.ts'
+
+export {
+  McpLifecycle,
+  McpLifecycleError,
+  mcpConfigHash,
+  type McpCallResult,
+  type McpConnectResult,
+  type McpConnectionState,
+  type McpConnectorConfig,
+  type McpDisconnectResult,
+  type McpLifecycleErrorCode,
+  type McpLifecycleOptions,
+  type McpServerDiagnostics,
+  type McpServerView,
+  type McpStoppedCall,
+  type McpToolListResult,
+  type McpToolView,
+} from './lifecycle.ts'
+
+export {
+  MCP_PROTOCOL_VERSION,
+  McpTransportError,
+  type McpTransport,
+  type McpTransportCloseResult,
+  type HttpTransportOptions,
+  type StdioTransportOptions,
+} from './transport.ts'

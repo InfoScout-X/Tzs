@@ -15,6 +15,7 @@ import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import {
   ApiError,
+  DeliveryContract,
   FindingListQuery,
   InterventionDecideRequest,
   MemorySearchQuery,
@@ -35,10 +36,11 @@ import {
   type StageFilter,
   type TicketDecideRequestValue,
   type TicketDecideResponse,
+  type TicketDetail,
   type TicketInputRequestValue,
   type TicketListQueryValue,
+  type TicketModelSnapshotView,
   type TicketStopRequestValue,
-  type TriggerRequestValue,
 } from '@tzs/contracts'
 import type { CommandContext, Engine, InterventionDecideOptions, TriggerInput } from '@tzs/core'
 import { computeModelContextProfile, type LlmProviderAdapter, type ModelDescriptor } from '@tzs/llm'
@@ -61,7 +63,15 @@ import type {
   DirectChatPort,
   DirectMessageDelivery,
   DirectSessionEventView,
+  McpConnectRequest,
+  McpConnectResultView,
+  McpDisconnectRequest,
+  McpDisconnectResultView,
   McpServerConfigView,
+  McpServerDiagnosticsView,
+  McpToolCallRequest,
+  McpToolCallResultView,
+  McpToolListView,
   PermissionPreset,
   UpdateDirectSessionRequest,
   UpdateUserPreferencesRequest,
@@ -72,7 +82,7 @@ import type {
 /** The read model the routes ask, narrowed to what they actually call. */
 export interface ApiQueries {
   listTickets(query: { stage?: StageFilter; cursor?: string; limit?: number }): unknown
-  ticketDetail(ticketId: string): unknown
+  ticketDetail(ticketId: string): TicketDetail
   stageOf(ticketId: string): unknown
   listFindings(query: FindingListQueryValue): unknown
   health(): unknown
@@ -194,6 +204,18 @@ export interface LlmManagementPort {
   setDefaultModel?(
     input: LlmDefaultSelection,
   ): Promise<LlmDefaultSelection> | LlmDefaultSelection
+  /** Read the SuperAgent default model, which is independent of Direct Chat's default. */
+  getSuperAgentDefaultModel?(): Promise<SuperAgentDefaultModelView> | SuperAgentDefaultModelView
+  /** Persist the SuperAgent default model; only new tickets are affected. */
+  setSuperAgentDefaultModel?(
+    input: LlmDefaultSelection,
+  ): Promise<SuperAgentDefaultModelView> | SuperAgentDefaultModelView
+}
+
+/** SuperAgent default model plus where the value came from (`§6.2 modelBinding.source`). */
+export interface SuperAgentDefaultModelView {
+  readonly model: LlmDefaultSelection | null
+  readonly source: 'superagent_default' | 'legacy_default' | 'unset'
 }
 
 /** One persisted workspace directory entry returned by `/api/v1/workspaces`. */
@@ -353,6 +375,14 @@ export interface ContextHealthPort {
   contextHealth(): Promise<ContextHealthView> | ContextHealthView
 }
 
+/** Query accepted by `GET /skills`; mirrors the Desktop Host skill catalog view. */
+export interface SkillCatalogQueryView {
+  readonly source?: string
+  readonly includeErrors?: boolean
+  readonly cursor?: string
+  readonly limit?: number
+}
+
 /** Optional workbench management port (plugins, skills, MCP presets). */
 export interface WorkbenchManagementPort {
   listPlugins(): Promise<readonly PluginSummaryView[]> | readonly PluginSummaryView[]
@@ -365,12 +395,29 @@ export interface WorkbenchManagementPort {
     generation?: string,
   ): Promise<PluginSummaryView> | PluginSummaryView
   listSkills?(): readonly Readonly<Record<string, unknown>>[]
+  /**
+   * Skill catalog page with per-source counts and diagnostics (`§7.4`).
+   * Hosts that only implement `listSkills` keep the flat `{ items }` shape.
+   */
+  listSkillCatalog?(query: SkillCatalogQueryView): unknown
   listMcpPresets?(): readonly Readonly<Record<string, unknown>>[]
   getPreferences?(): UserPreferencesView
   updatePreferences?(patch: UpdateUserPreferencesRequest): UserPreferencesView
   listMcpServers?(): readonly McpServerConfigView[]
-  upsertMcpServer?(input: UpsertMcpServerRequest): McpServerConfigView
-  removeMcpServer?(name: string): { readonly deleted: true; readonly name: string }
+  upsertMcpServer?(input: UpsertMcpServerRequest): McpServerConfigView | Promise<McpServerConfigView>
+  removeMcpServer?(name: string): { readonly deleted: true; readonly name: string } | Promise<{ readonly deleted: true; readonly name: string }>
+  /** `PUT /mcp/servers/:id/config`; the caller owns revision bumps and old-generation retirement. */
+  putMcpServerConfig?(serverId: string, input: UpsertMcpServerRequest): McpServerConfigView | Promise<McpServerConfigView>
+  /** `POST /mcp/servers/:id/connect`; idempotent for the same `configHash`. */
+  connectMcpServer?(serverId: string, input: McpConnectRequest): Promise<McpConnectResultView>
+  /** `GET /mcp/servers/:id/tools`. */
+  listMcpTools?(serverId: string): Promise<McpToolListView>
+  /** `POST /mcp/servers/:id/tools/:tool/call`. */
+  callMcpTool?(serverId: string, toolName: string, input: McpToolCallRequest): Promise<McpToolCallResultView>
+  /** `POST /mcp/servers/:id/disconnect`. */
+  disconnectMcpServer?(serverId: string, input: McpDisconnectRequest): Promise<McpDisconnectResultView>
+  /** `GET /mcp/servers/:id/diagnostics`. */
+  mcpDiagnostics?(serverId: string): McpServerDiagnosticsView
 }
 
 /** One persisted/streamed Coding Agent run event delivered over run-log and SSE. */
@@ -398,6 +445,10 @@ export interface TicketExecutionBindingView {
 export interface TaskRuntimePort {
   /** Validate and canonicalize an existing workspace directory before `engine.intake()`. */
   validateWorkspaceDir(workspaceDir: string): Promise<string>
+  /** Resolve the canonical quota key without changing the bound working directory. */
+  resolveWorkspaceRepo?(workspaceDir: string): Promise<string>
+  /** A locally configured allowlist, not a request-supplied actor identity. */
+  allowsAutomationSource?(source: string): boolean
   /** Synchronously bind workspace + model config to `ticketId` immediately after `engine.intake()`. */
   bindTicketExecution(input: {
     readonly ticketId: string
@@ -407,6 +458,8 @@ export interface TaskRuntimePort {
     readonly reasoningEffort?: string
     readonly maxSteps?: number
   }): TicketExecutionBindingView
+  /** Read the immutable model snapshot bound when `ticketId` was created, if one exists. */
+  getTicketModelSnapshot?(ticketId: string): TicketModelSnapshotView | undefined
   /** Read execution config, persisted run events, and read-only git diff snapshot for `ticketId`. */
   getTicketRunLog(
     ticketId: string,
@@ -447,6 +500,10 @@ export interface CreateLlmManagementPortOptions {
   readonly importExistingPools?: () => Promise<Readonly<Record<string, unknown>>>
   readonly getDefaultModel?: () => Promise<LlmDefaultSelection | undefined> | LlmDefaultSelection | undefined
   readonly setDefaultModel?: (input: LlmDefaultSelection) => Promise<LlmDefaultSelection> | LlmDefaultSelection
+  readonly getSuperAgentDefaultModel?: () => Promise<SuperAgentDefaultModelView> | SuperAgentDefaultModelView
+  readonly setSuperAgentDefaultModel?: (
+    input: LlmDefaultSelection,
+  ) => Promise<SuperAgentDefaultModelView> | SuperAgentDefaultModelView
 }
 
 const POOL_HOST_PATH_FIELDS: ReadonlySet<string> = new Set([
@@ -542,10 +599,23 @@ export function createLlmManagementPort(
       : { importExistingPools: options.importExistingPools }),
     ...(options?.getDefaultModel === undefined ? {} : { getDefaultModel: options.getDefaultModel }),
     ...(options?.setDefaultModel === undefined ? {} : { setDefaultModel: options.setDefaultModel }),
+    ...(options?.getSuperAgentDefaultModel === undefined
+      ? {}
+      : { getSuperAgentDefaultModel: options.getSuperAgentDefaultModel }),
+    ...(options?.setSuperAgentDefaultModel === undefined
+      ? {}
+      : { setSuperAgentDefaultModel: options.setSuperAgentDefaultModel }),
   }
 }
 
 /** What the routes need from the process around them. */
+/** Adapter for the durable desktop Schedule service; HTTP owns authentication and body limits. */
+export interface ScheduleManagementPort {
+  list(query: URLSearchParams): Promise<unknown>
+  create(body: unknown): Promise<unknown>
+  action(id: string, action: 'edit' | 'delete' | 'pause' | 'resume' | 'run-now' | 'runs', body: unknown, query: URLSearchParams): Promise<unknown>
+}
+
 export interface ApiDeps {
   /** The single writer (`§3.7`), narrowed to the commands the wire may issue. */
   readonly engine: Pick<
@@ -584,7 +654,10 @@ export interface ApiDeps {
   readonly onTicketStopped?: (ticketId: string) => Promise<void> | void
   /** Optional §6.2 Direct Chat, Attachment, PTY, Browser, LSP, and Schedule port. */
   readonly directChat?: DirectChatPort
+  readonly schedule?: ScheduleManagementPort
   readonly v03?: V03ManagementPort
+  /** Optional `§14.2/G1` readiness report; absent means `/capabilities` answers `503`. */
+  readonly capabilities?: () => unknown
 }
 
 /** A route's answer, before it becomes HTTP. */
@@ -695,6 +768,20 @@ function idempotencyKeyOf(
   const value = Array.isArray(header) ? header[0] : header
   if (value !== undefined && value !== '') return value
   return inBody
+}
+
+/** Read one non-empty string field from an already-parsed request body. */
+function stringField(source: Readonly<Record<string, unknown>>, field: string): string | undefined {
+  const value = source[field]
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
+}
+
+/** Read a `string → string` map, dropping non-string entries; empty maps are omitted. */
+function stringRecord(value: unknown): Record<string, string> | undefined {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter((entry): entry is [string, string] => typeof entry[1] === 'string')
+  return entries.length === 0 ? undefined : Object.fromEntries(entries)
 }
 
 /**
@@ -1271,11 +1358,37 @@ export class Api {
         if (third !== undefined && fourth === undefined && call.method === 'DELETE') {
           return this.removeMcpServer(call, safeDecodeSegment(third, 'name'))
         }
+        if (third !== undefined) {
+          // 35 号方案 §7.4: configuration, connection, listing, calling, disconnect, diagnostics.
+          const serverId = safeDecodeSegment(third, 'name')
+          if (fourth === 'config' && fifth === undefined && call.method === 'PUT') {
+            return this.putMcpServerConfig(call, serverId)
+          }
+          if (fourth === 'connect' && fifth === undefined && call.method === 'POST') {
+            return this.connectMcpServer(call, serverId)
+          }
+          if (fourth === 'disconnect' && fifth === undefined && call.method === 'POST') {
+            return this.disconnectMcpServer(call, serverId)
+          }
+          if (fourth === 'tools' && fifth === undefined && call.method === 'GET') {
+            return this.listMcpTools(call, serverId)
+          }
+          if (fourth === 'tools' && fifth !== undefined && call.segments.length === 6 && call.method === 'POST') {
+            return this.callMcpTool(call, serverId, safeDecodeSegment(fifth, 'toolName'))
+          }
+          if (fourth === 'diagnostics' && fifth === undefined && call.method === 'GET') {
+            return this.mcpDiagnostics(call, serverId)
+          }
+        }
       }
     }
     if (first === 'preferences' && second === undefined) {
       if (call.method === 'GET') return this.getPreferences(call)
       if (call.method === 'PUT') return this.updatePreferences(call)
+    }
+    if (first === 'settings' && second === 'superagent-model' && third === undefined) {
+      if (call.method === 'GET') return this.getSuperAgentModel(call)
+      if (call.method === 'PUT') return this.setSuperAgentModel(call)
     }
     if (first === 'llm') {
       if (call.method === 'GET') {
@@ -1352,6 +1465,15 @@ export class Api {
       if (second !== undefined && third === 'messages' && fourth === undefined && call.method === 'POST') {
         return this.sendDirectMessage(call, safeDecodeSegment(second, 'sessionId'))
       }
+      if (second !== undefined && third === 'goal-plan-todo' && fourth === undefined && call.method === 'GET') {
+        requirePrincipal(call, HUMAN_PRINCIPALS)
+        const directChat = this.requireDirectChat()
+        if (directChat.readGoalPlanTodo === undefined) throw new ApiError('not-found')
+        return { status: 200, body: directChat.readGoalPlanTodo(safeDecodeSegment(second, 'sessionId')) }
+      }
+      if (second !== undefined && third === 'plan' && fourth === 'decide' && fifth === undefined && call.method === 'POST') {
+        return this.decideDirectPlan(call, safeDecodeSegment(second, 'sessionId'))
+      }
       if (second !== undefined && third === 'interactions' && fourth === undefined && call.method === 'GET') {
         requirePrincipal(call, HUMAN_PRINCIPALS)
         const directChat = this.requireDirectChat()
@@ -1405,6 +1527,37 @@ export class Api {
     if (first === 'lsp' && second === 'status' && third === undefined && call.method === 'GET') {
       return this.getLspStatus(call)
     }
+    if (first === 'schedules' && this.deps.schedule !== undefined) {
+      const schedule = this.deps.schedule
+      if (second === undefined && call.method === 'GET') {
+        requirePrincipal(call, TICKET_READ_PRINCIPALS)
+        return { status: 200, body: await schedule.list(call.query) }
+      }
+      if (second === undefined && call.method === 'POST') {
+        requirePrincipal(call, HUMAN_PRINCIPALS)
+        return { status: 201, body: await schedule.create(await this.body(call)) }
+      }
+      if (second !== undefined && fourth === undefined) {
+        const id = safeDecodeSegment(second, 'scheduleId')
+        if (third === 'runs' && call.method === 'GET') {
+          requirePrincipal(call, TICKET_READ_PRINCIPALS)
+          return { status: 200, body: await schedule.action(id, 'runs', undefined, call.query) }
+        }
+        if (third === undefined && call.method === 'PATCH') {
+          requirePrincipal(call, HUMAN_PRINCIPALS)
+          return { status: 200, body: await schedule.action(id, 'edit', await this.body(call), call.query) }
+        }
+        if (third === undefined && call.method === 'DELETE') {
+          requirePrincipal(call, HUMAN_PRINCIPALS)
+          return { status: 200, body: await schedule.action(id, 'delete', undefined, call.query) }
+        }
+        if ((third === 'pause' || third === 'resume' || third === 'run-now') && call.method === 'POST') {
+          requirePrincipal(call, HUMAN_PRINCIPALS)
+          return { status: 200, body: await schedule.action(id, third, await this.body(call), call.query) }
+        }
+      }
+      throw new ApiError('not-found', 'Schedule endpoint not found')
+    }
     if (first === 'schedules') {
       if (second === undefined && call.method === 'GET') return this.listSchedules(call)
       if (second === undefined && call.method === 'POST') return this.createSchedule(call)
@@ -1418,15 +1571,41 @@ export class Api {
     if (first === 'state' && second === undefined && call.method === 'GET') {
       return { status: 200, body: this.deps.queries.state() }
     }
+    if (first === 'capabilities' && second === undefined && call.method === 'GET') {
+      // Readiness is owned by the composition that mounts the Remotes; this route only
+      // carries its live report so a page can tell "not mounted" from "not permitted".
+      if (this.deps.capabilities === undefined) {
+        throw new ApiError('capability-report-unavailable', 'Capability reporting is not wired on this host')
+      }
+      return { status: 200, body: this.deps.capabilities() }
+    }
     throw new ApiError('not-found', `no route for ${call.method} ${call.segments.join('/')}`)
   }
 
   // ----------------------------------------------------------------- writes
 
   /** `§8.1 POST /triggers`. */
+  private workerOrigin(principal: Principal, automation: boolean, source: unknown): string | undefined {
+    if (source === undefined) return automation ? 'automation:' + principal : undefined
+    if (!automation || typeof source !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,63}$/u.test(source)) {
+      throw new ApiError('invalid-params', 'automationSource requires automation and a valid source name', { field: 'automationSource' })
+    }
+    if (this.deps.taskRuntime?.allowsAutomationSource?.(source) !== true) {
+      throw new ApiError('unauthorized', 'Automation source is not enabled on this Host')
+    }
+    return 'automation:' + principal + ':' + source
+  }
+
   private async createTrigger(call: Call): Promise<Reply> {
     requirePrincipal(call, HUMAN_PRINCIPALS)
-    const body = parseRequest<TriggerRequestValue>(TriggerRequest, await this.body(call))
+    const body = parseRequest(TriggerRequest.extend({ deliveryContract: DeliveryContract.optional() }), await this.body(call))
+    if (body.automation === true && body.workspaceDir === undefined) {
+      throw new ApiError('invalid-params', 'Automation requires a bound workspace', { field: 'workspaceDir' })
+    }
+    const workerOrigin = this.workerOrigin(call.principal, body.automation === true, body.automationSource)
+    const taskRuntime = body.workspaceDir === undefined ? undefined : this.requireTaskRuntime()
+    const workspaceDir = body.workspaceDir === undefined ? undefined : await taskRuntime?.validateWorkspaceDir(body.workspaceDir)
+    const workerRepo = workspaceDir === undefined ? undefined : await taskRuntime?.resolveWorkspaceRepo?.(workspaceDir)
     const trigger: TriggerInput = {
       source: body.source,
       thread: body.thread,
@@ -1436,14 +1615,25 @@ export class Api {
       // person in the chat, not the token holder who opened the connection — and the token
       // holder is who the audit trail needs to name.
       actor: { source: 'local', id: call.principal },
-      human: true,
+      human: body.automation !== true,
       addressed: 'direct',
-      ...(body.sender === undefined ? {} : { meta: { sender: body.sender } }),
+      ...(workspaceDir === undefined ? {} : { workspaceDir }),
+      ...(body.sender === undefined && workerRepo === undefined && workerOrigin === undefined ? {} : { meta: {
+        ...(body.sender === undefined ? {} : { sender: body.sender }),
+        ...(workerRepo === undefined ? {} : { workerRepo }),
+        ...(workerOrigin === undefined ? {} : { workerOrigin }),
+      } }),
+      ...(body.deliveryContract === undefined ? {} : { deliveryContract: body.deliveryContract }),
     }
     const result = this.deps.engine.intake(
       trigger,
       commandFor(call, idempotencyKeyOf(call.request, body.idempotencyKey)),
     )
+    if (result.ticketId !== undefined && workspaceDir !== undefined && taskRuntime !== undefined) {
+      const bound = this.deps.engine.ticket(result.ticketId).execution?.directory
+      if (bound !== workspaceDir) throw new ApiError('conflict', 'Trigger already has a different workspace binding')
+      taskRuntime.bindTicketExecution({ ticketId: result.ticketId, workspaceDir })
+    }
     return {
       status: 202,
       body: {
@@ -1758,7 +1948,16 @@ export class Api {
   /** `§8.3 GET /tickets/{id}`. */
   private ticketDetail(call: Call, ticketId: string): Reply {
     requirePrincipal(call, TICKET_READ_PRINCIPALS)
-    return { status: 200, body: this.deps.queries.ticketDetail(ticketId) }
+    const detail = this.deps.queries.ticketDetail(ticketId)
+    // The snapshot lives in the worker's run store, not the orchestrator row, so the host
+    // overlays it here. Record-projected snapshots (above) remain for rows that carry one.
+    const snapshot = this.deps.taskRuntime?.getTicketModelSnapshot?.(ticketId)
+    return {
+      status: 200,
+      body: snapshot === undefined
+        ? detail
+        : { ...detail, execution: { ...(detail.execution ?? {}), modelSnapshot: snapshot } },
+    }
   }
 
   /** `§8.7 GET /watchdog/findings`. */
@@ -1875,7 +2074,13 @@ export class Api {
       ? Math.min(100, obj['maxSteps'])
       : undefined
 
+    if (obj['automation'] !== undefined && typeof obj['automation'] !== 'boolean') {
+      throw new ApiError('invalid-params', 'automation must be a boolean', { field: 'automation' })
+    }
+    const automation = obj['automation'] === true
+    const workerOrigin = this.workerOrigin(call.principal, automation, obj['automationSource'])
     const canonicalWorkspace = await taskRuntime.validateWorkspaceDir(workspaceDirRaw)
+    const workerRepo = await taskRuntime.resolveWorkspaceRepo?.(canonicalWorkspace)
     const thread = typeof obj['thread'] === 'string' && obj['thread'].trim().length > 0
       ? obj['thread'].trim()
       : `workspace:${randomUUID()}`
@@ -1883,6 +2088,7 @@ export class Api {
       ? obj['externalId'].trim()
       : `task-${randomUUID()}`
     const inBodyKey = typeof obj['idempotencyKey'] === 'string' ? obj['idempotencyKey'] : undefined
+    const deliveryContract = parseRequest(DeliveryContract.optional(), obj['deliveryContract'])
 
     const result = this.deps.engine.intake(
       {
@@ -1890,15 +2096,25 @@ export class Api {
         thread,
         externalId,
         text,
+        ...(deliveryContract === undefined ? {} : { deliveryContract }),
         actor: { source: 'local', id: call.principal },
-        human: true,
+        // Only an authenticated root/admin may opt out of human admission. The
+        // automation origin is derived from this principal, never from request metadata.
+        human: !automation,
         addressed: 'direct',
+        workspaceDir: canonicalWorkspace,
+        ...(workerRepo === undefined && workerOrigin === undefined ? {} : { meta: {
+          ...(workerRepo === undefined ? {} : { workerRepo }),
+          ...(workerOrigin === undefined ? {} : { workerOrigin }),
+        } }),
       },
       commandFor(call, idempotencyKeyOf(call.request, inBodyKey)),
     )
 
     let execution: TicketExecutionBindingView | undefined
     if (result.ticketId !== undefined) {
+      const bound = this.deps.engine.ticket(result.ticketId).execution?.directory
+      if (bound !== canonicalWorkspace) throw new ApiError('conflict', 'Task already has a different workspace binding')
       execution = taskRuntime.bindTicketExecution({
         ticketId: result.ticketId,
         workspaceDir: canonicalWorkspace,
@@ -2074,6 +2290,49 @@ export class Api {
     return { status: 200, body: { defaults: saved } }
   }
 
+  /** `GET /settings/superagent-model`. */
+  private async getSuperAgentModel(call: Call): Promise<Reply> {
+    requirePrincipal(call, TICKET_READ_PRINCIPALS)
+    const llm = this.requireLlm()
+    if (llm.getSuperAgentDefaultModel === undefined) {
+      throw new ApiError('internal', 'SuperAgent default model persistence is not configured on this host')
+    }
+    return { status: 200, body: await llm.getSuperAgentDefaultModel() }
+  }
+
+  /** `PUT /settings/superagent-model`; affects tickets created afterwards only. */
+  private async setSuperAgentModel(call: Call): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    const llm = this.requireLlm()
+    if (llm.setSuperAgentDefaultModel === undefined) {
+      throw new ApiError('internal', 'SuperAgent default model persistence is not configured on this host')
+    }
+    const raw = await this.body(call)
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new ApiError('invalid-params', 'Request body must be a JSON object', { field: 'body' })
+    }
+    const obj = raw as Record<string, unknown>
+    const provider = typeof obj['provider'] === 'string' ? obj['provider'].trim() : ''
+    const modelId = typeof obj['modelId'] === 'string' ? obj['modelId'].trim() : ''
+    const reasoningEffort = typeof obj['reasoningEffort'] === 'string' && obj['reasoningEffort'].trim().length > 0
+      ? obj['reasoningEffort'].trim()
+      : undefined
+    if (provider.length === 0 || modelId.length === 0) {
+      throw new ApiError('invalid-params', 'provider and modelId must be non-empty strings', {
+        field: provider.length === 0 ? 'provider' : 'modelId',
+      })
+    }
+    if (llm.resolveModel(provider, modelId) === undefined) {
+      throw new ApiError('not-found', `LLM model "${modelId}" was not found on provider "${provider}"`)
+    }
+    const saved = await llm.setSuperAgentDefaultModel({
+      provider,
+      modelId,
+      ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+    })
+    return { status: 200, body: saved }
+  }
+
   /** `GET /tickets/bindings`. */
   private listTicketBindings(call: Call): Reply {
     requirePrincipal(call, TICKET_READ_PRINCIPALS)
@@ -2238,11 +2497,46 @@ export class Api {
     return { status: 200, body: updated }
   }
 
-  /** `GET /skills`. */
+  /** `GET /skills`: catalog page, or the flat legacy list for hosts without a catalog. */
   private listSkills(call: Call): Reply {
     requirePrincipal(call, TICKET_READ_PRINCIPALS)
+    const source = call.query.get('source')?.trim()
+    const rawIncludeErrors = call.query.get('includeErrors')
+    let includeErrors: boolean | undefined
+    if (rawIncludeErrors !== null) {
+      const normalized = rawIncludeErrors.trim().toLowerCase()
+      if (normalized !== 'true' && normalized !== 'false') {
+        throw new ApiError('invalid-params', "includeErrors must be 'true' or 'false'", { field: 'includeErrors' })
+      }
+      includeErrors = normalized === 'true'
+    }
+    const cursor = call.query.get('cursor')?.trim()
+    const rawLimit = call.query.get('limit')
+    let limit: number | undefined
+    if (rawLimit !== null && rawLimit.trim().length > 0) {
+      const parsed = Number(rawLimit.trim())
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 200) {
+        throw new ApiError('invalid-params', 'limit must be an integer between 1 and 200', { field: 'limit' })
+      }
+      limit = parsed
+    }
+    const query: SkillCatalogQueryView = {
+      ...(source === undefined || source.length === 0 ? {} : { source }),
+      ...(includeErrors === undefined ? {} : { includeErrors }),
+      ...(cursor === undefined || cursor.length === 0 ? {} : { cursor }),
+      ...(limit === undefined ? {} : { limit }),
+    }
+    try {
+      const page = this.deps.workbench?.listSkillCatalog?.(query)
+      if (page !== undefined) return { status: 200, body: page }
+    } catch (error) {
+      if (error instanceof Error && error.name === 'SkillCatalogCursorError') {
+        throw new ApiError('invalid-params', error.message, { field: 'cursor' })
+      }
+      throw error
+    }
     const items = this.deps.workbench?.listSkills?.() ?? []
-    return { status: 200, body: { items } }
+    return { status: 200, body: { skills: items, items, sources: [], diagnostics: [], nextCursor: null, total: items.length } }
   }
 
   /** `GET /mcp`. */
@@ -2330,14 +2624,139 @@ export class Api {
     if (this.deps.workbench?.upsertMcpServer === undefined) {
       throw new ApiError('internal', 'MCP server persistence is not configured on this host')
     }
+    const created = await this.deps.workbench.upsertMcpServer(this.parseMcpServerPayload(await this.body(call)))
+    return { status: 201, body: created }
+  }
+
+  /** `DELETE /mcp/servers/:name`. */
+  private async removeMcpServer(call: Call, name: string): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    if (this.deps.workbench?.removeMcpServer === undefined) {
+      throw new ApiError('internal', 'MCP server persistence is not configured on this host')
+    }
+    return { status: 200, body: await this.deps.workbench.removeMcpServer(name) }
+  }
+
+  /** `PUT /mcp/servers/:name/config` (35 号方案 §7.4). */
+  private async putMcpServerConfig(call: Call, name: string): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    if (this.deps.workbench?.putMcpServerConfig === undefined) {
+      throw new ApiError('internal', 'MCP server persistence is not configured on this host')
+    }
+    return {
+      status: 200,
+      body: await this.deps.workbench.putMcpServerConfig(name, this.parseMcpServerPayload(await this.body(call), name)),
+    }
+  }
+
+  /** `POST /mcp/servers/:name/connect`. */
+  private async connectMcpServer(call: Call, serverId: string): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    if (this.deps.workbench?.connectMcpServer === undefined) {
+      throw new ApiError('internal', 'MCP lifecycle is not configured on this host')
+    }
+    const body = await this.objectBody(call)
+    const clientRequestId = idempotencyKeyOf(call.request, stringField(body, 'clientRequestId'))
+    if (clientRequestId === undefined || clientRequestId.trim() === '') {
+      throw new ApiError('invalid-params', 'clientRequestId (or Idempotency-Key) is required to connect an MCP server', { field: 'clientRequestId' })
+    }
+    const configHash = stringField(body, 'configHash')
+    return {
+      status: 200,
+      body: await this.deps.workbench.connectMcpServer(serverId, {
+        clientRequestId: clientRequestId.trim(),
+        ...configHash === undefined ? {} : { configHash },
+      }),
+    }
+  }
+
+  /** `POST /mcp/servers/:name/disconnect`. */
+  private async disconnectMcpServer(call: Call, serverId: string): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    if (this.deps.workbench?.disconnectMcpServer === undefined) {
+      throw new ApiError('internal', 'MCP lifecycle is not configured on this host')
+    }
+    const body = await this.objectBody(call)
+    const reason = stringField(body, 'reason')
+    return {
+      status: 200,
+      body: await this.deps.workbench.disconnectMcpServer(serverId, reason === undefined ? {} : { reason }),
+    }
+  }
+
+  /** `GET /mcp/servers/:name/tools`. */
+  private async listMcpTools(call: Call, serverId: string): Promise<Reply> {
+    requirePrincipal(call, TICKET_READ_PRINCIPALS)
+    if (this.deps.workbench?.listMcpTools === undefined) {
+      throw new ApiError('internal', 'MCP lifecycle is not configured on this host')
+    }
+    return { status: 200, body: await this.deps.workbench.listMcpTools(serverId) }
+  }
+
+  /** `POST /mcp/servers/:name/tools/:tool/call`. */
+  private async callMcpTool(call: Call, serverId: string, toolName: string): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    if (this.deps.workbench?.callMcpTool === undefined) {
+      throw new ApiError('internal', 'MCP lifecycle is not configured on this host')
+    }
+    const body = await this.objectBody(call)
+    const clientRequestId = idempotencyKeyOf(call.request, stringField(body, 'clientRequestId'))
+    if (clientRequestId === undefined || clientRequestId.trim() === '') {
+      throw new ApiError('invalid-params', 'clientRequestId (or Idempotency-Key) is required for an MCP tool call', { field: 'clientRequestId' })
+    }
+    const rawArgs = body['args']
+    if (rawArgs !== undefined && (typeof rawArgs !== 'object' || rawArgs === null || Array.isArray(rawArgs))) {
+      throw new ApiError('invalid-params', 'args must be a JSON object', { field: 'args' })
+    }
+    const timeoutMs = typeof body['timeoutMs'] === 'number' && Number.isFinite(body['timeoutMs']) ? body['timeoutMs'] : undefined
+    const generation = typeof body['generation'] === 'number' && Number.isFinite(body['generation']) ? body['generation'] : undefined
+    return {
+      status: 200,
+      body: await this.deps.workbench.callMcpTool(serverId, toolName, {
+        clientRequestId: clientRequestId.trim(),
+        ...rawArgs === undefined ? {} : { args: rawArgs as Readonly<Record<string, unknown>> },
+        ...body['confirm'] === true ? { confirm: true } : {},
+        ...timeoutMs === undefined ? {} : { timeoutMs },
+        ...generation === undefined ? {} : { generation },
+      }),
+    }
+  }
+
+  /** `GET /mcp/servers/:name/diagnostics`. */
+  private mcpDiagnostics(call: Call, serverId: string): Reply {
+    requirePrincipal(call, TICKET_READ_PRINCIPALS)
+    if (this.deps.workbench?.mcpDiagnostics === undefined) {
+      throw new ApiError('internal', 'MCP lifecycle is not configured on this host')
+    }
+    return { status: 200, body: this.deps.workbench.mcpDiagnostics(serverId) }
+  }
+
+  /** Parse a body that may legitimately be absent into a plain object. */
+  private async objectBody(call: Call): Promise<Record<string, unknown>> {
     const raw = await this.body(call)
+    if (raw === undefined) return {}
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new ApiError('invalid-params', 'Request body must be a JSON object', { field: 'body' })
+    }
+    return raw as Record<string, unknown>
+  }
+
+  /**
+   * Validate one MCP server payload. `nameOverride` lets `PUT .../config` bind the
+   * URL's server id so a body cannot rename the entry it is configuring.
+   */
+  private parseMcpServerPayload(raw: unknown, nameOverride?: string): UpsertMcpServerRequest {
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
       throw new ApiError('invalid-params', 'Request body must be a JSON object', { field: 'body' })
     }
     const obj = raw as Record<string, unknown>
-    const name = typeof obj['name'] === 'string' ? obj['name'].trim() : ''
+    const requested = typeof obj['name'] === 'string' ? obj['name'].trim() : ''
+    const name = nameOverride ?? requested
     if (!/^[A-Za-z0-9_-]{1,32}$/u.test(name)) {
       throw new ApiError('invalid-params', 'name must match [A-Za-z0-9_-]{1,32}', { field: 'name' })
+    }
+    if (nameOverride !== undefined && requested !== '' && requested !== nameOverride) {
+      throw new ApiError('invalid-params', 'name in the body must match the server id in the path', { field: 'name' })
     }
     const transport = obj['transport']
     if (transport !== 'stdio' && transport !== 'streamable-http') {
@@ -2354,21 +2773,11 @@ export class Api {
     const args = Array.isArray(obj['args'])
       ? obj['args'].filter((a): a is string => typeof a === 'string')
       : undefined
-    const env = obj['env'] !== null && typeof obj['env'] === 'object' && !Array.isArray(obj['env'])
-      ? Object.fromEntries(
-          Object.entries(obj['env'] as Record<string, unknown>)
-            .filter(([, v]) => typeof v === 'string')
-            .map(([k, v]) => [k, v as string]),
-        )
-      : undefined
-    const headers = obj['headers'] !== null && typeof obj['headers'] === 'object' && !Array.isArray(obj['headers'])
-      ? Object.fromEntries(
-          Object.entries(obj['headers'] as Record<string, unknown>)
-            .filter(([, v]) => typeof v === 'string')
-            .map(([k, v]) => [k, v as string]),
-        )
-      : undefined
-    const created = this.deps.workbench.upsertMcpServer({
+    const env = stringRecord(obj['env'])
+    const headers = stringRecord(obj['headers'])
+    const envRefs = stringRecord(obj['envRefs'])
+    const headerRefs = stringRecord(obj['headerRefs'])
+    return {
       name,
       transport,
       ...(command === undefined ? {} : { command }),
@@ -2376,21 +2785,13 @@ export class Api {
       ...(env === undefined ? {} : { env }),
       ...(url === undefined ? {} : { url }),
       ...(headers === undefined ? {} : { headers }),
+      ...(envRefs === undefined ? {} : { envRefs }),
+      ...(headerRefs === undefined ? {} : { headerRefs }),
       ...(typeof obj['enabled'] === 'boolean' ? { enabled: obj['enabled'] } : {}),
       ...(typeof obj['presetId'] === 'string' && obj['presetId'].trim().length > 0
         ? { presetId: obj['presetId'].trim() }
         : {}),
-    })
-    return { status: 201, body: created }
-  }
-
-  /** `DELETE /mcp/servers/:name`. */
-  private removeMcpServer(call: Call, name: string): Reply {
-    requirePrincipal(call, HUMAN_PRINCIPALS)
-    if (this.deps.workbench?.removeMcpServer === undefined) {
-      throw new ApiError('internal', 'MCP server persistence is not configured on this host')
     }
-    return { status: 200, body: this.deps.workbench.removeMcpServer(name) }
   }
 
   private requireLlm(): LlmManagementPort {
@@ -2472,6 +2873,38 @@ export class Api {
     return { status: 200, body: session }
   }
 
+  private async decideDirectPlan(call: Call, sessionId: string): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    const directChat = this.requireDirectChat()
+    if (directChat.decideGoalPlan === undefined) throw new ApiError('not-found')
+    const raw = await this.body(call)
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new ApiError('invalid-params', 'Plan decision must be a JSON object', { field: 'body' })
+    }
+    const { planId, decision, revision, note } = raw as Record<string, unknown>
+    if (Object.keys(raw).some(key => key !== 'planId' && key !== 'decision' && key !== 'revision' && key !== 'note')) {
+      throw new ApiError('invalid-params', 'Plan decision accepts only planId, decision, revision and note')
+    }
+    if (typeof planId !== 'string' || planId.trim() === '' || planId.length > 128) {
+      throw new ApiError('invalid-params', 'Invalid planId', { field: 'planId' })
+    }
+    if (decision !== 'approve' && decision !== 'reject' && decision !== 'revise') {
+      throw new ApiError('invalid-params', 'Invalid plan decision', { field: 'decision' })
+    }
+    if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 1) {
+      throw new ApiError('invalid-params', 'revision must be a positive integer', { field: 'revision' })
+    }
+    if (note !== undefined && (typeof note !== 'string' || note.length > 4096)) {
+      throw new ApiError('invalid-params', 'note must not exceed 4096 characters', { field: 'note' })
+    }
+    // The local Direct Chat owner is the root user; caller bodies cannot choose a role.
+    const actor = { id: call.principal, role: call.principal === 'admin' ? 'admin' : 'owner' } as const
+    return {
+      status: 200,
+      body: await directChat.decideGoalPlan(sessionId, { planId, decision, revision, ...(note === undefined ? {} : { note }) }, actor),
+    }
+  }
+
   private async updateDirectSession(call: Call, sessionId: string): Promise<Reply> {
     requirePrincipal(call, HUMAN_PRINCIPALS)
     const raw = await this.body(call)
@@ -2529,11 +2962,24 @@ export class Api {
     if (rawDelivery !== undefined && rawDelivery !== 'prompt' && rawDelivery !== 'steer' && rawDelivery !== 'followup') {
       throw new ApiError('invalid-params', 'delivery must be prompt, steer, or followup', { field: 'delivery' })
     }
+    const rawClientRequestId = obj['clientRequestId']
+    if (rawClientRequestId !== undefined && typeof rawClientRequestId !== 'string') {
+      throw new ApiError('invalid-params', 'clientRequestId must be a string', { field: 'clientRequestId' })
+    }
+    const clientRequestId = rawClientRequestId?.trim()
+    if (clientRequestId !== undefined && (clientRequestId.length === 0 || clientRequestId.length > 128)) {
+      throw new ApiError(
+        'invalid-params',
+        'clientRequestId must be non-empty and at most 128 characters',
+        { field: 'clientRequestId' },
+      )
+    }
     const res = await this.requireDirectChat().sendMessage(sessionId, {
       text,
       ...(rawDelivery === undefined ? {} : { delivery: rawDelivery as DirectMessageDelivery }),
       ...(attachments === undefined ? {} : { attachments }),
       ...(fileReferences === undefined ? {} : { fileReferences }),
+      ...(clientRequestId === undefined ? {} : { clientRequestId }),
     })
     return { status: 202, body: res }
   }

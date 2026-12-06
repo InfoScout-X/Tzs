@@ -3,12 +3,13 @@
  * listings, workspace-wide name and path search, and the
  * filesystem-observation change feed, exposed as `workspaceFiles`.
  *
- * File reads follow the composed filesystem's read access, including paths
- * outside the workspace. The selected Session's workspace root supplies the
- * base for relative paths, with the header directory and then the sandbox
- * policy root as fallbacks, not a read-containment restriction. Directory
- * listings, searches, and change observations remain workspace-scoped; a
- * search reports workspace-relative paths. File-kind checks and configured read caps apply to
+ * File reads stay inside the Session's workspace root: the composed filesystem
+ * supplies the bytes, while this service refuses a path whose resolved target
+ * leaves the root. The selected Session's workspace root also supplies the base
+ * for relative paths, with the header directory and then the sandbox policy
+ * root as fallbacks. Directory listings, searches, and directory change
+ * observations are workspace-scoped in the same way; a search reports
+ * workspace-relative paths. File-kind checks and configured read caps apply to
  * every preview; this service exposes no mutations.
  *
  * A page is cut from `streamText`, which decodes and rejects non-UTF-8 as it
@@ -30,7 +31,7 @@ import type {} from '@tzs/session'
 import type {} from '@tzs/session-persistence'
 import type {} from '@tzs/session-projection-cache'
 import type { SessionId } from '@tzs/session/types'
-import { Remote, RemoteError, TypertRemoteService, type TypertLookup } from '@tzs/typert-protocol'
+import { Remote, RemoteError, TypertRemoteService, remoteMethods, type TypertLookup } from '@tzs/typert-protocol'
 import type {} from '@tzs/working-directory'
 import { WorkspaceChangeFeed } from './changes.ts'
 import { searchWorkspace, type SearchLimits } from './search.ts'
@@ -54,7 +55,28 @@ declare module '@tzs/cordis' {
   interface Context {
     /** Host owner of the `workspaceFiles` Remote namespace. */
     workspaceFiles: WorkspaceFiles
+    /** Optional Host-owned Session → workspace root resolution; see {@link WorkspaceFileScopeResolver}. */
+    workspaceFileScopes: WorkspaceFileScopeResolver
   }
+}
+
+/**
+ * Host-owned resolution of a Session identity to the workspace root its file views use.
+ *
+ * <p>A Host that owns Sessions outside the Session store must provide this service: the desktop
+ * Host keeps Direct Chat sessions in its own index, so `sessions.get` never sees them and
+ * `sessionPersistence.stat` has no header before the Session's first turn. Without it every
+ * panel call answers `gateway/lookup-not-found` even though the Remote is mounted and admitted.
+ * A Host that only uses the Session store needs nothing — resolution stays with the store, then
+ * persistence, then the sandbox policy root.
+ */
+export interface WorkspaceFileScopeResolver {
+  /**
+   * @param sessionId - Session identity received on the wire.
+   * @param signal - caller cancellation.
+   * @returns the scope, or undefined to fall back to the store and persistence.
+   */
+  resolve(sessionId: SessionId, signal?: AbortSignal): WorkspaceFileScope | undefined | Promise<WorkspaceFileScope | undefined>
 }
 
 /** Header-derived file resolution context for one Session identity. */
@@ -81,6 +103,13 @@ export interface WorkspaceFileScope {
 async function workspaceFileScopeOf(
   ctx: Context, sessionId: SessionId, signal?: AbortSignal,
 ): Promise<WorkspaceFileScope | undefined> {
+  // A Host that owns its Sessions answers first; it is the only party that knows a Session the
+  // store has never seen (the desktop Host's Direct Chat index).
+  const host = ctx.get('workspaceFileScopes')
+  if (host !== undefined) {
+    const resolved = await host.resolve(sessionId, signal)
+    if (resolved !== undefined) return resolved
+  }
   const live = ctx.get('sessions')?.get(sessionId)
   if (live !== undefined) return { sessionId, workspaceRoot: ctx.sandboxPolicy.resolve({ session: live }).workspaceRoot }
   const stored = await ctx.get('sessionPersistence')?.stat(sessionId, signal === undefined ? undefined : { signal })
@@ -264,7 +293,7 @@ export class WorkspaceFiles extends TypertRemoteService {
   /**
    * Read one page of lines from a UTF-8 file readable by the filesystem backend.
    * @param workspaceFileScope - header-derived workspace root for the Session identity on the wire.
-   * @param path - absolute path or path relative to the workspace root; files outside it are allowed.
+   * @param path - absolute path or path relative to the workspace root; a path that resolves outside it is refused.
    * @param range - the line window; omitted fields take the page defaults.
    * @param signal - caller cancellation.
    * @returns the page, the file's version at the stat before it, and whether it reaches the last line.
@@ -288,7 +317,7 @@ export class WorkspaceFiles extends TypertRemoteService {
   /**
    * Read a complete regular file or one byte range without text decoding.
    * @param workspaceFileScope - header-derived workspace root for the Session identity on the wire.
-   * @param path - target path, absolute or workspace-relative; relative to the base file's directory when provided.
+   * @param path - target path, absolute or workspace-relative; relative to the base file's directory when provided; a path outside the workspace is refused, as is an outside `baseFile`.
    * @param options - optional base file and range; without a range the complete-file cap applies.
    * @param signal - caller cancellation.
    * @returns native bytes with the file's version and size at the preceding stat, byte offset, and EOF marker.
@@ -322,7 +351,7 @@ export class WorkspaceFiles extends TypertRemoteService {
   /**
    * Report one regular file's identity, version, and size without its content.
    * @param workspaceFileScope - header-derived workspace root for the Session identity on the wire.
-   * @param path - absolute path or path relative to the workspace root; files outside it are allowed.
+   * @param path - absolute path or path relative to the workspace root; a path that resolves outside it is refused.
    * @param signal - caller cancellation.
    * @returns the file's absolute path, current version, and byte size.
    */
@@ -342,6 +371,9 @@ export class WorkspaceFiles extends TypertRemoteService {
   @Remote
   async list(workspaceFileScope: WorkspaceFileScope, path: string, signal: AbortSignal): Promise<WorkspaceDirectoryListing> {
     const { root, workspaceRoot, entry } = await this.inspect(workspaceFileScope, path, signal)
+    // Containment first, so an out-of-workspace file reports `outside-workspace`
+    // rather than the kind a caller outside the root is not entitled to learn.
+    const target = await this.confine(root, workspaceRoot, path, signal)
     // A final link — a Windows junction or a symlink — is listed through the
     // directory it resolves to, matching the child type `listDir` reports for
     // that entry; `read` keeps its own no-follow gate on the final component.
@@ -352,7 +384,6 @@ export class WorkspaceFiles extends TypertRemoteService {
         { path, kind: entry.type },
       )
     }
-    const target = await this.confine(root, workspaceRoot, path, signal)
     if (entry.type === 'symlink') {
       const info = await this.ctx.fs.stat(target, signal)
       if (info?.type !== 'directory') {
@@ -466,7 +497,8 @@ export class WorkspaceFiles extends TypertRemoteService {
   }
   /**
    * Inspect the requested path itself before resolution follows its final
-   * component. Directory containment is checked separately by `list`.
+   * component. Every caller then confines the resolved target against the
+   * workspace root; `inspect` owns only existence and the no-follow kind.
    */
   private async inspect(
     workspaceFileScope: WorkspaceFileScope,
@@ -495,19 +527,22 @@ export class WorkspaceFiles extends TypertRemoteService {
 
   /**
    * All gates for a regular file, ending in the one stat that names its version
-   * and size. The stat re-checks what `lstat` saw: the file may have gone or
-   * changed kind in between.
+   * and size. Containment comes first, so an escaping path is refused as such
+   * before its kind is reported. The stat re-checks what `lstat` saw: the file
+   * may have gone or changed kind in between.
    */
   private async locateFile(
     workspaceFileScope: WorkspaceFileScope,
     path: string,
     signal: AbortSignal,
   ): Promise<{ target: FsTarget; info: FsInfo }> {
-    const { workspaceRoot, entry } = await this.inspect(workspaceFileScope, path, signal)
+    const { root, workspaceRoot, entry } = await this.inspect(workspaceFileScope, path, signal)
+    // Confinement before the kind gate: `..`, an absolute path outside the root,
+    // or a link that leaves it must not report a kind either.
+    const target = await this.confine(root, workspaceRoot, path, signal)
     if (entry.type !== 'file') {
       throw new RemoteError('workspace-file/not-regular-file', `"${path}" is a ${entry.type}`, { path, kind: entry.type })
     }
-    const target = await this.ctx.fs.resolve(path, { cwd: workspaceRoot, signal })
     const info = await this.ctx.fs.stat(target, signal)
     if (info === undefined) {
       throw new RemoteError('workspace-file/not-found', `no entry at "${path}"`, { path })
@@ -546,6 +581,61 @@ export class WorkspaceFiles extends TypertRemoteService {
  */
 function isNotTextRefusal(error: unknown): boolean {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === 'FS_NOT_TEXT'
+}
+
+/**
+ * The endpoints the file panel calls, in the order a Host reports them missing.
+ * A Host that exports the namespace without one of these answers the panel with
+ * a transport failure that reads like a missing file.
+ */
+export const WORKSPACE_FILE_METHODS = ['list', 'search', 'read', 'readBytes', 'stat', 'changes'] as const
+
+/**
+ * The `workspaceFiles` endpoints this Host has not exported. A Host that mounts
+ * the service but answers with a transport failure for one of these is a Host
+ * whose panel cannot list, search, read, stat, or follow a change.
+ * @param ctx - Host context that may or may not carry the Service.
+ * @returns the missing methods, or an empty list when all six are exported.
+ */
+export function missingWorkspaceFileMethods(ctx: Context): readonly string[] {
+  const service = ctx.get('workspaceFiles')
+  if (service === undefined) return [...WORKSPACE_FILE_METHODS]
+  const exported = new Set(remoteMethods(service).map(marker => marker.exportName ?? marker.method))
+  return WORKSPACE_FILE_METHODS.filter(method => !exported.has(method))
+}
+
+/**
+ * The `workspaceFiles` endpoints the Host's Typert registry does not carry.
+ *
+ * A desktop Host admits `/api/<namespace>/<method>` only when its registry owns
+ * the endpoint, so a mounted Service without a registered manifest is still a
+ * 404 to the panel. The packaged build registers it from the package's `./typert`
+ * export; a Host that composes Services by hand must register the same manifest.
+ * @param ctx - Host context whose Typert registry is mounted.
+ * @returns the endpoints absent from the registry, or an empty list.
+ */
+export function unregisteredWorkspaceFileMethods(ctx: Context): readonly string[] {
+  const local = ctx.get('typert')?.local
+  if (local === undefined) return [...WORKSPACE_FILE_METHODS]
+  return WORKSPACE_FILE_METHODS.filter(method => local.get(`workspaceFiles/${method}`) === undefined)
+}
+
+/**
+ * Mount the workspace file Remote a desktop Host serves to the file panel, and
+ * refuse readiness when any endpoint it calls is absent, so a Host that cannot
+ * read files fails at startup instead of on the panel's first listing. The Host
+ * still owns the Typert registration that makes its own gate admit the namespace;
+ * {@link unregisteredWorkspaceFileMethods} is the probe for that half.
+ * @param ctx - Host context carrying the filesystem, sandbox policy, Sessions and Typert registry.
+ * @param config - deployment caps; omitted takes the defaults.
+ * @throws when one of {@link WORKSPACE_FILE_METHODS} is still unexported after mounting.
+ */
+export async function mountWorkspaceFiles(ctx: Context, config?: Config): Promise<void> {
+  await ctx.plugin(WorkspaceFiles, config)
+  const missing = missingWorkspaceFileMethods(ctx)
+  if (missing.length > 0) {
+    throw new Error(`workspaceFiles Remote is incomplete; missing: ${missing.join(', ')}`)
+  }
 }
 
 export default WorkspaceFiles

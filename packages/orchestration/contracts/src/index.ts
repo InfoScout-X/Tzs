@@ -17,6 +17,7 @@ export {
 
 export { V03_ERROR_CODES, type V03ErrorCode, type V03ErrorId } from './v03-errors.ts'
 export * from './v03-ports.ts'
+export * from './delivery.ts'
 
 export {
   DECIDE_ACTIONS,
@@ -62,6 +63,7 @@ export type {
   TicketDecideResponse,
   TicketDetail,
   TicketInputResponse,
+  TicketModelSnapshotView,
   TicketStageView,
   TicketStopResponse,
   TicketSummary,
@@ -127,3 +129,5 @@ export {
 } from './records.ts'
 
 export { selectMany, selectOne, valueColumn } from './persistence.ts'
+
+export type { DirectActor, DirectGoal, DirectGoalPlanTodoCard, DirectGoalPlanTodoSnapshot, DirectPlan, DirectPlanApproval, DirectPlanStep, DirectTodo, GoalStatus, PlanStatus, TodoCompletion, DirectPlanDecision, DirectPlanDecisionRequest } from './direct-goal-plan-todo.ts'

@@ -116,6 +116,25 @@ describe('retry advice', () => {
     const header = render(new ApiError('conflict')).headers['retry-after']
     expect(header).toBeUndefined()
   })
+
+  it('forwards the upstream Retry-After an UPSTREAM_RATE_LIMITED carried in details', () => {
+    const rendered = render(new ApiError('UPSTREAM_RATE_LIMITED', undefined, { retryAfterMs: 12_000 }))
+    expect(rendered.status).toBe(429)
+    expect(rendered.headers['retry-after']).toBe('12')
+    expect((rendered.body['error'] as Record<string, unknown>)['details']).toStrictEqual({ retryAfterMs: 12_000 })
+  })
+
+  it('keeps 401, 429, integrity refusal and local save failure as four different answers', () => {
+    expect(render(new ApiError('UPSTREAM_AUTH_FAILED')).status).toBe(401)
+    const limited = render(new ApiError('UPSTREAM_RATE_LIMITED', undefined, { retryAfterMs: 4_000 }))
+    expect(limited.status).toBe(429)
+    expect(limited.headers['retry-after']).toBe('4')
+    expect(render(new ApiError('PLUGIN_INTEGRITY_MISMATCH')).status).toBe(422)
+    // A settings write the Host refused is not an upstream problem: a 4xx, no retry advice.
+    const localSave = render(new ApiError('invalid-params', 'settings could not be saved'))
+    expect(localSave.status).toBe(400)
+    expect(localSave.headers['retry-after']).toBeUndefined()
+  })
 })
 
 describe('failures that are not ApiError', () => {
@@ -155,6 +174,7 @@ const REACHABLE: readonly ErrorCode[] = [
   'empty-query',
   'not-found',
   'ticket-ended',
+  'TICKET_ACCEPTANCE_NOT_READY',
   'not-terminal',
   'stale-revision',
   'lease-epoch-mismatch',
@@ -169,6 +189,12 @@ const REACHABLE: readonly ErrorCode[] = [
   'bundle-install-failed',
   // §6.1: a named patch that is absent or escapes the profile.
   'bundle-patch-missing',
+  // §14.2/G1 `GET /capabilities`: the route exists, but this composition wires no report.
+  'capability-report-unavailable',
+  // A04 plugin load integrity gate and A12 upstream 401/429 classification.
+  'PLUGIN_INTEGRITY_MISMATCH',
+  'UPSTREAM_AUTH_FAILED',
+  'UPSTREAM_RATE_LIMITED',
   'internal',
 ]
 
@@ -191,6 +217,7 @@ describe('what this build can and cannot provoke', () => {
         'content-refused',
         'empty-response',
         'lsp-server-unavailable',
+        'MODEL_ROUTE_INVALID',
         'plugin-host-load-failed',
         'provider-rate-limited',
         'provider-unavailable',

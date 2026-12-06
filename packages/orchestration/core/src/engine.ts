@@ -33,6 +33,8 @@ import {
   ApiError,
   AssignmentRecord,
   DeliveryRecord,
+  DeliveryContract,
+  DeliveryReportPayload,
   DispositionRecord,
   FindingRecord,
   InterventionRecord,
@@ -58,6 +60,7 @@ import type {
   TicketOutcome,
 } from '@tzs/orchestration-store'
 import { admit, type AdmissionResult } from './admission.ts'
+import { readDeliveryAcceptance, readDeliveryContract, reportMatchesContract } from './delivery-acceptance.ts'
 import { effectAvailableAt } from './backoff.ts'
 import { assertCommand, type Principal } from './decider.ts'
 import { writeEffectRow } from './effects.ts'
@@ -103,6 +106,9 @@ export interface TriggerInput {
   readonly channel?: ChannelRef
   readonly url?: string
   readonly meta?: Readonly<Record<string, unknown>>
+  readonly deliveryContract?: DeliveryContract
+  /** Host-validated workspace for the ticket's initial execution. */
+  readonly workspaceDir?: string
   /** Defaults to now; tests pin it. */
   readonly at?: string
 }
@@ -135,7 +141,11 @@ export interface EngineForSources {
 /** Narrow face for the executor (`§8.12`). */
 export interface EngineForExecutor {
   assignmentStarted(assignmentId: string, command: CommandContext): void
-  turnEnded(assignmentId: string, report: ReportState, summary: string, command: CommandContext): void
+  turnEnded(
+    assignmentId: string, report: ReportState, summary: string, command: CommandContext,
+    ask?: { readonly question: string; readonly triggerId?: string },
+    delivery?: { readonly leaseEpoch: number; readonly payload?: DeliveryReportPayload },
+  ): void
   deliveryFailed(assignmentId: string, error: string, command: CommandContext): void
   assignmentInterrupted(assignmentId: string, command: CommandContext): void
 }
@@ -213,6 +223,7 @@ interface StoredDeliveryRecord extends DeliveryRecordValue {
 
 interface StoredInterventionRecord extends InterventionRecordValue {
   readonly expectedLeaseEpoch?: number
+  readonly expectedProcessIdentity?: string
 }
 
 interface DeliveryRow {
@@ -624,10 +635,11 @@ export class Engine implements EngineForSources, EngineForExecutor, EngineForPeo
 
   turnEnded(
     assignmentId: string,
-    report: ReportState,
+    reportedState: ReportState,
     summary: string,
     command: CommandContext,
     ask?: { readonly question: string; readonly triggerId?: string },
+    delivery?: { readonly leaseEpoch: number; readonly payload?: DeliveryReportPayload },
   ): void {
     this.withRefusalAudit(() =>
       this.store.atomic(() => {
@@ -667,7 +679,17 @@ export class Engine implements EngineForSources, EngineForExecutor, EngineForPeo
           }
           throw error
         }
-        if (ask !== undefined && report === 'ready') {
+        if (delivery !== undefined && delivery.leaseEpoch !== assignment.leaseEpoch) {
+          throw new ApiError('lease-epoch-mismatch')
+        }
+        const payload = delivery?.payload === undefined ? undefined : DeliveryReportPayload.parse(delivery.payload)
+        if (payload?.toolReceipts.some(receipt => receipt.ticketId !== ticket.id || receipt.assignmentId !== assignmentId)) {
+          throw new ApiError('invalid-params', 'Tool receipts do not belong to this assignment')
+        }
+        const contract = readDeliveryContract(this.store, ticket.id)
+        const report = reportedState === 'ready' && contract !== undefined
+          && !reportMatchesContract(ticket, assignmentId, contract, payload) ? 'blocked' : reportedState
+        if (ask !== undefined && reportedState === 'ready') {
           // `§10.3`: a ready report is the *result*; a question beside it would leave the person
           // unsure which one they are being shown. SA `assignments.ts:102` refuses the same pair.
           throw new ApiError('invalid-params', 'a ready report cannot also ask a question', { field: 'question' })
@@ -708,6 +730,7 @@ export class Engine implements EngineForSources, EngineForExecutor, EngineForPeo
           revision: 1,
           at,
           command,
+          value: payload === undefined ? {} : { reportPayload: payload },
         })
 
         // `§10.3`: `dropped` ends the ticket outright. A `ready` report does not — `§9.1.1` keeps
@@ -1164,6 +1187,12 @@ export class Engine implements EngineForSources, EngineForExecutor, EngineForPeo
       throw error
     }
     const stage = ticketStage(ticket, this.inputMarkers(ticketId, ticket))
+    if (input.action === 'accept') {
+      const delivery = readDeliveryAcceptance(this.store, ticket, stage)
+      if (!delivery.acceptanceEligible) {
+        this.refuse(new ApiError('TICKET_ACCEPTANCE_NOT_READY', undefined, delivery), audit)
+      }
+    }
     // `§8.6`'s four verbs describe what a person does, which is not the same axis as the
     // domain's `DecisionKind`. `answer` and `rework` both send the ticket back to work, so
     // both report `reopen`; the audit reason is what tells them apart afterwards.
@@ -1489,7 +1518,11 @@ export class Engine implements EngineForSources, EngineForExecutor, EngineForPeo
             throw error
           }
 
-          const { expectedLeaseEpoch: _epoch, ...coreRequestFields } = stored
+          const {
+            expectedLeaseEpoch: _epoch,
+            expectedProcessIdentity: _processIdentity,
+            ...coreRequestFields
+          } = stored
           const coreRequest = parseRecord(InterventionRecord, 'intervention', coreRequestFields)
 
           try {
@@ -1959,6 +1992,7 @@ export class Engine implements EngineForSources, EngineForExecutor, EngineForPeo
     command: CommandContext,
     successorOf?: string,
   ): string {
+    const deliveryContract = trigger.deliveryContract === undefined ? undefined : DeliveryContract.parse(trigger.deliveryContract)
     // `§9.4`, `§10.3`: enforce queue capacity before creating the ticket and its initial attempt.
     this.assertQueueCapacity()
 
@@ -2004,6 +2038,9 @@ export class Engine implements EngineForSources, EngineForExecutor, EngineForPeo
       revision: 1,
       ...(successorOf === undefined ? {} : { successorOf }),
       assignments: [initialAssignment],
+      ...(trigger.workspaceDir === undefined ? {} : {
+        execution: { name: 'workspace', directory: trigger.workspaceDir, assignment: assignmentId },
+      }),
     }
     this.store.run(
       'INSERT INTO ticket (id, origin_trigger, successor_of, ended, outcome, outcome_by, revision, created_at, updated_at, value) VALUES (?, ?, ?, 0, NULL, NULL, ?, ?, ?, ?)',
@@ -2082,6 +2119,7 @@ export class Engine implements EngineForSources, EngineForExecutor, EngineForPeo
       revision: 1,
       at,
       command,
+      value: deliveryContract === undefined ? {} : { deliveryContract },
     })
     return id
   }
@@ -2335,6 +2373,7 @@ export class Engine implements EngineForSources, EngineForExecutor, EngineForPeo
     revision: number
     at: string
     command: CommandContext
+    value?: Readonly<Record<string, unknown>>
   }): void {
     const row = this.store.one<{ seq: number | null }>(
       'SELECT max(aggregate_seq) AS seq FROM domain_event WHERE aggregate_id = ?',
@@ -2357,7 +2396,7 @@ export class Engine implements EngineForSources, EngineForExecutor, EngineForPeo
       event.reason,
       event.revision,
       event.at,
-      JSON.stringify({ aggregate: event.aggregate }),
+      JSON.stringify({ aggregate: event.aggregate, ...event.value }),
     )
   }
 
@@ -2456,11 +2495,12 @@ function serializeDelivery(record: StoredDeliveryRecord): string {
  * optional `expectedLeaseEpoch` metadata when carried by a stored intervention row.
  */
 function serializeIntervention(record: StoredInterventionRecord): string {
-  const { expectedLeaseEpoch, ...core } = record
+  const { expectedLeaseEpoch, expectedProcessIdentity, ...core } = record
   const validated = parseRecord(InterventionRecord, 'intervention', core)
   return JSON.stringify({
     ...validated,
     ...(expectedLeaseEpoch === undefined ? {} : { expectedLeaseEpoch }),
+    ...(expectedProcessIdentity === undefined ? {} : { expectedProcessIdentity }),
   })
 }
 

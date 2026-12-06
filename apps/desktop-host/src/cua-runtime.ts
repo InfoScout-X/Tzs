@@ -2,7 +2,8 @@
 import { readFile } from 'node:fs/promises'
 import { invalidParams, type DesktopCuaTarget } from '@tzs/contracts'
 import {
-  DesktopCuaController, selectDesktopUiaDriver, type DesktopAllowRule, type DesktopCuaCommand, type DesktopUiaDriver,
+  CUA_TRACE_DIR_ENV, createCuaTrace, DesktopCuaController, selectDesktopUiaDriver,
+  type DesktopAllowRule, type DesktopCuaCommand, type DesktopUiaDriver,
 } from '@tzs/desktop-cua'
 import type { ToolDefinition } from '@tzs/tools'
 
@@ -58,7 +59,11 @@ export async function startCua(
   allow: readonly DesktopAllowRule[], arm: boolean, driver?: DesktopUiaDriver,
   registerKill?: (stop: () => void) => () => void,
 ): Promise<CuaRuntime> {
-  const controller = new DesktopCuaController({ allow, driver: driver ?? await selectDesktopUiaDriver(AbortSignal.timeout(5_000)) })
+  const dir = arm && process.platform === 'win32' ? process.env[CUA_TRACE_DIR_ENV] : undefined
+  const trace = dir === undefined ? undefined : createCuaTrace(dir, 'host')
+  const controller = new DesktopCuaController({ allow, driver: driver ?? await selectDesktopUiaDriver(AbortSignal.timeout(5_000)),
+    ...(trace === undefined ? {} : { trace }),
+  })
   // The Host kill endpoint owns this callback for the lifetime of the controller.
   let stop: (() => void) | undefined
   const detach = controller.registerKillSwitch(handler => {
@@ -67,6 +72,7 @@ export async function startCua(
     return () => { stop = undefined; release?.() }
   })
   if (arm) controller.arm()
+  trace?.('armed')
   return {
     kill: () => { stop?.() },
     close: detach,

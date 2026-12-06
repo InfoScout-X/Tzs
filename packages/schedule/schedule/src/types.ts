@@ -500,6 +500,11 @@ export interface ScheduleListRequest {
 export interface ScheduleListResult {
   /** Tasks in this page. */
   readonly items: ScheduleCatalogEntry[]
+  /**
+   * Stored rows that no longer decode and were disabled instead of deleted. They carry no
+   * timing, so they are never armed, never listed in `items`, and never delivered.
+   */
+  readonly invalidItems: ScheduleInvalidEntry[]
   /** Number of tasks in this page. */
   readonly shown: number
   /** Number of tasks that match the filter. */
@@ -509,6 +514,102 @@ export interface ScheduleListResult {
   /** Applied offset. */
   readonly offset: number
 }
+
+/**
+ * One stored task row that failed validation on read.
+ *
+ * The row stays where it is: the Host disables it (`status: 'paused'`) and records why, so a
+ * user can inspect the damage and delete it deliberately rather than lose it to an upgrade.
+ */
+export interface ScheduleInvalidEntry {
+  /** Stored task identity, taken from the raw row or derived from its storage key. */
+  readonly id: ScheduleId
+  /** Stored title when the raw row still carries one. */
+  readonly title?: string
+  /** Why the row could not be decoded; kept verbatim for diagnosis. */
+  readonly migrationError: string
+}
+
+/** State of one admitted run attempt; the terminal states are final. */
+export type ScheduleRunState = 'queued' | 'running' | 'succeeded' | 'failed' | 'skipped' | 'cancelled'
+
+/** What admitted one run: its own occurrence, or an explicit human request. */
+export type ScheduleRunTrigger = 'scheduled' | 'run-now'
+
+/** Why a run ended without delivering its instruction. */
+export type ScheduleRunSkipReason = 'overlap' | 'missed' | 'paused'
+
+/**
+ * What a terminal run state can prove.
+ *
+ * `turn-idle`: the delivery was acknowledged and the target Agent reached whole-agent idle.
+ * `delivery-ack`: the delivery was acknowledged and no turn followed it (a `new` target whose
+ * execution is not watched). Neither observes a tool or model failure inside a completed turn.
+ */
+export type ScheduleRunCompletion = 'turn-idle' | 'delivery-ack'
+
+/** One durable run attempt, appended when admitted and closed when it reaches a terminal state. */
+export interface ScheduleRunRecord {
+  /** Host-generated run identity. */
+  readonly runId: string
+  /** Task that owns the run. */
+  readonly scheduleId: ScheduleId
+  /** What admitted the run. */
+  readonly trigger: ScheduleRunTrigger
+  /** Idempotency key: `schedule-run:<scheduleId>:<scheduledInstant>` or the run-now request key. */
+  readonly requestKey: string
+  /** Occurrence instant this run accounts for; a run-now run uses its admission instant. */
+  readonly scheduledInstant: string
+  /** Current state. */
+  readonly state: ScheduleRunState
+  /** Delivery attempts this run has made; a retry of the same instant reuses the row. */
+  readonly attempts: number
+  /** Admission time. */
+  readonly queuedAt: string
+  /** Time the delivery began, when it did. */
+  readonly startedAt?: string
+  /** Terminal-state time, when the run reached one. */
+  readonly endedAt?: string
+  /** Reason a skipped run delivered nothing. */
+  readonly skipReason?: ScheduleRunSkipReason
+  /** Stable error code of a failed run, when one is known. */
+  readonly errorCode?: string
+  /** Failure message of a failed run, bounded for display. */
+  readonly errorMessage?: string
+  /** What the terminal state observed, when the run delivered. */
+  readonly completion?: ScheduleRunCompletion
+}
+
+/** Bounded newest-first query over one task's run history. */
+export interface ScheduleRunsRequest {
+  /** Task whose runs are read. */
+  readonly id: ScheduleId
+  /** Page size from 1 through 100; the default is 50. */
+  readonly limit?: number
+  /** Run identity of the oldest entry in the previous page; excluded from this page. */
+  readonly cursor?: string
+}
+
+/** One newest-first page of run attempts, or a non-mutating lookup miss. */
+export type ScheduleRunsResult =
+  | {
+    /** Task whose runs this page lists. */
+    readonly id: ScheduleId
+    /** Run attempts, newest first. */
+    readonly runs: ScheduleRunRecord[]
+    /** Whether retention may have dropped older runs; the Host never reconstructs them. */
+    readonly earlierRunsPruned: boolean
+    /** Retained runs per task; the run writer applies the same cap. */
+    readonly retentionRecords: number
+    /** Cursor for the next page; present only when older retained runs remain. */
+    readonly nextCursor?: string
+  }
+  | {
+    /** Requested task identity. */
+    readonly id: ScheduleId
+    /** `schedule_not_found`, or `run_cursor_not_found` for an unknown `cursor`. */
+    readonly code: 'schedule_not_found' | 'run_cursor_not_found'
+  }
 
 /** Read one task by canonical identity. */
 export interface ScheduleViewRequest {
@@ -581,6 +682,19 @@ export type ScheduleEditResult =
 export interface ScheduleRunRequest {
   /** Task to run now. */
   readonly id: ScheduleId
+  /**
+   * Caller-generated idempotency key. Two calls with the same key create one run and answer
+   * with the same run state; omission allocates a fresh run per call.
+   */
+  readonly clientRequestId?: string
+}
+
+/** Pause or resume request; the revision token is the `updatedAt` the editor read. */
+export interface ScheduleLifecycleRequest {
+  /** Task to change. */
+  readonly id: ScheduleId
+  /** `updatedAt` value that the editor read; a different stored value returns `schedule_conflict`. */
+  readonly expectedUpdatedAt?: string | null
 }
 
 /** Non-mutating refusal: one execution of this task already owns its admission slot. */

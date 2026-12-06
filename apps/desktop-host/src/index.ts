@@ -9,11 +9,12 @@
  * @module @tzs/desktop-host
  */
 
+import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { registerHooks } from 'node:module'
 import { homedir } from 'node:os'
-import { join, relative, resolve } from 'node:path'
+import { isAbsolute, join, normalize, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import {
@@ -49,10 +50,15 @@ import {
   DEFAULT_WORKER_MAX_STEPS,
   ProcessStallDetector,
   ReactLoopWorkerAdapter,
+  WatchdogScanner,
   WorkspaceGuard,
+  WorkerInterventionExecutor,
+  WorkerProcessRegistry,
   WorkerRuntime,
+  bindSuperAgentTicketModel,
+  buildSanitizedChildEnv,
   inspectWorkspaceGit,
-  resolvePreferredModel,
+  resolveExactModel,
   type BackgroundResourcePort,
 } from '@tzs/worker-runtime'
 import { startDesktopLlmRuntime, type DesktopLlmRuntime } from './llm-runtime.ts'
@@ -63,10 +69,13 @@ import {
   createPonytailWiring,
   type PonytailPort,
 } from './direct-chat.ts'
+import { desktopSchedulePort } from './schedule-http.ts'
 import { DesktopPluginHost, resolveDesktopBundle } from './plugin-host.ts'
+import { capabilityHealth, capabilityPayload } from './capability-manifest.ts'
 import { LocalManifestResolver } from './plugin-resolver.ts'
 import { createWebFrontendHandler, resolveDefaultWebDistDir } from './web-frontend.ts'
 import { createDesktopWorkbench } from './workbench.ts'
+import { resolveProjectSkillDirs, selectProjectRoot } from './skill-resources.ts'
 import { readAutoloopConfig, startAutoloop, type HostedAutoloop } from './autoloop-runtime.ts'
 import { readCuaAllowlist, startCua, type CuaRuntime } from './cua-runtime.ts'
 import { loadTaintRuntime, mountWorkerTaint } from './taint-runtime.ts'
@@ -171,6 +180,11 @@ export interface DesktopHostArguments {
   readonly cuaArm?: boolean
   /** System Documents directory reported by the embedding shell. */
   readonly documentsDir?: string
+  /**
+   * Explicit project root supplying the middle skill tier. Absent means the most
+   * recently used bound workspace is used when it carries `presets/skills`.
+   */
+  readonly projectRoot?: string
 }
 
 /** Trusted integrations owned by the embedding shell. */
@@ -186,7 +200,8 @@ function usage(): string {
     `usage: ${HOST_PROGRAM_NAME} [--state-dir <path>] [--memory-dir <path>] `
     + `[--spill-dir <path>] [--plugin-manifests-dir <path>] [--web-dist <path>] [--port <n>] `
     + `[--version <v>] [--build <b>] [--tzs-secret=<secret>] [--os-seal-policy <mode>] `
-    + `[--autoloop-config <path>] [--cua-allowlist <path>] [--cua-arm] [--documents-dir <path>]`
+    + `[--autoloop-config <path>] [--cua-allowlist <path>] [--cua-arm] [--documents-dir <path>] `
+    + `[--project-root <path>]`
   )
 }
 
@@ -216,6 +231,7 @@ export function parseHostArguments(argv: readonly string[]): DesktopHostArgument
       'cua-allowlist': { type: 'string', multiple: false },
       'cua-arm': { type: 'boolean', multiple: false },
       'documents-dir': { type: 'string', multiple: false },
+      'project-root': { type: 'string', multiple: false },
     },
   })
 
@@ -254,6 +270,7 @@ export function parseHostArguments(argv: readonly string[]): DesktopHostArgument
     ...(values['cua-allowlist'] === undefined ? {} : { cuaAllowlist: resolve(values['cua-allowlist']) }),
     ...(values['cua-arm'] === true ? { cuaArm: true } : {}),
     ...(values['documents-dir'] === undefined ? {} : { documentsDir: resolve(values['documents-dir']) }),
+    ...(values['project-root'] === undefined ? {} : { projectRoot: resolve(values['project-root']) }),
   }
 }
 
@@ -410,6 +427,7 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
   let runStore: AgentRunStore | undefined
   let runStoreClosed = false
   let workerAdapter: ReactLoopWorkerAdapter | undefined
+  let workerInterventions: WorkerInterventionExecutor | undefined
   let activeDirectChat: DirectChatService | undefined
   let detachTerminalWs: (() => void) | undefined
   let detachRemoteStreams: (() => Promise<void>) | undefined
@@ -437,6 +455,7 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
       detachRemoteStreams = undefined
       cua?.close()
       await autoloop?.close()
+      await pluginHost?.stopSchedule()
     } finally {
       try {
         await activeDirectChat?.dispose()
@@ -496,7 +515,9 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
       drainDescendants: async () => [],
     }
 
+    const automationSources = new Set((process.env['TZS_WORKER_AUTOMATION_SOURCES'] ?? '').split(',').map(value => value.trim()).filter(Boolean))
     const taskRuntime: TaskRuntimePort = {
+      allowsAutomationSource: source => automationSources.has(source),
       async validateWorkspaceDir(workspaceDir: string): Promise<string> {
         try {
           const guard = new WorkspaceGuard(workspaceDir)
@@ -509,36 +530,69 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
           )
         }
       },
+      async resolveWorkspaceRepo(workspaceDir) {
+        // No shell; resolve only an ancestor of the validated workspace. Use
+        // the directory itself when Git isn't available or the folder isn't a repo.
+        const normalizeKey = (path: string): string => {
+          const directory = normalize(path)
+          return process.platform === 'win32' ? directory.toLowerCase() : directory
+        }
+        return await new Promise<string>(done => {
+          execFile('git', ['rev-parse', '--show-toplevel'], {
+            cwd: workspaceDir, env: buildSanitizedChildEnv(), timeout: 2_000, maxBuffer: 16_384, windowsHide: true,
+          }, (error, stdout) => {
+            const candidate = stdout.trim()
+            const path = error === null && isAbsolute(candidate) ? candidate : workspaceDir
+            const offset = relative(path, workspaceDir)
+            const inside = offset !== '..' && !offset.startsWith('..' + sep) && !isAbsolute(offset)
+            done(normalizeKey(inside ? path : workspaceDir))
+          })
+        })
+      },
       bindTicketExecution(input) {
-        const savedDefault = activeRunStore.getDefaultLlmConfig()
-        const resolved =
-          activeLlm === undefined
-            ? undefined
-            : resolvePreferredModel(
-                activeLlm.llm,
-                input.provider !== undefined && input.modelId !== undefined
-                  ? { provider: input.provider, modelId: input.modelId }
-                  : savedDefault,
-              )
-        const provider = input.provider ?? resolved?.provider ?? savedDefault?.provider ?? 'workbuddy'
-        const modelId = input.modelId ?? resolved?.model.id ?? savedDefault?.modelId ?? 'hy4-preview'
-        const stored = activeRunStore.setTicketConfig({
+        // Precedence (`§8.4`): single-ticket override > SuperAgent default > migrated legacy
+        // default > system fallback. The shared `default_llm` is read only for the one-time
+        // migration, never followed afterwards, so Direct Chat model changes stay isolated.
+        const explicit = input.provider !== undefined && input.modelId !== undefined
+          ? {
+              provider: input.provider,
+              modelId: input.modelId,
+              ...(input.reasoningEffort === undefined
+                ? {}
+                : { reasoningEffort: input.reasoningEffort as CanonicalEffort }),
+            }
+          : undefined
+        const legacyDefault = activeRunStore.getDefaultLlmConfig()
+        const bound = bindSuperAgentTicketModel(activeRunStore, {
           ticketId: input.ticketId,
           workspaceDir: input.workspaceDir,
-          provider,
-          modelId,
-          ...(input.reasoningEffort === undefined
-            ? {}
-            : { reasoningEffort: input.reasoningEffort as CanonicalEffort }),
+          ...(explicit === undefined ? {} : { override: explicit }),
+          ...(legacyDefault === undefined ? {} : { legacyDefault }),
           ...(input.maxSteps === undefined ? {} : { maxSteps: input.maxSteps }),
+          resolveExact: (selection) => {
+            const exact = activeLlm === undefined ? undefined : resolveExactModel(activeLlm.llm, selection)
+            return exact === undefined ? undefined : { provider: exact.provider, modelId: exact.model.id }
+          },
         })
+        // An explicit model that does not exist is a creation error; a configured default that
+        // went stale is bound as-is and fails the Worker with `MODEL_ROUTE_INVALID`.
+        if (explicit !== undefined && bound.available === false && activeLlm !== undefined) {
+          throw new ApiError(
+            'not-found',
+            `LLM model "${explicit.modelId}" was not found on provider "${explicit.provider}"`,
+          )
+        }
+        return bound.ticket
+      },
+      getTicketModelSnapshot(ticketId) {
+        const snapshot = activeRunStore.getTicketModelSnapshot(ticketId)
+        if (snapshot === undefined) return undefined
         return {
-          ticketId: stored.ticketId,
-          workspaceDir: stored.workspaceDir,
-          provider: stored.provider,
-          modelId: stored.modelId,
-          ...(stored.reasoningEffort === undefined ? {} : { reasoningEffort: stored.reasoningEffort }),
-          maxSteps: stored.maxSteps,
+          provider: snapshot.provider,
+          modelId: snapshot.modelId,
+          ...(snapshot.reasoningEffort === undefined ? {} : { reasoningEffort: snapshot.reasoningEffort }),
+          source: snapshot.source,
+          boundAt: snapshot.boundAt,
         }
       },
       async getTicketRunLog(ticketId, options) {
@@ -730,10 +784,20 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
     })
     await bundles.recover()
 
+    // §4.1 middle tier: `--project-root` pins it, otherwise the workspace the user
+    // most recently bound supplies `<workspace>/presets/skills` when it has one.
+    // Resolved per read, so binding a workspace later needs no Host restart.
+    const projectSkillRoot = (): string | undefined =>
+      selectProjectRoot({
+        explicit: args.projectRoot,
+        boundWorkspace: activeRunStore.listWorkspaces()[0]?.path,
+      })
+
     const workbench = createDesktopWorkbench({
       stateDir: args.stateDir,
       runStore: activeRunStore,
       pluginHost: activePluginHost,
+      repoRoot: projectSkillRoot,
     })
 
     const webFallback =
@@ -787,6 +851,7 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
       ...(activeLlm === undefined ? {} : { byok: activeLlm.byok }),
       ...(cua === undefined ? {} : { cua }),
       ...(args.documentsDir === undefined ? {} : { documentsDirectory: args.documentsDir }),
+      projectSkillDirs: () => resolveProjectSkillDirs(projectSkillRoot()),
     })
     activeDirectChat = directChat
     const automation = args.autoloopConfig === undefined ? undefined : await readAutoloopConfig(args.autoloopConfig)
@@ -824,6 +889,7 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
       taskRuntime,
       workbench,
       directChat: directChat.port,
+      schedule: desktopSchedulePort(() => activePluginHost.schedule, () => directChat.port.listSchedules()),
       v03: {
         checkpoints: directChat.v03Checkpoints(checkpoints),
         history: directChat.v03History(),
@@ -836,6 +902,7 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
           cua.kill()
         },
       },
+      capabilities: () => capabilityPayload(activePluginHost.capabilityReport()),
       listen: {
         port: args.port,
         fallbackHandler: combinedFallback,
@@ -844,6 +911,14 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
       build: args.build,
       ...(ipcChannel === undefined ? {} : { channel: ipcChannel }),
       ...(args.secret === undefined ? {} : { secret: args.secret }),
+      interventionOptions: () => ({
+        execute: request => {
+          if (workerInterventions === undefined) {
+            throw new ApiError('watchdog-action-failed', 'No live Worker runtime for this intervention')
+          }
+          workerInterventions.execute(request)
+        },
+      }),
       configureRuntime: async ({ store, engine, healthBoard, watchdog, effects }) => {
         await activePluginHost.start(directChat)
         await workbench.bootstrapEnabledExternalPlugins()
@@ -855,6 +930,7 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
             },
           }
         }
+        const processes = new WorkerProcessRegistry()
         const stallDetector = new ProcessStallDetector({ watchdog })
         workerAdapter = new ReactLoopWorkerAdapter({
           llm: activeLlm.llm,
@@ -885,18 +961,24 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
             })
           },
         })
+        const slots = new WorkerSlots()
         const workerRuntime = new WorkerRuntime({
           engine,
           store,
-          slots: new WorkerSlots(),
+          slots,
           healthBoard,
           watchdog,
           background: noOpBackgroundPort,
           adapter: workerAdapter,
           effects,
+          processes,
           availableTools: [...CODING_TOOL_NAMES],
         })
+        workerInterventions = new WorkerInterventionExecutor({ store, watchdog, processes, runtime: workerRuntime })
+        const watchdogScanner = new WatchdogScanner({ store, watchdog, processes, detector: stallDetector })
         return {
+          watchdogScanner,
+          workerSlotUsage: () => slots.usage(),
           effectHandlers: {
             ...workerRuntime.createEffectHandlers(),
             'memory-consolidate': memoryHandler,
@@ -914,6 +996,10 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
     })
     detachRemoteStreams = activePluginHost.attachRemoteStreams(host.server, host.ready.token)
     detachTerminalWs = directChat.attachWebSocketServer(host.server, host.ready.token)
+    // `§14.2/G1`: the health board carries readiness, so a failed capability set is visible
+    // in `/health` instead of the Shell assuming everything is normal.
+    const readiness = capabilityHealth(activePluginHost.capabilityReport())
+    host.healthBoard.report(readiness.name, readiness.status, readiness.detail)
   } catch (error) {
     await closeAuxiliaryResources().catch(() => {})
     await host?.shutdown().catch(() => {})
@@ -928,12 +1014,14 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
   if (llmStartupError !== undefined) {
     runningHost.healthBoard.report('llm', 'down', `LLM runtime degraded on startup: ${llmStartupError}`)
   }
-  // Complete the initial Watchdog health scan so `GET /api/v1/state` reports `watchdog.status: 'healthy'`.
-  runningHost.watchdog.observe({
-    ticketId: 'watchdog:boot',
-    assignmentId: 'watchdog:boot',
-    leaseEpoch: 0,
-  })
+  if (workerInterventions === undefined) {
+    // No Worker runtime: keep the legacy boot heartbeat. A live scanner owns its own heartbeat.
+    runningHost.watchdog.observe({
+      ticketId: 'watchdog:boot',
+      assignmentId: 'watchdog:boot',
+      leaseEpoch: 0,
+    })
+  }
   return await new Promise<number>((resolveExit) => {
     let stopping = false
     const triggerShutdown = (): void => {

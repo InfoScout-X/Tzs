@@ -101,6 +101,13 @@ export {
 } from './module-aliases.ts'
 
 export {
+  describePluginIntegrityFailure,
+  verifyPluginPackageIntegrity,
+  type PluginIntegrityIssue,
+  type PluginIntegrityReport,
+} from './integrity.ts'
+
+export {
   EXTERNAL_PLUGIN_STATES,
   ExternalPluginHostLoader,
   PluginWebServerService,

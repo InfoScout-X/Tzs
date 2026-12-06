@@ -1,5 +1,6 @@
 // reuse-exempt: 急停、队列、审批与审计按 S33 冻结护栏组合，作用域为单个任务。
 import { createHash, randomUUID } from 'node:crypto'
+import type { CuaTraceCounts, CuaTraceEvent, CuaTraceSink } from './trace.ts'
 import { V03_ERROR_CODES, type DesktopCuaAction, type DesktopCuaGuardDecision, type DesktopCuaTarget } from '@tzs/contracts'
 import { contains, logicalToPhysical, physicalToLogical, validPoint, type Point } from './dpi.ts'
 import type { DesktopObservation, DesktopScreenshot, DesktopUiaDriver, DesktopWindow, DriverAction, DriverControl, DriverNode } from './driver.ts'
@@ -45,6 +46,7 @@ export interface DesktopCuaControllerOptions {
   readonly minIntervalMs?: number
   readonly windowMs?: number
   readonly maxActions?: number
+  readonly trace?: CuaTraceSink
 }
 
 type Request = {
@@ -102,9 +104,14 @@ export class DesktopCuaController {
   #active: { job: Job; abort: AbortController } | undefined
   #latest: { state: SnapshotState; window: DesktopWindow } | undefined
   #unregister: (() => void) | undefined
+  readonly #trace: CuaTraceSink | undefined
+  #dispatched = 0
+  #settled = 0
+  #cancelled = 0
   #state: 'disarmed' | 'armed' | 'killed' = 'disarmed'
 
   constructor(options: DesktopCuaControllerOptions) {
+    this.#trace = options.trace
     this.#driver = options.driver
     this.#allow = options.allow.map(rule => ({ ...rule }))
     this.#now = options.now ?? (() => performance.now())
@@ -160,16 +167,21 @@ export class DesktopCuaController {
   }
 
   kill(): void {
+    this.traceQueue('kill-begin')
     this.#state = 'killed'
     this.#latest = undefined
     this.#approvals.clear()
     const error = new DesktopCuaError('killed')
+    // A repeated kill cannot cancel the same still-reaping active job again.
+    if (this.#trace !== undefined) this.#cancelled += this.#queue.length
+      + (this.#active !== undefined && !this.#active.abort.signal.aborted ? 1 : 0)
     this.#active?.abort.abort(error)
     this.#active?.job.reject(error)
     for (const job of this.#queue.splice(0)) {
       this.record(job, { decision: decision(error), outcome: 'rejected', elapsedMs: 0 })
       job.reject(error)
     }
+    this.traceQueue('kill-applied')
   }
 
   /** Register a single-use approval from the trusted UI for the exact proposed action. */
@@ -212,6 +224,7 @@ export class DesktopCuaController {
     }
     return new Promise((resolve, reject) => {
       this.#queue.push({ ...request, resolve, reject })
+      this.traceQueue('enqueued')
       this.drain()
     })
   }
@@ -222,10 +235,21 @@ export class DesktopCuaController {
     if (job === undefined) return
     const abort = new AbortController()
     this.#active = { job, abort }
+    this.traceQueue('active')
     void this.run(job, abort.signal).then(job.resolve, job.reject).finally(() => {
       this.#active = undefined
+      if (this.#trace !== undefined) this.#settled++
+      this.traceQueue('settled')
       this.drain()
     })
+  }
+
+  private traceQueue(event: CuaTraceEvent): void {
+    const trace = this.#trace
+    if (trace === undefined) return
+    const counts: CuaTraceCounts = { queued: this.#queue.length, active: this.#active === undefined ? 0 : 1,
+      dispatched: this.#dispatched, settled: this.#settled, cancelled: this.#cancelled }
+    try { trace(event, counts) } catch { /* diagnostics must not alter controller behavior */ }
   }
 
   private checkState(command: DesktopCuaCommand, signal?: AbortSignal): void {
@@ -396,6 +420,8 @@ export class DesktopCuaController {
       if (token !== undefined) this.#approvals.delete(token)
       if (action.kind === 'click') coordinate = Object.freeze({ ...action.point })
       outcome = 'failed'
+      if (this.#trace !== undefined) this.#dispatched++
+      this.traceQueue('native-dispatch')
       await this.#driver.perform(state.window, action, signal)
       this.checkState(request.command, signal)
       try {

@@ -83,6 +83,8 @@ export interface TicketExecutionBinding {
 }
 
 export interface TicketDetail extends TicketSummary {
+  readonly acceptanceEligible?: boolean
+  readonly verification?: import('@tzs/contracts').DeliveryVerification
   readonly revision: number
   readonly mandate: { readonly strength: 'explicit' | 'inferred'; readonly revalidatedAt: string }
   readonly assignments: readonly {

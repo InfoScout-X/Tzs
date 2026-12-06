@@ -95,6 +95,8 @@ export interface Config {
   watchFollowSymlinks?: boolean
   /** Bundled skill root; defaults to `$TZS_BUNDLED_SKILL_DIR` when default roots are included, otherwise mounts none. */
   bundledSkillDir?: string
+  /** Additional bundled roots: shipped presets that must rank below every user root. */
+  bundledSkillDirs?: string[]
 }
 
 export const Config: Schema<Config> = z.object({
@@ -111,6 +113,7 @@ export const Config: Schema<Config> = z.object({
   watchMaxProjects: z.number().default(DEFAULT_WATCH_MAX_PROJECTS),
   watchFollowSymlinks: z.boolean().default(true),
   bundledSkillDir: z.string(),
+  bundledSkillDirs: z.array(z.string()).default([]),
 })
 
 interface SkillRoot {
@@ -180,6 +183,7 @@ export class FileSystemSkillProvider implements SkillProvider {
   private readonly customSkillDirs: string[]
   private readonly watchManager: SkillWatchManager
   private readonly bundledSkillDir: string | undefined
+  private readonly bundledSkillDirs: readonly string[]
   private disposal: Promise<void> | undefined
 
   constructor(
@@ -200,6 +204,7 @@ export class FileSystemSkillProvider implements SkillProvider {
     const bundledSkillDir = config.bundledSkillDir
       ?? (this.includeDefaultRoots ? process.env.TZS_BUNDLED_SKILL_DIR : undefined)
     this.bundledSkillDir = bundledSkillDir === undefined ? undefined : resolve(bundledSkillDir)
+    this.bundledSkillDirs = (config.bundledSkillDirs ?? []).map(root => resolve(root))
   }
 
   /**
@@ -292,6 +297,10 @@ export class FileSystemSkillProvider implements SkillProvider {
     }
     if (this.bundledSkillDir !== undefined) {
       roots.push({ path: this.bundledSkillDir, source: 'bundled', rank: BUNDLED_SKILL_RANK, trustedHost: true })
+    }
+    for (const path of this.bundledSkillDirs) {
+      // Shipped presets rank below user roots; a user edit always wins a name clash.
+      roots.push({ path, source: 'bundled', rank: BUNDLED_SKILL_RANK, trustedHost: true })
     }
     return roots
   }

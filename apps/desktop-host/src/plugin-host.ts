@@ -22,6 +22,9 @@ import { AgentLoop } from '@tzs/agent-loop'
 import TypertGatewayService, { REMOTE_STREAM_MUX_PATH } from '@tzs/api-gateway'
 import RemoteAccessService from '@tzs/api-remote-access'
 import { TYPERT as remoteAccessDescriptors } from '@tzs/api-remote-access/typert'
+import { TYPERT as workspaceFilesDescriptors } from '@tzs/api-workspace-files/typert'
+import WorkspaceFiles from '@tzs/api-workspace-files'
+import { LocalFileSystem } from '@tzs/fs-local'
 import * as apiRemotes from '@tzs/api-remotes'
 import SettingsController from '@tzs/api-settings-controller'
 import { TYPERT as settingsDescriptors } from '@tzs/api-settings-controller/typert'
@@ -71,7 +74,13 @@ import * as nativeToolExecutor from '@tzs/tool-executor-native'
 import { ToolsService } from '@tzs/tools'
 import { validateTypertManifest } from '@tzs/typert-loader'
 import { TypertRegistry } from '@tzs/typert-registry'
+import ScheduleService from '@tzs/schedule'
+import { TYPERT as scheduleDescriptors } from '@tzs/schedule/typert'
+import Storage from '@tzs/storage'
+import * as storageJson from '@tzs/storage-json'
+import * as storageDomain from '@tzs/storage-domain'
 import { mountDesktopSessionRpc } from './session-rpc.ts'
+import { readCapabilities, type CapabilityReport } from './capability-manifest.ts'
 import type { DirectChatService } from './direct-chat.ts'
 
 /**
@@ -152,6 +161,7 @@ export class DesktopPluginHost {
   private sessions: DirectChatService | undefined
   private bootPromise: Promise<ExternalPluginHostLoader> | undefined
   private disposed = false
+  private stopScheduleFiber: (() => Promise<void>) | undefined
 
   /**
    * @param stateDir Host state directory.
@@ -169,9 +179,60 @@ export class DesktopPluginHost {
   async start(sessions: DirectChatService): Promise<void> {
     await this.ensureLoader()
     if (this.ctx === undefined) throw new Error('Desktop RPC is not started')
+    // The file panel resolves a Session's workspace root from whoever owns the Session. Direct
+    // Chat sessions live in this Host's index, not the Session store, so `workspaceFiles` needs
+    // this resolver to answer at all; without it every panel call is `lookup-not-found`.
+    this.ctx.provide('workspaceFileScopes', { resolve: sessionId => sessions.workspaceFileScopeOf(sessionId) })
     await sessions.recoverRpcForks()
     await mountDesktopSessionRpc(this.ctx, sessions)
     this.sessions = sessions
+    if (this.ctx.get('schedule') === undefined) {
+      const stateDir = resolve(this.stateDir)
+      await this.ctx.plugin(Storage)
+      await this.ctx.plugin(storageJson, { root: join(stateDir, 'domains') })
+      await this.ctx.plugin(storageDomain, { backend: 'json' })
+      await this.ctx.plugin({
+        name: 'desktop-schedule-activation',
+        apply(ctx) {
+          ctx.on('schedule/resolve-agent', sessionId => sessions.resolveRpcAgent(sessionId))
+          ctx.on('schedule/enqueue', (agent, message) => sessions.enqueueScheduleMessage(agent, message))
+          ctx.on('schedule/create-session', async (sessionId, spec) => {
+            await sessions.createRpcSession({
+              sessionId,
+              cwd: spec.cwd ?? stateDir,
+              ...(spec.agentPreset === undefined ? {} : { agentPreset: spec.agentPreset }),
+            })
+          })
+        },
+      })
+      const schedule = await this.ctx.plugin(ScheduleService, { embeddedSessionCreation: true })
+      this.stopScheduleFiber = async () => { await schedule.dispose() }
+      this.ctx.typert.register(validateTypertManifest('@tzs/schedule', scheduleDescriptors))
+    }
+  }
+
+  /** Stop admission and timers before disposing the Direct Chat Sessions they target. */
+  async stopSchedule(): Promise<void> {
+    const stop = this.stopScheduleFiber
+    this.stopScheduleFiber = undefined
+    await stop?.()
+  }
+
+  /** Durable Schedule service shared by native Remote and desktop HTTP. */
+  get schedule(): ScheduleService {
+    const schedule = this.ctx?.get('schedule')
+    if (schedule === undefined) throw new ApiError('internal', 'Desktop Schedule is not started')
+    return schedule
+  }
+
+  /**
+   * Live readiness report (`§14.2/G1`). Recomputed on every call so a Service
+   * mounted or disposed after startup is reflected in the next answer.
+   * @throws Error before {@link start} has created the Host context.
+   */
+  capabilityReport(): CapabilityReport {
+    if (this.ctx === undefined) throw new Error('Desktop RPC is not started')
+    return readCapabilities(this.ctx)
   }
 
   /** Load, preflight-check, and mount an external plugin directory onto the Cordis Host context. */
@@ -446,6 +507,9 @@ export class DesktopPluginHost {
         // always passes one, so only embedding code can hit that split.
         if (sharedLlm === undefined) await hostCtx.plugin(LlmService)
         await hostCtx.plugin(SystemPrompt)
+        // The composed filesystem every `fs` consumer reads; the profile bundle mounts the same
+        // provider as its `fs` row, and `workspaceFiles` cannot activate without it.
+        await hostCtx.plugin(LocalFileSystem)
         await hostCtx.plugin(ToolsService)
         await hostCtx.plugin(nativeToolExecutor)
         await hostCtx.plugin(TokenMeter)
@@ -458,6 +522,9 @@ export class DesktopPluginHost {
         await hostCtx.plugin(PermissionPresetService)
         await hostCtx.plugin(TypertRegistry)
         await hostCtx.plugin(RemoteAccessService)
+        // The workspace file panel's Remote (`workspaceFiles/*`). A built host mounts the same
+        // service from the profile's `tzs-base` row; this keeps a bundle-less host answering.
+        await hostCtx.plugin(WorkspaceFiles)
         // `SessionStatusService` is a Remote service the Web client treats as a required
         // entry (`packages/client/web/src/boot-client.ts` `requiredClientEntryNames`): its
         // `sessionStatus/follow` stream is what the page opens first. Without it every
@@ -491,12 +558,17 @@ export class DesktopPluginHost {
       if (hostCtx.get('typert') === undefined || hostCtx.get('remoteAccess') === undefined
         || gateway === undefined || hostCtx.get('settings') === undefined
         || hostCtx.get('settingsController') === undefined || hostCtx.get('sessionStatus') === undefined
-        || hostCtx.get('sessionPersistence') === undefined || hostCtx.get('permissionPresets') === undefined) {
+        || hostCtx.get('sessionPersistence') === undefined || hostCtx.get('permissionPresets') === undefined
+        || hostCtx.get('fs') === undefined || hostCtx.get('workspaceFiles') === undefined) {
         await hostCtx.fiber.dispose()
         throw new Error('Desktop RPC services failed to activate')
       }
       hostCtx.typert.register(validateTypertManifest('@tzs/api-remote-access', remoteAccessDescriptors))
       hostCtx.typert.register(validateTypertManifest('@tzs/api-settings-controller', settingsDescriptors))
+      // The file panel's six endpoints. `handleRpc` admits an endpoint only when `typert.local`
+      // already owns it, so the mounted `workspaceFiles` service alone still answered 404 until
+      // this line existed (R01/R02); ordering after the service's mount keeps its lookups live.
+      hostCtx.typert.register(validateTypertManifest('@tzs/api-workspace-files', workspaceFilesDescriptors))
       hostCtx.typert.register(validateTypertManifest('@tzs/client-ui-session-status', sessionStatusDescriptors))
       // `handleRpc` admits an `/api/<ns>/<method>` request only when `typert.local` already owns
       // the endpoint, so a Remote service that merely sits on the tree stays unreachable (404)
@@ -522,6 +594,21 @@ export class DesktopPluginHost {
         hostContext: hostCtx.extend({ loader: undefined }),
         ...(capturedWebServer === undefined ? {} : { webServer: capturedWebServer }),
         availableServices: ['commands', 'agents', 'tools', 'llm', 'webServer', 'typert', 'remoteAccess', 'typertGateway', 'settings'],
+        // External plugin settings live beside the profile (they can never be composed into its
+        // patch), so a restart resolves the same stored row instead of schema defaults.
+        resolveInitialConfig(id) {
+          return hostCtx.configEditor.externalConfig(id)
+        },
+        // The plugin fiber is mounted outside the Loader tree; adopt it so `settings.describe()`
+        // publishes its schema and `settings.mutate()` can write the stored row.
+        registerConfigEntry({ id, name, config, fiber }) {
+          hostCtx.configEditor.adopt({
+            id,
+            options: { id, name, config },
+            fiber,
+            parent: { tree: { ctx: fiber.ctx } },
+          } as never)
+        },
         anchorURLs: [import.meta.url],
       })
 

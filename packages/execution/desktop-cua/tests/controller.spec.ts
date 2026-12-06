@@ -148,7 +148,11 @@ describe('execution guardrails', () => {
   })
 
   it('handles Esc within 100ms, aborts the active action, and drops every queued action', async () => {
-    const { cua, driver, arm, triggerEsc } = fixture()
+    const evidence: Array<{ event: string; counts?: unknown }> = []
+    const { cua, driver, arm, triggerEsc } = fixture({ trace: (event, counts) => {
+      evidence.push({ event, counts })
+      if (event === 'kill-applied') throw new Error('simulated diagnostic failure')
+    } })
     arm()
     driver.actionDelayMs = 3_000
     const action = { kind: 'pressKey', key: 'Enter' } as const
@@ -167,6 +171,13 @@ describe('execution guardrails', () => {
     await expect(cua.execute(target, { kind: 'inspect' })).rejects.toMatchObject({ reason: 'killed' })
     expect(driver.started).toBe(1)
     expect(driver.actions).toHaveLength(0)
+    expect(evidence).toContainEqual({ event: 'kill-begin', counts: {
+      active: 1, queued: 2, dispatched: 1, settled: 0, cancelled: 0,
+    } })
+    expect(evidence).toContainEqual({ event: 'kill-applied', counts: {
+      active: 1, queued: 0, dispatched: 1, settled: 0, cancelled: 3,
+    } })
+    expect(evidence.filter(row => row.event === 'native-dispatch')).toHaveLength(1)
     cua.reset()
     await expect(cua.execute(target, action)).rejects.toMatchObject({ reason: 'not-armed' })
     driver.actionDelayMs = 0

@@ -221,9 +221,9 @@ describe('§12.1 sample A — the full life of one local request', () => {
 
     await test.call(`/tickets/${ticketId}/decide`, {
       method: 'POST',
-      body: JSON.stringify({ action: 'accept' }),
+      body: JSON.stringify({ action: 'drop' }),
     })
-    // `§10.3`, `§10.5`: accepting withdraws the Mandate and transitions queued deliveries to `cancelled`.
+    // Ending the ticket withdraws the Mandate and cancels the work that had yet to run.
     const queuedAfter = test.store.one<{ n: number }>(
       `SELECT count(*) AS n FROM delivery WHERE ticket_id = ? AND state = 'queued'`,
       ticketId,

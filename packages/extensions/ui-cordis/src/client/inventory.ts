@@ -21,6 +21,9 @@ import type { HostObservable } from '@tzs/client-ui-slots'
 import type { CordisDynamicPort, CordisInventoryRow } from './dynamic-port.ts'
 import type { CordisDynamicPluginId } from './events.ts'
 
+/** A deployment with no inventory service is not a transient read failure. */
+export class CordisInventoryUnavailable extends Error {}
+
 /** What the panel reads: the rows, and whether the first read has happened. */
 export interface CordisInventorySnapshot {
   readonly rows: readonly CordisInventoryRow[]
@@ -33,6 +36,8 @@ export interface CordisInventorySnapshot {
   readonly read: boolean
   /** Last read failure, so the panel can say why it is empty. */
   readonly error?: string | undefined
+  /** The Host composition did not mount the inventory service. */
+  readonly unavailable?: boolean | undefined
 }
 
 /** Inventory source: an observable of the rows plus the read trigger. */
@@ -87,6 +92,10 @@ export function createCordisInventory(
         },
         (error: unknown) => {
           if (issued !== generation) return
+          if (error instanceof CordisInventoryUnavailable) {
+            publish({ rows: [], removed: snapshot.removed, read: false, unavailable: true })
+            return
+          }
           onError(error)
           // A failed read keeps whatever was shown and says why: dropping the
           // rows would turn a transient wire failure into "nothing is defined".

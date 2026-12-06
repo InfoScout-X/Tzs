@@ -75,6 +75,7 @@ export type { PluginManagerPageProps } from './PluginManagerPage.tsx'
 export type { ConfigLedger, OfficialItem, SettingsSectionItem } from './config-ledger.ts'
 export type { PluginManagerFace } from './manager-store.ts'
 export type { PluginManagerLocaleKey } from './locales.ts'
+export { classifyPluginFailure, parseRetryAfter, type PluginFailure, type PluginFailureCode } from './failure-taxonomy.ts'
 export type {
   ConfigPageForm, PluginActivationOwnerProps, PluginAddActionsProps, PluginTabInstall, PluginTabProps, PluginTabUpdate,
   PluginConfigViewProps, PluginDetailProps, PluginPackageRef, PluginRowRef, PluginsSubject,
@@ -105,6 +106,10 @@ export const inject = ['slots', 'locale', 'remote', 'remote.pluginManager', 'rem
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'ui-plugin-manager: dictionaries')
   const t = ctx.locale.bind(NS)
+  const readCordisUnavailable = async (): Promise<boolean> => {
+    const snapshot = await ctx.remote.$capabilitiesRefresh?.() ?? ctx.remote.$capabilities
+    return snapshot?.endpoints.get('dynamicCordisRunner/inventory')?.requestPolicy === 'do-not-send'
+  }
   const controller = new PluginManagerController(ctx)
   const desktopExternalCatalog = ctx.get('desktopExternalPluginCatalog') !== undefined
   ctx.effect(() => () => { controller.dispose() }, 'ui-plugin-manager: controller')
@@ -149,6 +154,7 @@ export function apply(ctx: ClientContext): void {
         inject: () => ({
           ...face,
           desktopExternalCatalog,
+          readCordisUnavailable,
           createHeaderRef: createPluginHeaderRef,
           hooks: { ...face.hooks, clientSync: ctx.modules.entries.state },
           retryClient: () => { void ctx.modules.entries.retry().catch((error: unknown) => { ctx.logger.error(error) }) },

@@ -7,7 +7,7 @@ import { brandString } from '@tzs/brand'
 import type { MessageId } from '@tzs/llm/types'
 import { defineDomain, domainTable } from '@tzs/storage-domain'
 import { decodeScheduleRecord } from './domain.ts'
-import type { ScheduleDeliveryRecord, ScheduleId, ScheduleRecord, ScheduleTarget } from './types.ts'
+import type { ScheduleDeliveryRecord, ScheduleId, ScheduleRecord, ScheduleRunRecord, ScheduleTarget } from './types.ts'
 
 const recordSchema = z.unknown().transform((value, context): ScheduleRecord => {
   try {
@@ -131,8 +131,93 @@ export const scheduleTaskSchema = z.object({
 /** Persistent task value; a delivery receipt does not record model execution completion. */
 export type ScheduleTask = z.infer<typeof scheduleTaskSchema>
 
-/** Authoritative Host tasks retain their domain, backend routing, and envelope; v2 also reads v1 without startup writes. */
+/**
+ * One stored task row that no longer decodes.
+ *
+ * Kept in place with the original value and the decoder's diagnostic: the Host disables the
+ * row instead of deleting it, so a rejected upgrade never destroys a user's task.
+ */
+export interface QuarantinedScheduleTask {
+  /** Discriminator distinguishing a quarantined row from a live task. */
+  readonly quarantined: true
+  /** Identity recovered from the raw row, or a stable hash of it when even that is gone. */
+  readonly id: ScheduleId
+  /** Stored title when the raw row still carries one. */
+  readonly title?: string
+  /** Decoder diagnostic, kept verbatim. */
+  readonly migrationError: string
+  /** The stored value exactly as read, for inspection and manual recovery. */
+  readonly raw: unknown
+}
+
+/** One row of the tasks table: a live task, or a stored row the Host disabled instead of deleting. */
+export type ScheduleTaskRow = ScheduleTask | QuarantinedScheduleTask
+
+/** Recover an identity for a row that failed decoding, preferring its own stored id. */
+function quarantinedId(raw: unknown): ScheduleId {
+  if (typeof raw === 'object' && raw !== null && !Array.isArray(raw)) {
+    const record = (raw as Record<string, unknown>)['record']
+    if (typeof record === 'object' && record !== null) {
+      const id = (record as Record<string, unknown>)['id']
+      if (typeof id === 'string' && id.length > 0) return brandString<ScheduleId>(id)
+    }
+  }
+  return brandString<ScheduleId>(`quarantined-${createHash('sha256').update(JSON.stringify(raw) ?? 'null').digest('hex').slice(0, 32)}`)
+}
+
+/** Never-throwing task row decoder: a live task, or a quarantined row that stays stored. */
+const taskRowSchema = z.unknown().transform((value): ScheduleTaskRow => {
+  const parsed = scheduleTaskSchema.safeParse(value)
+  if (parsed.success) return parsed.data
+  const record = typeof value === 'object' && value !== null ? (value as Record<string, unknown>)['record'] : undefined
+  const title = typeof record === 'object' && record !== null ? (record as Record<string, unknown>)['title'] : undefined
+  return {
+    quarantined: true,
+    id: quarantinedId(value),
+    ...(typeof title === 'string' && title.length > 0 ? { title } : {}),
+    migrationError: parsed.error.issues.map(issue => issue.message).join('; '),
+    raw: value,
+  }
+})
+
+/** Non-empty run identity. */
+const runIdSchema = z.string().min(1).refine(value => value.trim() === value)
+
+/**
+ * One stored run attempt; written only by the Host, so an undecodable row is a real fault.
+ *
+ * The declaration is cast to the public record type: Zod's `.optional()` infers
+ * `field?: T | undefined`, which `exactOptionalPropertyTypes` refuses to widen into the
+ * documented `field?: T`. Runtime validation is unchanged; {@link ScheduleRunRecord} stays the
+ * single published shape.
+ */
+export const scheduleRunSchema = z.object({
+  runId: runIdSchema,
+  scheduleId: z.string().min(1).transform(brandString<ScheduleId>),
+  trigger: z.enum(['scheduled', 'run-now']),
+  requestKey: z.string().min(1),
+  scheduledInstant: instantSchema,
+  state: z.enum(['queued', 'running', 'succeeded', 'failed', 'skipped', 'cancelled']),
+  attempts: z.number().int().min(1),
+  queuedAt: instantSchema,
+  startedAt: instantSchema.optional(),
+  endedAt: instantSchema.optional(),
+  skipReason: z.enum(['overlap', 'missed', 'paused']).optional(),
+  errorCode: z.string().min(1).optional(),
+  errorMessage: z.string().min(1).optional(),
+  completion: z.enum(['turn-idle', 'delivery-ack']).optional(),
+}).strict() as unknown as z.ZodType<ScheduleRunRecord>
+
+/**
+ * Authenticated Host tasks and their run ledger.
+ *
+ * v3 adds the `runs` table and reads v1/v2 task rows without startup writes; a task row that
+ * no longer decodes is quarantined by {@link taskRowSchema} rather than failing the whole open.
+ */
 export const scheduleDomain = defineDomain({
-  name: 'schedule', version: 2, compatibleVersions: [1],
-  tables: { tasks: domainTable<ScheduleId, ScheduleTask>(scheduleTaskSchema) },
+  name: 'schedule', version: 3, compatibleVersions: [1, 2],
+  tables: {
+    tasks: domainTable<ScheduleId, ScheduleTaskRow>(taskRowSchema),
+    runs: domainTable<string, ScheduleRunRecord>(scheduleRunSchema),
+  },
 })

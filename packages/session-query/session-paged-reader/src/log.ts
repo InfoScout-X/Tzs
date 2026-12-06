@@ -2,15 +2,21 @@
 // sync-upstream: no
 import { Buffer } from 'node:buffer'
 import { open, type FileHandle } from 'node:fs/promises'
-import { constants, createZstdDecompress } from 'node:zlib'
+import { setImmediate } from 'node:timers/promises'
+import { constants, createZstdDecompress, zstdDecompressSync } from 'node:zlib'
 import { TzsError } from '@tzs/error'
 import { asRecord } from './values.ts'
 
 const MiB = 1024 * 1024
 const chunkBytes = 64 * 1024
 const zstdChunkBytes = 256 * 1024
-// Bound transient decoder buffers without scheduling a native continuation for every 4 KiB.
-const zstdIndexChunkBytes = 16 * 1024
+// Node only pools requests strictly smaller than half its 8 KiB default slab.
+// Exactly 8 KiB bypasses the pool and can retain nearly a full archive's worth
+// of independent native output buffers until GC, especially on Linux.
+const zstdIndexChunkBytes = 4 * 1024 - 1
+// Account for cumulative large output allocations, not just each frame's limit.
+// Linux CI retains more of these native buffers; stream the rest through pooled slices.
+const zstdIndexFastBudget = (process.platform === 'win32' ? 40 : 24) * MiB
 // Retain enough bytes for a 280-unit preview even when every character is escaped.
 const indexStringBytes = 2048
 const jsonEscapes = [34, 47, 92, 98, 102, 110, 114, 116]
@@ -41,7 +47,7 @@ export async function readPinned(file: FileHandle, size: number): Promise<Buffer
 }
 
 // Magic bytes can appear inside a block, so advance by actual frame lengths.
-function* zstdFrames(data: Buffer): Generator<Buffer> {
+function* zstdFrames(data: Buffer): Generator<{ data: Buffer; decodedBytes: number | undefined }> {
   let offset = 0
   while (offset + 4 <= data.length) {
     const start = offset
@@ -66,10 +72,12 @@ function* zstdFrames(data: Buffer): Generator<Buffer> {
     }
     offset += [0, 1, 2, 4][descriptor & 3]!
     if (offset + sizeBytes > data.length) return
+    let decodedBytes: number | undefined
     if (sizeBytes > 0) {
       const size = sizeBytes === 8 ? data.readBigUInt64LE(offset)
         : BigInt(data.readUIntLE(offset, sizeBytes) + (sizeBytes === 2 ? 256 : 0))
       if (size > BigInt(SESSION_LOG_LIMITS.frame)) throw new SessionLogLimitError('frame')
+      decodedBytes = Number(size)
     }
     offset += sizeBytes
     for (;;) {
@@ -82,14 +90,15 @@ function* zstdFrames(data: Buffer): Generator<Buffer> {
     }
     if ((descriptor & 4) !== 0) offset += 4
     if (offset > data.length) return
-    yield data.subarray(start, offset)
+    yield { data: data.subarray(start, offset), decodedBytes }
   }
 }
 
-async function scanDecodedFrames(data: Buffer, consume: (chunk: Buffer) => void, chunkSize: number): Promise<void> {
+async function scanDecodedFrames(data: Buffer, consume: (chunk: Buffer) => void, chunkSize: number, previewOnly: boolean): Promise<void> {
   const stream = createZstdDecompress({ chunkSize, params: { [constants.ZSTD_d_windowLogMax]: 23 } })
   let rejectWrite: ((cause: Error) => void) | undefined
   let frameBytes = 0
+  let fastBudget = zstdIndexFastBudget
   // The same decoder serves each frame. Consume output directly to avoid an iterator's
   // additional buffering and let only a single write contribute to the frame counter.
   stream.on('error', (cause: Error) => rejectWrite?.(cause))
@@ -104,10 +113,23 @@ async function scanDecodedFrames(data: Buffer, consume: (chunk: Buffer) => void,
   })
   try {
     for (const frame of zstdFrames(data)) {
+      // An advertised small frame fits in one bounded output buffer. Avoid scheduling
+      // hundreds of native jobs for 4 KiB slices, then yield between frames.
+      const size = frame.decodedBytes
+      if (previewOnly && size !== undefined && size >= 128 * 1024 && size <= MiB * 2 && size <= fastBudget) {
+        fastBudget -= size
+        consume(zstdDecompressSync(frame.data, {
+          chunkSize: size + 1,
+          maxOutputLength: size,
+          params: { [constants.ZSTD_d_windowLogMax]: 23 },
+        }))
+        await setImmediate()
+        continue
+      }
       frameBytes = 0
       await new Promise<void>((resolve, reject) => {
         rejectWrite = reject
-        stream.write(frame, (cause) => {
+        stream.write(frame.data, (cause) => {
           if (cause) reject(cause)
           else if (!stream.destroyed) resolve()
         })
@@ -120,7 +142,8 @@ async function scanDecodedFrames(data: Buffer, consume: (chunk: Buffer) => void,
       })
     }
   } catch (cause: unknown) {
-    if (asRecord(cause)?.code === 'ZSTD_error_checksum_wrong') throw corruptLog({ cause })
+    const code = asRecord(cause)?.code
+    if (code === 'ERR_BUFFER_TOO_LARGE' || code === 'ZSTD_error_checksum_wrong') throw corruptLog({ cause })
     throw cause
   } finally {
     stream.destroy()
@@ -131,15 +154,13 @@ function hex(byte: number): boolean {
   return (byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 70) || (byte >= 97 && byte <= 102)
 }
 
+// Find the first byte that needs the JSON string scanner, without copying the body.
 function plainStringEnd(line: Buffer, offset: number): number {
-  const quote = line.indexOf(34, offset)
-  if (quote - offset < indexStringBytes) return offset
-  const suffix = line.subarray(offset, quote)
-  if (suffix.includes(92)) return offset
-  for (let control = 0; control < 32; control += 1) {
-    if (suffix.includes(control)) return offset
+  for (; offset < line.length; offset += 1) {
+    const byte = line[offset]!
+    if (byte < 32 || byte === 34 || byte === 92) break
   }
-  return quote
+  return offset
 }
 
 /** Shorten overlong JSON strings for index scans without allocating the full decoded body. */
@@ -214,14 +235,14 @@ export async function scanSessionLog(path: string, visit: (event: unknown) => vo
       while (start < chunk.length) {
         const newline = chunk.indexOf(10, start)
         const end = newline === -1 ? chunk.length : newline
-        const part = chunk.subarray(start, end)
-        if (pending + part.length > SESSION_LOG_LIMITS.line) throw new SessionLogLimitError('line')
+        const length = end - start
+        if (pending + length > SESSION_LOG_LIMITS.line) throw new SessionLogLimitError('line')
         if (pending === 0 && newline !== -1) {
-          consume(part, false)
+          consume(chunk.subarray(start, end), false)
         } else {
           carry ??= Buffer.allocUnsafe(SESSION_LOG_LIMITS.line)
-          part.copy(carry, pending)
-          pending += part.length
+          chunk.copy(carry, pending, start, end)
+          pending += length
           if (newline !== -1) {
             consume(carry.subarray(0, pending), false)
             pending = 0
@@ -231,7 +252,7 @@ export async function scanSessionLog(path: string, visit: (event: unknown) => vo
       }
     }
     if (compressed) {
-      await scanDecodedFrames(await readPinned(file, snapshot.size), consumeChunk, previewOnly ? zstdIndexChunkBytes : zstdChunkBytes)
+      await scanDecodedFrames(await readPinned(file, snapshot.size), consumeChunk, previewOnly ? zstdIndexChunkBytes : zstdChunkBytes, previewOnly)
     } else {
       const chunks = file.createReadStream({ end: snapshot.size - 1, highWaterMark: chunkBytes, autoClose: false })
       for await (const chunk of chunks) consumeChunk(chunk as Buffer)

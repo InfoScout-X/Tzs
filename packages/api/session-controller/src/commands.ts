@@ -134,6 +134,7 @@ export function prepareSessionFork(source: SessionObservation, atSeq: SessionSeq
   return {
     seed: buildForkSeed(source.events, boundary),
     parentSource: { sessionId, endSeq: SessionLogOffset(Math.min(boundary + 1, source.persistedEventCount ?? boundary + 1)) },
+    forkPoint: boundary,
     inheritedEventCount: SessionLogOffset(boundary + 1),
   }
 }
@@ -347,7 +348,12 @@ export class SessionCommandController {
         )
       }
     }
-    return { sessionId: childId }
+    return {
+      sessionId: childId,
+      parentId: source.header.id,
+      forkPoint: plan.forkPoint,
+      inheritedEventCount: plan.inheritedEventCount,
+    }
   }
 
   /**

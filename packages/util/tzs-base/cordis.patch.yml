@@ -99,6 +99,12 @@
     - id: tzs-base:remote-access
       name: '@tzs/api-remote-access'
 
+    # The composed filesystem. `@tzs/api-workspace-files` injects `fs`, and this bundle mounts no
+    # other provider, so without this row the panel's Remote would stay pending and every
+    # `/api/workspaceFiles/*` call would answer 404 on a built host.
+    - id: fs
+      name: '@tzs/fs-local'
+
     # The state root is resolved at load time rather than frozen into this file: a bundle is
     # installed once and copied across machines, so an absolute path here would pin every
     # profile to the machine that assembled it.
@@ -109,6 +115,13 @@
         compression: none
         listConcurrency: 2
         frameEvents: 64
+
+    # The workspace file panel's Remote: `list`, `search`, `read`, `readBytes`, `stat`, `changes`.
+    # Mounted after the Session store, the sandbox policy and the Typert registry it injects, and
+    # before the Gateway that resolves it per call. A built host admits `/api/workspaceFiles/*`
+    # only when this row AND the host's Typert registration (plugin-host.ts) are both present.
+    - id: tzs-base:workspace-files
+      name: '@tzs/api-workspace-files'
 
     # A Remote service the Web client treats as a required entry: its `sessionStatus/follow`
     # stream is what the page opens first. It injects `sessions` and `sessionPersistence`.

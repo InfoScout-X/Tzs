@@ -16,6 +16,7 @@ export const ERROR_CODES = [
   'empty-query',
   'not-found',
   'ticket-ended',
+  'TICKET_ACCEPTANCE_NOT_READY',
   'not-terminal',
   'stale-revision',
   'lease-epoch-mismatch',
@@ -39,10 +40,17 @@ export const ERROR_CODES = [
   'plugin-host-load-failed',
   // Bundle management (Spec §6.5)
   'bundle-management-unavailable',
+  'capability-report-unavailable',
   'compaction-unavailable',
   'bundle-not-found',
   'bundle-patch-missing',
   'bundle-install-failed',
+  // Spec 35 §7.8 plugin settings / upstream classification
+  'PLUGIN_INTEGRITY_MISMATCH',
+  'UPSTREAM_AUTH_FAILED',
+  'UPSTREAM_RATE_LIMITED',
+  // Spec 35 §7.8: the bound model was deleted, removed, or is no longer authorized.
+  'MODEL_ROUTE_INVALID',
 ] as const
 
 /** One of the codes in {@link ERROR_CODES}. */
@@ -75,6 +83,7 @@ export const ERROR_TABLE = {
   'invalid-params': { status: 400, message: 'Invalid request parameters', retry: { retryable: false } },
   'empty-query': { status: 400, message: 'Search query must not be empty', retry: { retryable: false } },
   'not-found': { status: 404, message: 'Resource not found or archived', retry: { retryable: false } },
+  TICKET_ACCEPTANCE_NOT_READY: { status: 409, message: 'Ticket delivery is not ready for acceptance', retry: { retryable: false } },
   'ticket-ended': { status: 409, message: 'Ticket has already ended', retry: { retryable: false } },
   'not-terminal': { status: 409, message: 'Operation is not allowed in the current state', retry: { retryable: false } },
   'stale-revision': { status: 409, message: 'State has changed; please refresh', retry: { retryable: false } },
@@ -98,10 +107,17 @@ export const ERROR_TABLE = {
   'plugin-host-load-failed': { status: 422, message: 'External plugin failed to load on the host', retry: { retryable: false } },
   // "恢复后" — the executor is restarting or compensating, so a later attempt can succeed.
   'bundle-management-unavailable': { status: 503, message: 'Bundle management is unavailable', retry: { retryable: true } },
+  'capability-report-unavailable': { status: 503, message: 'Capability reporting is not wired on this host', retry: { retryable: false } },
   'compaction-unavailable': { status: 503, message: 'Context compaction is unavailable', retry: { retryable: false } },
   'bundle-not-found': { status: 404, message: 'Bundle is not installed in this profile', retry: { retryable: false } },
   'bundle-patch-missing': { status: 422, message: 'Bundle patch file is missing from the package', retry: { retryable: false } },
   'bundle-install-failed': { status: 422, message: 'Bundle installation failed; the profile was restored', retry: { retryable: false } },
+  PLUGIN_INTEGRITY_MISMATCH: { status: 422, message: 'Plugin package integrity check failed; enablement blocked', retry: { retryable: false } },
+  UPSTREAM_AUTH_FAILED: { status: 401, message: 'Upstream sign-in failed; sign in again or update the credentials', retry: { retryable: false } },
+  // The delay is not in the table: a caller obeys the upstream `Retry-After` and nothing else.
+  UPSTREAM_RATE_LIMITED: { status: 429, message: 'Upstream rate limit reached; retry after the stated delay', retry: { retryable: true } },
+  // Not transient: nothing fixes a deleted or unauthorized model until the ticket is rebound.
+  MODEL_ROUTE_INVALID: { status: 422, message: 'The model bound to this ticket is no longer available; rebind the ticket', retry: { retryable: false } },
 } as const satisfies Record<ErrorCode, ErrorDescriptor>
 
 /** The error envelope `§8.0` requires for every failed request. */
@@ -118,13 +134,16 @@ export interface ErrorEnvelope {
  * A failure the management API can answer with. `details` carries the field-level
  * hint the specification asks for; `traceId` is filled in by the handler that owns
  * the request, so the error itself stays transport-agnostic.
+ *
+ * For `UPSTREAM_RATE_LIMITED` — whose table entry deliberately states no delay —
+ * `details.retryAfterMs` is the upstream's own `Retry-After`, forwarded to the
+ * response header and kept in the JSON body for clients that only read the body.
  */
 export class ApiError extends TzsError {
   /** Narrowed so a handler can switch on the code without re-reading the message. */
   declare readonly code: ErrorCode
   /** Field-level hints such as `{field: 'limit'}`. */
   readonly details: Readonly<Record<string, unknown>> | undefined
-
   /**
    * @param code - one of {@link ERROR_CODES}.
    * @param message - operator-facing sentence; defaults to the table's message.

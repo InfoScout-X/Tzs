@@ -41,6 +41,7 @@ import type { ConfigLedger } from './config-ledger.ts'
 import type { PluginTabInstall, PluginTabUpdate } from './slot-contract.ts'
 import type { PluginTab } from './tab-ledger.ts'
 import { shortName } from './presentation.ts'
+import { classifyPluginFailure } from './failure-taxonomy.ts'
 import { BundleDetailController, type BundleDetailsState } from './detail-store.ts'
 import type { LocaleSnapshot } from '@tzs/client-locale/client'
 
@@ -530,10 +531,19 @@ type Answer<T> =
 class RemoteAnswerError extends Error {
   constructor(
     readonly reason: string, readonly code?: ManagementError['code'], readonly incompatible?: readonly IncompatiblePlugin[],
+    /** The Host's parsed upstream `Retry-After`, when it stated one. */
+    readonly retryAfterMs?: number,
   ) {
     super(reason)
     this.name = 'RemoteAnswerError'
   }
+}
+
+/** The `retryAfterMs` a Host refusal put in its `details`, if any. */
+function retryAfterOf(details: unknown): number | undefined {
+  if (typeof details !== 'object' || details === null) return undefined
+  const value = (details as Record<string, unknown>)['retryAfterMs']
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
 }
 
 /** The dialog's reading of a failed change: the Host's code and diagnostic, the step it reached, and the run's classified failure. */
@@ -557,8 +567,18 @@ function failureOf(
 function failedNotice(error: unknown, subject: { action: FailedAction; packageName?: string }, seq: number): ManagerNotice {
   const code = error instanceof RemoteAnswerError ? error.code : undefined
   const incompatible = error instanceof RemoteAnswerError ? error.incompatible : undefined
+  // §7.8: an integrity refusal, an upstream 401/429 and a local save failure must read differently.
+  const classified = classifyPluginFailure({
+    ...code === undefined ? {} : { code },
+    message: reasonOf(error),
+    ...error instanceof RemoteAnswerError && error.retryAfterMs !== undefined
+      ? { retryAfterMs: error.retryAfterMs }
+      : {},
+    ...subject.action === 'enable' ? { operation: 'plugin-toggle' as const } : {},
+  })
   return {
-    kind: 'failed', reason: reasonOf(error), ...code === undefined ? {} : { code },
+    kind: 'failed', reason: classified.code === 'PLUGIN_UNKNOWN' ? reasonOf(error) : classified.message,
+    ...code === undefined ? {} : { code },
     ...incompatible === undefined ? {} : { incompatible }, ...subject, seq,
   }
 }
@@ -1594,7 +1614,7 @@ export class PluginManagerController {
    * said in passing.
    */
   private applied(answer: Answer<ChangeResult>, packageName: string): void {
-    if (!answer.ok) throw new RemoteAnswerError(answer.error.message)
+    if (!answer.ok) throw new RemoteAnswerError(answer.error.message, undefined, undefined, retryAfterOf(answer.error.details))
     const result = answer.value
     switch (result.application) {
       case 'failed':

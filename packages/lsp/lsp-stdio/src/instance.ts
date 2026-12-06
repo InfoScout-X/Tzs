@@ -18,6 +18,7 @@ import { abortable, abortError } from './abort.ts'
 import { LspConnection } from './connection.ts'
 import type { ConnectionSpawner, ConnectionSpec, ConnectionWriter } from './connection.ts'
 import type { HostSource } from './host.ts'
+import type { WarmDocument } from './warmup.ts'
 import type { WireServerCapabilities } from './protocol.ts'
 import {
   initializeCapabilities,
@@ -54,6 +55,10 @@ export class LspInstance {
   private processClosed = false
   /** The server's negotiated capabilities once `initialize` succeeds; a failed handshake rejects every query. */
   private readonly ready: Promise<WireServerCapabilities>
+  /** Documents warmed open for this instance (project warm-up), keyed by URI. */
+  private readonly warmDocuments = new Map<string, { text: string; version: number; languageId: string }>()
+  /** The one warm-up transaction; a failure leaves the instance usable with transient opens. */
+  private warmPromise: Promise<void> | undefined
 
   /**
    * @param spec - the launch, initialize, and teardown parameters.
@@ -81,6 +86,40 @@ export class LspInstance {
    */
   isTransportFailure(error: unknown): boolean {
     return this.connection.failedWith(error)
+  }
+
+  /**
+   * Open the workspace's project documents once for this instance, so a cold first query already
+   * sees the whole project. Idempotent; a warm-up failure is swallowed because queries can still
+   * run with plain transient opens.
+   * @param documents - the bounded project documents to hold open.
+   */
+  async warm(documents: readonly WarmDocument[]): Promise<void> {
+    if (documents.length === 0 || this.disposed) return
+    this.warmPromise ??= this.openWarmDocuments(documents)
+    await this.warmPromise
+  }
+
+  private async openWarmDocuments(documents: readonly WarmDocument[]): Promise<void> {
+    try {
+      await this.ready
+    } catch {
+      // A failed handshake surfaces on the query itself; nothing to warm.
+      return
+    }
+    for (const document of documents) {
+      if (this.dead) return
+      if (this.warmDocuments.has(document.fileUrl)) continue
+      try {
+        await this.connection.notify('textDocument/didOpen', {
+          textDocument: { uri: document.fileUrl, languageId: document.languageId, version: 1, text: document.text },
+        })
+        this.warmDocuments.set(document.fileUrl, { text: document.text, languageId: document.languageId, version: 1 })
+      } catch {
+        // Stop warming on the first transport failure; the query path owns real error reporting.
+        return
+      }
+    }
   }
 
   /**
@@ -150,21 +189,34 @@ export class LspInstance {
     }
 
     const uri = source.fileUrl
+    // A warm document is already open: reuse it (refreshing stale bytes) instead of re-opening,
+    // and never close a document the warm-up owns.
+    const warm = this.warmDocuments.get(uri)
     let opened = false
     try {
       /* v8 ignore next -- guards an abort landing between the ready wait and didOpen; not deterministically reproducible. */
       if (signal?.aborted) throw abortError(signal)
       try {
-        await abortable(this.connection.notify('textDocument/didOpen', {
-          textDocument: { uri, languageId: request.languageId, version: 1, text: source.text },
-        }), signal)
+        if (warm === undefined) {
+          await abortable(this.connection.notify('textDocument/didOpen', {
+            textDocument: { uri, languageId: request.languageId, version: 1, text: source.text },
+          }), signal)
+          opened = true
+        } else if (warm.text !== source.text) {
+          const version = warm.version + 1
+          await abortable(this.connection.notify('textDocument/didChange', {
+            textDocument: { uri, version },
+            contentChanges: [{ text: source.text }],
+          }), signal)
+          warm.text = source.text
+          warm.version = version
+        }
       } catch (error) {
         // A canceled backpressured write or failed stdin leaves the protocol stream unusable before
         // `opened` can arm the didClose cleanup. Teardown here makes the pool evict the instance.
         await this.awaitTeardownAttempt()
         throw error
       }
-      opened = true
       const payload = await this.sendRequest(request.operation, uri, request.position, signal)
       return this.normalize(request.operation, payload)
     } finally {

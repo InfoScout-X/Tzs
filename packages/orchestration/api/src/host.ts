@@ -25,6 +25,7 @@ import {
   type EffectHandlers,
   type InterventionDecideOptions,
   type OutboxTransport,
+  type WorkerSlots,
 } from '@tzs/core'
 import { openStateDirectory, type OpenedState, type Store } from '@tzs/orchestration-store'
 import type { HostSpeakChannel } from '@tzs/desktop-ipc'
@@ -37,6 +38,7 @@ import type {
   ContextHealthPort,
   PluginInstallHandler,
   RateLimitOptions,
+  ScheduleManagementPort,
   TaskRuntimePort,
   WorkbenchManagementPort,
 } from './routes.ts'
@@ -60,7 +62,13 @@ export interface HostRuntimeContext {
 /** Optional runtime wiring returned by {@link HostOptions.configureRuntime}. */
 export interface HostRuntimeWiring {
   readonly effectHandlers?: EffectHandlers
+  readonly workerSlotUsage?: () => ReturnType<WorkerSlots['usage']>
   readonly onTicketStopped?: (ticketId: string) => Promise<void> | void
+  /** Optional periodic Watchdog scan; the Host owns its start and strictly-ordered stop. */
+  readonly watchdogScanner?: {
+    start(): void
+    stop(): Promise<void>
+  }
 }
 
 /** What a Host needs before it can serve. */
@@ -83,6 +91,7 @@ export interface HostOptions {
   readonly onRefused?: (reason: string) => void
   /** Optional handlers registered on the durable {@link EffectQueue}. */
   readonly effectHandlers?: EffectHandlers
+  readonly workerSlotUsage?: () => ReturnType<WorkerSlots['usage']>
   /** Optional delivery transport enabling the durable {@link OutboxService}. */
   readonly outboxTransport?: OutboxTransport
   /** Optional directory where oversized HTTP bodies (`>1 MiB`) are spilled (`§11.1`). */
@@ -109,7 +118,10 @@ export interface HostOptions {
   readonly workbench?: WorkbenchManagementPort
   /** Optional §6.2 Direct Chat, Attachment, PTY, Browser, LSP, and Schedule port. */
   readonly directChat?: DirectChatPort
+  readonly schedule?: ScheduleManagementPort
   readonly v03?: V03ManagementPort
+  /** Optional `§14.2/G1` readiness report served by `GET /capabilities`. */
+  readonly capabilities?: () => unknown
   /** Optional supplier of `§8.8` intervention decision guards and execution callback. */
   readonly interventionOptions?: () => InterventionDecideOptions
   /** Optional cadence override for {@link Passes} in milliseconds (default 2,000 ms). */
@@ -199,6 +211,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
   let speaker: HostSpeaker | undefined
   let passes: Passes | undefined
   let watchdog: WatchdogService | undefined
+  let watchdogScanner: HostRuntimeWiring['watchdogScanner']
   try {
     const healthBoard = new HealthBoard({ now: clock })
     watchdog = new WatchdogService(state.store, { now: clock, healthBoard })
@@ -254,6 +267,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     if (runtimeWiring?.effectHandlers !== undefined) {
       Object.assign(effectHandlers, runtimeWiring.effectHandlers)
     }
+    watchdogScanner = runtimeWiring?.watchdogScanner
 
     const queries = new Queries(state.store, {
       version: options.version ?? '0.0.0',
@@ -262,6 +276,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       healthBoard,
       ...(options.activeSessions === undefined ? {} : { activeSessions: options.activeSessions }),
       watchdogHeartbeat: () => watchdog?.heartbeat() ?? { status: 'healthy', at: new Date(clock()).toISOString() },
+      ...(runtimeWiring?.workerSlotUsage === undefined ? {} : { workerSlotUsage: runtimeWiring.workerSlotUsage }),
     })
     const token = mintToken()
     const tokens: ReadonlyMap<string, Principal> = new Map([[token, 'root_user']])
@@ -288,7 +303,9 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       ...(options.taskRuntime === undefined ? {} : { taskRuntime: options.taskRuntime }),
       ...(options.workbench === undefined ? {} : { workbench: options.workbench }),
       ...(options.directChat === undefined ? {} : { directChat: options.directChat }),
+      ...(options.schedule === undefined ? {} : { schedule: options.schedule }),
       ...(options.v03 === undefined ? {} : { v03: options.v03 }),
+      ...(options.capabilities === undefined ? {} : { capabilities: options.capabilities }),
       ...(options.interventionOptions === undefined
         ? {}
         : { interventionOptions: options.interventionOptions }),
@@ -316,6 +333,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     }
 
     passes.start()
+    watchdogScanner?.start()
 
     const ready: HostReady = { origin: bound.origin, token, state }
     options.onReady?.(ready)
@@ -336,6 +354,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       shutdown(): Promise<void> {
         // Strictly ordered per `§8.13` and idempotent when called more than once.
         stopping ??= (async () => {
+          await watchdogScanner?.stop()
           activeWatchdog.stop('Host shutting down')
           await activePasses.stop()
           await bound?.close()
@@ -348,6 +367,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     }
   } catch (error) {
     // Every branch above opened something; a refused start must not leave a port or a lock behind.
+    await watchdogScanner?.stop().catch(() => undefined)
     watchdog?.stop('Host startup aborted')
     await passes?.stop()
     speaker?.detach()

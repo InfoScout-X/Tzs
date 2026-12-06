@@ -311,6 +311,8 @@ export interface MonitoredWorkerProcess {
   readonly lastOutputAtMs: number
   /** Whether a person is currently active on the ticket (`§9.1.5`). */
   readonly userActive?: boolean
+  /** Process identity (`pid@start`) the scanner observed; an intervention must still see this one. */
+  readonly processIdentity?: string
   /** Optional trace identifier forwarded to Watchdog audit events. */
   readonly traceId?: string
 }
@@ -429,6 +431,7 @@ export class ProcessStallDetector {
         deltaMs: evaluation.deltaMs,
         sampleIntervalMs: this.sampleIntervalMs,
         members: second?.members ?? [],
+        ...(candidate.processIdentity === undefined ? {} : { processIdentity: candidate.processIdentity }),
       },
     }
 
@@ -438,6 +441,7 @@ export class ProcessStallDetector {
       leaseEpoch: candidate.leaseEpoch,
       observedAt,
       ...(candidate.userActive === undefined ? {} : { userActive: candidate.userActive }),
+      ...(candidate.processIdentity === undefined ? {} : { processIdentity: candidate.processIdentity }),
       ...(candidate.traceId === undefined ? {} : { traceId: candidate.traceId }),
       cpuSampleReadable: true,
       signals: [signal],
@@ -478,6 +482,7 @@ export class ProcessStallDetector {
       leaseEpoch: candidate.leaseEpoch,
       observedAt,
       ...(candidate.userActive === undefined ? {} : { userActive: candidate.userActive }),
+      ...(candidate.processIdentity === undefined ? {} : { processIdentity: candidate.processIdentity }),
       ...(candidate.traceId === undefined ? {} : { traceId: candidate.traceId }),
       cpuSampleReadable: true,
       signals: [signal],
@@ -500,6 +505,7 @@ export class ProcessStallDetector {
       leaseEpoch: candidate.leaseEpoch,
       observedAt,
       ...(candidate.userActive === undefined ? {} : { userActive: candidate.userActive }),
+      ...(candidate.processIdentity === undefined ? {} : { processIdentity: candidate.processIdentity }),
       ...(candidate.traceId === undefined ? {} : { traceId: candidate.traceId }),
       cpuSampleReadable: false,
     })

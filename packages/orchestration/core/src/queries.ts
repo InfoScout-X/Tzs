@@ -12,6 +12,7 @@
  * @module @tzs/core/queries
  */
 
+import type { WorkerSlots } from './slots.ts'
 import type {
   AssignmentView,
   FindingListQueryValue,
@@ -36,7 +37,9 @@ import {
   type TicketRecordValue,
 } from '@tzs/contracts'
 import type { Store } from '@tzs/orchestration-store'
+import { readDeliveryAcceptance } from './delivery-acceptance.ts'
 import type { HealthBoard } from './health.ts'
+import { THRESHOLDS } from './limits.ts'
 import { latestReport, ticketStage, waitsForPerson, type InputMarker } from './stage.ts'
 import type { HeartbeatStatus, WatchdogHeartbeat } from './watchdog-service.ts'
 
@@ -65,7 +68,22 @@ export interface TraceEvent {
  * runtime telemetry counters when supplied by the host.
  */
 export interface RuntimeStateResponse extends StateResponse {
-  readonly watchdog: { readonly status: HeartbeatStatus; readonly activeFindings: number }
+  readonly watchdog: {
+    readonly status: HeartbeatStatus
+    readonly activeFindings: number
+    readonly lastScanAt?: string
+    readonly lastScanStartedAt?: string
+    readonly scanTotal?: number
+    readonly overlapSkipped?: number
+    readonly activeWorkers?: number
+    readonly lastResult?: string
+  }
+  readonly workers: {
+    readonly running: number
+    readonly slotUsage?: ReturnType<WorkerSlots['usage']>
+    readonly queued: number
+    readonly limits: { readonly global: number; readonly perOrigin: number; readonly perRepo: number }
+  }
   readonly tokenUsage?: {
     readonly input: number
     readonly output: number
@@ -126,6 +144,8 @@ export interface QueryOptions {
   readonly healthBoard?: HealthBoard
   /** Live watchdog heartbeat supplier for `GET /state` (`§7.1`, `§8.11`). */
   readonly watchdogHeartbeat?: () => WatchdogHeartbeat
+  /** Live admission categories, not inferred by comparing a total with one quota. */
+  readonly workerSlotUsage?: () => ReturnType<WorkerSlots['usage']>
   /** Live active session count supplier for `GET /state` (`§8.11`). */
   readonly activeSessions?: () => number
   /** Live memory statistics supplier for `GET /state` (`§8.11`). */
@@ -220,9 +240,27 @@ export class Queries {
     if (row === undefined) throw new ApiError('not-found', `no ticket ${ticketId}`)
     const ticket = parseTicket(row.value)
     const inputs = this.markers([ticketId]).get(ticketId) ?? []
-    const stage = stageView(ticketStage(ticket, inputs))
+    const stage = ticketStage(ticket, inputs)
     return {
-      ...summaryOf(ticket, stage, inputs),
+      ...summaryOf(ticket, stageView(stage), inputs),
+      ...readDeliveryAcceptance(this.store, ticket, stage),
+      // A ticket written after the snapshot contract carries its model route here. Rows from
+      // before it simply omit the key rather than inventing a model the ticket never bound.
+      ...(ticket.execution?.modelSnapshot === undefined
+        ? {}
+        : {
+            execution: {
+              modelSnapshot: {
+                provider: ticket.execution.modelSnapshot.provider,
+                modelId: ticket.execution.modelSnapshot.modelId,
+                ...(ticket.execution.modelSnapshot.reasoningEffort === undefined
+                  ? {}
+                  : { reasoningEffort: ticket.execution.modelSnapshot.reasoningEffort }),
+                source: ticket.execution.modelSnapshot.source,
+                boundAt: ticket.execution.modelSnapshot.boundAt,
+              },
+            },
+          }),
       // The domain's own optimistic-concurrency token, the same number `If-Match` carries.
       // `§8.3`'s field list omits it, and without it a client cannot use the check `§8.4` and
       // `§8.6` exist to provide: every write would be unconditional, and two people pressing
@@ -373,6 +411,15 @@ export class Queries {
       'SELECT resource_ref FROM residual ORDER BY recorded_at DESC, id ASC',
     )
     const watchdogStatus = this.resolveWatchdogStatus()
+    const heartbeat = this.options.watchdogHeartbeat?.()
+    const workerCounts = this.store.one<{ running: number; queued: number }>(
+      `SELECT
+         coalesce(sum(CASE WHEN a.state = 'running' THEN 1 ELSE 0 END), 0) AS running,
+         coalesce(sum(CASE WHEN a.state = 'pending' THEN 1 ELSE 0 END), 0) AS queued
+         FROM assignment a
+         JOIN ticket t ON t.id = a.ticket_id
+        WHERE t.ended = 0`,
+    ) ?? { running: 0, queued: 0 }
     const memory = this.options.memoryStats?.() ?? { episodes: 0, operations: 0 }
     return {
       version: this.options.version,
@@ -382,7 +429,30 @@ export class Queries {
       tickets: { byStage: Object.fromEntries(counts) },
       queueDepth: queued?.n ?? 0,
       effects,
-      watchdog: { status: watchdogStatus, activeFindings: active?.n ?? 0 },
+      watchdog: {
+        status: watchdogStatus,
+        activeFindings: active?.n ?? 0,
+        ...(heartbeat?.lastScanAt === undefined ? {} : { lastScanAt: heartbeat.lastScanAt }),
+        ...(heartbeat?.lastScanStartedAt === undefined
+          ? {}
+          : { lastScanStartedAt: heartbeat.lastScanStartedAt }),
+        ...(heartbeat?.scanTotal === undefined ? {} : { scanTotal: heartbeat.scanTotal }),
+        ...(heartbeat?.overlapSkipped === undefined
+          ? {}
+          : { overlapSkipped: heartbeat.overlapSkipped }),
+        ...(heartbeat?.activeCount === undefined ? {} : { activeWorkers: heartbeat.activeCount }),
+        ...(heartbeat?.lastResult === undefined ? {} : { lastResult: heartbeat.lastResult }),
+      },
+      workers: {
+        running: workerCounts.running,
+        queued: workerCounts.queued,
+        ...(this.options.workerSlotUsage === undefined ? {} : { slotUsage: this.options.workerSlotUsage() }),
+        limits: {
+          global: THRESHOLDS.maxWorkersGlobal,
+          perOrigin: THRESHOLDS.maxWorkersPerOrigin,
+          perRepo: THRESHOLDS.maxWorkersPerRepo,
+        },
+      },
       memory: { episodes: memory.episodes, operations: memory.operations },
       residuals: residuals.map(row => row.resource_ref),
       ...(this.options.tokenUsage === undefined ? {} : { tokenUsage: this.options.tokenUsage() }),

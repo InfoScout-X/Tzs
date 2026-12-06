@@ -50,8 +50,67 @@ export interface WatchdogHeartbeat {
   readonly at: string
   /** Instant of the most recent completed observation scan, ISO 8601 UTC. */
   readonly lastScanAt?: string
+  /** Instant the most recent scan started, ISO 8601 UTC (`watchdog.scan.started`). */
+  readonly lastScanStartedAt?: string
+  /** Completed scans since this Host started. */
+  readonly scanTotal?: number
+  /** Scans skipped because the previous one was still running (`§8.5` overlap). */
+  readonly overlapSkipped?: number
+  /** Active assignments the last completed scan observed. */
+  readonly activeCount?: number
+  /** Outcome of the last completed scan. */
+  readonly lastResult?: WatchdogScanResult
   /** Operator-facing English detail when degraded or stopping. */
   readonly detail?: string
+}
+
+/** Outcome of one periodic Watchdog scan. */
+export type WatchdogScanResult = 'healthy' | 'degraded' | 'skipped'
+
+/** Counters one completed scan writes to the heartbeat. */
+export interface WatchdogScanReport {
+  readonly scanId: string
+  readonly startedAt: string
+  readonly finishedAt: string
+  readonly result: WatchdogScanResult
+  readonly activeCount: number
+  readonly observedCount: number
+  readonly unreadableCount: number
+  readonly changedCount: number
+  readonly stalledCount: number
+  readonly findingCount: number
+  readonly overlapSkipped: number
+  readonly errors: readonly string[]
+}
+
+/** Scan counters for the panel and the acceptance evidence. */
+export interface WatchdogScanStats {
+  readonly lastScanAt?: string
+  readonly lastScanStartedAt?: string
+  readonly scanTotal: number
+  readonly overlapSkipped: number
+  readonly consecutiveOverlaps: number
+  readonly activeCount: number
+  readonly lastResult?: WatchdogScanResult
+}
+
+/** Durable receipt for an approved intervention that reached a live worker. */
+export interface InterventionReceipt {
+  readonly requestId: string
+  readonly findingId: string
+  readonly assignmentId: string
+  readonly ticketId: string
+  readonly action: InterventionRecordValue['action']
+  readonly leaseEpoch: number
+  readonly processIdentity: string
+  readonly outcome: 'cancel-dispatched' | 'status-requested' | 'status-unsupported'
+  readonly at: string
+}
+
+/** Optional parameters for {@link WatchdogService.recordScan}. */
+export interface WatchdogScanRecord
+  extends Omit<WatchdogScanReport, 'scanId' | 'result'> {
+  readonly errors: readonly string[]
 }
 
 /** Optional parameters for {@link Watchdog.requestIntervention}. */
@@ -62,6 +121,8 @@ export interface InterventionRequestOptions {
   readonly reason?: string
   /** Optional trace identifier propagated to `domain_event`. */
   readonly traceId?: string
+  /** Process identity the finding was observed on; an intervention must still see this one. */
+  readonly expectedProcessIdentity?: string
 }
 
 /** Optional parameters for {@link WatchdogService.markProgress}. */
@@ -124,6 +185,12 @@ export class WatchdogService implements Watchdog {
   private readonly graceWindowMs: number
   private readonly defaultInterventionTtlMs: number
   private lastScanAt: string | undefined
+  private lastScanStartedAt: string | undefined
+  private scanTotal = 0
+  private overlapSkipped = 0
+  private consecutiveOverlaps = 0
+  private activeCount = 0
+  private lastResult: WatchdogScanResult | undefined
   private currentHeartbeat: WatchdogHeartbeat
 
   /**
@@ -163,7 +230,7 @@ export class WatchdogService implements Watchdog {
         this.retireOlderLeaseFindings(snapshot.assignmentId, snapshot.leaseEpoch, at, traceId)
         const results: FindingRecordValue[] = []
         for (const obs of observations) {
-          const finding = this.recordObservation(snapshot, obs, at, traceId)
+          const finding = this.recordObservation(snapshot, withProcessIdentity(obs, snapshot.processIdentity), at, traceId)
           const evaluated = this.evaluateEscalation(finding, snapshot, at, traceId)
           results.push(evaluated)
         }
@@ -267,8 +334,112 @@ export class WatchdogService implements Watchdog {
     })
   }
 
+  /** Persist the durable receipt for one dispatched intervention (`§8.8`). */
+  recordInterventionReceipt(receipt: InterventionReceipt): void {
+    const finding = this.store.one<{ status_revision: number }>(
+      'SELECT status_revision FROM finding WHERE id = ?',
+      receipt.findingId,
+    )
+    this.appendEvent({
+      aggregateId: receipt.requestId,
+      aggregate: 'intervention',
+      from: 'executed',
+      to: 'executed',
+      reason: 'intervention-receipt',
+      revision: finding?.status_revision ?? 0,
+      at: receipt.at,
+      traceId: randomUUID(),
+      detail: {
+        findingId: receipt.findingId,
+        assignmentId: receipt.assignmentId,
+        ticketId: receipt.ticketId,
+        action: receipt.action,
+        leaseEpoch: receipt.leaseEpoch,
+        processIdentity: receipt.processIdentity,
+        outcome: receipt.outcome,
+      },
+    })
+  }
+
   /**
-   * Return the latest watchdog liveness heartbeat (`§7.1`, `§8.12`).
+   * Record one completed periodic scan, including the empty scan that proves the loop is alive.
+   *
+   * A scan over zero assignments is still a heartbeat: reporting "healthy" with `activeCount: 0`
+   * is how an operator distinguishes "nothing to watch" from "the watchdog stopped".
+   * @param scan - counters and classification totals from one scan.
+   */
+  recordScan(scan: WatchdogScanRecord): void {
+    this.scanTotal += 1
+    this.lastScanAt = scan.finishedAt
+    this.lastScanStartedAt = scan.startedAt
+    this.activeCount = scan.activeCount
+    this.consecutiveOverlaps = 0
+    const degraded = scan.errors.length > 0
+    this.lastResult = degraded ? 'degraded' : 'healthy'
+    this.currentHeartbeat = {
+      status: degraded ? 'degraded' : 'healthy',
+      at: scan.finishedAt,
+      lastScanAt: scan.finishedAt,
+      lastScanStartedAt: scan.startedAt,
+      scanTotal: this.scanTotal,
+      overlapSkipped: this.overlapSkipped,
+      activeCount: scan.activeCount,
+      lastResult: this.lastResult,
+      ...(degraded ? { detail: scan.errors.join('; ') } : {}),
+    }
+    this.options.healthBoard?.report(
+      'watchdog',
+      degraded ? 'degraded' : 'ok',
+      degraded ? scan.errors.join('; ') : undefined,
+      scan.finishedAt,
+    )
+  }
+
+  /**
+   * Record a tick that found the previous scan still running (`§8.5` overlap).
+   *
+   * The skipped tick is not a scan and does not advance `lastScanAt`; only the count moves, so
+   * a scanner that is wedged shows up as overlap rather than as a fresh healthy heartbeat.
+   * @param at - instant the tick was skipped, ISO 8601 UTC.
+   */
+  recordScanSkipped(at: string): void {
+    this.overlapSkipped += 1
+    this.consecutiveOverlaps += 1
+    const degraded = this.consecutiveOverlaps >= 2
+    if (degraded) this.lastResult = 'degraded'
+    this.currentHeartbeat = {
+      status: degraded ? 'degraded' : 'healthy',
+      at,
+      ...(this.lastScanAt === undefined ? {} : { lastScanAt: this.lastScanAt }),
+      ...(this.lastScanStartedAt === undefined ? {} : { lastScanStartedAt: this.lastScanStartedAt }),
+      scanTotal: this.scanTotal,
+      overlapSkipped: this.overlapSkipped,
+      activeCount: this.activeCount,
+      ...(this.lastResult === undefined ? {} : { lastResult: this.lastResult }),
+      ...(degraded ? { detail: `${String(this.consecutiveOverlaps)} consecutive scans overlapped` } : {}),
+    }
+    this.options.healthBoard?.report(
+      'watchdog',
+      degraded ? 'degraded' : 'ok',
+      degraded ? `${String(this.consecutiveOverlaps)} consecutive scans overlapped` : undefined,
+      at,
+    )
+  }
+
+  /** Scan counters for the panel and the acceptance evidence. */
+  scanStats(): WatchdogScanStats {
+    return {
+      ...(this.lastScanAt === undefined ? {} : { lastScanAt: this.lastScanAt }),
+      ...(this.lastScanStartedAt === undefined ? {} : { lastScanStartedAt: this.lastScanStartedAt }),
+      scanTotal: this.scanTotal,
+      overlapSkipped: this.overlapSkipped,
+      consecutiveOverlaps: this.consecutiveOverlaps,
+      activeCount: this.activeCount,
+      ...(this.lastResult === undefined ? {} : { lastResult: this.lastResult }),
+    }
+  }
+
+  /** Return the latest watchdog liveness heartbeat (`§7.1`, `§8.12`).
    * @returns Snapshot of the watchdog's heartbeat state.
    */
   heartbeat(): WatchdogHeartbeat {
@@ -418,7 +589,12 @@ export class WatchdogService implements Watchdog {
     at: string,
     traceId: string,
   ): FindingRecordValue {
-    if (finding.status !== 'open' && finding.status !== 'reopened' && finding.status !== 'acknowledged') {
+    if (
+      finding.status !== 'open'
+      && finding.status !== 'reopened'
+      && finding.status !== 'acknowledged'
+      && finding.status !== 'mitigating'
+    ) {
       return finding
     }
     const existingOpen = this.store.one<{ request_id: string }>(
@@ -439,7 +615,17 @@ export class WatchdogService implements Watchdog {
     })
 
     if (decision.action !== undefined) {
-      this.insertIntervention(finding, decision.action, { traceId }, Date.parse(at))
+      this.insertIntervention(
+        finding,
+        decision.action,
+        {
+          traceId,
+          ...(snapshot.processIdentity === undefined
+            ? {}
+            : { expectedProcessIdentity: snapshot.processIdentity }),
+        },
+        Date.parse(at),
+      )
       return finding
     }
 
@@ -525,6 +711,9 @@ export class WatchdogService implements Watchdog {
         assignmentId: snapshot.assignmentId,
         leaseEpoch: snapshot.leaseEpoch,
         kind: record.kind,
+        ...(snapshot.processIdentity === undefined
+          ? {}
+          : { processIdentity: snapshot.processIdentity }),
       },
     })
     return record
@@ -559,7 +748,7 @@ export class WatchdogService implements Watchdog {
     const expiresAt = new Date(nowMs + expiresInMs).toISOString()
     const reason =
       options.reason ?? `Requested ${action} for finding ${finding.kind} at leaseEpoch ${String(finding.leaseEpoch)}`
-    const record: InterventionRecordValue = {
+    const record: InterventionRecordValue & { readonly expectedProcessIdentity?: string } = {
       requestId: randomUUID(),
       findingId: finding.id,
       action,
@@ -567,7 +756,16 @@ export class WatchdogService implements Watchdog {
       createdAt,
       expiresAt,
       reason,
+      ...(options.expectedProcessIdentity === undefined
+        ? {}
+        : { expectedProcessIdentity: options.expectedProcessIdentity }),
     }
+    const { expectedProcessIdentity, ...coreRecord } = record
+    const coreValue = JSON.parse(valueColumn(InterventionRecord, 'intervention', coreRecord)) as Record<string, unknown>
+    const storedValue = JSON.stringify({
+      ...coreValue,
+      ...(expectedProcessIdentity === undefined ? {} : { expectedProcessIdentity }),
+    })
     this.store.run(
       `INSERT INTO intervention (request_id, finding_id, action, state, created_at, expires_at, decided_at, value)
        VALUES (?, ?, ?, ?, ?, ?, NULL, ?)`,
@@ -577,7 +775,7 @@ export class WatchdogService implements Watchdog {
       record.state,
       record.createdAt,
       record.expiresAt,
-      valueColumn(InterventionRecord, 'intervention', record),
+      storedValue,
     )
     this.appendEvent({
       aggregateId: record.requestId,
@@ -592,6 +790,7 @@ export class WatchdogService implements Watchdog {
         findingId: finding.id,
         action: record.action,
         expectedLeaseEpoch: finding.leaseEpoch,
+        ...(expectedProcessIdentity === undefined ? {} : { expectedProcessIdentity }),
         expiresAt: record.expiresAt,
       },
     })
@@ -763,6 +962,17 @@ function collectObservations(snapshot: AssignmentSnapshot, at: string): Normaliz
   }
 
   return list
+}
+
+function withProcessIdentity(
+  observation: NormalizedObservation,
+  processIdentity: string | undefined,
+): NormalizedObservation {
+  if (processIdentity === undefined) return observation
+  return {
+    ...observation,
+    evidenceRecord: { ...observation.evidenceRecord, processIdentity },
+  }
 }
 
 function defaultSeverity(kind: FindingKind): Severity {

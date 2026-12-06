@@ -7,7 +7,7 @@ export type WebSearchSettingsLocaleKey =
   | 'title' | 'description' | 'searchSection' | 'fetchSection'
   | 'providerDeepSeek' | 'providerLocal' | 'providerDeepSeekFetch' | 'providerMissing' | 'providerAuto' | 'searchAutoHint'
   | 'providerLegacy' | 'legacyKeyHint' | 'maxUses' | 'maxUsesHint' | 'invalidMaxUses'
-  | 'providersFailed' | 'retry'
+  | 'providersFailed' | 'providersUnavailable' | 'retry'
   | 'pluginProviderHint' | 'searchGuide' | 'searchGuideUrl'
   | 'credential' | 'apiKeySet' | 'apiKeyUnsetApi'
   | 'baseUrl' | 'baseUrlHint'
@@ -35,6 +35,7 @@ export const en: Record<WebSearchSettingsLocaleKey, string> = {
   providerAuto: 'Automatic',
   searchAutoHint: "Follows the conversation's model: DeepSeek models use DeepSeek server-side search, which has no per-search charge; other models use DeepSeek Search API.",
   providersFailed: "Couldn't load the provider list, so this menu may be incomplete.",
+  providersUnavailable: "此安装包未启用网页搜索提供方清单",
   retry: 'Retry',
   pluginProviderHint: 'Configure this provider in its own plugin settings.',
   credential: 'API key',
@@ -83,6 +84,7 @@ export const zh: Record<WebSearchSettingsLocaleKey, string> = {
   providerAuto: '自动选择',
   searchAutoHint: '跟随当前会话的模型：DeepSeek 模型使用 DeepSeek 服务端搜索，搜索不按次收费；其他模型使用 DeepSeek Search API。',
   providersFailed: '无法读取提供方列表，此菜单可能不完整',
+  providersUnavailable: "Web search providers are unavailable on this Host",
   retry: '重试',
   pluginProviderHint: '请在该插件自己的设置中配置',
   credential: 'API Key',
@@ -140,6 +142,7 @@ export const ja = {
   'providerAuto': '自動',
   'searchAutoHint': '会話のモデルに従います。DeepSeek モデルでは検索ごとの料金がかからない DeepSeek サーバー側検索を、他のモデルでは DeepSeek Search API を使います。',
   'providersFailed': 'プロバイダー一覧を読み込めなかったため、このメニューは不完全な可能性があります。',
+  providersUnavailable: "このホストではウェブ検索プロバイダー一覧を利用できません",
   'retry': '再試行',
   'pluginProviderHint': 'このプロバイダーは、そのプラグイン自身の設定で構成してください。',
   'credential': 'API キー',
@@ -188,6 +191,7 @@ export const es = {
   providerAuto: 'Automático',
   searchAutoHint: 'Sigue el modelo de la conversación: los modelos de DeepSeek usan la búsqueda en servidor de DeepSeek, sin cargo por búsqueda; los demás modelos usan DeepSeek Search API.',
   providersFailed: 'No se pudo cargar la lista de proveedores, por lo que este menú puede estar incompleto.',
+  providersUnavailable: "Los proveedores de búsqueda web no están disponibles en este host",
   retry: 'Reintentar',
   pluginProviderHint: 'Configure este proveedor en la configuración de su propio complemento.',
   credential: 'Clave de API',
@@ -236,6 +240,7 @@ export const fr = {
   providerAuto: 'Automatique',
   searchAutoHint: 'Suit le modèle de la conversation : les modèles DeepSeek utilisent la recherche côté serveur DeepSeek, sans frais par recherche ; les autres modèles utilisent DeepSeek Search API.',
   providersFailed: 'Impossible de charger la liste des fournisseurs ; ce menu peut être incomplet.',
+  providersUnavailable: "Les fournisseurs de recherche web sont indisponibles sur cet hôte",
   retry: 'Réessayer',
   pluginProviderHint: 'Configurez ce fournisseur dans les paramètres de son propre plugin.',
   credential: 'Clé API',
@@ -284,6 +289,7 @@ export const de = {
   providerAuto: 'Automatisch',
   searchAutoHint: 'Folgt dem Modell der Unterhaltung: DeepSeek-Modelle verwenden die DeepSeek-Serversuche ohne Kosten pro Suche; andere Modelle verwenden DeepSeek Search API.',
   providersFailed: 'Die Anbieterliste konnte nicht geladen werden, daher ist dieses Menü möglicherweise unvollständig.',
+  providersUnavailable: "Websuchanbieter sind auf diesem Host nicht verfügbar",
   retry: 'Erneut versuchen',
   pluginProviderHint: 'Konfigurieren Sie diesen Anbieter in den Einstellungen seines eigenen Plugins.',
   credential: 'API-Schlüssel',
@@ -332,6 +338,7 @@ export const ru = {
   providerAuto: 'Автоматически',
   searchAutoHint: 'Следует модели разговора: модели DeepSeek используют серверный поиск DeepSeek без платы за каждый поиск; остальные модели используют DeepSeek Search API.',
   providersFailed: 'Не удалось загрузить список поставщиков, поэтому это меню может быть неполным.',
+  providersUnavailable: "Поставщики веб-поиска недоступны на этом хосте",
   retry: 'Повторить',
   pluginProviderHint: 'Настройте этого поставщика в настройках его собственного плагина.',
   credential: 'Ключ API',
@@ -380,6 +387,7 @@ export const pt = {
   providerAuto: 'Automático',
   searchAutoHint: 'Segue o modelo da conversa: os modelos da DeepSeek usam a pesquisa no servidor da DeepSeek, sem cobrança por pesquisa; os outros modelos usam DeepSeek Search API.',
   providersFailed: 'Não foi possível carregar a lista de provedores, por isso este menu pode estar incompleto.',
+  providersUnavailable: "Os provedores de pesquisa na Web não estão disponíveis neste host",
   retry: 'Tentar novamente',
   pluginProviderHint: 'Configure este provedor nas configurações do próprio plugin.',
   credential: 'Chave de API',

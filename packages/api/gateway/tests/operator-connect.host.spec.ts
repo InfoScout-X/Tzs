@@ -123,6 +123,8 @@ describe('operator connect through Loader composition', () => {
     expect(peer.signal.aborted).toBe(false)
     expect(await refusedMux(host, cookie)).toBe(409)
     await close(api)
+    // The client close event can precede the server's peer revocation.
+    await vi.waitFor(() => { expect(peer.signal.aborted).toBe(true) })
     expect((await rpc(host, cookie, 'fixture/identity', { label: 'after-mux-close' })).status).toBe(401)
   })
 

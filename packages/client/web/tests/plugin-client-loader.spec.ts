@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
-import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash, randomBytes } from 'node:crypto'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { Context } from '@tzs/cordis'
@@ -8,7 +8,10 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createClientModuleLoader, TzsLocaleService, TzsSlotService } from '../src/index.ts'
 
 const DESKTOP_HOST_ENTRY = resolve(import.meta.dirname, '../../../../apps/desktop-host/lib/index.js')
-const LOCAL_OFM_PLUGIN_DIR = 'D:\\DeepSeek_Harness_tools\\plugins\\dsh-our-free-model-main\\dsh-our-free-model-main'
+// The real package is operator-supplied; no machine-specific directory is probed.
+const externalOfmDir = process.env['TZS_TEST_OFM_PLUGIN_DIR']
+const externalOfmManifestSha256 = process.env['TZS_TEST_OFM_MANIFEST_SHA256']
+const sha256 = (value: Buffer): string => createHash('sha256').update(value).digest('hex')
 
 async function launchHost(stateDir: string): Promise<{
   child: ChildProcess
@@ -125,7 +128,7 @@ describe('Slice 7 DSH external client.js loader & host plugin registry', () => {
     }
   })
 
-  it('registers local DSH plugin, serves /modules/<id>/client.js, mounts onto Cordis slots, and unmounts cleanly on toggle', async () => {
+  it.each(['intact', 'altered'] as const)('checks the published manifest for a synthetic %s DSH bundle before loading', async (fixture) => {
     const root = mkdtempSync(join(tmpdir(), 'tzs-s7-'))
     const stateDir = join(root, 'state')
     const pluginDir = join(root, 'my-sample-plugin')
@@ -168,6 +171,15 @@ window.__ModuleLoader__.load({
       'utf8',
     )
 
+    const feed = join(pluginDir, 'feed')
+    const client = join(pluginDir, 'client.js')
+    mkdirSync(feed)
+    writeFileSync(join(feed, 'manifest.json'), JSON.stringify({ files: [
+      { path: 'package.json', sha256: sha256(readFileSync(join(pluginDir, 'package.json'))) },
+      { path: 'client.js', sha256: sha256(readFileSync(client)) },
+    ] }))
+    if (fixture === 'altered') writeFileSync(client, '\n/* different bytes */', { flag: 'a' })
+
     const host = await launchHost(stateDir)
     cleanups.push(host.stop)
     const headers = {
@@ -181,6 +193,12 @@ window.__ModuleLoader__.load({
       headers,
       body: JSON.stringify({ path: pluginDir }),
     })
+    if (fixture === 'altered') {
+      expect(regRes.status).toBe(422)
+      expect(await regRes.text()).toContain('PLUGIN_INTEGRITY_MISMATCH')
+      expect((await fetch(host.origin + '/modules/my-sample-plugin/client.js')).status).toBe(404)
+      return
+    }
     expect(regRes.status).toBe(201)
     const registered = (await regRes.json()) as { id: string; enabled: boolean; hasClientUi: boolean; clientUrl?: string }
     expect(registered.id).toBe('my-sample-plugin')
@@ -225,54 +243,65 @@ window.__ModuleLoader__.load({
     await ctx.fiber.dispose()
   })
 
-  it('activates real dsh-our-free-model client.js into Cordis slots when present on disk', async () => {
-    if (!existsSync(join(LOCAL_OFM_PLUGIN_DIR, 'client.js'))) {
-      return
-    }
-    const stateDir = mkdtempSync(join(tmpdir(), 'tzs-s7-ofm-'))
-    cleanups.push(() => rmSync(stateDir, { recursive: true, force: true }))
+  if (externalOfmDir !== undefined || externalOfmManifestSha256 !== undefined) {
+    it('activates the explicitly authorized OFM client bundle', async () => {
+      if (!externalOfmDir || !externalOfmManifestSha256 || !/^[a-f0-9]{64}$/iu.test(externalOfmManifestSha256)) {
+        throw new Error('Set TZS_TEST_OFM_PLUGIN_DIR and TZS_TEST_OFM_MANIFEST_SHA256 from an independently verified release.')
+      }
+      const pluginDir = resolve(externalOfmDir)
+      const manifest = join(pluginDir, 'feed', 'manifest.json')
+      if (!existsSync(manifest)) throw new Error('The authorized OFM package has no feed/manifest.json.')
+      const manifestBytes = readFileSync(manifest)
+      expect(sha256(manifestBytes), 'OFM published manifest SHA-256').toBe(externalOfmManifestSha256.toLowerCase())
+      const { files } = JSON.parse(manifestBytes.toString('utf8')) as { files?: { path?: string }[] }
+      expect(files?.some(file => file.path === 'client.js'), 'client.js must be covered by the official manifest').toBe(true)
+      const root = mkdtempSync(join(tmpdir(), 'tzs-s7-ofm-'))
+      const stateDir = join(root, 'state')
+      mkdirSync(stateDir)
+      cleanups.push(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }))
 
-    const host = await launchHost(stateDir)
-    cleanups.push(host.stop)
-    const headers = {
-      'x-tzs-request': '1',
-      authorization: `Bearer ${host.token}`,
-      'content-type': 'application/json',
-    }
+      const host = await launchHost(stateDir)
+      cleanups.push(host.stop)
+      const headers = {
+        'x-tzs-request': '1',
+        authorization: `Bearer ${host.token}`,
+        'content-type': 'application/json',
+      }
 
-    const regRes = await fetch(`${host.origin}/api/v1/plugins/register-local`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ path: LOCAL_OFM_PLUGIN_DIR }),
+      const regRes = await fetch(`${host.origin}/api/v1/plugins/register-local`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ path: pluginDir }),
+      })
+      expect(regRes.status).toBe(201)
+      const reg = (await regRes.json()) as { id: string; clientUrl?: string }
+      expect(reg.clientUrl).toBeTruthy()
+
+      const bundleRes = await fetch(`${host.origin}${reg.clientUrl!}`)
+      expect(bundleRes.status).toBe(200)
+      const scriptText = await bundleRes.text()
+
+      const loader = createClientModuleLoader()
+      const ctx = new Context()
+      ctx.plugin(TzsSlotService)
+      ctx.plugin(TzsLocaleService)
+
+      await withDomGlobals(loader, async () => {
+        const before = new Set(loader.loadedIds())
+        new Function(scriptText)()
+        const added = loader.loadedIds().filter((id) => !before.has(id))
+        expect(added.length).toBeGreaterThan(0)
+        const moduleId = added[added.length - 1]!
+        const mod = loader.require(moduleId)
+        const fork = ctx.plugin(mod as unknown as Parameters<Context['plugin']>[0])
+        await new Promise<void>((r) => setTimeout(r, 30))
+
+        const settingsIds = ctx.slots.listEntries('settings.section').map((e) => e.id)
+        expect(settingsIds).toContain('our-free-model')
+        await fork.dispose()
+      })
+
+      await ctx.fiber.dispose()
     })
-    expect(regRes.status).toBe(201)
-    const reg = (await regRes.json()) as { id: string; clientUrl?: string }
-    expect(reg.clientUrl).toBeTruthy()
-
-    const bundleRes = await fetch(`${host.origin}${reg.clientUrl!}`)
-    expect(bundleRes.status).toBe(200)
-    const scriptText = await bundleRes.text()
-
-    const loader = createClientModuleLoader()
-    const ctx = new Context()
-    ctx.plugin(TzsSlotService)
-    ctx.plugin(TzsLocaleService)
-
-    await withDomGlobals(loader, async () => {
-      const before = new Set(loader.loadedIds())
-      new Function(scriptText)()
-      const added = loader.loadedIds().filter((id) => !before.has(id))
-      expect(added.length).toBeGreaterThan(0)
-      const moduleId = added[added.length - 1]!
-      const mod = loader.require(moduleId)
-      const fork = ctx.plugin(mod as unknown as Parameters<Context['plugin']>[0])
-      await new Promise<void>((r) => setTimeout(r, 30))
-
-      const settingsIds = ctx.slots.listEntries('settings.section').map((e) => e.id)
-      expect(settingsIds).toContain('our-free-model')
-      await fork.dispose()
-    })
-
-    await ctx.fiber.dispose()
-  })
+  }
 })

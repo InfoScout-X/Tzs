@@ -359,6 +359,7 @@ describe('sessions.fork', () => {
     const response = await (await remote(ctx)).fork(request({ sessionId: source.id, atSeq: 2 }))
     expect(response.ok ? null : response.error).toBeNull()
     if (!response.ok) return
+    expect(response.value).toMatchObject({ parentId: source.id, forkPoint: 2, inheritedEventCount: 3 })
     const child = ctx.sessions.get(response.value.sessionId)
     expect(child?.snapshotEvents().map(event => event.type)).toEqual([
       'turn/start', 'user/message', 'turn/end', 'session/end-seed',
