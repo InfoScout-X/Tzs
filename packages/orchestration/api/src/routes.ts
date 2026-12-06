@@ -443,6 +443,10 @@ export interface TicketExecutionBindingView {
 export interface TaskRuntimePort {
   /** Validate and canonicalize an existing workspace directory before `engine.intake()`. */
   validateWorkspaceDir(workspaceDir: string): Promise<string>
+  /** Resolve the canonical quota key without changing the bound working directory. */
+  resolveWorkspaceRepo?(workspaceDir: string): Promise<string>
+  /** A locally configured allowlist, not a request-supplied actor identity. */
+  allowsAutomationSource?(source: string): boolean
   /** Synchronously bind workspace + model config to `ticketId` immediately after `engine.intake()`. */
   bindTicketExecution(input: {
     readonly ticketId: string
@@ -1577,9 +1581,27 @@ export class Api {
   // ----------------------------------------------------------------- writes
 
   /** `§8.1 POST /triggers`. */
+  private workerOrigin(principal: Principal, automation: boolean, source: unknown): string | undefined {
+    if (source === undefined) return automation ? 'automation:' + principal : undefined
+    if (!automation || typeof source !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,63}$/u.test(source)) {
+      throw new ApiError('invalid-params', 'automationSource requires automation and a valid source name', { field: 'automationSource' })
+    }
+    if (this.deps.taskRuntime?.allowsAutomationSource?.(source) !== true) {
+      throw new ApiError('unauthorized', 'Automation source is not enabled on this Host')
+    }
+    return 'automation:' + principal + ':' + source
+  }
+
   private async createTrigger(call: Call): Promise<Reply> {
     requirePrincipal(call, HUMAN_PRINCIPALS)
     const body = parseRequest(TriggerRequest.extend({ deliveryContract: DeliveryContract.optional() }), await this.body(call))
+    if (body.automation === true && body.workspaceDir === undefined) {
+      throw new ApiError('invalid-params', 'Automation requires a bound workspace', { field: 'workspaceDir' })
+    }
+    const workerOrigin = this.workerOrigin(call.principal, body.automation === true, body.automationSource)
+    const taskRuntime = body.workspaceDir === undefined ? undefined : this.requireTaskRuntime()
+    const workspaceDir = body.workspaceDir === undefined ? undefined : await taskRuntime?.validateWorkspaceDir(body.workspaceDir)
+    const workerRepo = workspaceDir === undefined ? undefined : await taskRuntime?.resolveWorkspaceRepo?.(workspaceDir)
     const trigger: TriggerInput = {
       source: body.source,
       thread: body.thread,
@@ -1589,15 +1611,25 @@ export class Api {
       // person in the chat, not the token holder who opened the connection — and the token
       // holder is who the audit trail needs to name.
       actor: { source: 'local', id: call.principal },
-      human: true,
+      human: body.automation !== true,
       addressed: 'direct',
-      ...(body.sender === undefined ? {} : { meta: { sender: body.sender } }),
+      ...(workspaceDir === undefined ? {} : { workspaceDir }),
+      ...(body.sender === undefined && workerRepo === undefined && workerOrigin === undefined ? {} : { meta: {
+        ...(body.sender === undefined ? {} : { sender: body.sender }),
+        ...(workerRepo === undefined ? {} : { workerRepo }),
+        ...(workerOrigin === undefined ? {} : { workerOrigin }),
+      } }),
       ...(body.deliveryContract === undefined ? {} : { deliveryContract: body.deliveryContract }),
     }
     const result = this.deps.engine.intake(
       trigger,
       commandFor(call, idempotencyKeyOf(call.request, body.idempotencyKey)),
     )
+    if (result.ticketId !== undefined && workspaceDir !== undefined && taskRuntime !== undefined) {
+      const bound = this.deps.engine.ticket(result.ticketId).execution?.directory
+      if (bound !== workspaceDir) throw new ApiError('conflict', 'Trigger already has a different workspace binding')
+      taskRuntime.bindTicketExecution({ ticketId: result.ticketId, workspaceDir })
+    }
     return {
       status: 202,
       body: {
@@ -2029,7 +2061,13 @@ export class Api {
       ? Math.min(100, obj['maxSteps'])
       : undefined
 
+    if (obj['automation'] !== undefined && typeof obj['automation'] !== 'boolean') {
+      throw new ApiError('invalid-params', 'automation must be a boolean', { field: 'automation' })
+    }
+    const automation = obj['automation'] === true
+    const workerOrigin = this.workerOrigin(call.principal, automation, obj['automationSource'])
     const canonicalWorkspace = await taskRuntime.validateWorkspaceDir(workspaceDirRaw)
+    const workerRepo = await taskRuntime.resolveWorkspaceRepo?.(canonicalWorkspace)
     const thread = typeof obj['thread'] === 'string' && obj['thread'].trim().length > 0
       ? obj['thread'].trim()
       : `workspace:${randomUUID()}`
@@ -2047,14 +2085,23 @@ export class Api {
         text,
         ...(deliveryContract === undefined ? {} : { deliveryContract }),
         actor: { source: 'local', id: call.principal },
-        human: true,
+        // Only an authenticated root/admin may opt out of human admission. The
+        // automation origin is derived from this principal, never from request metadata.
+        human: !automation,
         addressed: 'direct',
+        workspaceDir: canonicalWorkspace,
+        ...(workerRepo === undefined && workerOrigin === undefined ? {} : { meta: {
+          ...(workerRepo === undefined ? {} : { workerRepo }),
+          ...(workerOrigin === undefined ? {} : { workerOrigin }),
+        } }),
       },
       commandFor(call, idempotencyKeyOf(call.request, inBodyKey)),
     )
 
     let execution: TicketExecutionBindingView | undefined
     if (result.ticketId !== undefined) {
+      const bound = this.deps.engine.ticket(result.ticketId).execution?.directory
+      if (bound !== canonicalWorkspace) throw new ApiError('conflict', 'Task already has a different workspace binding')
       execution = taskRuntime.bindTicketExecution({
         ticketId: result.ticketId,
         workspaceDir: canonicalWorkspace,

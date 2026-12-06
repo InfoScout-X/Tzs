@@ -204,3 +204,9 @@ Another Tzs host holds the state directory "<state-dir>". Stop it, or wait 30s f
    - Call `lockHeldBySomeone(stateDir)` from `@tzs/orchestration-store`, or run `scripts/db-rollback.ts` with `--wait-ms 0` only after confirming the Host is stopped.
 4. **Preventing silent degradation (`§11.3`)**:
    - Lock acquisition failure always throws synchronously during `startHost` (and emits `onRefused` / exits non-zero under Shell supervision) so the host never enters a "running UI, silent orchestrator" state.
+
+### SuperAgent Worker capacity and automation sources
+
+`POST /api/v1/tasks` remains a human request by default. An authenticated root or admin may send `automation: true` to use non-human quota. A named `automationSource` also requires that exact name to be enabled by the Desktop Host operator in the comma-separated `TZS_WORKER_AUTOMATION_SOURCES` environment variable before startup. Use a named source for each configured automation, not for each task. The Host derives the quota origin from the authenticated principal and allowed source name, not from the request's thread or sender. Unnamed automation shares the principal's default automation bucket.
+
+`POST /api/v1/triggers` uses the same rules for local automation and requires `workspaceDir` for those requests. Both entry points preserve the validated working directory. A Git worktree and its nested folders share one repository quota; non-Git folders use their canonical directory. `/state` exposes the live automatic, human, and human +1 usage; a human +1 count reflects active leases admitted using the extra capacity rule.

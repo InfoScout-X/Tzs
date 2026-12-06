@@ -25,6 +25,7 @@ import {
   type EffectHandlers,
   type InterventionDecideOptions,
   type OutboxTransport,
+  type WorkerSlots,
 } from '@tzs/core'
 import { openStateDirectory, type OpenedState, type Store } from '@tzs/orchestration-store'
 import type { HostSpeakChannel } from '@tzs/desktop-ipc'
@@ -61,6 +62,7 @@ export interface HostRuntimeContext {
 /** Optional runtime wiring returned by {@link HostOptions.configureRuntime}. */
 export interface HostRuntimeWiring {
   readonly effectHandlers?: EffectHandlers
+  readonly workerSlotUsage?: () => ReturnType<WorkerSlots['usage']>
   readonly onTicketStopped?: (ticketId: string) => Promise<void> | void
   /** Optional periodic Watchdog scan; the Host owns its start and strictly-ordered stop. */
   readonly watchdogScanner?: {
@@ -89,6 +91,7 @@ export interface HostOptions {
   readonly onRefused?: (reason: string) => void
   /** Optional handlers registered on the durable {@link EffectQueue}. */
   readonly effectHandlers?: EffectHandlers
+  readonly workerSlotUsage?: () => ReturnType<WorkerSlots['usage']>
   /** Optional delivery transport enabling the durable {@link OutboxService}. */
   readonly outboxTransport?: OutboxTransport
   /** Optional directory where oversized HTTP bodies (`>1 MiB`) are spilled (`§11.1`). */
@@ -273,6 +276,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       healthBoard,
       ...(options.activeSessions === undefined ? {} : { activeSessions: options.activeSessions }),
       watchdogHeartbeat: () => watchdog?.heartbeat() ?? { status: 'healthy', at: new Date(clock()).toISOString() },
+      ...(runtimeWiring?.workerSlotUsage === undefined ? {} : { workerSlotUsage: runtimeWiring.workerSlotUsage }),
     })
     const token = mintToken()
     const tokens: ReadonlyMap<string, Principal> = new Map([[token, 'root_user']])

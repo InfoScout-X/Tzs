@@ -9,11 +9,12 @@
  * @module @tzs/desktop-host
  */
 
+import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { registerHooks } from 'node:module'
 import { homedir } from 'node:os'
-import { join, relative, resolve } from 'node:path'
+import { isAbsolute, join, normalize, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import {
@@ -55,6 +56,7 @@ import {
   WorkerProcessRegistry,
   WorkerRuntime,
   bindSuperAgentTicketModel,
+  buildSanitizedChildEnv,
   inspectWorkspaceGit,
   resolveExactModel,
   type BackgroundResourcePort,
@@ -504,7 +506,9 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
       drainDescendants: async () => [],
     }
 
+    const automationSources = new Set((process.env['TZS_WORKER_AUTOMATION_SOURCES'] ?? '').split(',').map(value => value.trim()).filter(Boolean))
     const taskRuntime: TaskRuntimePort = {
+      allowsAutomationSource: source => automationSources.has(source),
       async validateWorkspaceDir(workspaceDir: string): Promise<string> {
         try {
           const guard = new WorkspaceGuard(workspaceDir)
@@ -516,6 +520,25 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
             { field: 'workspaceDir' },
           )
         }
+      },
+      async resolveWorkspaceRepo(workspaceDir) {
+        // No shell; resolve only an ancestor of the validated workspace. Use
+        // the directory itself when Git isn't available or the folder isn't a repo.
+        const normalizeKey = (path: string): string => {
+          const directory = normalize(path)
+          return process.platform === 'win32' ? directory.toLowerCase() : directory
+        }
+        return await new Promise<string>(done => {
+          execFile('git', ['rev-parse', '--show-toplevel'], {
+            cwd: workspaceDir, env: buildSanitizedChildEnv(), timeout: 2_000, maxBuffer: 16_384, windowsHide: true,
+          }, (error, stdout) => {
+            const candidate = stdout.trim()
+            const path = error === null && isAbsolute(candidate) ? candidate : workspaceDir
+            const offset = relative(path, workspaceDir)
+            const inside = offset !== '..' && !offset.startsWith('..' + sep) && !isAbsolute(offset)
+            done(normalizeKey(inside ? path : workspaceDir))
+          })
+        })
       },
       bindTicketExecution(input) {
         // Precedence (`§8.4`): single-ticket override > SuperAgent default > migrated legacy
@@ -907,10 +930,11 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
             })
           },
         })
+        const slots = new WorkerSlots()
         const workerRuntime = new WorkerRuntime({
           engine,
           store,
-          slots: new WorkerSlots(),
+          slots,
           healthBoard,
           watchdog,
           background: noOpBackgroundPort,
@@ -923,6 +947,7 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
         const watchdogScanner = new WatchdogScanner({ store, watchdog, processes, detector: stallDetector })
         return {
           watchdogScanner,
+          workerSlotUsage: () => slots.usage(),
           effectHandlers: {
             ...workerRuntime.createEffectHandlers(),
             'memory-consolidate': memoryHandler,
