@@ -107,6 +107,8 @@ export interface TriggerInput {
   readonly url?: string
   readonly meta?: Readonly<Record<string, unknown>>
   readonly deliveryContract?: DeliveryContract
+  /** Host-validated workspace for the ticket's initial execution. */
+  readonly workspaceDir?: string
   /** Defaults to now; tests pin it. */
   readonly at?: string
 }
@@ -2036,6 +2038,9 @@ export class Engine implements EngineForSources, EngineForExecutor, EngineForPeo
       revision: 1,
       ...(successorOf === undefined ? {} : { successorOf }),
       assignments: [initialAssignment],
+      ...(trigger.workspaceDir === undefined ? {} : {
+        execution: { name: 'workspace', directory: trigger.workspaceDir, assignment: assignmentId },
+      }),
     }
     this.store.run(
       'INSERT INTO ticket (id, origin_trigger, successor_of, ended, outcome, outcome_by, revision, created_at, updated_at, value) VALUES (?, ?, ?, 0, NULL, NULL, ?, ?, ?, ?)',

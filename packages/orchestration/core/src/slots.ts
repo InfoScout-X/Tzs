@@ -58,6 +58,7 @@ const REFUSALS: readonly CapacityRefusal[] = [
  */
 export class WorkerSlots {
   private readonly held = new Map<string, SlotRequest>()
+  private readonly usedHumanSlack = new Set<string>()
   private readonly refusalCounts = new Map<CapacityRefusal, number>(REFUSALS.map(refusal => [refusal, 0]))
   private admissions = 0
   private releases = 0
@@ -86,12 +87,16 @@ export class WorkerSlots {
       this.duplicateAdmits += 1
       return { admitted: true }
     }
-    const refusal = refuseWorker(this.measure(request))
+    const load = this.measure(request)
+    const refusal = refuseWorker(load)
     if (refusal !== undefined) {
       this.refusalCounts.set(refusal, (this.refusalCounts.get(refusal) ?? 0) + 1)
       return { admitted: false, refusal }
     }
     this.held.set(request.assignmentId, request)
+    if (request.human && refuseWorker({ ...load, human: false }) !== undefined) {
+      this.usedHumanSlack.add(request.assignmentId)
+    }
     this.admissions += 1
     return { admitted: true }
   }
@@ -110,6 +115,7 @@ export class WorkerSlots {
       return false
     }
     this.held.delete(assignmentId)
+    this.usedHumanSlack.delete(assignmentId)
     this.releases += 1
     return true
   }
@@ -124,6 +130,15 @@ export class WorkerSlots {
   /** Ids of the workers this ledger thinks are running, for the reaper. */
   running(): readonly SlotRequest[] {
     return [...this.held.values()]
+  }
+
+  /** Classify live leases by whether admission needed the human +1 rule. */
+  usage(): { readonly automatic: number; readonly human: number; readonly humanExtra: number } {
+    let human = 0
+    for (const request of this.held.values()) {
+      if (request.human) human += 1
+    }
+    return { automatic: this.held.size - human, human, humanExtra: this.usedHumanSlack.size }
   }
 
   /** Counts and held slots for the panel, including why admissions were refused. */

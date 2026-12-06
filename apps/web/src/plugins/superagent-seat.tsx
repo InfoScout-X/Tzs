@@ -25,6 +25,7 @@ export interface WorkbenchState {
   readonly workers?: {
     readonly running: number
     readonly queued: number
+    readonly slotUsage?: { readonly automatic: number; readonly human: number; readonly humanExtra: number }
     readonly limits: { readonly global: number; readonly perOrigin: number; readonly perRepo: number }
   }
   readonly watchdog?: {
@@ -43,8 +44,13 @@ export function WorkerStatusTags({ state, zh }: { readonly state: WorkbenchState
   const watchdog = state.watchdog
   const queued = workers?.queued ?? state.queueDepth
   const running = workers?.running ?? state.effects.running
+  const slots = workers?.slotUsage
   return <>
-    <Tag tone="outline">{zh ? '执行中' : 'Workers'} {running}{workers === undefined ? '' : `/${workers.limits.global}`}</Tag>
+    {slots === undefined || workers === undefined ? <Tag tone="outline">{zh ? '执行中' : 'Workers'} {running}</Tag> : <>
+      <Tag tone="outline">{zh ? '自动运行' : 'Automatic'} {slots.automatic}/{workers.limits.global}</Tag>
+      <Tag tone="outline">{zh ? '人工普通席位' : 'Human regular slots'} {slots.human - slots.humanExtra}</Tag>
+      <Tag tone="outline">{zh ? '人工 +1 席位' : 'Human +1 slots'} {slots.humanExtra}</Tag>
+    </>}
     <Tag tone="outline">{zh ? '排队' : 'Queued'} {queued}</Tag>
     {workers !== undefined && <Tag tone="outline">
       {zh ? `限额 ${workers.limits.global}/${workers.limits.perOrigin}/${workers.limits.perRepo}`

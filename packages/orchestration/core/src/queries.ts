@@ -12,6 +12,7 @@
  * @module @tzs/core/queries
  */
 
+import type { WorkerSlots } from './slots.ts'
 import type {
   AssignmentView,
   FindingListQueryValue,
@@ -79,6 +80,7 @@ export interface RuntimeStateResponse extends StateResponse {
   }
   readonly workers: {
     readonly running: number
+    readonly slotUsage?: ReturnType<WorkerSlots['usage']>
     readonly queued: number
     readonly limits: { readonly global: number; readonly perOrigin: number; readonly perRepo: number }
   }
@@ -142,6 +144,8 @@ export interface QueryOptions {
   readonly healthBoard?: HealthBoard
   /** Live watchdog heartbeat supplier for `GET /state` (`§7.1`, `§8.11`). */
   readonly watchdogHeartbeat?: () => WatchdogHeartbeat
+  /** Live admission categories, not inferred by comparing a total with one quota. */
+  readonly workerSlotUsage?: () => ReturnType<WorkerSlots['usage']>
   /** Live active session count supplier for `GET /state` (`§8.11`). */
   readonly activeSessions?: () => number
   /** Live memory statistics supplier for `GET /state` (`§8.11`). */
@@ -442,6 +446,7 @@ export class Queries {
       workers: {
         running: workerCounts.running,
         queued: workerCounts.queued,
+        ...(this.options.workerSlotUsage === undefined ? {} : { slotUsage: this.options.workerSlotUsage() }),
         limits: {
           global: THRESHOLDS.maxWorkersGlobal,
           perOrigin: THRESHOLDS.maxWorkersPerOrigin,
