@@ -398,7 +398,7 @@ export class CodingAgentSessionAdapter implements WorkerSessionAdapter {
       ? undefined
       : resolveExactModel(this.llm, snapshot)
     if (snapshot === undefined || resolved === undefined) {
-      const errorCode = snapshot === undefined ? 'MODEL_NOT_BOUND' : 'MODEL_UNAVAILABLE'
+      const errorCode = snapshot === undefined ? 'MODEL_NOT_BOUND' : 'MODEL_ROUTE_INVALID'
       const reason = snapshot === undefined
         ? 'No model snapshot is bound to this ticket. Create the task again so a SuperAgent model is bound.'
         : `Bound model ${snapshot.provider} · ${snapshot.modelId} is unavailable. The run was not switched to another model.`

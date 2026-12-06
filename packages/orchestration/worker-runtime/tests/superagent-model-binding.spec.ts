@@ -361,7 +361,7 @@ describe('SuperAgent worker executes the ticket snapshot, not the Direct Chat mo
       const failure = runStore.listEvents(ticketGone).find(event => event.kind === 'run-failed')
       expect(failure?.payload).toMatchObject({
         value: {
-          errorCode: 'MODEL_UNAVAILABLE',
+          errorCode: 'MODEL_ROUTE_INVALID',
           provider: 'workbuddy',
           modelId: 'deleted-model',
           modelSource: 'superagent_default',

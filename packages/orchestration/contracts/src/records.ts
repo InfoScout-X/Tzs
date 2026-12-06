@@ -190,7 +190,26 @@ export const TicketRecord = z.strictObject({
   assignments: z.array(AssignmentRecord),
   delivery: z.strictObject({ error: text, at: instant }).optional(),
   answers: z.array(text).optional(),
-  execution: z.strictObject({ name: text, directory: text, assignment: text, prepare: text.optional(), link: text.optional() }).optional(),
+  execution: z.strictObject({
+    name: text,
+    directory: text,
+    assignment: text,
+    prepare: text.optional(),
+    link: text.optional(),
+    /**
+     * The model bound when the ticket was created (`§6.3`, `§7.5`).
+     *
+     * Optional so rows written before the snapshot existed still parse; when present it is
+     * immutable — a later Direct Chat or SuperAgent default change never rewrites it.
+     */
+    modelSnapshot: z.strictObject({
+      provider: text,
+      modelId: text,
+      reasoningEffort: text.optional(),
+      source: z.enum(['ticket_override', 'superagent_default', 'legacy_default', 'system_fallback']),
+      boundAt: instant,
+    }).optional(),
+  }).optional(),
 })
 
 /** A Trigger as the store keeps it after intake. */
