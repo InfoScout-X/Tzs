@@ -14,6 +14,9 @@ const zstdChunkBytes = 256 * 1024
 // Exactly 8 KiB bypasses the pool and can retain nearly a full archive's worth
 // of independent native output buffers until GC, especially on Linux.
 const zstdIndexChunkBytes = 4 * 1024 - 1
+// Account for cumulative large output allocations, not just each frame's limit.
+// Linux CI retains more of these native buffers; stream the rest through pooled slices.
+const zstdIndexFastBudget = (process.platform === 'win32' ? 40 : 24) * MiB
 // Retain enough bytes for a 280-unit preview even when every character is escaped.
 const indexStringBytes = 2048
 const jsonEscapes = [34, 47, 92, 98, 102, 110, 114, 116]
@@ -95,6 +98,7 @@ async function scanDecodedFrames(data: Buffer, consume: (chunk: Buffer) => void,
   const stream = createZstdDecompress({ chunkSize, params: { [constants.ZSTD_d_windowLogMax]: 23 } })
   let rejectWrite: ((cause: Error) => void) | undefined
   let frameBytes = 0
+  let fastBudget = zstdIndexFastBudget
   // The same decoder serves each frame. Consume output directly to avoid an iterator's
   // additional buffering and let only a single write contribute to the frame counter.
   stream.on('error', (cause: Error) => rejectWrite?.(cause))
@@ -112,7 +116,8 @@ async function scanDecodedFrames(data: Buffer, consume: (chunk: Buffer) => void,
       // An advertised small frame fits in one bounded output buffer. Avoid scheduling
       // hundreds of native jobs for 4 KiB slices, then yield between frames.
       const size = frame.decodedBytes
-      if (previewOnly && size !== undefined && size >= 128 * 1024 && size <= MiB * 2) {
+      if (previewOnly && size !== undefined && size >= 128 * 1024 && size <= MiB * 2 && size <= fastBudget) {
+        fastBudget -= size
         consume(zstdDecompressSync(frame.data, {
           chunkSize: size + 1,
           maxOutputLength: size,
