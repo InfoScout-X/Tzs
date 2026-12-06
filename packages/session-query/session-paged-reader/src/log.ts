@@ -9,9 +9,9 @@ import { asRecord } from './values.ts'
 const MiB = 1024 * 1024
 const chunkBytes = 64 * 1024
 const zstdChunkBytes = 256 * 1024
-// Keep index output at the I/O chunk size: fewer short-lived Buffer views and native
-// continuations than 16 KiB, without the body reader's larger decoder buffers.
-const zstdIndexChunkBytes = chunkBytes
+// Keep index output small enough for Node's default Buffer slab. Large native output
+// buffers allocate independently, and discarded chunks can accumulate before GC.
+const zstdIndexChunkBytes = 8 * 1024
 // Retain enough bytes for a 280-unit preview even when every character is escaped.
 const indexStringBytes = 2048
 const jsonEscapes = [34, 47, 92, 98, 102, 110, 114, 116]
@@ -215,14 +215,14 @@ export async function scanSessionLog(path: string, visit: (event: unknown) => vo
       while (start < chunk.length) {
         const newline = chunk.indexOf(10, start)
         const end = newline === -1 ? chunk.length : newline
-        const part = chunk.subarray(start, end)
-        if (pending + part.length > SESSION_LOG_LIMITS.line) throw new SessionLogLimitError('line')
+        const length = end - start
+        if (pending + length > SESSION_LOG_LIMITS.line) throw new SessionLogLimitError('line')
         if (pending === 0 && newline !== -1) {
-          consume(part, false)
+          consume(chunk.subarray(start, end), false)
         } else {
           carry ??= Buffer.allocUnsafe(SESSION_LOG_LIMITS.line)
-          part.copy(carry, pending)
-          pending += part.length
+          chunk.copy(carry, pending, start, end)
+          pending += length
           if (newline !== -1) {
             consume(carry.subarray(0, pending), false)
             pending = 0
