@@ -138,6 +138,30 @@ describe('list', () => {
   })
 })
 
+describe('confinement', () => {
+  it('answers outside-workspace over the gateway for every read and listing', async () => {
+    await mountWorkspaceFiles(harness.ctx, CAPS)
+    const outsideFile = join(harness.outside, 'secret.txt')
+    await writeFile(outsideFile, 'OUTSIDE_SECRET')
+    const calls: [string, Record<string, unknown>][] = [
+      ['read', { path: outsideFile, range: {} }],
+      ['read', { path: '../outside/secret.txt', range: {} }],
+      ['read', { path: 'docs/escape/secret.txt', range: {} }],
+      ['readBytes', { path: outsideFile, options: { range: { offset: 0, length: 8 } } }],
+      ['stat', { path: outsideFile }],
+      ['stat', { path: '../outside/secret.txt' }],
+      ['stat', { path: 'docs/escape/secret.txt' }],
+      ['list', { path: outsideFile }],
+      ['list', { path: 'docs/escape/secret.txt' }],
+    ]
+    for (const [method, args] of calls) {
+      expect(await codeOf(method, args), `${method} ${JSON.stringify(args)}`).toBe('workspace-file/outside-workspace')
+    }
+    // The same endpoint still serves this workspace's own files.
+    expect(await ok('read', { path: 'README.md', range: {} })).toMatchObject({ text: 'one\ntwo', eof: false })
+  })
+})
+
 describe('search', () => {
   const request = (query: string, options: Partial<Omit<WorkspaceFileSearchRequest, 'query'>> = {}): WorkspaceFileSearchRequest => ({
     query,
