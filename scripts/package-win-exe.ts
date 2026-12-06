@@ -129,6 +129,18 @@ function sha256File(filePath: string): string {
 /** Mods the Host mounts by id; nothing else under `mods/` is read at runtime. */
 const SHIPPED_MODS = ['tzs-ponytail', 'tzs-taint-guard']
 
+/**
+ * One probe SKILL.md per preset group besides ponytail. A whole group missing
+ * from the payload used to ship silently and only surface as an empty skill menu.
+ */
+const shippedSkillProbes = [
+  'egm/skills/egm-brainstorm',
+  'ms/engineering/tdd',
+  'ms/productivity/handoff',
+  'thermos/skills/thermos',
+  'cp/skills/advisor',
+]
+
 const requiredPackageFiles = [
   'apps/desktop/build/icon.ico',
   'apps/desktop/dist-electron/main.cjs',
@@ -142,6 +154,7 @@ const requiredPackageFiles = [
   ...['ponytail', 'ponytail-audit', 'ponytail-debt', 'ponytail-review'].map(
     (skill) => `presets/skills/ponytail/skills/${skill}/SKILL.md`,
   ),
+  ...shippedSkillProbes.map((skill) => `presets/skills/${skill}/SKILL.md`),
   ...SHIPPED_MODS.map((id) => `mods/${id}/hooks/register.ts`),
   'mods/tzs-ponytail/hooks/rules.ts',
   'packages/util/tzs-base/package.json',

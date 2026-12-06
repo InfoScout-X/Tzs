@@ -73,6 +73,7 @@ import { capabilityHealth, capabilityPayload } from './capability-manifest.ts'
 import { LocalManifestResolver } from './plugin-resolver.ts'
 import { createWebFrontendHandler, resolveDefaultWebDistDir } from './web-frontend.ts'
 import { createDesktopWorkbench } from './workbench.ts'
+import { resolveProjectSkillDirs, selectProjectRoot } from './skill-resources.ts'
 import { readAutoloopConfig, startAutoloop, type HostedAutoloop } from './autoloop-runtime.ts'
 import { readCuaAllowlist, startCua, type CuaRuntime } from './cua-runtime.ts'
 import { loadTaintRuntime, mountWorkerTaint } from './taint-runtime.ts'
@@ -177,6 +178,11 @@ export interface DesktopHostArguments {
   readonly cuaArm?: boolean
   /** System Documents directory reported by the embedding shell. */
   readonly documentsDir?: string
+  /**
+   * Explicit project root supplying the middle skill tier. Absent means the most
+   * recently used bound workspace is used when it carries `presets/skills`.
+   */
+  readonly projectRoot?: string
 }
 
 /** Trusted integrations owned by the embedding shell. */
@@ -192,7 +198,8 @@ function usage(): string {
     `usage: ${HOST_PROGRAM_NAME} [--state-dir <path>] [--memory-dir <path>] `
     + `[--spill-dir <path>] [--plugin-manifests-dir <path>] [--web-dist <path>] [--port <n>] `
     + `[--version <v>] [--build <b>] [--tzs-secret=<secret>] [--os-seal-policy <mode>] `
-    + `[--autoloop-config <path>] [--cua-allowlist <path>] [--cua-arm] [--documents-dir <path>]`
+    + `[--autoloop-config <path>] [--cua-allowlist <path>] [--cua-arm] [--documents-dir <path>] `
+    + `[--project-root <path>]`
   )
 }
 
@@ -222,6 +229,7 @@ export function parseHostArguments(argv: readonly string[]): DesktopHostArgument
       'cua-allowlist': { type: 'string', multiple: false },
       'cua-arm': { type: 'boolean', multiple: false },
       'documents-dir': { type: 'string', multiple: false },
+      'project-root': { type: 'string', multiple: false },
     },
   })
 
@@ -260,6 +268,7 @@ export function parseHostArguments(argv: readonly string[]): DesktopHostArgument
     ...(values['cua-allowlist'] === undefined ? {} : { cuaAllowlist: resolve(values['cua-allowlist']) }),
     ...(values['cua-arm'] === true ? { cuaArm: true } : {}),
     ...(values['documents-dir'] === undefined ? {} : { documentsDir: resolve(values['documents-dir']) }),
+    ...(values['project-root'] === undefined ? {} : { projectRoot: resolve(values['project-root']) }),
   }
 }
 
@@ -741,10 +750,20 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
     })
     await bundles.recover()
 
+    // §4.1 middle tier: `--project-root` pins it, otherwise the workspace the user
+    // most recently bound supplies `<workspace>/presets/skills` when it has one.
+    // Resolved per read, so binding a workspace later needs no Host restart.
+    const projectSkillRoot = (): string | undefined =>
+      selectProjectRoot({
+        explicit: args.projectRoot,
+        boundWorkspace: activeRunStore.listWorkspaces()[0]?.path,
+      })
+
     const workbench = createDesktopWorkbench({
       stateDir: args.stateDir,
       runStore: activeRunStore,
       pluginHost: activePluginHost,
+      repoRoot: projectSkillRoot,
     })
 
     const webFallback =
@@ -798,6 +817,7 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
       ...(activeLlm === undefined ? {} : { byok: activeLlm.byok }),
       ...(cua === undefined ? {} : { cua }),
       ...(args.documentsDir === undefined ? {} : { documentsDirectory: args.documentsDir }),
+      projectSkillDirs: () => resolveProjectSkillDirs(projectSkillRoot()),
     })
     activeDirectChat = directChat
     const automation = args.autoloopConfig === undefined ? undefined : await readAutoloopConfig(args.autoloopConfig)

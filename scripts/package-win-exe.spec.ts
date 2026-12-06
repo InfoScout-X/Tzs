@@ -178,6 +178,12 @@ const requiredPayload = [
     const path = `presets/skills/ponytail/skills/${skill}/SKILL.md`
     return [path, path] as const
   }),
+  ...['egm/skills/egm-brainstorm', 'ms/engineering/tdd', 'ms/productivity/handoff', 'thermos/skills/thermos', 'cp/skills/advisor'].map(
+    (skill) => {
+      const path = `presets/skills/${skill}/SKILL.md`
+      return [path, path] as const
+    },
+  ),
   ...['tzs-ponytail/hooks/register.ts', 'tzs-ponytail/hooks/rules.ts', 'tzs-taint-guard/hooks/register.ts'].map(
     (path) => [`mods/${path}`, `primary-runtime/mods/${path}`] as const,
   ),

@@ -64,6 +64,33 @@ export function resolveBundledPresetDirs(
 /** Precedence tier of one catalog root; lower tiers lose same-name conflicts. */
 export type SkillCatalogTier = 'user' | 'project' | 'bundled'
 
+/**
+ * Choose the project tier root (`<workspace>/presets/skills`).
+ *
+ * An explicit `--project-root` always wins and is returned even when the tree is
+ * absent, so the catalog can report `missing-root` for a path the operator named.
+ * The implicitly bound workspace only counts when it actually carries
+ * `presets/skills`; an ordinary folder must not turn into an error diagnostic.
+ * @param options - explicit launch flag and the most recently used bound workspace.
+ * @returns the directory holding `presets/skills`, or `undefined` for no project tier.
+ */
+export function selectProjectRoot(options: {
+  readonly explicit?: string | undefined
+  readonly boundWorkspace?: string | undefined
+}): string | undefined {
+  const explicit = options.explicit?.trim()
+  if (explicit !== undefined && explicit.length > 0) return resolve(explicit)
+  const bound = options.boundWorkspace?.trim()
+  if (bound === undefined || bound.length === 0) return undefined
+  const root = resolve(bound)
+  return existsSync(join(root, 'presets', 'skills')) ? root : undefined
+}
+
+/** Preset leaf directories inside one project root, empty when it carries none. */
+export function resolveProjectSkillDirs(projectRoot: string | undefined): string[] {
+  return projectRoot === undefined ? [] : resolveBundledSkillDirs(projectRoot)
+}
+
 /** One directory the catalog scans, in precedence order. */
 export interface SkillCatalogRoot {
   readonly tier: SkillCatalogTier
