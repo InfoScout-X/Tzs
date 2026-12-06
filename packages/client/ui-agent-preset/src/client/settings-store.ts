@@ -58,7 +58,22 @@ export function requiresCodingTools(preset: AgentPresetOption | undefined): bool
 export type RosterPreset = AgentPresetRoster['presets'][number]
 
 /** The roster, or the message to show in its place. */
-export type RosterRead = { ok: true; value: AgentPresetRoster } | { ok: false; error: string }
+export type RosterRead =
+  | { ok: true; value: AgentPresetRoster }
+  | { ok: false; error: string; unavailable: boolean }
+
+/**
+ * Whether a refusal says the Host does not serve the capability at all.
+ *
+ * The gateway refuses before any request leaves the page, so this is a
+ * different fact from a read that reached the Host and failed: an entry whose
+ * capability is unavailable is disabled, not "error, try again".
+ * @param code - the refusal's error code, when it carries one.
+ * @returns true for the two declared-unavailable codes.
+ */
+export function isUnavailableRefusal(code: string | undefined): boolean {
+  return code === 'gateway/invocation-unavailable' || code === 'gateway/service-unavailable'
+}
 
 /**
  * Read the roster, turning a refusal into the message every surface shows.
@@ -69,7 +84,7 @@ export async function readRoster(ctx: ClientContext): Promise<RosterRead> {
   const result = await ctx.remote.agentPresets.list()
   if (result.ok) return { ok: true, value: result.value }
   // Do not conflate an unavailable service with an available, empty roster.
-  return { ok: false, error: result.error.message }
+  return { ok: false, error: result.error.message, unavailable: isUnavailableRefusal(result.error.code) }
 }
 
 /**

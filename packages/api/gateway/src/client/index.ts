@@ -33,7 +33,11 @@ import {
   RemoteStream,
   type RemoteStreamOptions,
 } from './remote-stream.ts'
-import { ClientCapabilities, type ClientCapabilitySnapshot } from './capabilities.ts'
+import { ClientCapabilities, hostPageFetch, type ClientCapabilitySnapshot } from './capabilities.ts'
+import { readHostHealth, type HostHealthSnapshot } from './health.ts'
+
+export { HOST_HEALTH_PATH, parseHostHealth, readHostHealth } from './health.ts'
+export type { HealthFetch, HostCheckStatus, HostHealthCheck, HostHealthSnapshot } from './health.ts'
 
 export { isRemoteStreamCarrierFailure, RemoteStreamCarrierError } from './stream-client.ts'
 export type { RemoteStreamCarrierFailure } from './stream-client.ts'
@@ -127,6 +131,11 @@ export interface ClientRemote extends TypertClientRemote {
    * @returns the snapshot after the attempt.
    */
   $capabilitiesRefresh?(): Promise<ClientCapabilitySnapshot | undefined>
+  /**
+   * Read the Host's health board (`GET /api/v1/health`); resolves with the
+   * board after the attempt, or undefined when the Host did not answer one.
+   */
+  $health?(): Promise<HostHealthSnapshot | undefined>
 }
 
 /** The fixed Host facts exposed on `ctx.remote.$host`. */
@@ -243,6 +252,14 @@ class ClientRemoteService extends Service implements ClientRemote {
    */
   async $capabilitiesRefresh(): Promise<ClientCapabilitySnapshot | undefined> {
     return this.capabilities.refresh()
+  }
+
+  /**
+   * Read the Host's health board.
+   * @returns the board, or undefined when the Host did not answer one.
+   */
+  async $health(): Promise<HostHealthSnapshot | undefined> {
+    return await readHostHealth(hostPageFetch())
   }
 
   async $mount(contribution: TypertRemoteContribution): ReturnType<TypertClientRemote['$mount']> {

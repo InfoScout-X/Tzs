@@ -1,0 +1,22 @@
+/* Diagnostics section column: the readiness banner, its missing rows, the health list, and the retry row. */
+.section { display: flex; flex-direction: column; gap: 12px; }
+.title { margin: 0; font-size: 16px; font-weight: 600; }
+.subtitle { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--tzs-text-secondary, #666); }
+.alert {
+  margin: 0; padding: 10px 12px; border-radius: 8px; font-size: 13px;
+  color: var(--tzs-danger-text, #b3261e); background: var(--tzs-danger-surface, #fdecea);
+}
+.ok {
+  margin: 0; padding: 10px 12px; border-radius: 8px; font-size: 13px;
+  color: var(--tzs-success-text, #1e6f3c); background: var(--tzs-success-surface, #eaf6ee);
+}
+.block { display: flex; flex-direction: column; gap: 4px; }
+.rows { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 13px; }
+.row code { font-size: 12px; }
+.why { color: var(--tzs-text-secondary, #666); }
+.badgeOk, .badgeBad { flex: none; font-size: 12px; padding: 1px 8px; border-radius: 999px; }
+.badgeOk { color: var(--tzs-success-text, #1e6f3c); background: var(--tzs-success-surface, #eaf6ee); }
+.badgeBad { color: var(--tzs-danger-text, #b3261e); background: var(--tzs-danger-surface, #fdecea); }
+.actions { display: flex; align-items: center; gap: 12px; }
+.time { font-size: 12px; color: var(--tzs-text-secondary, #666); }
