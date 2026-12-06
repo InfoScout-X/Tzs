@@ -61,6 +61,26 @@ interface Diagnostics {
   readonly closeResult?: { readonly closeConfirmed: boolean; readonly cleanupError?: string | undefined } | undefined
 }
 
+export interface PresetView {
+  readonly id: string
+  readonly displayName: string
+  readonly description?: string | undefined
+  readonly category?: string | undefined
+  readonly tags?: readonly string[] | undefined
+  /** Static catalog.json metadata, not a runtime connection state. */
+  readonly availability?: string | undefined
+  readonly hasMcpConfig?: boolean | undefined
+  readonly requiredCredentials?: readonly string[] | undefined
+}
+
+const PRESET_PAGE_SIZE = 12
+
+/** Read-only catalog fetch: never connects, never starts an MCP child process. */
+export async function loadMcpPresets(client: TzsHostClient): Promise<readonly PresetView[]> {
+  const response = await client.get<{ readonly items?: readonly PresetView[] }>('/api/v1/mcp')
+  return response.items ?? []
+}
+
 const STATE_TONE: Readonly<Record<ConnectorState, 'neutral' | 'info' | 'success' | 'warning' | 'danger'>> = {
   disabled: 'neutral',
   disconnected: 'neutral',
@@ -124,6 +144,9 @@ export function McpServersPanel({ client, locale }: {
     url: '',
     envRefs: '',
   })
+  const [presets, setPresets] = useState<readonly PresetView[]>([])
+  const [presetError, setPresetError] = useState<string | null>(null)
+  const [presetsLoading, setPresetsLoading] = useState(true)
 
   const loadServers = useCallback(async (): Promise<void> => {
     try {
@@ -136,10 +159,25 @@ export function McpServersPanel({ client, locale }: {
     }
   }, [client])
 
-  useEffect(() => { void loadServers() }, [loadServers])
+  const loadPresets = useCallback(async (): Promise<void> => {
+    try {
+      setPresets(await loadMcpPresets(client))
+      setPresetError(null)
+    } catch (err) {
+      setPresetError(errorText(err))
+    } finally {
+      setPresetsLoading(false)
+    }
+  }, [client])
+
+  useEffect(() => {
+    void loadServers()
+    void loadPresets()
+  }, [loadServers, loadPresets])
 
   const current = useMemo(() => servers.find((server) => server.name === selected) ?? null, [servers, selected])
   const currentTool = useMemo(() => tools.find((tool) => tool.name === toolName) ?? null, [tools, toolName])
+  const configuredNames = useMemo(() => new Set(servers.map((server) => server.name)), [servers])
 
   const run = async (label: string, action: () => Promise<void>): Promise<void> => {
     setBusy(label)
@@ -408,12 +446,20 @@ export function McpServersPanel({ client, locale }: {
           <Button size="sm" disabled={busy !== null} onClick={() => void saveConfig()}>
             {label('保存配置', 'Save configuration')}
           </Button>
-          <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => void loadServers()}>
+          <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => void Promise.all([loadServers(), loadPresets()])}>
             {label('刷新', 'Refresh')}
           </Button>
           {busy !== null && <span style={{ fontSize: 11.5, color: 'var(--dsw-alias-label-caption)' }}>{busy}…</span>}
         </div>
       </div>
+
+      <McpPresetCatalog
+        presets={presets}
+        configuredNames={configuredNames}
+        locale={locale}
+        loading={presetsLoading}
+        error={presetError}
+      />
 
       {notice !== null && (
         <div style={{ fontSize: 12, color: 'var(--dsw-alias-label-secondary)' }}>{notice}</div>
@@ -422,5 +468,137 @@ export function McpServersPanel({ client, locale }: {
         <div style={{ fontSize: 12, color: 'var(--dsw-alias-state-error-primary)' }}>{error}</div>
       )}
     </section>
+  )
+}
+
+export function filterMcpPresets(presets: readonly PresetView[], query: string): readonly PresetView[] {
+  const normalized = query.trim().toLowerCase()
+  if (normalized === '') return presets
+  return presets.filter((preset) => [
+    preset.id,
+    preset.displayName,
+    preset.description ?? '',
+    preset.category ?? '',
+    ...(preset.tags ?? []),
+  ].join(' ').toLowerCase().includes(normalized))
+}
+
+/** Read-only bundled catalog. It has no client and no connect/call controls. */
+export function McpPresetCatalog({
+  presets,
+  configuredNames,
+  locale,
+  pageSize = PRESET_PAGE_SIZE,
+  loading = false,
+  error = null,
+}: {
+  readonly presets: readonly PresetView[]
+  readonly configuredNames: ReadonlySet<string>
+  readonly locale: Locale
+  readonly pageSize?: number
+  readonly loading?: boolean
+  readonly error?: string | null
+}): React.ReactElement {
+  const zh = locale === 'zh-Hans'
+  const label = (zhText: string, enText: string): string => (zh ? zhText : enText)
+  const [query, setQuery] = useState('')
+  const [page, setPage] = useState(0)
+  const filtered = filterMcpPresets(presets, query)
+  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize))
+  const safePage = Math.min(page, pageCount - 1)
+  const visible = filtered.slice(safePage * pageSize, (safePage + 1) * pageSize)
+
+  return (
+    <div
+      data-mcp-preset-catalog=""
+      style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 10, borderRadius: 8, border: '0.5px solid var(--dsw-alias-border-l2)' }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <strong style={{ fontSize: 13 }}>
+          {label(`随包预设目录（${String(presets.length)}）`, `Bundled preset catalog (${String(presets.length)})`)}
+        </strong>
+        <Tag tone="neutral">{label('只读 catalog', 'read-only catalog')}</Tag>
+      </div>
+      <div style={{ fontSize: 11.5, color: 'var(--dsw-alias-label-caption)' }}>
+        {label(
+          '状态列为真实运行态；目录条目来自 catalog.json 静态元数据，默认全部“未配置 / 未连接”。本分区只读，不会连接服务器或拉起 MCP 子进程。',
+          'The status column is runtime state. Entries come from static catalog.json metadata and start unconfigured / disconnected. This section is read-only and never connects or starts an MCP child process.',
+        )}
+      </div>
+      <input
+        value={query}
+        onChange={(event) => { setQuery(event.target.value); setPage(0) }}
+        placeholder={label('搜索预设名称、ID、分类或标签', 'Search preset name, ID, category or tag')}
+        aria-label={label('搜索随包预设', 'Search bundled presets')}
+        style={{ padding: 6, fontSize: 12 }}
+      />
+      {error !== null && (
+        <div style={{ fontSize: 12, color: 'var(--dsw-alias-state-error-primary)' }}>
+          {label('预设目录加载失败：', 'Preset catalog failed: ')}{error}
+        </div>
+      )}
+      {loading && (
+        <div style={{ fontSize: 12, color: 'var(--dsw-alias-label-caption)' }}>
+          {label('正在读取预设目录…', 'Loading preset catalog…')}
+        </div>
+      )}
+      {!loading && filtered.length === 0 && (
+        <div style={{ fontSize: 12.5, color: 'var(--dsw-alias-label-secondary)' }}>
+          {query.trim() === ''
+            ? label('随包预设目录为空。', 'The bundled preset catalog is empty.')
+            : label('没有匹配的预设。', 'No presets match this search.')}
+        </div>
+      )}
+      {visible.map((preset) => {
+        const configured = configuredNames.has(preset.id)
+        return (
+          <div
+            key={preset.id}
+            data-mcp-preset={preset.id}
+            style={{ display: 'flex', flexDirection: 'column', gap: 3, padding: '7px 8px', borderRadius: 6, background: 'var(--dsw-alias-bg-l2)' }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <strong style={{ fontSize: 12.5 }}>{preset.displayName}</strong>
+              <span style={{ fontSize: 11, color: 'var(--dsw-alias-label-caption)', fontFamily: 'monospace' }}>{preset.id}</span>
+              <span data-mcp-preset-status={configured ? 'configured' : 'unconfigured'}>
+                <Tag tone={configured ? 'success' : 'neutral'}>
+                  {configured ? label('已配置', 'configured') : label('未配置 / 未连接', 'unconfigured / disconnected')}
+                </Tag>
+              </span>
+              {preset.category !== undefined && <Tag tone="neutral">{preset.category}</Tag>}
+            </div>
+            {preset.description !== undefined && preset.description !== '' && (
+              <div style={{ fontSize: 11.5, color: 'var(--dsw-alias-label-secondary)' }}>{preset.description}</div>
+            )}
+            <div style={{ fontSize: 11, color: 'var(--dsw-alias-label-caption)' }}>
+              {label('目录元数据', 'Catalog metadata')}
+              {preset.availability !== undefined ? ` · ${preset.availability}` : ''}
+              {preset.hasMcpConfig === true ? ` · ${label('自带配置模板', 'config template bundled')}` : ''}
+              {preset.requiredCredentials !== undefined && preset.requiredCredentials.length > 0
+                ? ` · ${label('需要凭证', 'requires credentials')}: ${preset.requiredCredentials.join(', ')}`
+                : ''}
+            </div>
+          </div>
+        )
+      })}
+      {filtered.length > 0 && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 11.5 }}>
+          <Button size="sm" variant="outline" disabled={safePage === 0}
+            onClick={() => setPage(Math.max(0, safePage - 1))}>
+            {label('上一页', 'Previous')}
+          </Button>
+          <span style={{ color: 'var(--dsw-alias-label-caption)' }}>
+            {label(
+              `第 ${String(safePage + 1)} / ${String(pageCount)} 页 · 共 ${String(filtered.length)} 条`,
+              `Page ${String(safePage + 1)} / ${String(pageCount)} · ${String(filtered.length)} entries`,
+            )}
+          </span>
+          <Button size="sm" variant="outline" disabled={safePage >= pageCount - 1}
+            onClick={() => setPage(Math.min(pageCount - 1, safePage + 1))}>
+            {label('下一页', 'Next')}
+          </Button>
+        </div>
+      )}
+    </div>
   )
 }

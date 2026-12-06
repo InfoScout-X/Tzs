@@ -21,7 +21,7 @@ export function mountMcpSettingsSeat(ctx: Context, connection: HostConnection): 
     name: 'plugins.item',
     id: 'mcp-servers',
     order: 60,
-    label: () => (locale() === 'zh-Hans' ? 'MCP 连接' : 'MCP connections'),
+    label: () => (locale() === 'zh-Hans' ? '技能与 MCP / MCP 连接' : 'Skills & MCP / MCP connections'),
   }, function McpSettingsCard() {
     return <McpServersPanel client={client} locale={locale()} />
   }))
