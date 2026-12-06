@@ -37,6 +37,14 @@ describe('A04 failure taxonomy', () => {
       .toMatchObject({ retryable: false })
   })
 
+  it('uses a delay the Host already parsed from the upstream response', () => {
+    expect(classifyPluginFailure({ code: 'UPSTREAM_RATE_LIMITED', retryAfterMs: 12_000 })).toMatchObject({
+      code: 'UPSTREAM_RATE_LIMITED',
+      retryAfterMs: 12_000,
+      retryable: true,
+    })
+  })
+
   it('parses only usable Retry-After values', () => {
     expect(parseRetryAfter(null)).toBeUndefined()
     expect(parseRetryAfter('')).toBeUndefined()

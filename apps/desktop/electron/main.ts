@@ -58,6 +58,7 @@ import {
   type CrashEventInput,
   type RecoveryPageKind,
 } from '../src/crash-recovery.ts'
+import { createHostStderrCapture, type HostStderrCapture } from '../src/host-stderr.ts'
 import {
   createSealedCredentialChannels,
   SEALED_CREDENTIAL_CHANNELS,
@@ -141,6 +142,8 @@ const hostTimers = createHostTimers()
 let supervisor: HostSupervisor | undefined
 let hostPid: number | undefined
 let lastHostExit: number | null = null
+/** Every Host launch writes stderr to this one capped diagnostics file. */
+let hostStderr: HostStderrCapture | undefined
 
 type RendererFailure = Pick<CrashEventInput, 'reason' | 'exitCode' | 'pid'> & {
   readonly route: string
@@ -171,6 +174,15 @@ function dumpDir(): string {
 
 function gpuFlagPath(): string {
   return join(diagnosticsDir(), 'gpu-fallback.json')
+}
+
+/** The one Host stderr log this run writes; created lazily so early spawn paths share it. */
+function hostStderrCapture(): HostStderrCapture {
+  hostStderr ??= createHostStderrCapture({
+    file: join(diagnosticsDir(), 'host-stderr.log'),
+    maxBytes: MAX_CRASH_LOG_BYTES,
+  })
+  return hostStderr
 }
 
 function hasGpuFallback(): boolean {
@@ -466,9 +478,13 @@ function createSupervisor(): HostSupervisor {
         ...(webDistDir === undefined ? [] : ['--web-dist', webDistDir]),
       ], {
         env: { ...process.env, [CUA_TRACE_DIR_ENV]: cuaArgs.length === 0 ? undefined : cuaTraceDir, ELECTRON_RUN_AS_NODE: '1' },
-        stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+        stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
         windowsHide: true,
       })
+      // A Host refusal (held state directory, failed plugin) is only visible on
+      // stderr; keep it on disk so `exit 1` is diagnosable after the fact.
+      child.stderr?.setEncoding('utf8')
+      child.stderr?.on('data', (chunk: string) => { hostStderrCapture().push(chunk) })
       hostPid = child.pid
       return createHostChannel(child, SHUTDOWN_TIMEOUT_MS)
     },
@@ -481,6 +497,7 @@ function createSupervisor(): HostSupervisor {
         }).catch(showHostFailure)
       },
       onExit: (code) => {
+        hostStderrCapture().push(`\n=== host exit code=${String(code)} at ${new Date().toISOString()} ===\n`)
         const hadHost = managedHost !== undefined
         if (cuaHostLaunch?.active === true) {
           cuaHostLaunch.retire()
