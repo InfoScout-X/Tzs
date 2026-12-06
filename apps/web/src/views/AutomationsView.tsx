@@ -79,6 +79,12 @@ interface ScheduleRun {
   readonly completion?: string | undefined
 }
 
+interface ScheduleRunPage {
+  readonly runs: readonly ScheduleRun[]
+  readonly nextCursor?: string
+  readonly earlierRunsPruned?: boolean
+}
+
 const RUNS_PAGE = 20
 
 /** One line describing the recurrence of a task, from either API generation. */
@@ -154,11 +160,14 @@ export function diagnose(zb: boolean, error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-/** Local wall-clock input split into the calendar date, time, and zone a rule stores. */
-function localAt(value: string): { readonly date: string; readonly time: string; readonly time_zone: string } {
-  const [date = '', clock = ''] = value.split('T')
-  const [hour = '00', minute = '00'] = clock.split(':')
-  return { date, time: `${hour}:${minute}:00`, time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone }
+/** Non-schedule failures must not be described as an unwired Schedule service. */
+function panelFailure(error: unknown): string {
+  if (!(error instanceof HostHttpError)) return error instanceof Error ? error.message : String(error)
+  return [String(error.status), error.code, error.message].filter(Boolean).join(' · ')
+}
+/** Resolve the form's local wall-clock input to an absolute runAt value. */
+function localAt(value: string): string {
+  return new Date(value).toISOString()
 }
 
 /** Short local rendering of a stored UTC instant. */
@@ -187,7 +196,8 @@ function SchedulePanel({ client, locale }: AutomationsViewProps): React.ReactEle
   const zb = locale === 'zh-Hans'
   const [rows, setRows] = useState<readonly ScheduleTask[]>([])
   const [invalid, setInvalid] = useState<readonly ScheduleInvalid[]>([])
-  const [runs, setRuns] = useState<Readonly<Record<string, readonly ScheduleRun[]>>>({})
+  const [runs, setRuns] = useState<Readonly<Record<string, ScheduleRunPage>>>({})
+  const [runsLoading, setRunsLoading] = useState<string | null>(null)
   const [openRuns, setOpenRuns] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
@@ -197,6 +207,7 @@ function SchedulePanel({ client, locale }: AutomationsViewProps): React.ReactEle
   const [mode, setMode] = useState<'cron' | 'at'>('cron')
   const [cron, setCron] = useState('0 9 * * *')
   const [at, setAt] = useState('')
+  const [timeZone, setTimeZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -225,7 +236,8 @@ function SchedulePanel({ client, locale }: AutomationsViewProps): React.ReactEle
         })
       } else await client.post(`/api/v1/schedules/${encodeURIComponent(id)}/${action}`, body ?? {})
       await load()
-      if (openRuns === id) await loadRuns(id)
+      if (action === 'delete' && openRuns === id) setOpenRuns(null)
+      else if (openRuns === id) await loadRuns(id)
     } catch (failure) {
       setError(diagnose(zb, failure))
     } finally {
@@ -233,14 +245,24 @@ function SchedulePanel({ client, locale }: AutomationsViewProps): React.ReactEle
     }
   }
 
-  const loadRuns = async (id: string): Promise<void> => {
+  const loadRuns = async (id: string, cursor?: string): Promise<void> => {
+    setRunsLoading(id)
     setError(null)
     try {
-      const page = await client.get<{ readonly runs?: readonly ScheduleRun[] }>(
-        `/api/v1/schedules/${encodeURIComponent(id)}/runs?limit=${String(RUNS_PAGE)}`)
-      setRuns(previous => ({ ...previous, [id]: page.runs ?? [] }))
+      const query = new URLSearchParams({ limit: String(RUNS_PAGE) })
+      if (cursor !== undefined) query.set('cursor', cursor)
+      const page = await client.get<ScheduleRunPage>(`/api/v1/schedules/${encodeURIComponent(id)}/runs?${query.toString()}`)
+      setRuns(previous => ({
+        ...previous,
+        [id]: {
+          ...page,
+          runs: cursor === undefined ? page.runs : [...(previous[id]?.runs ?? []), ...page.runs],
+        },
+      }))
     } catch (failure) {
       setError(diagnose(zb, failure))
+    } finally {
+      setRunsLoading(previous => previous === id ? null : previous)
     }
   }
 
@@ -257,11 +279,12 @@ function SchedulePanel({ client, locale }: AutomationsViewProps): React.ReactEle
     setBusy('create')
     setError(null)
     try {
-      const timing = mode === 'cron'
-        ? { kind: 'cron', cron: { expression: cron, time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone } }
-        : { kind: 'at', at: localAt(at) }
-      const created = await client.post<unknown>('/api/v1/schedules', { title, prompt, timing })
-      readTask((created ?? {}) as Readonly<Record<string, unknown>>)
+      const zone = timeZone.trim()
+      if (mode === 'cron') new Intl.DateTimeFormat('en', { timeZone: zone })
+      const rule = mode === 'cron'
+        ? { timing: { kind: 'cron', cron: { expression: cron.trim(), time_zone: zone } } }
+        : { runAt: localAt(at) }
+      await client.post('/api/v1/schedules', { title: title.trim(), prompt: prompt.trim(), ...rule })
       setTitle('')
       setPrompt('')
       await load()
@@ -304,10 +327,16 @@ function SchedulePanel({ client, locale }: AutomationsViewProps): React.ReactEle
           </select>
         </label>
         {mode === 'cron' ? (
-          <label style={{ display: 'flex', flexDirection: 'column', fontSize: 12 }}>
-            cron
-            <input aria-label="cron" value={cron} onChange={event => setCron(event.target.value)} />
-          </label>
+          <>
+            <label style={{ display: 'flex', flexDirection: 'column', fontSize: 12 }}>
+              cron
+              <input aria-label="cron" value={cron} onChange={event => setCron(event.target.value)} />
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', fontSize: 12 }}>
+              {zb ? 'IANA 时区' : 'IANA time zone'}
+              <input aria-label="IANA time zone" placeholder="Asia/Tokyo" value={timeZone} onChange={event => setTimeZone(event.target.value)} />
+            </label>
+          </>
         ) : (
           <label style={{ display: 'flex', flexDirection: 'column', fontSize: 12 }}>
             {zb ? '运行时间' : 'Run at'}
@@ -317,7 +346,7 @@ function SchedulePanel({ client, locale }: AutomationsViewProps): React.ReactEle
         <Button
           variant="primary"
           size="sm"
-          disabled={busy === 'create' || title.trim() === '' || prompt.trim() === '' || (mode === 'at' && at === '')}
+          disabled={busy === 'create' || title.trim() === '' || prompt.trim() === '' || (mode === 'at' ? at === '' : cron.trim() === '' || timeZone.trim() === '')}
           onClick={() => void submit()}
         >
           {zb ? '新建任务' : 'Create task'}
@@ -368,7 +397,17 @@ function SchedulePanel({ client, locale }: AutomationsViewProps): React.ReactEle
               </div>
             </div>
             {openRuns === row.id && (
-              <ScheduleRunList runs={runs[row.id] ?? []} zb={zb} />
+              <div>
+                {runsLoading === row.id && <p role="status">{zb ? '正在读取运行历史…' : 'Loading run history…'}</p>}
+                {runs[row.id] !== undefined && <ScheduleRunList runs={runs[row.id]?.runs ?? []} zb={zb} />}
+                {runs[row.id]?.earlierRunsPruned === true && <p>{zb ? '部分较早记录已按保留策略清理。' : 'Some older runs have expired.'}</p>}
+                {runs[row.id]?.nextCursor !== undefined && (
+                  <Button variant="outline" size="sm" disabled={runsLoading === row.id}
+                    onClick={() => void loadRuns(row.id, runs[row.id]?.nextCursor)}>
+                    {zb ? '更早的记录' : 'Older runs'}
+                  </Button>
+                )}
+              </div>
             )}
           </div>
         ))}
@@ -416,7 +455,7 @@ function MetricsPanel({ client, locale }: AutomationsViewProps): React.ReactElem
     let live = true
     client.get<StateSnapshot>('/api/v1/state')
       .then(value => { if (live) setSnapshot(value) })
-      .catch((failure: unknown) => { if (live) setError(diagnose(locale === 'zh-Hans', failure)) })
+      .catch((failure: unknown) => { if (live) setError(panelFailure(failure)) })
     return () => { live = false }
   }, [client, locale])
 
@@ -460,9 +499,9 @@ function WatchdogPanel({ client, locale }: AutomationsViewProps): React.ReactEle
       const reply = await client.get<{ readonly items?: readonly WatchdogFinding[] }>('/api/v1/watchdog/findings?limit=50')
       setFindings(reply.items ?? [])
     } catch (failure) {
-      setError(diagnose(zb, failure))
+      setError(panelFailure(failure))
     }
-  }, [client, zb])
+  }, [client])
 
   useEffect(() => { void load() }, [load])
 
@@ -473,7 +512,7 @@ function WatchdogPanel({ client, locale }: AutomationsViewProps): React.ReactEle
       await client.post(`/api/v1/watchdog/interventions/${encodeURIComponent(requestId)}/decide`, { approve })
       await load()
     } catch (failure) {
-      setError(diagnose(zb, failure))
+      setError(panelFailure(failure))
     } finally {
       setBusyId(null)
     }
@@ -485,7 +524,7 @@ function WatchdogPanel({ client, locale }: AutomationsViewProps): React.ReactEle
       {error !== null && (
         <div role="alert" data-panel-error="watchdog" style={{ fontSize: 13, color: 'var(--dsw-alias-state-error-primary)' }}>{error}</div>
       )}
-      {findings.length === 0 ? (
+      {error !== null ? null : findings.length === 0 ? (
         <div style={{ fontSize: 13, color: 'var(--dsw-alias-label-tertiary)' }}>{panelLabel('emptyFindings', locale)}</div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
