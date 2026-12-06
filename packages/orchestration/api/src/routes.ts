@@ -2902,11 +2902,24 @@ export class Api {
     if (rawDelivery !== undefined && rawDelivery !== 'prompt' && rawDelivery !== 'steer' && rawDelivery !== 'followup') {
       throw new ApiError('invalid-params', 'delivery must be prompt, steer, or followup', { field: 'delivery' })
     }
+    const rawClientRequestId = obj['clientRequestId']
+    if (rawClientRequestId !== undefined && typeof rawClientRequestId !== 'string') {
+      throw new ApiError('invalid-params', 'clientRequestId must be a string', { field: 'clientRequestId' })
+    }
+    const clientRequestId = rawClientRequestId?.trim()
+    if (clientRequestId !== undefined && (clientRequestId.length === 0 || clientRequestId.length > 128)) {
+      throw new ApiError(
+        'invalid-params',
+        'clientRequestId must be non-empty and at most 128 characters',
+        { field: 'clientRequestId' },
+      )
+    }
     const res = await this.requireDirectChat().sendMessage(sessionId, {
       text,
       ...(rawDelivery === undefined ? {} : { delivery: rawDelivery as DirectMessageDelivery }),
       ...(attachments === undefined ? {} : { attachments }),
       ...(fileReferences === undefined ? {} : { fileReferences }),
+      ...(clientRequestId === undefined ? {} : { clientRequestId }),
     })
     return { status: 202, body: res }
   }

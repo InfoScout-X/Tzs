@@ -13,6 +13,7 @@ import {
   applyDirectSlashCommand,
   emptyGoalPlanTodoState,
   inheritGoalPlanTodoState,
+  parseDirectPromptCommand,
   parseDirectSlashCommand,
   todoCompletion,
 } from '../src/direct-chat-goal-plan-todo.ts'
@@ -88,6 +89,17 @@ it('parses only its own commands and leaves /plan off and unknown lines alone', 
   expect(parseDirectSlashCommand('/goal pause now')).toMatchObject({ kind: 'goal', action: 'pause', argument: 'now' })
   expect(parseDirectSlashCommand('/todo 写文档')).toMatchObject({ kind: 'todo', action: 'add', argument: '写文档' })
   expect(parseDirectSlashCommand('/plan approve 7')).toMatchObject({ kind: 'plan', action: 'approve', argument: '7' })
+})
+
+it('intercepts a state command only from one plain text prompt part', () => {
+  expect(parseDirectPromptCommand([{ type: 'text', text: ' /goal 修复三个Todo ' }]))
+    .toMatchObject({ kind: 'goal', action: 'create', argument: '修复三个Todo' })
+  expect(parseDirectPromptCommand([{ type: 'text', text: '/todo' }])).toMatchObject({ kind: 'todo', action: 'list' })
+  expect(parseDirectPromptCommand([{ type: 'text', text: '/plan off' }])).toBeUndefined()
+  expect(parseDirectPromptCommand([{ type: 'text', text: '普通文本' }])).toBeUndefined()
+  expect(parseDirectPromptCommand([{ type: 'text', text: '/goal 目标' }, { type: 'text', text: '附件说明' }]))
+    .toBeUndefined()
+  expect(parseDirectPromptCommand([{ type: 'image', text: '/goal 目标' }])).toBeUndefined()
 })
 
 it('G-GOAL-PLAN keeps a goal, three todos and an unapproved plan across a Host restart without a model call', async () => {

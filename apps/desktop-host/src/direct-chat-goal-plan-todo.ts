@@ -71,6 +71,22 @@ const GOAL_VERBS = new Set(['pause', 'resume', 'cancel', 'complete'])
 const TODO_VERBS = new Set(['list', 'add', 'a', 'done', 'undo', 'undone', 'remove', 'rm', 'clear'])
 
 /**
+ * Recognize a state command submitted as one plain-text prompt part.
+ * Only a single text part can be a command: attachments or mixed parts stay
+ * ordinary prompt content so nothing is silently dropped.
+ * @param content - prompt content parts as received from the Session RPC.
+ * @returns the parsed state command, or undefined for ordinary prompt text.
+ */
+export function parseDirectPromptCommand(
+  content: readonly { readonly type: string; readonly text?: string }[],
+): DirectSlashCommand | undefined {
+  if (content.length !== 1) return undefined
+  const part = content[0]
+  if (part?.type !== 'text' || typeof part.text !== 'string') return undefined
+  return parseDirectSlashCommand(part.text)
+}
+
+/**
  * Parse `/goal`, `/plan`, and `/todo` without claiming anything else.
  *
  * `/plan off` stays with the plan-mode layer that owns it, and an unknown verb

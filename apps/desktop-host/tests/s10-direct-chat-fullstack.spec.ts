@@ -1199,6 +1199,71 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
     }
   }, 30_000)
 
+  it('F03: dispatches /goal /plan /todo from session/prompt without calling the model', async () => {
+    const harness = await makeHarness(async function* () {
+      yield { type: 'text-delta', text: 'F03 ordinary answer' }
+      yield { type: 'finish', finishReason: 'stop' }
+    }, true)
+    cleanups.push(harness.cleanup)
+    const { sessionId } = await harness.directChat.port.createSession({ workspaceDir: harness.workspaceDir })
+    const prompt = async (text: string, requestId: string) => (await apiJson(harness, 'POST', '/api/session/prompt', {
+      type: 'client-request', rpcId: requestId, method: 'session/prompt',
+      payload: { args: { request: { sessionId: SessionId(sessionId), requestId, mode: 'queue', content: [{ type: 'text', text }] } } },
+    })).data
+    const snapshot = () => harness.directChat.readGoalPlanTodo(sessionId)
+
+    expect(await prompt('/goal 修复三个Todo', 'f03-goal-1')).toMatchObject({ result: { ok: true, value: { accepted: true } } })
+    expect(snapshot().goal).toMatchObject({ objective: '修复三个Todo', status: 'active' })
+    const goalRevision = snapshot().revision
+    // The requestId is also the command idempotency key: a retry never re-applies.
+    expect(await prompt('/goal 修复三个Todo', 'f03-goal-1')).toMatchObject({ result: { ok: true, value: { accepted: true } } })
+    expect(snapshot().revision).toBe(goalRevision)
+
+    for (const text of ['修复登录', '修复导出', '修复通知']) await prompt('/todo add ' + text, 'f03-todo-' + text)
+    expect(snapshot().todos.map(todo => todo.text)).toEqual(['修复登录', '修复导出', '修复通知'])
+
+    expect(await prompt('/plan 创建sa-smoke', 'f03-plan-1')).toMatchObject({ result: { ok: true, value: { accepted: true } } })
+    expect(snapshot().plan).toMatchObject({ objective: '创建sa-smoke', status: 'awaiting_approval' })
+    expect(harness.requests).toHaveLength(0)
+
+    const detail = await harness.directChat.port.getSession(sessionId)
+    expect(detail.events.filter(event => event.kind === 'system-notice').map(event => event.payload['command']))
+      .toEqual(expect.arrayContaining(['/goal', '/todo add', '/plan']))
+
+    // Ordinary text still reaches the model through the same RPC.
+    const before = harness.requests.length
+    expect(await prompt('普通问题', 'f03-plain-1')).toMatchObject({ result: { ok: true, value: { accepted: true } } })
+    await pollUntil(async () => harness.requests.length, count => count > before)
+    await pollUntil(async () => (await harness.directChat.port.getSession(sessionId)).turnState, state => state === 'idle')
+    expect(harness.requests).toHaveLength(before + 1)
+  }, 30_000)
+
+  it('F03: validates and replays clientRequestId on the Direct Chat messages route', async () => {
+    const harness = await makeHarness(async function* () {
+      yield { type: 'text-delta', text: 'F03 idempotency answer' }
+      yield { type: 'finish', finishReason: 'stop' }
+    }, true)
+    cleanups.push(harness.cleanup)
+    const { sessionId } = await harness.directChat.port.createSession({ workspaceDir: harness.workspaceDir })
+    const send = (body: unknown) => apiJson<{ commandResult?: string }>(harness, 'POST', `/api/v1/sessions/${sessionId}/messages`, body)
+
+    const first = await send({ text: '/todo add 只加一次', clientRequestId: 'f03-http-1' })
+    expect(first.status).toBe(202)
+    expect(first.data.commandResult).toContain('Todo added')
+    const replay = await send({ text: '/todo add 只加一次', clientRequestId: 'f03-http-1' })
+    expect(replay.status).toBe(202)
+    expect(replay.data.commandResult).toBe(first.data.commandResult)
+    expect(harness.directChat.readGoalPlanTodo(sessionId).todos).toHaveLength(1)
+    expect((await harness.directChat.port.getSession(sessionId)).events.at(-1)?.payload['text'])
+      .toContain('replayed by idempotency key')
+
+    for (const clientRequestId of ['', 'x'.repeat(129), 42]) {
+      expect((await send({ text: '/todo add 非法', clientRequestId })).status).toBe(400)
+    }
+    expect(harness.directChat.readGoalPlanTodo(sessionId).todos).toHaveLength(1)
+    expect(harness.requests).toHaveLength(0)
+  }, 30_000)
+
   it('forks an exact Session cut and recovers a committed child after interruption', async () => {
     const harness = await makeHarness(async function* (_request, turn) {
       yield { type: 'text-delta', text: `answer-${turn}` }

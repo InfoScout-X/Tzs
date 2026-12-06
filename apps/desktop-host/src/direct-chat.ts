@@ -153,6 +153,7 @@ import {
   goalPlanTodoSnapshot,
   inheritGoalPlanTodoState,
   markPlanExecuting,
+  parseDirectPromptCommand,
   parseDirectSlashCommand,
   type DirectActor,
   type DirectGoalPlanTodoSnapshot,
@@ -1686,6 +1687,16 @@ export class DirectChatService {
         this.ensureProviderRegistered(runtime, selected.provider)
         this.selectTurnModel(agent, live.record, selected.provider, selected.model.id)
       }
+    }
+    // The shipped composer sends ordinary text through session/prompt; a state
+    // command must not reach the model, so it takes the same persisted path as
+    // the Direct Chat REST entry and reuses requestId as its idempotency key.
+    const stateCommand = parseDirectPromptCommand(request.content)
+    if (stateCommand !== undefined) {
+      scopedSignal.throwIfAborted()
+      await this.runGoalPlanTodoCommand(live, stateCommand, String(request.requestId))
+      await runtime.sessionPersistence.flush()
+      return { accepted: true }
     }
     const commands = this.sessionCommands
     if (commands === undefined) throw new Error('Direct Chat Session commands are unavailable')

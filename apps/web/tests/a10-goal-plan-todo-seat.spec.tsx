@@ -7,6 +7,50 @@ import type { Context } from '@tzs/cordis'
 import type { InputZone } from '../../../packages/client/ui-conversation/src/client/contract/slots.ts'
 import { mountGoalPlanTodo } from '../src/plugins/goal-plan-todo-seat.tsx'
 
+it('shows a drafting hint without exposing the approval gate', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.useFakeTimers()
+  const rootNode = document.createElement('div')
+  const root = createRoot(rootNode)
+  const sessionId = 'dc-a10-drafting'
+  const base = '/api/v1/sessions/' + sessionId
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+    expect(init.method).toBe('GET')
+    expect(new URL(url).pathname).toBe(base + '/goal-plan-todo')
+    return Response.json({
+      revision: 3,
+      goal: { objective: 'Verify transport', status: 'active' },
+      plan: {
+        planId: 'plan-b', objective: 'Check response', status: 'drafting', revision: 3,
+        steps: [{ stepId: 'step-b', text: 'Inspect payload' }],
+      },
+      todos: [],
+      completion: { done: 0, total: 0, percent: 0 },
+    })
+  }))
+  let Seat: React.ComponentType<InputZone> | undefined
+  const slots = {
+    inject(name: string, install: () => void) {
+      expect(name).toBe('conversation.input.dock')
+      install()
+    },
+    register(_spec: unknown, component: React.ComponentType<InputZone>) { Seat = component },
+  }
+  const props = { session: { sessionId, running: false, removed: false, subagent: null } } as InputZone
+  try {
+    mountGoalPlanTodo({ slots } as unknown as Context, { origin: 'http://127.0.0.1:46000', token: 'fixture-token' })
+    await act(async () => { root.render(React.createElement(Seat!, props)) })
+    expect(rootNode.querySelector('[data-testid="direct-goal-plan-todo-drafting"]')?.textContent)
+      .toContain('/plan present')
+    expect(rootNode.textContent).toContain('drafting')
+    expect(rootNode.querySelector('button')).toBeNull()
+  } finally {
+    await act(async () => { root.unmount() })
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('shows persisted goal, plan and todo state in the native composer and requires re-review after a stale approval', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.useFakeTimers()
