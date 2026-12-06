@@ -47,6 +47,13 @@ import { SettingsDocumentAction } from './SettingsDocumentAction.tsx'
 import type { SettingsDocumentActionInjected } from './SettingsDocumentAction.tsx'
 import { SettingsDocumentStore } from './settings-document-store.ts'
 import { HostReleasePrompt, type HostReleasePromptInjected } from './HostReleasePrompt.tsx'
+import { DiagnosticsSection, type DiagnosticsSectionInjected } from './DiagnosticsSection.tsx'
+import { DiagnosticsController } from './diagnostics-store.ts'
+import {
+  de as diagnosticsDe, en as diagnosticsEn, es as diagnosticsEs, fr as diagnosticsFr,
+  ja as diagnosticsJa, pt as diagnosticsPt, ru as diagnosticsRu, zh as diagnosticsZh,
+  type DiagnosticsKey,
+} from './diagnostics-locales.ts'
 import { en, ja, es, fr, de, ru, pt, zh, type SettingsKey } from './locales.ts'
 
 export type {
@@ -64,11 +71,15 @@ declare module '@tzs/client-ui-slots' {
   interface LocaleNamespaceMap {
     /** Shell chrome + shell-owned General section copy. */
     settings: SettingsKey
+    /** The shell-owned System & Diagnostics section copy. */
+    'settings.diagnostics': DiagnosticsKey
   }
 }
 
 /** Dictionary namespace owned by this plugin (shell chrome + General copy). */
 const NS = 'settings'
+/** Diagnostics section copy namespace (shell-owned, like {@link NS}). */
+const DIAGNOSTICS_NS = 'settings.diagnostics'
 
 /**
  * Required services (cordis fiber inject). The target slots are declared by
@@ -103,6 +114,10 @@ export function apply(ctx: ClientContext): void {
     name: 'settings.general.item', id: 'current-version', order: 100, locale: NS,
   }, CurrentVersionRow))
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'ui-settings-general: dictionaries')
+  ctx.effect(() => ctx.locale.register(
+    DIAGNOSTICS_NS,
+    { zh: diagnosticsZh, en: diagnosticsEn, ja: diagnosticsJa, es: diagnosticsEs, fr: diagnosticsFr, de: diagnosticsDe, ru: diagnosticsRu, pt: diagnosticsPt },
+  ), 'ui-settings-general: diagnostics dictionaries')
   const connection = ctx.get('connection') as ConnectionHandle
   const carrier = (globalThis as typeof globalThis & { dshDesktop?: { protocolVersion: number; updates?: DesktopUpdateBridge } }).dshDesktop
   const desktopUpdate = new DesktopUpdateSource(carrier?.protocolVersion === 1 ? carrier.updates : undefined)
@@ -277,6 +292,26 @@ export function apply(ctx: ClientContext): void {
     locale: NS,
     children: { 'settings.general.item': { kind: 'list', scope: 'root' } },
   }, GeneralSection))
+  // Capability health is a Host fact, so the shell owns the page that shows it: a failed report must
+  // read as a failure, never as an empty all-good list, and each reconnect re-reads it.
+  const diagnostics = new DiagnosticsController(ctx)
+  ctx.effect(() => {
+    const offReset = ctx.on('connection/reset', () => { void diagnostics.load() })
+    return () => { offReset() }
+  }, 'ui-settings-general: diagnostics refresh')
+  const diagnosticsT = ctx.locale.bind(DIAGNOSTICS_NS)
+  const diagnosticsInjected = (): DiagnosticsSectionInjected => ({
+    load: () => diagnostics.load(),
+    hooks: { diagnostics: diagnostics.store },
+  })
+  ctx.slots.inject('settings.section', () => ctx.slots.register({
+    name: 'settings.section',
+    id: 'diagnostics',
+    order: 30,
+    label: () => diagnosticsT('nav'),
+    locale: DIAGNOSTICS_NS,
+    inject: diagnosticsInjected,
+  }, DiagnosticsSection))
   // The page's module system applies no plugin update from another Host release; this dialog offers the reload.
   const releasePromptInjected = (): HostReleasePromptInjected => ({
     dismissRelease: () => { ctx.modules.entries.dismissRelease() },

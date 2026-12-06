@@ -384,6 +384,29 @@
   color: var(--dsw-alias-state-error-primary);
 }
 
+/* Declared-unavailable capability: a neutral stand-in for the whole surface, not an error. */
+.unavailable {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-module-platform);
+  color: var(--dsw-alias-label-secondary);
+}
+
+.unavailableTitle {
+  margin: 0;
+  font-size: 14px;
+}
+
+.unavailableDetail {
+  margin: 0;
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
+  word-break: break-word;
+}
+
 /* The conversational authoring entry, after the card grid. Dashed like the
    Models page's add affordances: it reads as a place a preset will appear,
    not a command. */

@@ -13,6 +13,7 @@ import { CordisActionRow } from './CordisActionRow.tsx'
 import { CordisDefineRow } from './CordisDefineRow.tsx'
 import { CordisRunRow } from './CordisRunRow.tsx'
 import { CordisPanel } from './CordisPanel.tsx'
+import { CordisUnavailableEntry } from './CordisUnavailableEntry.tsx'
 import { CordisInventoryUnavailable, createCordisInventory } from './inventory.ts'
 import { CordisRunCardRegistry } from './run-card-index.ts'
 import type { CordisDynamicPort } from './dynamic-port.ts'
@@ -33,15 +34,51 @@ export type {
 } from './events.ts'
 export type { CordisKey } from './locales.ts'
 
-/** Required services for historical cards, the panel, and Remote lifecycle actions. */
-export const inject = [
-  'slots', 'locale', 'remote', 'remote.dynamicCordisRunner', 'dynamicCordisRunner',
-]
+/** Services every surface needs; the runner itself injects below, so a Host without it still draws the
+ * disabled entry instead of nothing. */
+export const inject = ['slots', 'locale', 'remote']
+
+/** The declared optional endpoints the Cordis surfaces depend on. */
+export const CORDIS_CAPABILITY_ENDPOINTS: readonly string[] = ['dynamicCordisRunner/inventory', 'dynamicCordisRunner/syncInspectManifest']
+
+/**
+ * Whether a capability report refuses the runner.
+ *
+ * Only an explicit declaration counts: a missing report or an undeclared
+ * endpoint keeps today's behaviour, matching the gateway's fail-open rule.
+ * @param report - the report the page holds, when it holds one.
+ * @param endpoints - the endpoints the Cordis surfaces read.
+ * @returns true when the Host declared any of them unavailable.
+ */
+export function declaresCapabilityUnavailable(
+  report: { readonly endpoints: ReadonlyMap<string, { state: string; requestPolicy: string }> } | undefined,
+  endpoints: readonly string[],
+): boolean {
+  return endpoints.some((endpoint) => {
+    const entry = report?.endpoints.get(endpoint)
+    return entry !== undefined && (entry.state === 'unavailable' || entry.requestPolicy === 'do-not-send')
+  })
+}
 
 /** Mount every Cordis browser surface over the shared Host inventory. */
-export function apply(ctx: ClientContext): void {
+export async function apply(ctx: ClientContext): Promise<void> {
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'ui-cordis: dictionaries')
+  const refresh = ctx.remote.$capabilitiesRefresh
+  const report = refresh === undefined ? ctx.remote.$capabilities : await refresh.call(ctx.remote)
+  if (declaresCapabilityUnavailable(report, CORDIS_CAPABILITY_ENDPOINTS)) {
+    // No inventory, no runner subscription, no read: one disabled badge explains the absence.
+    ctx.effect(() => ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
+      name: 'sidebar.footer.action', id: 'cordis-panel', locale: NS,
+    }, CordisUnavailableEntry)), 'ui-cordis: disabled entry')
+    return
+  }
+  ctx.inject(['remote.dynamicCordisRunner', 'dynamicCordisRunner'], (scope: ClientContext) => {
+    mountSurfaces(scope)
+  })
+}
 
+/** Mount the panel, tool views and lifecycle wiring over a context that carries the runner. */
+function mountSurfaces(ctx: ClientContext): void {
   const port: CordisDynamicPort = {
     stop: async (sessionId, pluginId) => {
       const answered = await ctx.remote.dynamicCordisRunner.stopFromPanel(sessionId, pluginId)

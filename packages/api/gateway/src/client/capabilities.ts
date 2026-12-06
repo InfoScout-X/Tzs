@@ -106,6 +106,9 @@ function pageFetch(): CapabilityFetch {
   return (input, init) => globalThis.fetch(input, init)
 }
 
+/** The credentialed carrier this page published, shared by the Host-facing readers. */
+export const hostPageFetch: () => CapabilityFetch = pageFetch
+
 /**
  * One entry, or undefined when the row is not the shape the report promises.
  * @param value - one row of `required` or `optional`.
