@@ -45,7 +45,7 @@ import {
   type SkillCatalogQuery,
 } from './skill-catalog.ts'
 import { skillCatalogRoots } from './skill-resources.ts'
-import { recordPluginFailure } from './plugin-failure-log.ts'
+import { installExternalPluginProcessGuard, recordPluginFailure } from './plugin-failure-log.ts'
 import type { AgentRunStore } from '@tzs/worker-runtime'
 import type { DesktopPluginHost } from './plugin-host.ts'
 import type { ClientModuleRegistration } from './web-frontend.ts'
@@ -239,6 +239,7 @@ export function createDesktopWorkbench(options: {
   readonly credentials?: McpCredentialLookupPort
 }): DesktopWorkbench {
   const pluginsRootDir = join(resolve(options.stateDir), 'plugins')
+  let disposePluginGuard: (() => void) | undefined
 
   const getEnabledMap = (): Record<string, boolean> => {
     const saved = options.runStore.getSetting<Record<string, boolean>>(SETTING_PLUGIN_ENABLED)
@@ -441,7 +442,13 @@ export function createDesktopWorkbench(options: {
     async bootstrapEnabledExternalPlugins(): Promise<void> {
       if (options.pluginHost === undefined) return
       const enabledMap = getEnabledMap()
-      for (const ext of discoverExternalPlugins()) {
+      const externals = discoverExternalPlugins()
+      // Only arm the guard when a plugin can actually run: without one, a Host bug must
+      // still fail loudly instead of being filed as a plugin problem.
+      if (externals.some(ext => (enabledMap[ext.id] ?? true) && ext.hostEntryPath !== undefined)) {
+        disposePluginGuard ??= installExternalPluginProcessGuard(options.stateDir)
+      }
+      for (const ext of externals) {
         const enabled = enabledMap[ext.id] ?? true
         if (!enabled || ext.hostEntryPath === undefined) continue
         try {
@@ -459,7 +466,13 @@ export function createDesktopWorkbench(options: {
       if (ext !== undefined) {
         if (options.pluginHost !== undefined) {
           if (enabled) {
-            await options.pluginHost.load(ext.rootDir, { approved: true })
+            disposePluginGuard ??= installExternalPluginProcessGuard(options.stateDir)
+            try {
+              await options.pluginHost.load(ext.rootDir, { approved: true })
+            } catch (error: unknown) {
+              recordPluginFailure(options.stateDir, ext.id, error instanceof Error ? error.message : String(error))
+              throw error
+            }
           } else if (!enabled) {
             await options.pluginHost.unload(id)
           }
@@ -490,7 +503,13 @@ export function createDesktopWorkbench(options: {
         )
       }
       if (options.pluginHost !== undefined) {
-        await options.pluginHost.load(inspected.rootDir, { approved: true })
+        disposePluginGuard ??= installExternalPluginProcessGuard(options.stateDir)
+        try {
+          await options.pluginHost.load(inspected.rootDir, { approved: true })
+        } catch (error: unknown) {
+          recordPluginFailure(options.stateDir, inspected.id, error instanceof Error ? error.message : String(error))
+          throw error
+        }
       }
       const existingPaths = getLocalPluginPaths()
       if (!existingPaths.some((p) => resolve(p) === inspected.rootDir)) {

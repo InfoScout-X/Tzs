@@ -156,6 +156,15 @@ export async function bundleDesktopHost(): Promise<string> {
   }
   copyKoffiNativeAddon()
   const runtimeModules = join(OUT_DIR, 'node_modules')
+  // `cordis.patch.yml` mounts these by name at boot, after the executable bundle has already
+  // loaded. Nothing inlines them, so a clean build must copy the whole base dependency closure;
+  // otherwise the first boot starts with half its rows unimportable.
+  const baseManifest = resolve(REPO_ROOT, 'packages/util/tzs-base/package.json')
+  for (const dependency of Object.keys(
+    (JSON.parse(readFileSync(baseManifest, 'utf8')) as { readonly dependencies?: Readonly<Record<string, string>> }).dependencies ?? {},
+  ).sort()) {
+    copyRuntimePackage(dependency, baseManifest, runtimeModules)
+  }
   copyRuntimePackage('sharp', resolve(REPO_ROOT, 'packages/execution/attachment-local/package.json'), runtimeModules)
   // `mods/tzs-taint-guard` imports this by value, so it has to exist on disk next to the runtime
   // bundle; the recursive copy also brings its own `@tzs/*` dependencies.

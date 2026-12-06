@@ -8,7 +8,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { PLUGIN_FAILURE_LOG, recordPluginFailure } from '../src/plugin-failure-log.ts'
+import { PLUGIN_FAILURE_LOG, installExternalPluginProcessGuard, recordPluginFailure } from '../src/plugin-failure-log.ts'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -42,5 +42,28 @@ describe('plugin failure log', () => {
     const blocked = join(dir, 'blocked')
     writeFileSync(blocked, 'not a directory', 'utf8')
     expect(() => { recordPluginFailure(blocked, 'x', 'y') }).not.toThrow()
+  })
+
+  it('files a late plugin rejection and keeps the process listening', () => {
+    const stateDir = tempDir()
+    const listenersBefore = process.listenerCount('unhandledRejection')
+    const dispose = installExternalPluginProcessGuard(stateDir)
+    try {
+      process.emit('unhandledRejection', new Error('a04 async rejection exploded'), Promise.resolve())
+      process.emit('uncaughtException', new Error('a04 async throw exploded'))
+    } finally {
+      dispose()
+    }
+    expect(process.listenerCount('unhandledRejection')).toBe(listenersBefore)
+
+    const lines = readFileSync(join(stateDir, PLUGIN_FAILURE_LOG), 'utf8').trim().split('\n')
+    expect(lines).toHaveLength(2)
+    expect(JSON.parse(lines[0]!)).toMatchObject({
+      pluginId: 'external-plugin',
+      message: expect.stringContaining('unhandled rejection: Error: a04 async rejection exploded'),
+    })
+    expect(JSON.parse(lines[1]!)).toMatchObject({
+      message: expect.stringContaining('uncaught exception: Error: a04 async throw exploded'),
+    })
   })
 })

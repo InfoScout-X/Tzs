@@ -1,28 +1,30 @@
 /**
- * A04 / F2 packaged-runtime regression: an external plugin installed beside the
+ * A04 / F2-v2 packaged-runtime regression: an external plugin installed beside the
  * packaged Host (`resources/primary-runtime/index.mjs`) must be discovered,
  * activated, and able to save a nested `regions` value that survives a Host
- * restart — while a broken neighbour is degraded with a diagnostic instead of
+ * restart — while broken neighbours are degraded with diagnostics instead of
  * taking the whole Host down.
  *
- * Runs the real bundled runtime from `apps/desktop/dist-runtime` (build it with
- * `pnpm run build:desktop-electron`). The Shell itself is not involved: this pins the
- * runtime half that A04's installed-app check could not see because the Electron
- * main process used to discard the Host's stderr.
+ * The default fixture is shaped like the real WorkBuddy package: `@deepseek-ai/*`
+ * peer imports resolved through the compat alias hook and a pnpm-style nested
+ * `node_modules/.pnpm/...` dependency, so a pure Node-builtins stand-in cannot
+ * pass this lane. `TZS_A04_WB_PLUGIN_INSTALLED` additionally runs the read-only
+ * WorkBuddy install itself against the same packaged runtime.
  */
 import { spawn, type ChildProcess } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../../..')
 const BUNDLED_HOST = process.env['TZS_A04_BUNDLED_HOST'] ?? resolve(REPO_ROOT, 'apps/desktop/dist-runtime/primary-runtime/index.mjs')
 const WEB_DIST = resolve(REPO_ROOT, 'apps/web/dist')
+const REAL_WORKBUDDY = process.env['TZS_A04_WB_PLUGIN_INSTALLED']
 
-const SYNTHETIC = 'a04-packaged-synthetic'
-const BROKEN = 'a04-packaged-broken'
+const FIXTURE = 'a04-packaged-fixture'
 const SECRET = 'a04-packaged-secret'
 
 const tempDirs: string[] = []
@@ -36,17 +38,52 @@ afterEach(() => {
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
-/** A plugin that persists a nested `regions` map, written against plain node builtins. */
-function writeSyntheticPlugin(root: string): void {
-  mkdirSync(root, { recursive: true })
-  writeFileSync(join(root, 'package.json'), JSON.stringify({ name: SYNTHETIC, version: '1.0.0', main: 'index.js' }), 'utf8')
+interface PluginFixture {
+  readonly id: string
+  readonly root: string
+}
+
+function makeDir(path: string): void {
+  mkdirSync(path, { recursive: true })
+}
+
+/** One nested package under `node_modules/.pnpm/...`, linked the way pnpm links it. */
+function writeNestedDependency(root: string): void {
+  const store = join(root, 'node_modules', '.pnpm', 'a04-fixture-util@1.0.0', 'node_modules', 'a04-fixture-util')
+  makeDir(store)
+  writeFileSync(join(store, 'package.json'), JSON.stringify({ name: 'a04-fixture-util', version: '1.0.0', main: 'index.js' }), 'utf8')
+  writeFileSync(join(store, 'index.js'), "export const nestedLabel = 'nested-ok'\n", 'utf8')
+  const link = join(root, 'node_modules', 'a04-fixture-util')
+  makeDir(join(root, 'node_modules'))
+  symlinkSync(store, link, process.platform === 'win32' ? 'junction' : 'dir')
+}
+
+/**
+ * A plugin shaped like WorkBuddy: peer imports that only resolve through the
+ * `@deepseek-ai/*` → `@tzs/*` alias hook, plus a dependency reached through the
+ * pnpm nested layout instead of a top-level link.
+ */
+function writePeerFixture(root: string): void {
+  makeDir(root)
+  writeFileSync(join(root, 'package.json'), JSON.stringify({
+    name: FIXTURE,
+    version: '1.0.0',
+    main: 'index.js',
+    dependencies: { 'a04-fixture-util': '1.0.0' },
+    peerDependencies: { '@deepseek-ai/cordis': '*', '@deepseek-ai/schemastery': '*' },
+  }), 'utf8')
+  writeNestedDependency(root)
   writeFileSync(join(root, 'index.js'), `import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import * as cordis from '@deepseek-ai/cordis'
+import z from '@deepseek-ai/schemastery'
+import { nestedLabel } from 'a04-fixture-util'
 
 const stateFile = join(import.meta.dirname, 'state.json')
 const activatedFile = join(import.meta.dirname, 'activated.txt')
 
-export const name = ${JSON.stringify(SYNTHETIC)}
+export const name = ${JSON.stringify(FIXTURE)}
+export const Config = z.object({ label: z.string().default('fixture') })
 
 function readState() {
   if (!existsSync(stateFile)) return {}
@@ -58,12 +95,16 @@ function json(res, status, body) {
   res.end(JSON.stringify(body))
 }
 
-export function apply(ctx) {
-  ctx.effect(() => { writeFileSync(activatedFile, String(Date.now()), 'utf8') })
+export function apply(ctx, config) {
+  // Reaching this line proves both peer imports resolved to the Host's singletons.
+  if (typeof cordis.Context !== 'function' || typeof z.object !== 'function') {
+    throw new Error('peer alias did not resolve to the Host singletons')
+  }
+  ctx.effect(() => { writeFileSync(activatedFile, JSON.stringify({ label: config.label, nested: nestedLabel }), 'utf8') })
   ctx.inject(['webServer'], (ctx) => {
     ctx.effect(() => ctx.webServer.register({
       kind: 'exact',
-      path: '/plugins/${SYNTHETIC}/__save',
+      path: '/plugins/${FIXTURE}/__save',
       handler: (req, res) => {
         if (req.method !== 'POST') return json(res, 405, { error: 'method not allowed' })
         const chunks = []
@@ -72,9 +113,7 @@ export function apply(ctx) {
           try {
             const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
             const current = readState()
-            const incoming = body.value ?? {}
-            // Shallow per-region merge, the shape WorkBuddy posts.
-            for (const [key, slot] of Object.entries(incoming)) {
+            for (const [key, slot] of Object.entries(body.value ?? {})) {
               current[key] = slot !== null && typeof slot === 'object'
                 ? { ...(current[key] ?? {}), ...slot }
                 : slot
@@ -86,27 +125,39 @@ export function apply(ctx) {
           }
         })
       },
-    }), 'synthetic save route')
+    }), 'fixture save route')
     ctx.effect(() => ctx.webServer.register({
       kind: 'exact',
-      path: '/plugins/${SYNTHETIC}/__read',
+      path: '/plugins/${FIXTURE}/__read',
       handler: (_req, res) => json(res, 200, readState()),
-    }), 'synthetic read route')
+    }), 'fixture read route')
   })
 }
 `, 'utf8')
 }
 
-/** A plugin whose entry throws: activation must fail without a Host exit. */
-function writeBrokenPlugin(root: string): void {
-  mkdirSync(root, { recursive: true })
-  writeFileSync(join(root, 'package.json'), JSON.stringify({ name: BROKEN, version: '1.0.0', main: 'index.js' }), 'utf8')
-  writeFileSync(join(root, 'index.js'), "throw new Error('a04 packaged broken plugin boom')\n", 'utf8')
+/** Every failure a third-party package can throw at the Host, one directory each. */
+function writeBrokenNeighbours(root: string): PluginFixture[] {
+  const fixtures: PluginFixture[] = []
+  const add = (id: string, entry: (dir: string) => void): void => {
+    const dir = join(root, id)
+    makeDir(dir)
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: id, version: '1.0.0', main: 'index.js' }), 'utf8')
+    entry(dir)
+    fixtures.push({ id, root: dir })
+  }
+  add('a04-bad-syntax', dir => { writeFileSync(join(dir, 'index.js'), 'export function apply( {\n', 'utf8') })
+  add('a04-bad-missing-dep', dir => { writeFileSync(join(dir, 'index.js'), "import 'a04-not-installed-anywhere'\nexport function apply() {}\n", 'utf8') })
+  add('a04-bad-bare-path', dir => { writeFileSync(join(dir, 'index.js'), "import 'D:\\\\Tzs\\\\local-plugins\\\\dsh-connect-workbuddy\\\\lib\\\\index.js'\nexport function apply() {}\n", 'utf8') })
+  add('a04-bad-apply', dir => { writeFileSync(join(dir, 'index.js'), "export function apply() { throw new Error('a04 apply exploded') }\n", 'utf8') })
+  add('a04-bad-rejection', dir => { writeFileSync(join(dir, 'index.js'), "export function apply() { setTimeout(() => { Promise.reject(new Error('a04 async rejection exploded')) }, 10) }\n", 'utf8') })
+  add('a04-bad-duplicate-service', dir => { writeFileSync(join(dir, 'index.js'), "export function apply(ctx) { ctx.provide('llm', {}) }\n", 'utf8') })
+  return fixtures
 }
 
 /** Seed the one setting the Workbench reads at boot, exactly as the UI would have written it. */
 function seedRegisteredPlugins(stateDir: string, paths: readonly string[]): void {
-  mkdirSync(stateDir, { recursive: true })
+  makeDir(stateDir)
   const db = new DatabaseSync(join(stateDir, 'agent-runs.sqlite'))
   db.exec('CREATE TABLE IF NOT EXISTS runtime_setting (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)')
   db.prepare(
@@ -186,50 +237,125 @@ async function read(host: RunningHost, path: string): Promise<Response> {
   return fetch(new URL(path, host.url), { headers: headers(host.token) })
 }
 
+function failureLog(stateDir: string): string {
+  const file = join(stateDir, 'plugin-failures.jsonl')
+  return existsSync(file) ? readFileSync(file, 'utf8') : ''
+}
+
+/** Size + mtime of every file beneath `root`, to prove the read-only plugin was not touched. */
+async function snapshotTree(root: string): Promise<string[]> {
+  const paths: string[] = []
+  const walk = (dir: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name)
+      if (entry.isDirectory()) walk(full)
+      else paths.push(full)
+    }
+  }
+  walk(root)
+  // Stat in parallel: WorkBuddy ships 16k files, and one sync stat per file makes the
+  // read-only assertion itself dominate the lane on Windows.
+  return (await Promise.all(paths.map(async (path) => {
+    const statResult = await stat(path)
+    return `${relative(root, path)}|${String(statResult.size)}|${String(statResult.mtimeMs)}`
+  }))).sort()
+}
+
+const CN = {
+  enabled: true,
+  directory: 'cn-a04-packaged',
+  lastCatalog: [{ id: 'm-a04', name: 'A04', multiplier: 0.5, maxTokens: 8_192 }],
+  pool: { enabled: false, targetModelId: '', memberAccountIds: [], probeInputTokens: 0 },
+}
+
 describe('A04 packaged runtime loads external plugins', () => {
-  it('activates a good plugin, saves nested regions across a restart, and degrades a broken one', async () => {
+  it('activates a peer-shaped plugin, saves nested regions across a restart, and degrades every broken neighbour', async () => {
     const work = mkdtempSync(join(tmpdir(), 'tzs-a04-packaged-'))
     tempDirs.push(work)
     const stateDir = join(work, 'state')
-    const syntheticDir = join(work, 'plugins', SYNTHETIC)
-    const brokenDir = join(work, 'plugins', BROKEN)
-    writeSyntheticPlugin(syntheticDir)
-    writeBrokenPlugin(brokenDir)
-    seedRegisteredPlugins(stateDir, [syntheticDir, brokenDir])
+    const fixtureDir = join(work, 'plugins', FIXTURE)
+    writePeerFixture(fixtureDir)
+    const broken = writeBrokenNeighbours(join(work, 'plugins'))
+    seedRegisteredPlugins(stateDir, [fixtureDir, ...broken.map(item => item.root)])
 
     const first = await launchHost(stateDir)
-    expect(existsSync(join(syntheticDir, 'activated.txt')), first.stderr.join('')).toBe(true)
+    expect(JSON.parse(readFileSync(join(fixtureDir, 'activated.txt'), 'utf8'))).toStrictEqual({
+      label: 'fixture',
+      nested: 'nested-ok',
+    })
 
-    // The broken neighbour is reported, not fatal.
     const firstStderr = first.stderr.join('')
-    expect(firstStderr).toContain(`plugin "${BROKEN}" failed on startup`)
-    expect(firstStderr).not.toContain(`plugin "${SYNTHETIC}" failed on startup`)
+    expect(firstStderr).not.toContain(`plugin "${FIXTURE}" failed on startup`)
+    expect(firstStderr).toContain('plugin "a04-bad-syntax" failed on startup')
+    expect(firstStderr).toContain('plugin "a04-bad-apply" failed on startup')
+    const firstFailures = failureLog(stateDir)
+    for (const id of ['a04-bad-syntax', 'a04-bad-missing-dep', 'a04-bad-bare-path', 'a04-bad-apply', 'a04-bad-duplicate-service']) {
+      expect(firstFailures, id).toContain(id)
+    }
+    // The rejection fires after apply() returned; the process guard files it instead of exiting.
+    await new Promise<void>(accept => setTimeout(() => { accept() }, 1_500))
+    expect(firstFailures).toContain('a04 async rejection exploded')
     expect(first.child.exitCode).toBeNull()
 
-    const cn = {
-      enabled: true,
-      directory: 'cn-a04-packaged',
-      lastCatalog: [{ id: 'm-a04', name: 'A04', multiplier: 0.5, maxTokens: 8_192 }],
-      pool: { enabled: false, targetModelId: '', memberAccountIds: [], probeInputTokens: 0 },
-    }
-    const saved = await post(first, `/plugins/${SYNTHETIC}/__save`, { field: 'regions', value: { cn } })
+    const saved = await post(first, `/plugins/${FIXTURE}/__save`, { field: 'regions', value: { cn: CN } })
     const savedText = await saved.text()
     expect(saved.status, savedText).toBe(200)
-    expect(JSON.parse(savedText)).toMatchObject({ ok: true, value: { cn } })
+    expect(JSON.parse(savedText)).toMatchObject({ ok: true, value: { cn: CN } })
 
     expect(await stopHost(first)).toBe(0)
 
     // Restart on the same profile: the plugin is activated again and reads the saved value back.
     const second = await launchHost(stateDir)
-    const readBack = await read(second, `/plugins/${SYNTHETIC}/__read`)
+    const readBack = await read(second, `/plugins/${FIXTURE}/__read`)
     expect(readBack.status).toBe(200)
-    expect(await readBack.json()).toMatchObject({ cn })
+    expect(await readBack.json()).toMatchObject({ cn: CN })
 
     const global = { enabled: false, directory: 'global-a04-packaged' }
-    const merged = await post(second, `/plugins/${SYNTHETIC}/__save`, { field: 'regions', value: { global } })
+    const merged = await post(second, `/plugins/${FIXTURE}/__save`, { field: 'regions', value: { global } })
     expect(merged.status).toBe(200)
-    expect(await merged.json()).toMatchObject({ ok: true, value: { cn, global } })
+    expect(await merged.json()).toMatchObject({ ok: true, value: { cn: CN, global } })
     expect(second.child.exitCode).toBeNull()
     expect(await stopHost(second)).toBe(0)
   }, 300_000)
+
+  it.skipIf(REAL_WORKBUDDY === undefined || REAL_WORKBUDDY === '')(
+    'activates the read-only WorkBuddy install, saves nested regions across a restart, and leaves it byte-for-byte untouched',
+    async () => {
+      const work = mkdtempSync(join(tmpdir(), 'tzs-a04-workbuddy-'))
+      tempDirs.push(work)
+      const stateDir = join(work, 'state')
+      seedRegisteredPlugins(stateDir, [REAL_WORKBUDDY!])
+      const before = await snapshotTree(REAL_WORKBUDDY!)
+
+      const first = await launchHost(stateDir)
+      const plugins = await fetch(new URL('/api/v1/plugins', first.url), { headers: headers(first.token) })
+      expect(plugins.status).toBe(200)
+      const listed = await plugins.json() as { items: { id: string; sourcePath?: string; hostLoaded?: boolean; state?: string }[] }
+      const workbuddy = listed.items.find(item => item.id === 'dsh-connect-workbuddy')
+      expect(workbuddy, first.stderr.join('').slice(-4_000)).toMatchObject({ hostLoaded: true })
+      expect(resolve(workbuddy!.sourcePath!)).toBe(resolve(REAL_WORKBUDDY!))
+
+      const saved = await post(first, '/plugins/dsh-connect-workbuddy/__save', { field: 'regions', value: { cn: CN } })
+      const savedText = await saved.text()
+      expect(saved.status, savedText).toBe(200)
+      expect(JSON.parse(savedText)).toMatchObject({ ok: true })
+
+      expect(await stopHost(first)).toBe(0)
+
+      const second = await launchHost(stateDir)
+      const readBack = await post(second, '/plugins/dsh-connect-workbuddy/__save', {
+        field: 'regions',
+        value: { global: { enabled: false, directory: 'global-a04-workbuddy' } },
+      })
+      const readBackText = await readBack.text()
+      expect(readBack.status, readBackText).toBe(200)
+      const merged = JSON.parse(readBackText) as { value: Record<string, { directory?: string }> }
+      expect(merged.value['cn']?.directory).toBe(CN.directory)
+      expect(merged.value['global']?.directory).toBe('global-a04-workbuddy')
+      expect(await stopHost(second)).toBe(0)
+
+      expect(await snapshotTree(REAL_WORKBUDDY!)).toStrictEqual(before)
+    },
+    600_000,
+  )
 })
