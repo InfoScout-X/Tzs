@@ -6,7 +6,7 @@
  * taking the whole Host down.
  *
  * Runs the real bundled runtime from `apps/desktop/dist-runtime` (build it with
- * `pnpm build:desktop-host`). The Shell itself is not involved: this pins the
+ * `pnpm run build:desktop-electron`). The Shell itself is not involved: this pins the
  * runtime half that A04's installed-app check could not see because the Electron
  * main process used to discard the Host's stderr.
  */
@@ -126,7 +126,7 @@ interface RunningHost {
 /** Boot the bundled runtime and complete the §8.13 IPC handshake. */
 async function launchHost(stateDir: string): Promise<RunningHost> {
   if (!existsSync(BUNDLED_HOST)) {
-    throw new Error(`Missing bundled host at ${BUNDLED_HOST}. Run "pnpm build:desktop-host" first.`)
+    throw new Error(`Missing bundled host at ${BUNDLED_HOST}. Run "pnpm run build:desktop-electron" first.`)
   }
   const child = spawn(process.execPath, [
     BUNDLED_HOST,
