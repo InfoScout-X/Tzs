@@ -36,8 +36,10 @@ import {
   type StageFilter,
   type TicketDecideRequestValue,
   type TicketDecideResponse,
+  type TicketDetail,
   type TicketInputRequestValue,
   type TicketListQueryValue,
+  type TicketModelSnapshotView,
   type TicketStopRequestValue,
 } from '@tzs/contracts'
 import type { CommandContext, Engine, InterventionDecideOptions, TriggerInput } from '@tzs/core'
@@ -80,7 +82,7 @@ import type {
 /** The read model the routes ask, narrowed to what they actually call. */
 export interface ApiQueries {
   listTickets(query: { stage?: StageFilter; cursor?: string; limit?: number }): unknown
-  ticketDetail(ticketId: string): unknown
+  ticketDetail(ticketId: string): TicketDetail
   stageOf(ticketId: string): unknown
   listFindings(query: FindingListQueryValue): unknown
   health(): unknown
@@ -452,6 +454,8 @@ export interface TaskRuntimePort {
     readonly reasoningEffort?: string
     readonly maxSteps?: number
   }): TicketExecutionBindingView
+  /** Read the immutable model snapshot bound when `ticketId` was created, if one exists. */
+  getTicketModelSnapshot?(ticketId: string): TicketModelSnapshotView | undefined
   /** Read execution config, persisted run events, and read-only git diff snapshot for `ticketId`. */
   getTicketRunLog(
     ticketId: string,
@@ -1912,7 +1916,16 @@ export class Api {
   /** `§8.3 GET /tickets/{id}`. */
   private ticketDetail(call: Call, ticketId: string): Reply {
     requirePrincipal(call, TICKET_READ_PRINCIPALS)
-    return { status: 200, body: this.deps.queries.ticketDetail(ticketId) }
+    const detail = this.deps.queries.ticketDetail(ticketId)
+    // The snapshot lives in the worker's run store, not the orchestrator row, so the host
+    // overlays it here. Record-projected snapshots (above) remain for rows that carry one.
+    const snapshot = this.deps.taskRuntime?.getTicketModelSnapshot?.(ticketId)
+    return {
+      status: 200,
+      body: snapshot === undefined
+        ? detail
+        : { ...detail, execution: { ...(detail.execution ?? {}), modelSnapshot: snapshot } },
+    }
   }
 
   /** `§8.7 GET /watchdog/findings`. */

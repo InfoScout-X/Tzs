@@ -240,6 +240,23 @@ export class Queries {
     return {
       ...summaryOf(ticket, stageView(stage), inputs),
       ...readDeliveryAcceptance(this.store, ticket, stage),
+      // A ticket written after the snapshot contract carries its model route here. Rows from
+      // before it simply omit the key rather than inventing a model the ticket never bound.
+      ...(ticket.execution?.modelSnapshot === undefined
+        ? {}
+        : {
+            execution: {
+              modelSnapshot: {
+                provider: ticket.execution.modelSnapshot.provider,
+                modelId: ticket.execution.modelSnapshot.modelId,
+                ...(ticket.execution.modelSnapshot.reasoningEffort === undefined
+                  ? {}
+                  : { reasoningEffort: ticket.execution.modelSnapshot.reasoningEffort }),
+                source: ticket.execution.modelSnapshot.source,
+                boundAt: ticket.execution.modelSnapshot.boundAt,
+              },
+            },
+          }),
       // The domain's own optimistic-concurrency token, the same number `If-Match` carries.
       // `§8.3`'s field list omits it, and without it a client cannot use the check `§8.4` and
       // `§8.6` exist to provide: every write would be unconditional, and two people pressing

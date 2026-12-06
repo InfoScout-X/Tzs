@@ -552,7 +552,7 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
           },
         })
         // An explicit model that does not exist is a creation error; a configured default that
-        // went stale is bound as-is and fails the Worker with `MODEL_UNAVAILABLE`.
+        // went stale is bound as-is and fails the Worker with `MODEL_ROUTE_INVALID`.
         if (explicit !== undefined && bound.available === false && activeLlm !== undefined) {
           throw new ApiError(
             'not-found',
@@ -560,6 +560,17 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
           )
         }
         return bound.ticket
+      },
+      getTicketModelSnapshot(ticketId) {
+        const snapshot = activeRunStore.getTicketModelSnapshot(ticketId)
+        if (snapshot === undefined) return undefined
+        return {
+          provider: snapshot.provider,
+          modelId: snapshot.modelId,
+          ...(snapshot.reasoningEffort === undefined ? {} : { reasoningEffort: snapshot.reasoningEffort }),
+          source: snapshot.source,
+          boundAt: snapshot.boundAt,
+        }
       },
       async getTicketRunLog(ticketId, options) {
         const config = activeRunStore.getTicketConfig(ticketId)

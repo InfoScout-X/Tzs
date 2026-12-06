@@ -69,10 +69,31 @@ export interface InputView {
   readonly at: string
 }
 
+/**
+ * The immutable model snapshot bound when the ticket was created (`§6.3`, `§7.5`).
+ *
+ * `source` names where the selection came from; `boundAt` is the instant it was fixed. A
+ * later change to either default never rewrites this object.
+ */
+export interface TicketModelSnapshotView {
+  readonly provider: string
+  readonly modelId: string
+  readonly reasoningEffort?: string
+  readonly source: 'ticket_override' | 'superagent_default' | 'legacy_default' | 'system_fallback'
+  readonly boundAt: string
+}
+
 /** `GET /tickets/{id}` response (`§8.3`). */
 export interface TicketDetail extends TicketSummary {
   readonly acceptanceEligible?: boolean
   readonly verification?: import('./delivery.ts').DeliveryVerification
+  /**
+   * The model route the Worker will use, projected from the ticket's creation-time snapshot.
+   *
+   * Absent for rows written before snapshots existed; present and immutable for every ticket
+   * created since, regardless of later Direct Chat or SuperAgent default changes.
+   */
+  readonly execution?: { readonly modelSnapshot?: TicketModelSnapshotView }
   /**
    * The ticket's revision, which is the value `§8.4` and `§8.6` compare against.
    *

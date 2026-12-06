@@ -63,6 +63,7 @@ export type {
   TicketDecideResponse,
   TicketDetail,
   TicketInputResponse,
+  TicketModelSnapshotView,
   TicketStageView,
   TicketStopResponse,
   TicketSummary,

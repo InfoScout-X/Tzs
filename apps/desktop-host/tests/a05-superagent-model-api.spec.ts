@@ -157,6 +157,7 @@ describe('POST /api/v1/tasks binds the SuperAgent model at creation', () => {
           }
           return bound.ticket
         },
+        getTicketModelSnapshot: (ticketId) => runStore.getTicketModelSnapshot(ticketId),
         getTicketRunLog: async (ticketId, options) => {
           const config = runStore.getTicketConfig(ticketId)
           return {
@@ -217,6 +218,27 @@ describe('POST /api/v1/tasks binds the SuperAgent model at creation', () => {
       const defaultSnapshot = runStore.getTicketModelSnapshot(defaultTicket.ticketId)
       expect(defaultSnapshot).toMatchObject({ modelId: 'superagent-b', source: 'superagent_default' })
 
+      // GET /tickets/{id} exposes the same immutable snapshot the Worker reads.
+      const firstDetail = await call(origin, token, `/api/v1/tickets/${defaultTicket.ticketId}`)
+      expect(firstDetail.status).toBe(200)
+      const firstBody = (await firstDetail.json()) as {
+        readonly execution?: {
+          readonly modelSnapshot?: {
+            readonly provider: string
+            readonly modelId: string
+            readonly source: string
+            readonly boundAt: string
+          }
+        }
+      }
+      expect(firstBody.execution?.modelSnapshot).toMatchObject({
+        provider: 'workbuddy',
+        modelId: 'superagent-b',
+        source: 'superagent_default',
+        boundAt: defaultSnapshot?.boundAt,
+      })
+      expect(Number.isNaN(Date.parse(firstBody.execution?.modelSnapshot?.boundAt ?? ''))).toBe(false)
+
       const overrideTicket = await create({ provider: 'workbuddy', modelId: 'ticket-c' })
       expect(overrideTicket.execution.modelId).toBe('ticket-c')
       expect(runStore.getTicketModelSnapshot(overrideTicket.ticketId))
@@ -232,6 +254,18 @@ describe('POST /api/v1/tasks binds the SuperAgent model at creation', () => {
       const afterChange = await create({})
       expect(afterChange.execution.modelId).toBe('superagent-b')
       expect(runStore.getTicketModelSnapshot(defaultTicket.ticketId)?.modelId).toBe('superagent-b')
+
+      // Moving the SuperAgent default too leaves the already-created ticket's snapshot intact.
+      const saveAgain = await call(origin, token, '/api/v1/settings/superagent-model', {
+        method: 'PUT',
+        body: JSON.stringify({ provider: 'workbuddy', modelId: 'ticket-c' }),
+      })
+      expect(saveAgain.status).toBe(200)
+      const lastDetail = await call(origin, token, `/api/v1/tickets/${defaultTicket.ticketId}`)
+      const lastBody = (await lastDetail.json()) as {
+        readonly execution?: { readonly modelSnapshot?: Record<string, unknown> }
+      }
+      expect(lastBody.execution?.modelSnapshot).toStrictEqual(firstBody.execution?.modelSnapshot)
     } finally {
       runStore.close()
     }

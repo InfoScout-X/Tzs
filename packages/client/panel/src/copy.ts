@@ -59,6 +59,7 @@ const ERROR_COPY = {
     PLUGIN_INTEGRITY_MISMATCH: '插件包完整性校验未通过，已阻止加载',
     UPSTREAM_AUTH_FAILED: '上游服务认证失败，请检查密钥或登录状态',
     UPSTREAM_RATE_LIMITED: '上游服务正在限流，稍后会自动重试',
+    MODEL_ROUTE_INVALID: '这个任务绑定的模型已不可用，请重新绑定后再运行',
   },
   en: {
     unauthorized: 'The connection credential is no longer valid. Restart the app.',
@@ -96,6 +97,7 @@ const ERROR_COPY = {
     PLUGIN_INTEGRITY_MISMATCH: 'The plugin package failed its integrity check and was blocked.',
     UPSTREAM_AUTH_FAILED: 'The upstream service rejected our credentials. Check the key or sign-in.',
     UPSTREAM_RATE_LIMITED: 'The upstream service is rate limiting. It will be retried.',
+    MODEL_ROUTE_INVALID: 'The model bound to this ticket is no longer available. Rebind the ticket before running it.',
   },
 } as const satisfies Readonly<Record<Locale, Readonly<Record<ErrorCode, string>>>>
 

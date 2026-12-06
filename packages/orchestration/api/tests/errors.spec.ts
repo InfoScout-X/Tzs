@@ -217,6 +217,7 @@ describe('what this build can and cannot provoke', () => {
         'content-refused',
         'empty-response',
         'lsp-server-unavailable',
+        'MODEL_ROUTE_INVALID',
         'plugin-host-load-failed',
         'provider-rate-limited',
         'provider-unavailable',

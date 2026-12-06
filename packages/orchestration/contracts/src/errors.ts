@@ -49,6 +49,8 @@ export const ERROR_CODES = [
   'PLUGIN_INTEGRITY_MISMATCH',
   'UPSTREAM_AUTH_FAILED',
   'UPSTREAM_RATE_LIMITED',
+  // Spec 35 §7.8: the bound model was deleted, removed, or is no longer authorized.
+  'MODEL_ROUTE_INVALID',
 ] as const
 
 /** One of the codes in {@link ERROR_CODES}. */
@@ -114,6 +116,8 @@ export const ERROR_TABLE = {
   UPSTREAM_AUTH_FAILED: { status: 401, message: 'Upstream sign-in failed; sign in again or update the credentials', retry: { retryable: false } },
   // The delay is not in the table: a caller obeys the upstream `Retry-After` and nothing else.
   UPSTREAM_RATE_LIMITED: { status: 429, message: 'Upstream rate limit reached; retry after the stated delay', retry: { retryable: true } },
+  // Not transient: nothing fixes a deleted or unauthorized model until the ticket is rebound.
+  MODEL_ROUTE_INVALID: { status: 422, message: 'The model bound to this ticket is no longer available; rebind the ticket', retry: { retryable: false } },
 } as const satisfies Record<ErrorCode, ErrorDescriptor>
 
 /** The error envelope `§8.0` requires for every failed request. */
