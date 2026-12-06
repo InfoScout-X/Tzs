@@ -3,12 +3,13 @@
  * listings, workspace-wide name and path search, and the
  * filesystem-observation change feed, exposed as `workspaceFiles`.
  *
- * File reads follow the composed filesystem's read access, including paths
- * outside the workspace. The selected Session's workspace root supplies the
- * base for relative paths, with the header directory and then the sandbox
- * policy root as fallbacks, not a read-containment restriction. Directory
- * listings, searches, and change observations remain workspace-scoped; a
- * search reports workspace-relative paths. File-kind checks and configured read caps apply to
+ * File reads stay inside the Session's workspace root: the composed filesystem
+ * supplies the bytes, while this service refuses a path whose resolved target
+ * leaves the root. The selected Session's workspace root also supplies the base
+ * for relative paths, with the header directory and then the sandbox policy
+ * root as fallbacks. Directory listings, searches, and directory change
+ * observations are workspace-scoped in the same way; a search reports
+ * workspace-relative paths. File-kind checks and configured read caps apply to
  * every preview; this service exposes no mutations.
  *
  * A page is cut from `streamText`, which decodes and rejects non-UTF-8 as it
@@ -292,7 +293,7 @@ export class WorkspaceFiles extends TypertRemoteService {
   /**
    * Read one page of lines from a UTF-8 file readable by the filesystem backend.
    * @param workspaceFileScope - header-derived workspace root for the Session identity on the wire.
-   * @param path - absolute path or path relative to the workspace root; files outside it are allowed.
+   * @param path - absolute path or path relative to the workspace root; a path that resolves outside it is refused.
    * @param range - the line window; omitted fields take the page defaults.
    * @param signal - caller cancellation.
    * @returns the page, the file's version at the stat before it, and whether it reaches the last line.
@@ -316,7 +317,7 @@ export class WorkspaceFiles extends TypertRemoteService {
   /**
    * Read a complete regular file or one byte range without text decoding.
    * @param workspaceFileScope - header-derived workspace root for the Session identity on the wire.
-   * @param path - target path, absolute or workspace-relative; relative to the base file's directory when provided.
+   * @param path - target path, absolute or workspace-relative; relative to the base file's directory when provided; a path outside the workspace is refused, as is an outside `baseFile`.
    * @param options - optional base file and range; without a range the complete-file cap applies.
    * @param signal - caller cancellation.
    * @returns native bytes with the file's version and size at the preceding stat, byte offset, and EOF marker.
@@ -350,7 +351,7 @@ export class WorkspaceFiles extends TypertRemoteService {
   /**
    * Report one regular file's identity, version, and size without its content.
    * @param workspaceFileScope - header-derived workspace root for the Session identity on the wire.
-   * @param path - absolute path or path relative to the workspace root; files outside it are allowed.
+   * @param path - absolute path or path relative to the workspace root; a path that resolves outside it is refused.
    * @param signal - caller cancellation.
    * @returns the file's absolute path, current version, and byte size.
    */
@@ -370,6 +371,9 @@ export class WorkspaceFiles extends TypertRemoteService {
   @Remote
   async list(workspaceFileScope: WorkspaceFileScope, path: string, signal: AbortSignal): Promise<WorkspaceDirectoryListing> {
     const { root, workspaceRoot, entry } = await this.inspect(workspaceFileScope, path, signal)
+    // Containment first, so an out-of-workspace file reports `outside-workspace`
+    // rather than the kind a caller outside the root is not entitled to learn.
+    const target = await this.confine(root, workspaceRoot, path, signal)
     // A final link — a Windows junction or a symlink — is listed through the
     // directory it resolves to, matching the child type `listDir` reports for
     // that entry; `read` keeps its own no-follow gate on the final component.
@@ -380,7 +384,6 @@ export class WorkspaceFiles extends TypertRemoteService {
         { path, kind: entry.type },
       )
     }
-    const target = await this.confine(root, workspaceRoot, path, signal)
     if (entry.type === 'symlink') {
       const info = await this.ctx.fs.stat(target, signal)
       if (info?.type !== 'directory') {
@@ -494,7 +497,8 @@ export class WorkspaceFiles extends TypertRemoteService {
   }
   /**
    * Inspect the requested path itself before resolution follows its final
-   * component. Directory containment is checked separately by `list`.
+   * component. Every caller then confines the resolved target against the
+   * workspace root; `inspect` owns only existence and the no-follow kind.
    */
   private async inspect(
     workspaceFileScope: WorkspaceFileScope,
@@ -523,19 +527,22 @@ export class WorkspaceFiles extends TypertRemoteService {
 
   /**
    * All gates for a regular file, ending in the one stat that names its version
-   * and size. The stat re-checks what `lstat` saw: the file may have gone or
-   * changed kind in between.
+   * and size. Containment comes first, so an escaping path is refused as such
+   * before its kind is reported. The stat re-checks what `lstat` saw: the file
+   * may have gone or changed kind in between.
    */
   private async locateFile(
     workspaceFileScope: WorkspaceFileScope,
     path: string,
     signal: AbortSignal,
   ): Promise<{ target: FsTarget; info: FsInfo }> {
-    const { workspaceRoot, entry } = await this.inspect(workspaceFileScope, path, signal)
+    const { root, workspaceRoot, entry } = await this.inspect(workspaceFileScope, path, signal)
+    // Confinement before the kind gate: `..`, an absolute path outside the root,
+    // or a link that leaves it must not report a kind either.
+    const target = await this.confine(root, workspaceRoot, path, signal)
     if (entry.type !== 'file') {
       throw new RemoteError('workspace-file/not-regular-file', `"${path}" is a ${entry.type}`, { path, kind: entry.type })
     }
-    const target = await this.ctx.fs.resolve(path, { cwd: workspaceRoot, signal })
     const info = await this.ctx.fs.stat(target, signal)
     if (info === undefined) {
       throw new RemoteError('workspace-file/not-found', `no entry at "${path}"`, { path })
