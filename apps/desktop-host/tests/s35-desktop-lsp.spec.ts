@@ -279,15 +279,17 @@ function writePythonProject(root: string): { readonly appCall: { line: number; c
 }
 
 describe('s35 G-LSP: desktop Host reaches real TypeScript and Python language servers', () => {
-  it.skipIf(!HAS_TOOLS)('answers definition, references and hover for TypeScript through the product tool surface', { timeout: 180_000 }, async () => {
+  it.skipIf(!HAS_TOOLS)('answers cold-start cross-file references, definition and hover for TypeScript', { timeout: 240_000 }, async () => {
     requireToolsDir()
     const root = tempDir('ts')
     const workspaceDir = join(root, 'workspace')
-    const { declCall } = writeTypeScriptProject(workspaceDir)
+    const { appCall } = writeTypeScriptProject(workspaceDir)
 
+    // References first: this is the cold query that used to miss app.ts entirely, because tsserver
+    // only lists occurrences in files it holds open.
     const harness = await makeHarness(workspaceDir, [
-      { toolName: 'lsp', arguments: { operation: 'goToDefinition', file_path: 'src/shapes.ts', line: declCall.line, character: declCall.character }, text: '' },
       { toolName: 'lsp', arguments: { operation: 'findReferences', file_path: 'src/shapes.ts', line: 10, character: 17 }, text: '' },
+      { toolName: 'lsp', arguments: { operation: 'goToDefinition', file_path: 'src/app.ts', line: appCall.line, character: appCall.character }, text: '' },
       { toolName: 'lsp', arguments: { operation: 'hover', file_path: 'src/shapes.ts', line: 10, character: 17 }, text: '' },
       { text: 'TypeScript LSP verified.' },
     ])
@@ -296,12 +298,15 @@ describe('s35 G-LSP: desktop Host reaches real TypeScript and Python language se
     const tools = harness.requests[0]?.tools?.map(tool => tool.name) ?? []
     expect(tools).toContain('lsp')
 
-    expect(flattenText(harness.requests[1]!)).toContain('src/shapes.ts:10:')
-    // tsserver only lists occurrences of files it holds open, so the reference set from a
-    // transient single-document query is the declaration plus this file's own call site.
-    const references = flattenText(harness.requests[2]!)
+    const references = flattenText(harness.requests[1]!)
     expect(references).toContain('src/shapes.ts:10:')
     expect(references).toContain('src/shapes.ts:14:')
+    expect(references).toContain('src/app.ts:1:')
+    expect(references).toContain('src/app.ts:3:')
+
+    // A call-site definition must cross the import binding to the exported declaration.
+    expect(flattenText(harness.requests[2]!)).toContain('src/shapes.ts:10:')
+
     const hover = flattenText(harness.requests[3]!)
     expect(hover).toContain('function computeSum')
     expect(hover).toContain('number')
