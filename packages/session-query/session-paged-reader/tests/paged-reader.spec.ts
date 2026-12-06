@@ -95,6 +95,26 @@ it('reads concatenated frames around skippable data, split UTF-8, and an incompl
   }
 })
 
+it('joins records across bounded and streamed Zstd frames and validates fast-path checksums', async () => {
+  const { archive } = await fixture()
+  const content = 'preview:' + 'x'.repeat(150_000) + '\\"tail'
+  const record = Buffer.from(line(user(1, content)))
+  const prefix = zstdCompressSync(record.subarray(0, 180), { params: { [constants.ZSTD_c_contentSizeFlag]: 0 } })
+  const suffix = zstdCompressSync(record.subarray(180), { params: { [constants.ZSTD_c_checksumFlag]: 1 } })
+  await writeFile(archive, Buffer.concat([prefix, suffix, zstdCompressSync(Buffer.from(line(user(2, 'next'))))]))
+  expect(await readSessionIndex(archive)).toEqual([
+    { seq: 1, kind: 'user/message', preview: content.slice(0, 280) },
+    { seq: 2, kind: 'user/message', preview: 'next' },
+  ])
+  expect((await readSessionPage(archive)).items.map(item => item.seq)).toEqual([1, 2])
+  suffix[suffix.length - 1] = suffix.at(-1)! ^ 1
+  await writeFile(archive, Buffer.concat([prefix, suffix]))
+  await expect(readSessionIndex(archive)).rejects.toMatchObject({
+    code: 'CORRUPT_SESSION_LOG',
+    cause: { code: 'ZSTD_error_checksum_wrong' },
+  })
+})
+
 it('projects string content into both previews and paged text parts', async () => {
   const { live } = await fixture()
   const long = '😀'.repeat(18_000)

@@ -2,7 +2,8 @@
 // sync-upstream: no
 import { Buffer } from 'node:buffer'
 import { open, type FileHandle } from 'node:fs/promises'
-import { constants, createZstdDecompress } from 'node:zlib'
+import { setImmediate } from 'node:timers/promises'
+import { constants, createZstdDecompress, zstdDecompressSync } from 'node:zlib'
 import { TzsError } from '@tzs/error'
 import { asRecord } from './values.ts'
 
@@ -43,7 +44,7 @@ export async function readPinned(file: FileHandle, size: number): Promise<Buffer
 }
 
 // Magic bytes can appear inside a block, so advance by actual frame lengths.
-function* zstdFrames(data: Buffer): Generator<Buffer> {
+function* zstdFrames(data: Buffer): Generator<{ data: Buffer; decodedBytes: number | undefined }> {
   let offset = 0
   while (offset + 4 <= data.length) {
     const start = offset
@@ -68,10 +69,12 @@ function* zstdFrames(data: Buffer): Generator<Buffer> {
     }
     offset += [0, 1, 2, 4][descriptor & 3]!
     if (offset + sizeBytes > data.length) return
+    let decodedBytes: number | undefined
     if (sizeBytes > 0) {
       const size = sizeBytes === 8 ? data.readBigUInt64LE(offset)
         : BigInt(data.readUIntLE(offset, sizeBytes) + (sizeBytes === 2 ? 256 : 0))
       if (size > BigInt(SESSION_LOG_LIMITS.frame)) throw new SessionLogLimitError('frame')
+      decodedBytes = Number(size)
     }
     offset += sizeBytes
     for (;;) {
@@ -84,11 +87,11 @@ function* zstdFrames(data: Buffer): Generator<Buffer> {
     }
     if ((descriptor & 4) !== 0) offset += 4
     if (offset > data.length) return
-    yield data.subarray(start, offset)
+    yield { data: data.subarray(start, offset), decodedBytes }
   }
 }
 
-async function scanDecodedFrames(data: Buffer, consume: (chunk: Buffer) => void, chunkSize: number): Promise<void> {
+async function scanDecodedFrames(data: Buffer, consume: (chunk: Buffer) => void, chunkSize: number, previewOnly: boolean): Promise<void> {
   const stream = createZstdDecompress({ chunkSize, params: { [constants.ZSTD_d_windowLogMax]: 23 } })
   let rejectWrite: ((cause: Error) => void) | undefined
   let frameBytes = 0
@@ -106,10 +109,22 @@ async function scanDecodedFrames(data: Buffer, consume: (chunk: Buffer) => void,
   })
   try {
     for (const frame of zstdFrames(data)) {
+      // An advertised small frame fits in one bounded output buffer. Avoid scheduling
+      // hundreds of native jobs for 4 KiB slices, then yield between frames.
+      const size = frame.decodedBytes
+      if (previewOnly && size !== undefined && size >= 128 * 1024 && size <= MiB * 2) {
+        consume(zstdDecompressSync(frame.data, {
+          chunkSize: size + 1,
+          maxOutputLength: size,
+          params: { [constants.ZSTD_d_windowLogMax]: 23 },
+        }))
+        await setImmediate()
+        continue
+      }
       frameBytes = 0
       await new Promise<void>((resolve, reject) => {
         rejectWrite = reject
-        stream.write(frame, (cause) => {
+        stream.write(frame.data, (cause) => {
           if (cause) reject(cause)
           else if (!stream.destroyed) resolve()
         })
@@ -122,7 +137,8 @@ async function scanDecodedFrames(data: Buffer, consume: (chunk: Buffer) => void,
       })
     }
   } catch (cause: unknown) {
-    if (asRecord(cause)?.code === 'ZSTD_error_checksum_wrong') throw corruptLog({ cause })
+    const code = asRecord(cause)?.code
+    if (code === 'ERR_BUFFER_TOO_LARGE' || code === 'ZSTD_error_checksum_wrong') throw corruptLog({ cause })
     throw cause
   } finally {
     stream.destroy()
@@ -231,7 +247,7 @@ export async function scanSessionLog(path: string, visit: (event: unknown) => vo
       }
     }
     if (compressed) {
-      await scanDecodedFrames(await readPinned(file, snapshot.size), consumeChunk, previewOnly ? zstdIndexChunkBytes : zstdChunkBytes)
+      await scanDecodedFrames(await readPinned(file, snapshot.size), consumeChunk, previewOnly ? zstdIndexChunkBytes : zstdChunkBytes, previewOnly)
     } else {
       const chunks = file.createReadStream({ end: snapshot.size - 1, highWaterMark: chunkBytes, autoClose: false })
       for await (const chunk of chunks) consumeChunk(chunk as Buffer)
