@@ -312,13 +312,292 @@ export function withShortRoot<T>(root: string, use: (shortRoot: string) => T): T
   }
 }
 
+
+const WEB_ASSETS_PREFIX = 'resources/web-dist/assets/'
+const WEB_ASSET_FILE = /^[a-z0-9_.-]{1,96}-[a-z0-9_-]{8}\.js(?:\.map)?$/iu
+const SHA256 = /^[a-f0-9]{64}$/iu
+
+export interface PriorWebAsset {
+  readonly name: string
+  readonly sha256: string
+}
+
+/** Select only known, obsolete Vite output from a hash-pinned prior installed-payload inventory. */
+export function planStaleWebAssets(
+  installedInventory: string,
+  inventorySha256: string,
+  currentAssetNames: readonly string[],
+): readonly PriorWebAsset[] {
+  if (!SHA256.test(inventorySha256)
+    || createHash('sha256').update(installedInventory, 'utf8').digest('hex') !== inventorySha256.toLowerCase()) {
+    throw new Error('Prior Windows payload inventory SHA-256 does not match.')
+  }
+  const inventory: unknown = JSON.parse(installedInventory)
+  if (!Array.isArray(inventory) || inventory.length > 100_000) {
+    throw new Error('Invalid prior Windows payload inventory.')
+  }
+  const names = new Set(currentAssetNames.map(name => name.toLowerCase()))
+  const result: PriorWebAsset[] = []
+  const priorNames = new Set<string>()
+  for (const value of inventory as readonly unknown[]) {
+    if (typeof value !== 'object' || value === null || !('path' in value) || typeof value.path !== 'string') {
+      throw new Error('Invalid file row in prior Windows payload inventory.')
+    }
+    if (!value.path.startsWith(WEB_ASSETS_PREFIX)) continue
+    const name = value.path.slice(WEB_ASSETS_PREFIX.length)
+    if (!WEB_ASSET_FILE.test(name)) continue
+    if (!('sha256' in value) || typeof value.sha256 !== 'string' || !SHA256.test(value.sha256)) {
+      throw new Error('Invalid SHA-256 for generated file in prior Windows payload inventory.')
+    }
+    const folded = name.toLowerCase()
+    if (priorNames.has(folded)) throw new Error('Duplicate generated file in prior Windows payload inventory.')
+    priorNames.add(folded)
+    if (!names.has(folded)) result.push({ name, sha256: value.sha256.toLowerCase() })
+  }
+  return result.sort((first, second) => first.name.localeCompare(second.name, 'en'))
+}
+
+function loadStaleWebAssets(env: NodeJS.ProcessEnv, payloadRoot: string): readonly PriorWebAsset[] {
+  const inventoryFile = env['TZS_PRIOR_WINDOWS_PAYLOAD_INVENTORY']
+  const digest = env['TZS_PRIOR_WINDOWS_PAYLOAD_INVENTORY_SHA256']
+  if (inventoryFile === undefined && digest === undefined) return []
+  if (inventoryFile === undefined || digest === undefined || statSync(inventoryFile).size > 16 * 1024 * 1024) {
+    throw new Error('Set TZS_PRIOR_WINDOWS_PAYLOAD_INVENTORY and its SHA-256 to the trusted prior payload inventory.')
+  }
+  return planStaleWebAssets(
+    readFileSync(inventoryFile, 'utf8'), digest, readdirSync(join(payloadRoot, WEB_ASSETS_PREFIX)),
+  )
+}
+
+/** NSIS helper: only an exact SHA-256 match on the validated open file can be removed. */
+const prunePriorWebAssetsNsis = [
+  "Function TzsValidateUpgradeRoot",
+  "  Pop $R0",
+  "  GetFullPathName $R0 \"$R0\"",
+  "  validate_ancestors:",
+  "    System::Call 'Kernel32::GetFileAttributesW(w r10) i.r2 ? e'",
+  "    Pop $0",
+  "    ${If} $2 = -1",
+  "      ${If} $0 != 2",
+  "      ${AndIf} $0 != 3",
+  "        Goto invalid_upgrade_root",
+  "      ${EndIf}",
+  "    ${Else}",
+  "      IntOp $3 $2 & 1040",
+  "      ${If} $3 != 16",
+  "        Goto invalid_upgrade_root",
+  "      ${EndIf}",
+  "    ${EndIf}",
+  "    StrLen $3 \"$R0\"",
+  "    ${If} $3 <= 3",
+  "      Push 0",
+  "      Return",
+  "    ${EndIf}",
+  "    ${GetParent} \"$R0\" $R1",
+  "    StrCmp $R1 \"\" invalid_upgrade_root",
+  "    StrCmp $R1 $R0 invalid_upgrade_root",
+  "    StrCpy $R0 $R1",
+  "    Goto validate_ancestors",
+  "  invalid_upgrade_root:",
+  "    Push 1",
+  "FunctionEnd",
+  "",
+  "Function TzsPruneOwnedAsset",
+  "  Pop $R1 ; SHA256 digest",
+  "  Pop $R0 ; exact absolute old file path",
+  "  GetFullPathName $R0 \"$R0\"",
+  "  StrCpy $R2 -1",
+  "  StrCpy $R3 0",
+  "  StrCpy $R4 0",
+  "  StrCpy $R5 0",
+  "  StrCpy $R9 0",
+  "  System::Call 'Kernel32::GetFileAttributesW(w r10) i.r2 ? e'",
+  "  Pop $0",
+  "  ${If} $2 = -1",
+  "    ${If} $0 = 2",
+  "      Goto tzs_prune_cleanup",
+  "    ${EndIf}",
+  "    ${If} $0 = 3",
+  "      Goto tzs_prune_cleanup",
+  "    ${EndIf}",
+  "    Goto tzs_prune_failed",
+  "  ${EndIf}",
+  "  IntOp $3 $2 & 1040",
+  "  ${If} $3 != 0",
+  "    Goto tzs_prune_failed",
+  "  ${EndIf}",
+  "  ; GENERIC_READ | DELETE, FILE_SHARE_READ, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT.",
+  "  System::Call 'Kernel32::CreateFileW(w r10, i 0x80010000, i 1, p 0, i 3, i 0x00200000, p 0) p.r12'",
+  "  ${If} $R2 P= -1",
+  "    Goto tzs_prune_failed",
+  "  ${EndIf}",
+  "  System::Call 'Kernel32::GetFinalPathNameByHandleW(p r12, w .r1, i ${NSIS_MAX_STRLEN}, i 0) i.r7'",
+  "  ${If} $7 <= 0",
+  "    Goto tzs_prune_failed",
+  "  ${EndIf}",
+  "  ${If} $7 >= ${NSIS_MAX_STRLEN}",
+  "    Goto tzs_prune_failed",
+  "  ${EndIf}",
+  "  StrCpy $6 \"\\\\?\\$R0\"",
+  "  StrCmp $1 $6 +2",
+  "    Goto tzs_prune_failed",
+  "  System::Alloc 52",
+  "  Pop $R5",
+  "  ${If} $R5 P= 0",
+  "    Goto tzs_prune_failed",
+  "  ${EndIf}",
+  "  System::Call 'Kernel32::GetFileInformationByHandle(p r12, p r15) i.r7'",
+  "  ${If} $7 = 0",
+  "    Goto tzs_prune_failed",
+  "  ${EndIf}",
+  "  System::Call '*$R5(&i4 .r3)'",
+  "  IntOp $3 $3 & 1040",
+  "  ${If} $3 != 0",
+  "    Goto tzs_prune_failed",
+  "  ${EndIf}",
+  "  System::Call 'Kernel32::GetFileSize(p r12, *i .r4) i.r3'",
+  "  ; FILE_SIZE_ERROR=-1, 32 MiB upper limit. Unusual valid bytes are never pruned.",
+  "  ${If} $3 = -1",
+  "    Goto tzs_prune_failed",
+  "  ${EndIf}",
+  "  ${If} $4 != 0",
+  "    Goto tzs_prune_cleanup",
+  "  ${EndIf}",
+  "  ${If} $3 <= 0",
+  "    Goto tzs_prune_cleanup",
+  "  ${EndIf}",
+  "  ${If} $3 > 33554432",
+  "    Goto tzs_prune_cleanup",
+  "  ${EndIf}",
+  "  System::Call 'Kernel32::CreateFileMappingW(p r12, p 0, i 2, i 0, i 0, p 0) p.r13'",
+  "  ${If} $R3 P= 0",
+  "    Goto tzs_prune_failed",
+  "  ${EndIf}",
+  "  System::Call 'Kernel32::MapViewOfFile(p r13, i 4, i 0, i 0, p 0) p.r14'",
+  "  ${If} $R4 P= 0",
+  "    Goto tzs_prune_failed",
+  "  ${EndIf}",
+  "  System::Call 'Crypt32::CryptHashCertificate2(w \"SHA256\", i 0, p 0, p r14, i r3, p r15, *i 32) i.r7'",
+  "  ${If} $7 = 0",
+  "    Goto tzs_prune_failed",
+  "  ${EndIf}",
+  "  StrCpy $5 \"\"",
+  "  StrCpy $R6 $R5",
+  "  StrCpy $R7 0",
+  "  tzs_prune_hash_loop:",
+  "    System::Call '*$R6(&i1 .r8)'",
+  "    IntOp $8 $8 & 255",
+  "    IntFmt $8 \"%02x\" $8",
+  "    StrCpy $5 \"$5$8\"",
+  "    IntOp $R6 $R6 + 1",
+  "    IntOp $R7 $R7 + 1",
+  "    IntCmp $R7 32 0 tzs_prune_hash_loop 0",
+  "  StrCmp $5 $R1 tzs_prune_delete",
+  "    DetailPrint \"Preserving modified prior asset: $R0\"",
+  "    Goto tzs_prune_cleanup",
+  "  tzs_prune_delete:",
+  "    System::Call 'Kernel32::UnmapViewOfFile(p r14)'",
+  "    StrCpy $R4 0",
+  "    System::Call 'Kernel32::CloseHandle(p r13)'",
+  "    StrCpy $R3 0",
+  "    System::Call '*$R5(&i1 1)'",
+  "    System::Call 'Kernel32::SetFileInformationByHandle(p r12, i 4, p r15, i 1) i.r7'",
+  "    ${If} $7 = 0",
+  "      Goto tzs_prune_failed",
+  "    ${EndIf}",
+  "    DetailPrint \"Removed verified stale asset: $R0\"",
+  "    Goto tzs_prune_cleanup",
+  "  tzs_prune_failed:",
+  "    DetailPrint \"Could not safely prune prior asset: $R0\"",
+  "    StrCpy $R9 1",
+  "  tzs_prune_cleanup:",
+  "    ${If} $R4 P<> 0",
+  "      System::Call 'Kernel32::UnmapViewOfFile(p r14)'",
+  "    ${EndIf}",
+  "    ${If} $R3 P<> 0",
+  "      System::Call 'Kernel32::CloseHandle(p r13)'",
+  "    ${EndIf}",
+  "    ${If} $R5 P<> 0",
+  "      System::Free $R5",
+  "    ${EndIf}",
+  "    ${If} $R2 P<> -1",
+  "      System::Call 'Kernel32::CloseHandle(p r12)'",
+  "    ${EndIf}",
+  "    Push $R9",
+  "FunctionEnd",
+] as const
+
+
+const verifyPriorWebOwnershipNsis = [
+  "  StrCpy $R8 0",
+  "  GetFullPathName $R7 \"$INSTDIR\"",
+  "  IfFileExists \"$R7\\.tzs-install.ini\" 0 tzs_upgrade_ready",
+  "  Push \"$R7\\resources\\web-dist\\assets\"",
+  "  Call TzsValidateUpgradeRoot",
+  "  Pop $0",
+  "  ${If} $0 != 0",
+  "    SetErrorLevel 2",
+  "    Abort \"Previous Tzs asset directories could not be verified; installation was not changed.\"",
+  "  ${EndIf}",
+  "  StrCpy $0 \"$R7\\.tzs-install.ini\"",
+  "  System::Call 'Kernel32::GetFileAttributesW(w r0) i.r2'",
+  "  IntOp $3 $2 & 1040",
+  "  ${If} $2 = -1",
+  "  ${OrIf} $3 != 0",
+  "    SetErrorLevel 2",
+  "    Abort \"Previous Tzs installation marker is not a regular file; installation was not changed.\"",
+  "  ${EndIf}",
+  "  ReadINIStr $0 \"$R7\\.tzs-install.ini\" \"Tzs\" \"InstallLocation\"",
+  "  ${If} $0 != $R7",
+  "    SetErrorLevel 2",
+  "    Abort \"Previous Tzs installation marker has a different owner; installation was not changed.\"",
+  "  ${EndIf}",
+  "  StrCpy $R8 1",
+  "  tzs_upgrade_ready:",
+  "  ClearErrors",
+] as const
+
+function renderStaleWebAssetCleanup(staleAssets: readonly PriorWebAsset[]): readonly string[] {
+  const names = new Set<string>()
+  for (const { name, sha256 } of staleAssets) {
+    if (!WEB_ASSET_FILE.test(name) || !SHA256.test(sha256) || names.has(name.toLowerCase())) {
+      throw new Error('Invalid prior web asset cleanup entry.')
+    }
+    names.add(name.toLowerCase())
+  }
+  return [
+    '  ${If} ${Errors}',
+    '    SetErrorLevel 3',
+    '    Abort "Tzs did not finish writing the new payload; previous web asset cleanup was not attempted."',
+    '  ${EndIf}',
+    '  ${If} $R8 = 1',
+    ...staleAssets.flatMap(({ name, sha256 }) => [
+      '    Push "$INSTDIR\\resources\\web-dist\\assets\\' + name + '"',
+      '    Push "' + sha256 + '"',
+      '    Call TzsPruneOwnedAsset',
+      '    Pop $0',
+      '    ${If} $0 != 0',
+      '      SetErrorLevel 4',
+      '      Abort "Tzs could not safely remove a stale web asset: ' + name + '. Close Tzs and retry, or reinstall after backing up state."',
+      '    ${EndIf}',
+    ]),
+    '  ${EndIf}',
+  ]
+}
+
 /**
  * Render the NSIS script.
  *
  * @param appVersion - Version written to `DisplayVersion` and the file name.
+ * @param staleAssets - Trusted obsolete web assets, omitted if no previous payload was supplied.
  * @param payloadRoot - Directory `File /r` walks; a `subst` root keeps it short.
  */
-export function renderNsisScript(appVersion: string, payloadRoot: string = UNPACKED_DIR): string {
+export function renderNsisScript(
+  appVersion: string,
+  payloadRoot: string = UNPACKED_DIR,
+  staleAssets: readonly PriorWebAsset[] = [],
+): string {
+  const hasCleanup = staleAssets.length > 0
   // Shared shell entries belong to one install directory per Windows user.
   // A separate /D install gets program files but does not take over those entries.
   const shortcuts = [
@@ -329,6 +608,7 @@ export function renderNsisScript(appVersion: string, payloadRoot: string = UNPAC
   return [
     'Unicode True',
     '!include "LogicLib.nsh"',
+    ...(hasCleanup ? ['!include "FileFunc.nsh"'] : []),
     '!include "Win\\COM.nsh"',
     `!define APP_NAME "${APP_NAME}"`,
     `!define APP_VERSION "${appVersion}"`,
@@ -370,9 +650,12 @@ export function renderNsisScript(appVersion: string, payloadRoot: string = UNPAC
     '  ${EndIf}',
     '!macroend',
     '',
+    ...(hasCleanup ? prunePriorWebAssetsNsis : []),
     'Section "Install"',
+    ...(hasCleanup ? verifyPriorWebOwnershipNsis : []),
     '  SetOutPath "$INSTDIR"',
     `  File /r "${payloadRoot}\\*.*"`,
+    ...(hasCleanup ? renderStaleWebAssetCleanup(staleAssets) : []),
     '  WriteUninstaller "$INSTDIR\\Uninstall ${APP_NAME}.exe"',
     '  GetFullPathName $R0 "$INSTDIR"',
     '  ClearErrors',
@@ -450,8 +733,9 @@ export function renderNsisScript(appVersion: string, payloadRoot: string = UNPAC
 
 function buildNsisInstaller(makensisExe: string, appVersion: string): string {
   const nsiPath = resolve(DIST_DIR, 'tzs-installer.nsi')
+  const staleAssets = loadStaleWebAssets(process.env, UNPACKED_DIR)
   const compile = (payloadRoot: string): void => {
-    writeFileSync(nsiPath, renderNsisScript(appVersion, payloadRoot), 'utf8')
+    writeFileSync(nsiPath, renderNsisScript(appVersion, payloadRoot, staleAssets), 'utf8')
     execFileSync(makensisExe, ['/V2', nsiPath], { stdio: 'inherit', windowsHide: true })
   }
   // NSIS 3 cannot open a payload file at or beyond MAX_PATH; `subst` keeps the

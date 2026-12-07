@@ -6,7 +6,8 @@
  * missing or wrong location fails with a message that names the variable to set.
  */
 import { execFileSync, spawnSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -14,6 +15,7 @@ import {
   assembleWinUnpacked,
   ensureLocalToolchain,
   exceedsMaxPayloadPath,
+  planStaleWebAssets,
   renderNsisScript,
   requireReleaseSigner,
   resolveAppVersion,
@@ -288,6 +290,84 @@ it('rejects release packaging without a signer, publisher thumbprint or RFC 3161
   expect(() => requireReleaseSigner({ ...env, TZS_SIGN_CERT_SHA1: 'invalid' })).toThrow('TZS_SIGN_CERT_SHA1')
   expect(() => requireReleaseSigner({ ...env, TZS_SIGN_TIMESTAMP_URL: 'file:///tmp' })).toThrow('TZS_SIGN_TIMESTAMP_URL')
   expect(requireReleaseSigner({ ...env, TZS_SIGN_TIMESTAMP_URL: 'https://timestamp.example.com' })).toBeTypeOf('function')
+})
+
+
+describe('verified prior web assets', () => {
+  const digest = (bytes: string): string => createHash('sha256').update(bytes).digest('hex')
+  const prefix = 'resources/web-dist/assets/'
+  const removed = 'main-0Ld0Hash.js'
+  const modified = 'worker-0Ld0Hash.js'
+  const unknown = 'other-0Ld0Hash.js'
+  const current = 'main-N3w0Hash.js'
+  const rows = [
+    { path: prefix + removed, sha256: digest('known release bytes') },
+    { path: prefix + modified, sha256: digest('known library bytes') },
+    { path: prefix + current.toUpperCase(), sha256: digest('old bytes at current name') },
+    { path: prefix + '../outside-0Ld0Hash.js', sha256: digest('outside') },
+    { path: 'resources/model-plugins/' + unknown, sha256: digest('not web output') },
+  ]
+  const inventory = JSON.stringify(rows)
+  const plan = planStaleWebAssets(inventory, digest(inventory), [current])
+
+  it('pins the prior inventory and excludes current, ambiguous and non-owned paths', () => {
+    expect(plan.map(row => row.name)).toEqual([removed, modified])
+    expect(() => planStaleWebAssets(inventory, '0'.repeat(64), [current])).toThrow('SHA-256')
+    expect(() => {
+      const duplicated = JSON.stringify([...rows, { ...rows[0], path: prefix + removed.toUpperCase() }])
+      return planStaleWebAssets(duplicated, digest(duplicated), [current])
+    }).toThrow('Duplicate generated file')
+    expect(() => renderNsisScript('0.2.0', tempDir(), [{ name: '../outside.js', sha256: '0'.repeat(64) }]))
+      .toThrow('Invalid prior web asset')
+  })
+
+  it.skipIf(process.platform !== 'win32' || process.env['TZS_MAKENSIS_PATH'] === undefined)(
+    'removes exactly verified obsolete bytes on overlay and refuses a linked prior root',
+    () => {
+      const root = tempDir()
+      const payload = join(root, 'payload')
+      const app = join(root, 'app')
+      const foreign = join(root, 'foreign')
+      const linked = join(root, 'linked')
+      const installer = join(root, 'fixture.exe')
+      const nsi = join(root, 'fixture.nsi')
+      const assets = (dir: string, filename: string): string => join(dir, prefix, filename)
+      mkdirSync(join(payload, prefix), { recursive: true })
+      writeFileSync(assets(payload, current), 'new generated asset')
+      writeFileSync(join(payload, 'Tzs.exe'), 'new program fixture')
+      const seed = (dir: string, owned: boolean): void => {
+        mkdirSync(join(dir, prefix), { recursive: true })
+        if (owned) writeFileSync(join(dir, '.tzs-install.ini'), '[Tzs]\r\nInstallLocation=' + dir + '\r\n')
+        writeFileSync(join(dir, 'Tzs.exe'), 'old program fixture')
+        writeFileSync(assets(dir, removed), 'known release bytes')
+        writeFileSync(assets(dir, modified), 'user changed bytes')
+        writeFileSync(assets(dir, unknown), 'not listed in prior inventory')
+      }
+      seed(app, true)
+      seed(foreign, false)
+      symlinkSync(app, linked, 'junction')
+      const fixture = renderNsisScript('0.2.0', payload, plan)
+        .replace(/^OutFile ".*"$/mu, 'OutFile "' + installer + '"')
+        // Keep the complete copy+prune pipeline; skip registration in this fixture.
+        .replace('  ReadRegStr $R1 HKCU', '  Goto install_files_only\r\n  ReadRegStr $R1 HKCU')
+      writeFileSync(nsi, fixture)
+      const makensis = process.env['TZS_MAKENSIS_PATH']
+      if (makensis === undefined) throw new Error('Set TZS_MAKENSIS_PATH')
+      execFileSync(makensis, ['/V2', nsi], { stdio: 'pipe', windowsHide: true })
+      const install = (dir: string): number | null =>
+        spawnSync(installer, ['/S', '/D=' + dir], { stdio: 'ignore', windowsHide: true }).status
+      expect(install(linked)).toBe(2)
+      expect(readFileSync(join(app, 'Tzs.exe'), 'utf8')).toBe('old program fixture')
+      expect(readFileSync(assets(app, removed), 'utf8')).toBe('known release bytes')
+      expect(install(app)).toBe(0)
+      expect(existsSync(assets(app, removed))).toBe(false)
+      expect(readFileSync(assets(app, modified), 'utf8')).toBe('user changed bytes')
+      expect(readFileSync(assets(app, unknown), 'utf8')).toBe('not listed in prior inventory')
+      expect(readFileSync(assets(app, current), 'utf8')).toBe('new generated asset')
+      expect(install(foreign)).toBe(0)
+      expect(readFileSync(assets(foreign, removed), 'utf8')).toBe('known release bytes')
+    },
+  )
 })
 
 describe('resolveLocalToolchain', () => {
