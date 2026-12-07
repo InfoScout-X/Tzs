@@ -215,7 +215,7 @@ export function finishMessage(
       truncated = true
       continue
     }
-    const bounded = boundedString(part.text, Math.min(remaining - overhead, maxTextBytes))
+    const bounded = boundedString(part.text, Math.min(remaining - overhead, maxTextBytes), true)
     parts.push({ kind: 'text', text: bounded.value })
     textCount += 1
     remaining -= overhead + jsonBytes(bounded.value)

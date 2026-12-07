@@ -11,6 +11,8 @@ import { PAGED_SESSION_BUDGET, V03_ERROR_CODES, type PagedSessionMessage } from 
 import { TzsError } from '@tzs/error'
 import { acquireSessionIndexLock, detachSlicedString, readSessionIndex, readSessionMetadata, readSessionPage, shortenPagedSessionRecord, writeSessionMetadata } from '../src/index.ts'
 
+import { boundedString } from '../src/values.ts'
+
 vi.mock('node:fs/promises', async (importOriginal) => {
   const fs = await importOriginal<typeof import('node:fs/promises')>()
   return { ...fs, stat: vi.fn(fs.stat), unlink: vi.fn(fs.unlink) }
@@ -63,10 +65,10 @@ it('seeks native sources and stops after lookahead without losing tool results',
     for (const event of events.slice(offset)) { read.push(event.seq); yield event }
   })
   expect(await readSessionIndex(seek, { after: 0, maxEntries: 2 })).toMatchObject([{ seq: 2 }, { seq: 3 }])
-  expect(seek).toHaveBeenLastCalledWith(1)
+  expect(seek).toHaveBeenLastCalledWith(1, { previewOnly: true })
   expect(read.splice(0)).toEqual([1, 2, 3])
   const page = await readSessionPage(seek, { cursor: '1', limit: 1 })
-  expect(seek).toHaveBeenLastCalledWith(2)
+  expect(seek).toHaveBeenLastCalledWith(2, { previewOnly: false })
   expect(read).toEqual([2, 3, 4])
   expect(page).toMatchObject({ nextCursor: '2', items: [{ seq: 2, parts: [{ kind: 'tool', toolName: 'lookup', result: 'result' }] }] })
 })
@@ -453,4 +455,54 @@ it('keeps oversized presentation lookalikes in metadata, and rejects malformed U
 
   const malformed = Buffer.concat([Buffer.from('{"data":{"content":"'), Buffer.from([0xff]), Buffer.from('"}}')])
   expect(() => shortenPagedSessionRecord(malformed)).toThrow(/session log/i)
+})
+
+it('stops lookahead after the exact text-body byte budget and preserves the next cursor', async () => {
+  const entries = [user(0, 'a'.repeat(5200)), user(1, 'b'.repeat(5200)), user(2, 'c'.repeat(5200))]
+  const observed: number[] = []
+  const source = async function* (offset: number) {
+    for (const item of entries.slice(offset)) {
+      observed.push(item.seq)
+      yield item
+    }
+  }
+  const page = await readSessionPage(source, { responseByteLimit: 4096 })
+  expect(page.items.map(item => item.seq)).toEqual([0])
+  expect(page.nextCursor).toBe('0')
+  expect(observed.splice(0)).toEqual([0, 1])
+  expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(4096)
+  const next = await readSessionPage(source, { cursor: page.nextCursor, responseByteLimit: 4096 })
+  expect(next.items.map(item => item.seq)).toEqual([1])
+  expect(next.nextCursor).toBe('1')
+  expect(observed).toEqual([1, 2])
+})
+
+it('matches JSON.stringify UTF-8 costs at every Unicode and control-character boundary', () => {
+  const samples = [
+    'ascii', String.fromCharCode(...Array.from({ length: 32 }, (_, i) => i)),
+    String.fromCharCode(34, 92, 0x7ff, 0x800, 0x2028, 0x2029, 0xd800, 0xd801, 0xdc02, 0xdc03),
+  ]
+  let seed = 71
+  const alphabet = [65, 8, 10, 0, 34, 92, 0x7f, 0x80, 0x801, 0x4e00, 0xd800, 0xdc00, 0xd83d, 0xde00]
+  for (let i = 0; i < 50; i += 1) {
+    let text = ''
+    for (let j = 0; j < 25; j += 1) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+      text += String.fromCharCode(alphabet[seed % alphabet.length]!)
+    }
+    samples.push(text)
+  }
+  for (const value of samples) {
+    const width = Buffer.byteLength(JSON.stringify(value))
+    for (let limit = 2; limit <= width + 1; limit += 1) {
+      let expected = ''
+      for (const codePoint of value) {
+        const candidate = expected + codePoint
+        if (Buffer.byteLength(JSON.stringify(candidate)) > limit) break
+        expected = candidate
+      }
+      expect(boundedString(value, limit)).toEqual({ value: expected, truncated: expected !== value })
+      expect(boundedString(value, limit, true)).toEqual({ value: expected, truncated: expected !== value })
+    }
+  }
 })

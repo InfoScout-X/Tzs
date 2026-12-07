@@ -31,19 +31,27 @@ function safeEnd(value: string, end: number): number {
   return left >= 0xd800 && left <= 0xdbff && right >= 0xdc00 && right <= 0xdfff ? end - 1 : end
 }
 
-/** Find the largest safe prefix by its serialized UTF-8 size, including escapes. */
-export function boundedString(value: string, bytes: number): { value: string; truncated: boolean } {
-  if (value.length <= bytes - 2 && jsonBytes(value) <= bytes) {
-    return { value: detachSlicedString(value), truncated: false }
+/** Find the largest safe prefix by serialized UTF-8 size, including JSON escapes. */
+export function boundedString(value: string, bytes: number, alreadyDetached = false): { value: string; truncated: boolean } {
+  const copy = (text: string) => alreadyDetached ? text : detachSlicedString(text)
+  if (value.length <= bytes - 2 && jsonBytes(value) <= bytes) return { value: copy(value), truncated: false }
+  let remaining = Number.isNaN(bytes) ? 0 : Math.max(0, bytes - 2)
+  let end = 0
+  while (end < value.length) {
+    const char = value.charCodeAt(end)
+    let width = 1
+    let cost: number
+    if (char < 32) cost = char === 8 || char === 9 || char === 10 || char === 12 || char === 13 ? 2 : 6
+    else if (char < 128) cost = char === 34 || char === 92 ? 2 : 1
+    else if (char < 0x800) cost = 2
+    else if (char >= 0xd800 && char <= 0xdfff) {
+      const next = value.charCodeAt(end + 1)
+      if (char <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) { cost = 4; width = 2 }
+      else cost = 6 // Well-formed JSON.stringify escapes an unpaired surrogate.
+    } else cost = 3
+    if (remaining < cost) break
+    remaining -= cost
+    end += width
   }
-  let high = Math.min(value.length, Math.max(0, bytes - 2))
-  let low = 0
-  while (low < high) {
-    const middle = Math.ceil((low + high) / 2)
-    if (jsonBytes(value.slice(0, middle)) <= bytes) low = middle
-    else high = middle - 1
-  }
-  // Do not split a surrogate pair at the boundary.
-  const end = safeEnd(value, low)
-  return { value: detachSlicedString(value.slice(0, end)), truncated: end < value.length }
+  return { value: copy(value.slice(0, end)), truncated: end < value.length }
 }

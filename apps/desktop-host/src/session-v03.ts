@@ -29,7 +29,7 @@ const projection = {
 export function sessionEventSource(
   persistence: Context['sessionPersistence'], stateDir: string, id: SessionId, signal: AbortSignal,
 ): SessionEventSource {
-  return async function* (start) {
+  return async function* (start, options) {
     const layout = sessionLayout(stateDir, id)
     await readSessionMetadata(join(layout.sessionDir, 'session.meta.json'))
     const snapshot = await persistence.stat(id, { signal })
@@ -39,7 +39,10 @@ export function sessionEventSource(
     await using handle = await persistence.open(id, 'read', { signal })
     for (let offset = start; offset < end;) {
       signal.throwIfAborted()
-      const length = Math.min(16, end - offset)
+      // Narrow the first body read: giant messages fill a 128 KiB page
+      // after one row. Grow quickly when ordinary bodies fit together.
+      const batch = options?.previewOnly === false ? Math.min(16, Math.max(1, offset - start) * 2) : 16
+      const length = Math.min(batch, end - offset)
       let read
       try {
         read = handle.readProjected === undefined

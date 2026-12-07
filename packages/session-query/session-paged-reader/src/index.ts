@@ -17,7 +17,7 @@ export { SESSION_LOG_LIMITS, SessionLogLimitError, shortenPagedSessionRecord } f
 export { acquireSessionIndexLock, readSessionMetadata, writeSessionMetadata, type PagedSessionMetadata } from './metadata.ts'
 export { detachSlicedString } from './values.ts'
 
-export type SessionEventSource = (offset: number) => AsyncIterable<unknown>
+export type SessionEventSource = (offset: number, options?: { readonly previewOnly: boolean }) => AsyncIterable<unknown>
 
 export interface SessionIndexOptions {
   readonly includeInternal?: boolean
@@ -55,7 +55,7 @@ async function scan(
     return visit(event, row)
   }
   if (typeof source !== 'string') {
-    for await (const event of source(offset)) if (project(event) === false) break
+    for await (const event of source(offset, { previewOnly })) if (project(event) === false) break
     return
   }
   const metadata = options.metadataPath ?? source.replace(/(?:\.jsonl(?:\.zst[d]?)?)?$/u, '.meta.json')
@@ -92,9 +92,14 @@ export async function readSessionPage(
     invalidParams('cursor', 'Invalid session page cursor.')
   }
 
-  const drafts: MessageDraft[] = []
+  const drafts: { draft: MessageDraft; ready?: { message: PagedSessionMessage; bytes: number } }[] = []
   const wanted = new Set<string>()
   const results = new Map<string, ReturnType<typeof boundedString>>()
+  // Reserve the largest cursor in both paths. Before any tool yields a result
+  // dependency, a finished text message has its exact immutable wire size.
+  const envelopeBytes = jsonBytes({ kind: 'full', items: [], nextCursor: String(Number.MAX_SAFE_INTEGER) })
+  const byteLimit = options.responseByteLimit ?? PAGED_SESSION_BUDGET.maxResponseBytes
+  let readyBytes = envelopeBytes
   let more = false
   const targets = options.seqs?.filter(seq => seq > after)
   const start = targets === undefined
@@ -104,19 +109,25 @@ export async function readSessionPage(
     if (wanted.size !== 0) collectToolResult(event, wanted, results)
     if (row !== undefined && row.entry.seq > after && (selection === undefined || selection.has(row.entry.seq))) {
       if (drafts.length === limit) more = true
-      else drafts.push(draftMessage(row, wanted))
+      else if (!more) {
+        const draft = draftMessage(row, wanted)
+        if (wanted.size === 0) {
+          const message = finishMessage(draft, results, byteLimit - envelopeBytes)
+          const bytes = jsonBytes(message)
+          readyBytes += bytes + Number(drafts.length > 0)
+          if (readyBytes > byteLimit) more = true
+          else drafts.push({ draft, ready: { message, bytes } })
+        } else drafts.push({ draft })
+      }
     }
     if ((more || (row !== undefined && row.entry.seq >= last)) && wanted.size === results.size) return false
   }, false, start)
 
   const items: PagedSessionMessage[] = []
-  // Reserve the largest possible sequence cursor so the final envelope is bounded too.
-  const envelopeBytes = jsonBytes({ kind: 'full', items, nextCursor: String(Number.MAX_SAFE_INTEGER) })
-  const byteLimit = options.responseByteLimit ?? PAGED_SESSION_BUDGET.maxResponseBytes
   let bytes = envelopeBytes
-  for (const draft of drafts) {
-    const message = finishMessage(draft, results, byteLimit - envelopeBytes)
-    bytes += jsonBytes(message) + Number(items.length > 0)
+  for (const { draft, ready } of drafts) {
+    const message = ready?.message ?? finishMessage(draft, results, byteLimit - envelopeBytes)
+    bytes += (ready?.bytes ?? jsonBytes(message)) + Number(items.length > 0)
     if (bytes > byteLimit) {
       more = true
       break
