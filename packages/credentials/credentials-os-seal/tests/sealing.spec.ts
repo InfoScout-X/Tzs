@@ -2,6 +2,7 @@
 import { inspect } from 'node:util'
 import { win32 } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createNativeDpapiRunner } from '../src/dpapi-native.ts'
 import {
   ElectronSafeStorageBackend, isSealedEnvelope, parseSealedEnvelope, resolveOsSealBackend,
   sealRecord, UnavailableSealBackend, unsealRecord, Win32DpapiBackend, type DpapiRunner, type OsSealBackend,
@@ -133,6 +134,36 @@ describe('Windows DPAPI', () => {
     })), E19, envelope.payloadBase64)
     const otherScope = new Win32DpapiBackend({ keyScope: 'other' })
     await expectSafeError(() => otherScope.unseal(JSON.stringify({ ...envelope, keyScope: 'other' })), E19)
+  })
+
+
+  it('reads and writes PowerShell envelopes through native CurrentUser DPAPI', { timeout: 60_000 }, async ({ skip }) => {
+    if (process.platform !== 'win32') skip()
+    const runNative = vi.fn(await createNativeDpapiRunner())
+    const native = new Win32DpapiBackend({ keyScope: '凭据/DPAPI', runner: runNative })
+    // Plain Vitest Node intentionally selects the existing Windows PowerShell path.
+    const legacy = new Win32DpapiBackend({ keyScope: '凭据/DPAPI' })
+    expect(await native.isAvailable()).toBe(true)
+    for (const synthetic of [SECRET, '']) {
+      const fromLegacy = await legacy.seal(synthetic)
+      expect(await native.unseal(fromLegacy) === synthetic).toBe(true)
+      const fromNative = await native.seal(synthetic)
+      const { backend, keyScope } = parseSealedEnvelope(fromNative)
+      expect({ backend, keyScope }).toEqual({ backend: 'win32-dpapi', keyScope: '凭据/DPAPI' })
+      expect(await legacy.unseal(fromNative) === synthetic).toBe(true)
+    }
+    const envelope = parseSealedEnvelope(await legacy.seal(SECRET))
+    const corrupt = JSON.stringify({ ...envelope, payloadBase64: corruptPayload(envelope.payloadBase64) })
+    runNative.mockClear()
+    await expectSafeError(() => native.unseal(corrupt), E19, envelope.payloadBase64)
+    expect(runNative.mock.calls.length).toBe(1)
+
+    const other = new Win32DpapiBackend({ keyScope: 'different-scope', runner: runNative })
+    expect(await other.isAvailable()).toBe(true)
+    await expectSafeError(() => other.unseal(JSON.stringify({ ...envelope, keyScope: 'different-scope' })), E19)
+    const nativeFailure = new Win32DpapiBackend({ runner: async () => { throw new Error('synthetic failure') } })
+    expect(await nativeFailure.isAvailable()).toBe(false)
+    await expectSafeError(() => sealRecord(nativeFailure, { value: SECRET }), E18)
   })
 
   it('keeps input in stdin, suppresses stderr, and never invokes PowerShell on Linux', async () => {
