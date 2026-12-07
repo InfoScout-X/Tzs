@@ -314,11 +314,24 @@ export function withShortRoot<T>(root: string, use: (shortRoot: string) => T): T
 
 
 const WEB_ASSETS_PREFIX = 'resources/web-dist/assets/'
+const RENDERER_ASSETS_PREFIX = 'resources/app/dist-renderer/assets/'
+// The legacy renderer ships a single Vite entry JS, not an owned CSS/font/image inventory.
+const RENDERER_ENTRY_FILE = /^index-[a-z0-9_-]{8}\.js$/iu
 const WEB_ASSET_FILE = /^[a-z0-9_.-]{1,96}-[a-z0-9_-]{8}\.js(?:\.map)?$/iu
 const SHA256 = /^[a-f0-9]{64}$/iu
 
+function ownedAssetPrefix(path: string): string | undefined {
+  if (path.startsWith(WEB_ASSETS_PREFIX) && WEB_ASSET_FILE.test(path.slice(WEB_ASSETS_PREFIX.length))) {
+    return WEB_ASSETS_PREFIX
+  }
+  if (path.startsWith(RENDERER_ASSETS_PREFIX) && RENDERER_ENTRY_FILE.test(path.slice(RENDERER_ASSETS_PREFIX.length))) {
+    return RENDERER_ASSETS_PREFIX
+  }
+  return undefined
+}
+
 export interface PriorWebAsset {
-  readonly name: string
+  readonly path: string
   readonly sha256: string
 }
 
@@ -326,7 +339,7 @@ export interface PriorWebAsset {
 export function planStaleWebAssets(
   installedInventory: string,
   inventorySha256: string,
-  currentAssetNames: readonly string[],
+  currentAssetPaths: readonly string[],
 ): readonly PriorWebAsset[] {
   if (!SHA256.test(inventorySha256)
     || createHash('sha256').update(installedInventory, 'utf8').digest('hex') !== inventorySha256.toLowerCase()) {
@@ -336,25 +349,23 @@ export function planStaleWebAssets(
   if (!Array.isArray(inventory) || inventory.length > 100_000) {
     throw new Error('Invalid prior Windows payload inventory.')
   }
-  const names = new Set(currentAssetNames.map(name => name.toLowerCase()))
+  const names = new Set(currentAssetPaths.map(path => path.toLowerCase()))
   const result: PriorWebAsset[] = []
   const priorNames = new Set<string>()
   for (const value of inventory as readonly unknown[]) {
     if (typeof value !== 'object' || value === null || !('path' in value) || typeof value.path !== 'string') {
       throw new Error('Invalid file row in prior Windows payload inventory.')
     }
-    if (!value.path.startsWith(WEB_ASSETS_PREFIX)) continue
-    const name = value.path.slice(WEB_ASSETS_PREFIX.length)
-    if (!WEB_ASSET_FILE.test(name)) continue
+    if (ownedAssetPrefix(value.path) === undefined) continue
     if (!('sha256' in value) || typeof value.sha256 !== 'string' || !SHA256.test(value.sha256)) {
       throw new Error('Invalid SHA-256 for generated file in prior Windows payload inventory.')
     }
-    const folded = name.toLowerCase()
+    const folded = value.path.toLowerCase()
     if (priorNames.has(folded)) throw new Error('Duplicate generated file in prior Windows payload inventory.')
     priorNames.add(folded)
-    if (!names.has(folded)) result.push({ name, sha256: value.sha256.toLowerCase() })
+    if (!names.has(folded)) result.push({ path: value.path, sha256: value.sha256.toLowerCase() })
   }
-  return result.sort((first, second) => first.name.localeCompare(second.name, 'en'))
+  return result.sort((first, second) => first.path.localeCompare(second.path, 'en'))
 }
 
 function loadStaleWebAssets(env: NodeJS.ProcessEnv, payloadRoot: string): readonly PriorWebAsset[] {
@@ -364,9 +375,10 @@ function loadStaleWebAssets(env: NodeJS.ProcessEnv, payloadRoot: string): readon
   if (inventoryFile === undefined || digest === undefined || statSync(inventoryFile).size > 16 * 1024 * 1024) {
     throw new Error('Set TZS_PRIOR_WINDOWS_PAYLOAD_INVENTORY and its SHA-256 to the trusted prior payload inventory.')
   }
-  return planStaleWebAssets(
-    readFileSync(inventoryFile, 'utf8'), digest, readdirSync(join(payloadRoot, WEB_ASSETS_PREFIX)),
-  )
+  const current = readdirSync(join(payloadRoot, WEB_ASSETS_PREFIX)).map(name => WEB_ASSETS_PREFIX + name)
+  const rendererDir = join(payloadRoot, RENDERER_ASSETS_PREFIX)
+  if (existsSync(rendererDir)) current.push(...readdirSync(rendererDir).map(name => RENDERER_ASSETS_PREFIX + name))
+  return planStaleWebAssets(readFileSync(inventoryFile, 'utf8'), digest, current)
 }
 
 /** NSIS helper: only an exact SHA-256 match on the validated open file can be removed. */
@@ -528,42 +540,49 @@ const prunePriorWebAssetsNsis = [
 ] as const
 
 
-const verifyPriorWebOwnershipNsis = [
-  "  StrCpy $R8 0",
-  "  GetFullPathName $R7 \"$INSTDIR\"",
-  "  IfFileExists \"$R7\\.tzs-install.ini\" 0 tzs_upgrade_ready",
-  "  Push \"$R7\\resources\\web-dist\\assets\"",
-  "  Call TzsValidateUpgradeRoot",
-  "  Pop $0",
-  "  ${If} $0 != 0",
-  "    SetErrorLevel 2",
-  "    Abort \"Previous Tzs asset directories could not be verified; installation was not changed.\"",
-  "  ${EndIf}",
-  "  StrCpy $0 \"$R7\\.tzs-install.ini\"",
-  "  System::Call 'Kernel32::GetFileAttributesW(w r0) i.r2'",
-  "  IntOp $3 $2 & 1040",
-  "  ${If} $2 = -1",
-  "  ${OrIf} $3 != 0",
-  "    SetErrorLevel 2",
-  "    Abort \"Previous Tzs installation marker is not a regular file; installation was not changed.\"",
-  "  ${EndIf}",
-  "  ReadINIStr $0 \"$R7\\.tzs-install.ini\" \"Tzs\" \"InstallLocation\"",
-  "  ${If} $0 != $R7",
-  "    SetErrorLevel 2",
-  "    Abort \"Previous Tzs installation marker has a different owner; installation was not changed.\"",
-  "  ${EndIf}",
-  "  StrCpy $R8 1",
-  "  tzs_upgrade_ready:",
-  "  ClearErrors",
-] as const
+function verifyPriorWebOwnershipNsis(staleAssets: readonly PriorWebAsset[]): readonly string[] {
+  return [
+    "  StrCpy $R8 0",
+    "  GetFullPathName $R7 \"$INSTDIR\"",
+    "  IfFileExists \"$R7\\.tzs-install.ini\" 0 tzs_upgrade_ready",
+    ...[...new Set(staleAssets.map(({ path }) => ownedAssetPrefix(path)))].flatMap(prefix => {
+      if (prefix === undefined) throw new Error('Invalid prior web asset cleanup entry.')
+      return [
+        '  Push "$R7\\' + prefix.slice(0, -1).replaceAll('/', '\\') + '"',
+        '  Call TzsValidateUpgradeRoot',
+        '  Pop $0',
+        '  ${If} $0 != 0',
+        '    SetErrorLevel 2',
+        '    Abort "Previous Tzs asset directories could not be verified; installation was not changed."',
+        '  ${EndIf}',
+      ]
+    }),
+    "  StrCpy $0 \"$R7\\.tzs-install.ini\"",
+    "  System::Call 'Kernel32::GetFileAttributesW(w r0) i.r2'",
+    "  IntOp $3 $2 & 1040",
+    "  ${If} $2 = -1",
+    "  ${OrIf} $3 != 0",
+    "    SetErrorLevel 2",
+    "    Abort \"Previous Tzs installation marker is not a regular file; installation was not changed.\"",
+    "  ${EndIf}",
+    "  ReadINIStr $0 \"$R7\\.tzs-install.ini\" \"Tzs\" \"InstallLocation\"",
+    "  ${If} $0 != $R7",
+    "    SetErrorLevel 2",
+    "    Abort \"Previous Tzs installation marker has a different owner; installation was not changed.\"",
+    "  ${EndIf}",
+    "  StrCpy $R8 1",
+    "  tzs_upgrade_ready:",
+    "  ClearErrors",
+  ]
+}
 
 function renderStaleWebAssetCleanup(staleAssets: readonly PriorWebAsset[]): readonly string[] {
   const names = new Set<string>()
-  for (const { name, sha256 } of staleAssets) {
-    if (!WEB_ASSET_FILE.test(name) || !SHA256.test(sha256) || names.has(name.toLowerCase())) {
+  for (const { path, sha256 } of staleAssets) {
+    if (ownedAssetPrefix(path) === undefined || !SHA256.test(sha256) || names.has(path.toLowerCase())) {
       throw new Error('Invalid prior web asset cleanup entry.')
     }
-    names.add(name.toLowerCase())
+    names.add(path.toLowerCase())
   }
   return [
     '  ${If} ${Errors}',
@@ -571,14 +590,14 @@ function renderStaleWebAssetCleanup(staleAssets: readonly PriorWebAsset[]): read
     '    Abort "Tzs did not finish writing the new payload; previous web asset cleanup was not attempted."',
     '  ${EndIf}',
     '  ${If} $R8 = 1',
-    ...staleAssets.flatMap(({ name, sha256 }) => [
-      '    Push "$INSTDIR\\resources\\web-dist\\assets\\' + name + '"',
+    ...staleAssets.flatMap(({ path, sha256 }) => [
+      '    Push "$INSTDIR\\' + path.replaceAll('/', '\\') + '"',
       '    Push "' + sha256 + '"',
       '    Call TzsPruneOwnedAsset',
       '    Pop $0',
       '    ${If} $0 != 0',
       '      SetErrorLevel 4',
-      '      Abort "Tzs could not safely remove a stale web asset: ' + name + '. Close Tzs and retry, or reinstall after backing up state."',
+      '      Abort "Tzs could not safely remove a stale web asset: ' + path + '. Close Tzs and retry, or reinstall after backing up state."',
       '    ${EndIf}',
     ]),
     '  ${EndIf}',
@@ -652,7 +671,7 @@ export function renderNsisScript(
     '',
     ...(hasCleanup ? prunePriorWebAssetsNsis : []),
     'Section "Install"',
-    ...(hasCleanup ? verifyPriorWebOwnershipNsis : []),
+    ...(hasCleanup ? verifyPriorWebOwnershipNsis(staleAssets) : []),
     '  SetOutPath "$INSTDIR"',
     `  File /r "${payloadRoot}\\*.*"`,
     ...(hasCleanup ? renderStaleWebAssetCleanup(staleAssets) : []),
