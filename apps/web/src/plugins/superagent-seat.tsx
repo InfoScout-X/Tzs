@@ -69,11 +69,10 @@ export function WorkerStatusTags({ state, zh }: { readonly state: WorkbenchState
 export function mountSuperAgentSeat(ctx: Context, connection: HostConnection): void {
   const client = new TzsHostClient(connection)
   let selectedTicket: string | null = null
-  let navigation = 0
+  const startupSelectionRevision = ctx.layout.panelSelectionRevision
   let writes = Promise.resolve()
   const language = () => document.documentElement.lang.startsWith('zh') ? 'zh-Hans' : 'en'
   const changeMode = (mode: AgentMode): void => {
-    ++navigation
     ctx.layout.selectPanel(mode === 'superagent' ? PANEL : null)
     writes = writes.then(async () => {
       await client.put('/api/v1/preferences', { lastActiveMode: mode })
@@ -93,7 +92,8 @@ export function mountSuperAgentSeat(ctx: Context, connection: HostConnection): v
     let active = true
     const unsubscribe = window.tzsShell?.onHostChanged?.(next => client.updateConnection(next))
     void client.get<{ readonly preferences: UserPreferences }>('/api/v1/preferences').then(({ preferences }) => {
-      if (active && navigation === 0 && ctx.layout.panelInfo.getSnapshot().activePanelId === null
+      if (active && ctx.layout.panelSelectionRevision === startupSelectionRevision
+        && ctx.layout.panelInfo.getSnapshot().activePanelId === null
         && (preferences.lastActiveMode ?? preferences.defaultMode) === 'superagent') ctx.layout.selectPanel(PANEL)
     }).catch((error: unknown) => { ctx.logger.warn('mode preference read failed: %s', String(error)) })
     return () => { active = false; unsubscribe?.() }

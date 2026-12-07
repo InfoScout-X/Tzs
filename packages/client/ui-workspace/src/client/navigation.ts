@@ -285,8 +285,9 @@ class UiWorkspaceService extends Service implements UiWorkspace {
    * Session's projections are reloaded before the preset is read; a Session
    * that still awaits a format migration reloads only those cached hints.
    */
-  private async restoreBlank(workspaceId: WorkspaceId, sessionId: SessionId): Promise<SessionId> {
+  private async restoreBlank(workspaceId: WorkspaceId, sessionId: SessionId, signal: AbortSignal): Promise<SessionId | undefined> {
     await this.sessions.refreshProjections(sessionId)
+    if (signal.aborted) return
     const recorded = this.sessions.list.getSnapshot().byId[sessionId]?.projectionValues?.agentPreset
     const request = { workspaceId, sessionId }
     if (typeof recorded !== 'string') return this.createNamed(request)
@@ -294,13 +295,16 @@ class UiWorkspaceService extends Service implements UiWorkspace {
       return await this.createNamed({ ...request, agentPreset: recorded })
     } catch (error: unknown) {
       const code = sessionCreateErrorOf(error)?.rpcError.code
+      if (signal.aborted) return
       if (code !== 'agent-preset/not-found' && code !== 'agent-preset/invalid') throw error
       return this.createNamed(request)
     }
   }
 
   openSession(target: SessionTarget): void {
-    this.replaceMain(target, this.lifetime.signal, 'reveal')
+    this.lifetime.signal.throwIfAborted()
+    const navigation = AbortSignal.any([this.ctx.layout.beginNavigation(), this.lifetime.signal])
+    this.replaceMain(target, navigation, 'reveal')
   }
 
   openWorkspace(
@@ -489,7 +493,8 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     let sessionId: SessionId | undefined
     if (summary !== undefined && workspace !== undefined && summary.cwd === workspace.path
       && !workspaces.archivedSessionIds.includes(summary.id)) {
-      sessionId = await this.restoreBlank(workspace.workspaceId, summary.id)
+      sessionId = await this.restoreBlank(workspace.workspaceId, summary.id, navigation)
+      if (navigation.aborted) return
     }
     let target = workspace?.workspaceId ?? recentWorkspace(workspaces.items, sessions.byId)
     if (target === undefined && workspaces.items.length === 0 && sessions.ids.length === 0) {

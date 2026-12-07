@@ -28,6 +28,8 @@ export type PanelActions = BoundActions<ReturnType<typeof createLayoutStore>>
 export interface ILayout {
   /** Selected central panel from the same root store used by `usePanelInfo`. */
   readonly panelInfo: HostObservable<PanelInfo>
+  /** Changes even when an explicit panel request selects the currently active panel again. */
+  readonly panelSelectionRevision: number
   /**
    * Select a global central panel without changing the current Session.
    * @param panelId - registered main key, or null to show the Conversation.
@@ -56,6 +58,9 @@ export interface ILayout {
 /** Cross-plugin panel-action face (ctx.layout). */
 export class LayoutController implements ILayout {
   private navigation = new AbortController()
+  private selectionRevision = 0
+
+  get panelSelectionRevision(): number { return this.selectionRevision }
 
   /**
    * @param panels - actions of the instance shared with the root entry.
@@ -73,6 +78,7 @@ export class LayoutController implements ILayout {
     if (panelId !== null && !this.hasMainPanel(panelId)) {
       throw new Error(`layout.selectPanel: main panel "${panelId}" is not registered`)
     }
+    this.selectionRevision++
     this.navigation.abort()
     this.panels.selectPanel(panelId)
   }
