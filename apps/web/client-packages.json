@@ -75,5 +75,8 @@
   "session/message-quotes",
   "api/gateway",
   "api/remote-access",
-  "typert/registry"
+  "typert/registry",
+  "agent/llm-provider-ollama",
+  "agent/llm-provider-lm-studio",
+  "agent/llm-provider-byok"
 ]

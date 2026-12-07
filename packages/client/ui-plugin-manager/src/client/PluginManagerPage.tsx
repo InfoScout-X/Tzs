@@ -460,6 +460,7 @@ function packageStatus(pkg: PackageView): PackageStatus {
 function DesktopStatus({ pkg, t }: { readonly pkg: PackageView; readonly t: Translate }): ReactNode {
   if (pkg.desktop === undefined) return null
   const state = pkg.desktop.state
+  if (state === 'external-active') return <Tag tone="neutral">{t('desktopExternalActive')}</Tag>
   if (state === 'failed' && pkg.enabled) return <Tag tone="danger">{t('statusProblem')}</Tag>
   if (state === 'unloading') return <Tag tone="warning">{t('desktopStopping')}</Tag>
   if (!pkg.enabled || state === 'disabled') return <Tag tone="neutral">{t('desktopOff')}</Tag>
@@ -614,6 +615,7 @@ function PackageCard({ pkg, t, resolveText, busy, highlighted, newer, onOpen, on
             {beta ? <Tag className={css.statusTag} tone="info">{t('statusBeta')}</Tag> : null}
             {pkg.desktop === undefined ? <StatusTag status={status} t={t} /> : <DesktopStatus pkg={pkg} t={t} />}
             {pkg.desktop !== undefined && pkg.version !== undefined ? <Tag tone="quiet">{pkg.version}</Tag> : null}
+            {pkg.desktop?.kind === 'bundled' ? <Tag tone="neutral">{t('desktopBundled')}</Tag> : null}
             {pkg.availability === 'missing' ? <Tag className={css.statusTag}>{t(pkg.installed ? 'statusMissingFiles' : 'statusNotInstalled')}</Tag> : null}
             {updateAvailable(pkg) || newer !== undefined ? <Tag className={css.statusTag} tone="info">{t('statusUpdateAvailable')}</Tag> : null}
           </>
@@ -1674,9 +1676,9 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
   const matchesDesktopSearch = (pkg: PackageView): boolean => query === '' || [
     pkg.name, packageText(pkg, resolveText).title, pkg.description ?? '',
   ].some(value => value.toLocaleLowerCase().includes(query))
-  const builtins = listed.filter(pkg => pkg.desktop?.kind === 'builtin')
+  const builtins = listed.filter(pkg => pkg.desktop?.kind === 'builtin' || pkg.desktop?.kind === 'bundled')
   const mine = listed.filter(pkg => !pkg.official && pkg.desktop?.kind !== 'builtin')
-  const official = listed.filter(pkg => pkg.official)
+  const official = listed.filter(pkg => pkg.official && pkg.desktop?.kind !== 'bundled')
   // Both lists read one order over the eligible bundles: the main list holds the always-held ones plus the held-back
   // ones the profile enabled, and the More list holds the eligible ones, so enabling a bundle from the More list pins it
   // to the main list without moving it among its neighbours there.

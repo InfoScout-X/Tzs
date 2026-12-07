@@ -1,0 +1,8 @@
+{
+  "name": "llm-provider-lm-studio",
+  "version": "0.0.0",
+  "description": "Local LM Studio discovery and streaming provider.",
+  "author": {
+    "name": "Tzs"
+  }
+}

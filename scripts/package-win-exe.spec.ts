@@ -19,6 +19,7 @@ import {
   resolveAppVersion,
   resolveLocalToolchain,
 } from './package-win-exe.ts'
+import { SHIPPED_MODEL_PLUGINS, stageModelPluginPayload } from './model-plugin-payload.ts'
 
 const cleanups: Array<() => void> = []
 
@@ -191,6 +192,12 @@ const requiredPayload = [
     (file) =>
       [`packages/util/tzs-base/${file}`, `primary-runtime/packages/util/tzs-base/${file}`] as const,
   ),
+  ...SHIPPED_MODEL_PLUGINS.flatMap(id =>
+    ['package.json', '.tzs-plugin/plugin.json', 'lib/index.js'].map(file => {
+      const path = `primary-runtime/model-plugins/${id}/${file}`
+      return [`apps/desktop/dist-runtime/${path}`, path] as const
+    }),
+  ),
 ] as const
 
 function payloadFixture(): { repoRoot: string; unpackedDir: string } {
@@ -198,10 +205,39 @@ function payloadFixture(): { repoRoot: string; unpackedDir: string } {
   for (const [source] of requiredPayload) {
     const path = join(repoRoot, source)
     mkdirSync(dirname(path), { recursive: true })
-    writeFileSync(path, source)
+    const modelPackage = /model-plugins\/([^/]+)\/(?:package\.json|\.tzs-plugin\/plugin\.json)$/u.exec(source)?.[1]
+    writeFileSync(path, modelPackage === undefined
+      ? source : JSON.stringify({ name: `@tzs/${modelPackage}`, version: '0.0.0' }))
   }
   return { repoRoot, unpackedDir: join(repoRoot, 'win-unpacked') }
 }
+
+it('stages only the named official model plug-ins, preserving their compiled chunks', () => {
+  const source = tempDir()
+  const runtime = tempDir()
+  for (const id of [...SHIPPED_MODEL_PLUGINS, 'surprise-provider']) {
+    const dir = join(source, id)
+    mkdirSync(join(dir, 'lib/chunks'), { recursive: true })
+    mkdirSync(join(dir, '.tzs-plugin'))
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: `@tzs/${id}` }))
+    writeFileSync(join(dir, '.tzs-plugin/plugin.json'), JSON.stringify({ name: `@tzs/${id}`, version: '0.0.0' }))
+    writeFileSync(join(dir, 'lib/index.js'), 'entry')
+    writeFileSync(join(dir, 'lib/chunks/model.js'), 'chunk')
+    writeFileSync(join(dir, 'lib/index.js.map'), 'not runtime')
+    writeFileSync(join(dir, 'lib/client.js'), 'browser only')
+    writeFileSync(join(dir, '.credentials.yaml'), 'do not ship')
+  }
+  stageModelPluginPayload(source, runtime)
+  for (const id of SHIPPED_MODEL_PLUGINS) {
+    const root = join(runtime, 'model-plugins', id)
+    expect(readFileSync(join(root, 'lib/chunks/model.js'), 'utf8')).toBe('chunk')
+    expect(existsSync(join(root, 'lib/index.js.map'))).toBe(false)
+    expect(existsSync(join(root, 'lib/client.js'))).toBe(false)
+    expect(existsSync(join(root, '.credentials.yaml'))).toBe(false)
+  }
+  expect(existsSync(join(runtime, 'model-plugins/surprise-provider'))).toBe(false)
+  expect(() => stageModelPluginPayload(tempDir(), runtime)).toThrow('llm-provider-ollama')
+})
 
 describe('assembleWinUnpacked', () => {
   it('copies the resources byte for byte and writes the desktop version', () => {
@@ -223,6 +259,19 @@ describe('assembleWinUnpacked', () => {
       version: '0.2.0',
       main: 'dist-electron/main.cjs',
     })
+  })
+
+  it('refuses a mismatched model manifest without replacing the previous payload', () => {
+    const { repoRoot, unpackedDir } = payloadFixture()
+    const previous = join(unpackedDir, 'previous.exe')
+    mkdirSync(unpackedDir)
+    writeFileSync(previous, 'known-good')
+    const metadata = join(repoRoot,
+      'apps/desktop/dist-runtime/primary-runtime/model-plugins/llm-workbuddy/.tzs-plugin/plugin.json')
+    writeFileSync(metadata, JSON.stringify({ name: 'custom-workbuddy', version: '0.0.0' }))
+    expect(() => assembleWinUnpacked(electronDir(), repoRoot, unpackedDir, resolveAppVersion()))
+      .toThrow('Unexpected metadata in model plugin manifest: llm-workbuddy')
+    expect(readFileSync(previous, 'utf8')).toBe('known-good')
   })
 
   it.each(requiredPayload)('fails when %s is missing', (source) => {

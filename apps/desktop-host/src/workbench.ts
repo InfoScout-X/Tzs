@@ -51,6 +51,7 @@ import type { DesktopPluginHost } from './plugin-host.ts'
 import type { ClientModuleRegistration } from './web-frontend.ts'
 
 const SETTING_PLUGIN_ENABLED = 'plugin_enabled_map'
+const EXTERNAL_WORKBUDDY_ID = 'dsh-connect-workbuddy'
 const SETTING_LOCAL_PLUGINS = 'registered_local_plugins'
 const SETTING_USER_PREFERENCES = 'tzs_user_preferences'
 const SETTING_MCP_SERVERS = 'tzs_mcp_servers'
@@ -210,7 +211,17 @@ const BUILTIN_PLUGINS: readonly BuiltinPluginDef[] = [
   },
 ]
 
+/** Installation-owned provider catalog; these rows never execute a user-selected path. */
+export interface DesktopModelPluginsPort {
+  list(): readonly PluginSummaryView[]
+  setEnabled(id: string, enabled: boolean): Promise<PluginSummaryView>
+  remove?(id: string): Promise<PluginSummaryView>
+  setExternalWorkBuddyActive?(active: boolean): Promise<void>
+}
+
 export interface DesktopWorkbench extends WorkbenchManagementPort {
+  /** Stop reconciling the external WorkBuddy client-mount deadline on Host shutdown. */
+  closePluginLifecycle(): void
   listPlugins(): readonly PluginSummaryView[]
   listSkillCatalog(query?: SkillCatalogQuery): SkillCatalogPage
   registerLocalPlugin(dirPath: string): Promise<PluginSummaryView>
@@ -234,7 +245,8 @@ export function createDesktopWorkbench(options: {
   readonly resourceRootEnv?: Readonly<Record<string, string | undefined>>
   /** Overrides the shared agents home (`~/.agents`); tests point it at a fixture. */
   readonly agentsHome?: string
-  readonly pluginHost?: DesktopPluginHost
+  readonly pluginHost?: Pick<DesktopPluginHost, 'load' | 'unload' | 'getStatus' | 'reportClientMount'>
+  readonly modelPlugins?: DesktopModelPluginsPort
   /** Credential provider used to resolve `envRefs`/`headerRefs` at connect time. */
   readonly credentials?: McpCredentialLookupPort
 }): DesktopWorkbench {
@@ -251,6 +263,88 @@ export function createDesktopWorkbench(options: {
     return Array.isArray(saved)
       ? saved.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
       : []
+  }
+
+  // WorkBuddy handoff and bundled provider toggles must not interleave. Plugin
+  // mutations also share the persisted enabled map, so queue writes together.
+  let changes: Promise<unknown> = Promise.resolve()
+  const changePlugin = <T>(operation: () => Promise<T>): Promise<T> => {
+    const next = changes.then(operation, operation)
+    changes = next
+    return next
+  }
+
+  const reservedPluginId = (id: string): boolean => {
+    const normalized = id.toLowerCase()
+    return BUILTIN_PLUGINS.some(plugin => plugin.id.toLowerCase() === normalized)
+      || options.modelPlugins?.list().some(plugin =>
+        plugin.id.toLowerCase() === normalized
+        || plugin.id.replace(/^@/u, '').replaceAll('/', '__').toLowerCase() === normalized
+        || 'tzs__' + plugin.id.toLowerCase() === normalized) === true
+  }
+
+  let workBuddyDeadline: ReturnType<typeof setTimeout> | undefined
+  let pluginLifecycleClosed = false
+  const stopWorkBuddyDeadline = (): void => {
+    clearTimeout(workBuddyDeadline)
+    workBuddyDeadline = undefined
+  }
+  const setExternalWorkBuddyActive = async (active: boolean): Promise<void> => {
+    await options.modelPlugins?.setExternalWorkBuddyActive?.(active)
+  }
+
+  const checkExternalWorkBuddy = (delay: number, remaining = 20): void => {
+    if (pluginLifecycleClosed) return
+    // Compat owns the 30 s mount deadline. Reconcile after its disposal if
+    // the Renderer never calls the client-status rollback route.
+    const deadline = setTimeout(() => {
+      void changePlugin(async () => {
+        if (pluginLifecycleClosed || workBuddyDeadline !== deadline) return
+        const status = options.pluginHost?.getStatus(EXTERNAL_WORKBUDDY_ID)
+        if (status?.state === 'client_mounting') {
+          if (remaining > 0) checkExternalWorkBuddy(250, remaining - 1)
+          else stopWorkBuddyDeadline()
+        } else {
+          stopWorkBuddyDeadline()
+          if (status?.hostLoaded !== true) await setExternalWorkBuddyActive(false)
+        }
+      }).catch(() => {
+        process.stderr.write('tzs-desktop-host: could not restore bundled WorkBuddy after external mount failure\n')
+      })
+    }, delay)
+    workBuddyDeadline = deadline
+    deadline.unref()
+  }
+
+  const loadExternalPlugin = async (entry: ResolvedPluginEntrypoints): Promise<void> => {
+    const host = options.pluginHost
+    if (host === undefined) return
+    const takesWorkBuddyRoute = entry.id === EXTERNAL_WORKBUDDY_ID && entry.hostEntryPath !== undefined
+      && options.modelPlugins?.setExternalWorkBuddyActive !== undefined
+    if (!takesWorkBuddyRoute) {
+      await host.load(entry.rootDir, { approved: true })
+      return
+    }
+    stopWorkBuddyDeadline()
+    await setExternalWorkBuddyActive(true)
+    try {
+      const result = await host.load(entry.rootDir, { approved: true })
+      if (!result.hostLoaded) await setExternalWorkBuddyActive(false)
+      else if (result.state === 'client_mounting') checkExternalWorkBuddy(30_100)
+    } catch (error) {
+      // A failure may occur before an already-mounted plugin was replaced.
+      const current = host.getStatus(entry.id)
+      if (current?.hostLoaded !== true) await setExternalWorkBuddyActive(false)
+      else if (current.state === 'client_mounting') checkExternalWorkBuddy(30_100)
+      throw error
+    }
+  }
+
+  const unloadExternalPlugin = async (id: string): Promise<void> => {
+    await options.pluginHost?.unload(id)
+    if (id !== EXTERNAL_WORKBUDDY_ID) return
+    stopWorkBuddyDeadline()
+    await setExternalWorkBuddyActive(false)
   }
 
   const discoverExternalPlugins = (): ResolvedPluginEntrypoints[] => {
@@ -274,7 +368,7 @@ export function createDesktopWorkbench(options: {
 
     for (const dir of candidateDirs) {
       const inspected = resolvePluginEntrypoints(dir)
-      if (inspected !== undefined) {
+      if (inspected !== undefined && !reservedPluginId(inspected.id)) {
         byId.set(inspected.id, inspected)
       }
     }
@@ -321,6 +415,7 @@ export function createDesktopWorkbench(options: {
       state: (enabledMap[b.id] ?? b.defaultEnabled) ? 'active' : 'disabled',
     }))
 
+    items.push(...(options.modelPlugins?.list() ?? []))
     for (const ext of discoverExternalPlugins()) {
       const enabled = enabledMap[ext.id] ?? true
       items.push(toExternalSummary(ext, enabled))
@@ -440,85 +535,108 @@ export function createDesktopWorkbench(options: {
       return buildPluginList()
     },
     async bootstrapEnabledExternalPlugins(): Promise<void> {
-      if (options.pluginHost === undefined) return
-      const enabledMap = getEnabledMap()
-      const externals = discoverExternalPlugins()
-      // Only arm the guard when a plugin can actually run: without one, a Host bug must
-      // still fail loudly instead of being filed as a plugin problem.
-      if (externals.some(ext => (enabledMap[ext.id] ?? true) && ext.hostEntryPath !== undefined)) {
-        disposePluginGuard ??= installExternalPluginProcessGuard(options.stateDir)
-      }
-      for (const ext of externals) {
-        const enabled = enabledMap[ext.id] ?? true
-        if (!enabled || ext.hostEntryPath === undefined) continue
-        try {
-          await options.pluginHost.load(ext.rootDir, { approved: true })
-        } catch (error: unknown) {
-          const message = error instanceof Error ? error.message : String(error)
-          recordPluginFailure(options.stateDir, ext.id, message)
-          process.stderr.write(`tzs-desktop-host: plugin "${ext.id}" failed on startup: ${message}\n`)
+      return changePlugin(async () => {
+        if (options.pluginHost === undefined) return
+        const enabledMap = getEnabledMap()
+        const externals = discoverExternalPlugins()
+        // Only arm the guard when a plugin can actually run: without one, a Host bug must
+        // still fail loudly instead of being filed as a plugin problem.
+        if (externals.some(ext => (enabledMap[ext.id] ?? true) && ext.hostEntryPath !== undefined)) {
+          disposePluginGuard ??= installExternalPluginProcessGuard(options.stateDir)
         }
-      }
+        for (const ext of externals) {
+          const enabled = enabledMap[ext.id] ?? true
+          if (!enabled || ext.hostEntryPath === undefined) continue
+          try {
+            await loadExternalPlugin(ext)
+          } catch (error: unknown) {
+            const message = error instanceof Error ? error.message : String(error)
+            recordPluginFailure(options.stateDir, ext.id, message)
+            process.stderr.write(`tzs-desktop-host: plugin "${ext.id}" failed on startup: ${message}\n`)
+          }
+        }
+      })
     },
     async togglePlugin(id: string, enabled: boolean): Promise<PluginSummaryView> {
-      const externals = discoverExternalPlugins()
-      const ext = externals.find((item) => item.id === id)
-      if (ext !== undefined) {
-        if (options.pluginHost !== undefined) {
-          if (enabled) {
-            disposePluginGuard ??= installExternalPluginProcessGuard(options.stateDir)
-            try {
-              await options.pluginHost.load(ext.rootDir, { approved: true })
-            } catch (error: unknown) {
-              recordPluginFailure(options.stateDir, ext.id, error instanceof Error ? error.message : String(error))
-              throw error
+      return changePlugin(async () => {
+        const modelPlugins = options.modelPlugins
+        if (modelPlugins?.list().some(item => item.id === id) === true) {
+          return await modelPlugins.setEnabled(id, enabled)
+        }
+        const externals = discoverExternalPlugins()
+        const ext = externals.find((item) => item.id === id)
+        if (ext !== undefined) {
+          if (options.pluginHost !== undefined) {
+            if (enabled) {
+              disposePluginGuard ??= installExternalPluginProcessGuard(options.stateDir)
+              try {
+                await loadExternalPlugin(ext)
+              } catch (error: unknown) {
+                recordPluginFailure(options.stateDir, ext.id, error instanceof Error ? error.message : String(error))
+                throw error
+              }
+            } else if (!enabled) {
+              await unloadExternalPlugin(id)
             }
-          } else if (!enabled) {
-            await options.pluginHost.unload(id)
           }
+          const map = getEnabledMap()
+          map[id] = enabled
+          options.runStore.setSetting(SETTING_PLUGIN_ENABLED, map)
+          return toExternalSummary(ext, enabled)
+        }
+
+        const list = buildPluginList()
+        const existing = list.find((item) => item.id === id)
+        if (existing === undefined) {
+          throw new ApiError('not-found', `Plugin "${id}" was not found`)
         }
         const map = getEnabledMap()
         map[id] = enabled
         options.runStore.setSetting(SETTING_PLUGIN_ENABLED, map)
-        return toExternalSummary(ext, enabled)
-      }
-
-      const list = buildPluginList()
-      const existing = list.find((item) => item.id === id)
-      if (existing === undefined) {
-        throw new ApiError('not-found', `Plugin "${id}" was not found`)
-      }
-      const map = getEnabledMap()
-      map[id] = enabled
-      options.runStore.setSetting(SETTING_PLUGIN_ENABLED, map)
-      return { ...existing, enabled, state: enabled ? 'active' : 'disabled' }
+        return { ...existing, enabled, state: enabled ? 'active' : 'disabled' }
+      })
+    },
+    async removeBundledPlugin(id: string): Promise<PluginSummaryView> {
+      return changePlugin(async () => {
+        const modelPlugins = options.modelPlugins
+        const bundled = modelPlugins?.list().find(item => item.id === id && item.kind === 'bundled')
+        if (bundled === undefined || modelPlugins?.remove === undefined) {
+          throw new ApiError('not-found', 'Removable bundled plugin was not found')
+        }
+        return await modelPlugins.remove(id)
+      })
     },
     async registerLocalPlugin(dirPath: string): Promise<PluginSummaryView> {
-      const inspected = resolvePluginEntrypoints(dirPath)
-      if (inspected === undefined) {
-        throw new ApiError(
-          'invalid-params',
-          `Directory does not contain a valid plugin package.json, host entry, or client.js bundle: ${dirPath}`,
-          { field: 'path' },
-        )
-      }
-      if (options.pluginHost !== undefined) {
-        disposePluginGuard ??= installExternalPluginProcessGuard(options.stateDir)
-        try {
-          await options.pluginHost.load(inspected.rootDir, { approved: true })
-        } catch (error: unknown) {
-          recordPluginFailure(options.stateDir, inspected.id, error instanceof Error ? error.message : String(error))
-          throw error
+      return changePlugin(async () => {
+        const inspected = resolvePluginEntrypoints(dirPath)
+        if (inspected === undefined) {
+          throw new ApiError(
+            'invalid-params',
+            `Directory does not contain a valid plugin package.json, host entry, or client.js bundle: ${dirPath}`,
+            { field: 'path' },
+          )
         }
-      }
-      const existingPaths = getLocalPluginPaths()
-      if (!existingPaths.some((p) => resolve(p) === inspected.rootDir)) {
-        options.runStore.setSetting(SETTING_LOCAL_PLUGINS, [...existingPaths, inspected.rootDir])
-      }
-      const map = getEnabledMap()
-      map[inspected.id] = true
-      options.runStore.setSetting(SETTING_PLUGIN_ENABLED, map)
-      return toExternalSummary(inspected, true)
+        if (reservedPluginId(inspected.id)) {
+          throw new ApiError('conflict', 'An external plugin cannot replace an installation-owned plugin ID')
+        }
+        if (options.pluginHost !== undefined) {
+          disposePluginGuard ??= installExternalPluginProcessGuard(options.stateDir)
+          try {
+            await loadExternalPlugin(inspected)
+          } catch (error: unknown) {
+            recordPluginFailure(options.stateDir, inspected.id, error instanceof Error ? error.message : String(error))
+            throw error
+          }
+        }
+        const existingPaths = getLocalPluginPaths()
+        if (!existingPaths.some((p) => resolve(p) === inspected.rootDir)) {
+          options.runStore.setSetting(SETTING_LOCAL_PLUGINS, [...existingPaths, inspected.rootDir])
+        }
+        const map = getEnabledMap()
+        map[inspected.id] = true
+        options.runStore.setSetting(SETTING_PLUGIN_ENABLED, map)
+        return toExternalSummary(inspected, true)
+      })
     },
     async reportClientPluginStatus(
       id: string,
@@ -526,19 +644,31 @@ export function createDesktopWorkbench(options: {
       error?: string,
       generation?: string,
     ): Promise<PluginSummaryView> {
-      const ext = discoverExternalPlugins().find((item) => item.id === id)
-      if (ext === undefined) {
-        throw new ApiError('not-found', `External plugin "${id}" was not found`)
-      }
-      if (options.pluginHost !== undefined) {
-        await options.pluginHost.reportClientMount(id, ok, error, generation)
-      }
-      if (!ok) {
-        const map = getEnabledMap()
-        map[id] = false
-        options.runStore.setSetting(SETTING_PLUGIN_ENABLED, map)
-      }
-      return toExternalSummary(ext, ok)
+      return changePlugin(async () => {
+        const ext = discoverExternalPlugins().find((item) => item.id === id)
+        if (ext === undefined) {
+          throw new ApiError('not-found', `External plugin "${id}" was not found`)
+        }
+        if (options.pluginHost !== undefined) {
+          const live = await options.pluginHost.reportClientMount(id, ok, error, generation)
+          if (id === EXTERNAL_WORKBUDDY_ID) {
+            stopWorkBuddyDeadline()
+            if (!live.hostLoaded) await setExternalWorkBuddyActive(false)
+          }
+        }
+        if (!ok) {
+          const map = getEnabledMap()
+          map[id] = false
+          options.runStore.setSetting(SETTING_PLUGIN_ENABLED, map)
+        }
+        return toExternalSummary(ext, ok)
+      })
+    },
+    closePluginLifecycle(): void {
+      pluginLifecycleClosed = true
+      stopWorkBuddyDeadline()
+      disposePluginGuard?.()
+      disposePluginGuard = undefined
     },
     listSkills(): readonly Readonly<Record<string, unknown>>[] {
       return loadSkillsList().map((entry) => ({ ...entry }) as Readonly<Record<string, unknown>>)

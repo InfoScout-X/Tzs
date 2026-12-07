@@ -507,7 +507,8 @@ describe('S14: desktop web-app roster', () => {
     expect(otherPackages).toHaveLength(9)
 
     const basePackages = ['api/gateway', 'api/remote-access', 'typert/registry']
-    const packagePaths = [...namedPackages, ...otherPackages, ...basePackages]
+    const modelProviders = ['agent/llm-provider-ollama', 'agent/llm-provider-lm-studio', 'agent/llm-provider-byok']
+    const packagePaths = [...namedPackages, ...otherPackages, ...basePackages, ...modelProviders]
     expect(new Set(packagePaths).size).toBe(packagePaths.length)
     const desktopPackages: unknown = JSON.parse(readFileSync(join(repo, 'apps/web/client-packages.json'), 'utf8'))
     expect(desktopPackages).toStrictEqual(packagePaths)

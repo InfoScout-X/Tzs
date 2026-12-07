@@ -39,14 +39,25 @@ export function installDesktopPluginCatalog(ctx: Context, connection: HostConnec
     return () => unsubscribe?.()
   }, 'desktop external plugin catalog connection')
   const shell = window.tzsShell
+  const changes = new EventTarget()
+  const publish = async (operation: Promise<PluginSummary>): Promise<PluginSummary> => {
+    const summary = await operation
+    changes.dispatchEvent(new Event('changed'))
+    return summary
+  }
   ctx.provide('desktopExternalPluginCatalog', {
+    subscribe(listener) {
+      changes.addEventListener('changed', listener)
+      return () => changes.removeEventListener('changed', listener)
+    },
     ...(shell?.pickDirectory === undefined ? {} : { pickDirectory: () => shell.pickDirectory() }),
     async list() {
       const { items } = await client.get<{ readonly items: readonly PluginSummary[] }>('/api/v1/plugins')
       return items
     },
-    registerLocal: path => client.post<PluginSummary>('/api/v1/plugins/register-local', { path }),
-    setEnabled: (id, enabled) => client.post<PluginSummary>('/api/v1/plugins/toggle', { id, enabled }),
+    registerLocal: path => publish(client.post<PluginSummary>('/api/v1/plugins/register-local', { path })),
+    setEnabled: (id, enabled) => publish(client.post<PluginSummary>('/api/v1/plugins/toggle', { id, enabled })),
+    removeBundled: id => publish(client.delete<PluginSummary>(`/api/v1/plugins/bundled/${encodeURIComponent(id)}`)),
   })
 }
 

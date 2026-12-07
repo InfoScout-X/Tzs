@@ -1,0 +1,8 @@
+{
+  "name": "llm-provider-ollama",
+  "version": "0.0.0",
+  "description": "Local Ollama discovery and streaming provider.",
+  "author": {
+    "name": "Tzs"
+  }
+}

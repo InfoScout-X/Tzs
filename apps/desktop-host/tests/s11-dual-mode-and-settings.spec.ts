@@ -114,7 +114,8 @@ async function createS11Harness(
   let turnCount = 0
   const fakeLlm: CodingAgentLlmPort = {
     listProviders: () => [{ id: 'workbuddy' }],
-    listModels: () => [FAKE_MODEL],
+    listModels: filter => filter?.provider === undefined || filter.provider === FAKE_MODEL.provider
+      ? [FAKE_MODEL] : [],
     resolveModel: (provider, modelId) =>
       provider === 'workbuddy' && modelId === 'hy4-preview' ? FAKE_MODEL : undefined,
     stream: (_provider, request) => {
@@ -263,6 +264,7 @@ describe('Slice S11 Dual-Mode Preferences, MCP Servers CRUD, and Golden Sample J
       permissionPreset: 'workspace-write',
     })
     expect(dc.status).toBe(201)
+    expect(dc.data).toMatchObject({ provider: FAKE_MODEL.provider, modelId: FAKE_MODEL.id })
     const sid = dc.data.sessionId
 
     const msg = await apiJson<{ accepted: true }>(

@@ -495,6 +495,15 @@ importers:
       '@tzs/llm-our-free-model':
         specifier: workspace:*
         version: link:../../packages/agent/llm-our-free-model
+      '@tzs/llm-provider-byok':
+        specifier: workspace:*
+        version: link:../../packages/agent/llm-provider-byok
+      '@tzs/llm-provider-lm-studio':
+        specifier: workspace:*
+        version: link:../../packages/agent/llm-provider-lm-studio
+      '@tzs/llm-provider-ollama':
+        specifier: workspace:*
+        version: link:../../packages/agent/llm-provider-ollama
       '@tzs/llm-providers':
         specifier: workspace:*
         version: link:../../packages/agent/llm-providers
@@ -531,6 +540,9 @@ importers:
       '@tzs/schedule':
         specifier: workspace:*
         version: link:../../packages/schedule/schedule
+      '@tzs/schemastery':
+        specifier: link:../../vendor/schemastery
+        version: link:../../vendor/schemastery
       '@tzs/session':
         specifier: workspace:*
         version: link:../../packages/session/session
@@ -1260,6 +1272,54 @@ importers:
       zod:
         specifier: ^4.6.6
         version: 4.6.6
+
+  packages/agent/llm-provider-byok:
+    dependencies:
+      '@tzs/client-ui-settings-models':
+        specifier: workspace:*
+        version: link:../../client/ui-settings-models
+      '@tzs/credentials':
+        specifier: workspace:*
+        version: link:../../credentials/credentials
+      '@tzs/llm-providers':
+        specifier: workspace:*
+        version: link:../llm-providers
+    devDependencies:
+      '@tzs/cordis':
+        specifier: workspace:~
+        version: link:../../../vendor/cordis
+
+  packages/agent/llm-provider-lm-studio:
+    dependencies:
+      '@tzs/client-ui-settings-models':
+        specifier: workspace:*
+        version: link:../../client/ui-settings-models
+      '@tzs/credentials':
+        specifier: workspace:*
+        version: link:../../credentials/credentials
+      '@tzs/llm-providers':
+        specifier: workspace:*
+        version: link:../llm-providers
+    devDependencies:
+      '@tzs/cordis':
+        specifier: workspace:~
+        version: link:../../../vendor/cordis
+
+  packages/agent/llm-provider-ollama:
+    dependencies:
+      '@tzs/client-ui-settings-models':
+        specifier: workspace:*
+        version: link:../../client/ui-settings-models
+      '@tzs/credentials':
+        specifier: workspace:*
+        version: link:../../credentials/credentials
+      '@tzs/llm-providers':
+        specifier: workspace:*
+        version: link:../llm-providers
+    devDependencies:
+      '@tzs/cordis':
+        specifier: workspace:~
+        version: link:../../../vendor/cordis
 
   packages/agent/llm-providers:
     dependencies:
@@ -4985,6 +5045,9 @@ importers:
       '@tzs/client-store':
         specifier: workspace:*
         version: link:../store
+      '@tzs/client-ui-plugin-manager':
+        specifier: workspace:*
+        version: link:../ui-plugin-manager
       '@tzs/client-ui-primitives':
         specifier: workspace:*
         version: link:../ui-primitives

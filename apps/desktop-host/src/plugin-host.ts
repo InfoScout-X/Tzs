@@ -173,6 +173,7 @@ export class DesktopPluginHost {
     private readonly stateDir: string,
     private readonly sharedLlm?: LlmService,
     private readonly sharedCredentials?: CredentialProvider,
+    private readonly modelPluginSettings?: { mount(ctx: Context): Promise<void> },
   ) {}
 
   /** Start the Host services before serving the desktop. */
@@ -563,6 +564,7 @@ export class DesktopPluginHost {
         await hostCtx.fiber.dispose()
         throw new Error('Desktop RPC services failed to activate')
       }
+      await this.modelPluginSettings?.mount(hostCtx)
       hostCtx.typert.register(validateTypertManifest('@tzs/api-remote-access', remoteAccessDescriptors))
       hostCtx.typert.register(validateTypertManifest('@tzs/api-settings-controller', settingsDescriptors))
       // The file panel's six endpoints. `handleRpc` admits an endpoint only when `typert.local`

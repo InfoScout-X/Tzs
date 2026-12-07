@@ -1,0 +1,8 @@
+{
+  "name": "llm-provider-byok",
+  "version": "0.0.0",
+  "description": "Configurable OpenAI and Anthropic protocol providers backed by sealed credentials.",
+  "author": {
+    "name": "Tzs"
+  }
+}

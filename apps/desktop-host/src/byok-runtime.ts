@@ -1,53 +1,27 @@
 // reuse-exempt: Desktop provider registration binds the Wave 1 router to Host settings and model streams.
 import { ApiError } from '@tzs/contracts'
-import { credentialRef, type CredentialProvider } from '@tzs/credentials'
+
 import { parseFailoverSettings, type FailoverSettings, type V03ManagementPort } from '@tzs/api'
 import type { LlmContentPart, LlmProviderAdapter, LlmRequest, LlmService, LlmToolCallPart } from '@tzs/llm'
 import { ByokFailoverRouter, ProviderRoutingError, type FailoverCandidate, type ProviderRoute } from '@tzs/llm-failover'
-import {
-  createLmStudioProvider, createMessagesProvider, createOllamaProvider, createOpenAICompatibleProvider,
-  ProviderError, type ByokProviderAdapter,
-} from '@tzs/llm-providers'
+import { ProviderError, type ByokProviderAdapter } from '@tzs/llm-providers'
 import type { AgentRunStore } from '@tzs/worker-runtime'
 
 const SETTINGS_KEY = 'llm.byok.failover'
-const LOCAL_PROBE_TIMEOUT_MS = 5_000
+
 const DEFAULTS: FailoverSettings = { autoFailoverEnabled: false, failoverChain: [] }
 
 export interface ByokRuntime extends NonNullable<V03ManagementPort['llm']> {
   takeFailure(sessionId: string): { readonly code: string; readonly manualCandidates: readonly ProviderRoute[] } | undefined
+  register(adapter: ByokProviderAdapter): () => void
   dispose(): void
-}
-
-export async function defaultByokAdapters(credentials: CredentialProvider): Promise<readonly ByokProviderAdapter[]> {
-  const [chat, messages] = await Promise.all([
-    credentials.resolve(credentialRef('OPENAI_API_KEY')),
-    credentials.resolve(credentialRef('ANTHROPIC_API_KEY')),
-  ])
-  const messagesUrl = process.env['TZS_MESSAGES_BASE_URL']?.trim()
-  const messagesModel = process.env['TZS_MESSAGES_MODEL']?.trim()
-  const configuredContext = Number(process.env['TZS_MESSAGES_CONTEXT_WINDOW'])
-  // A zero-sized descriptor leaves the Host context planner no input budget.
-  const messagesContextWindow = Number.isSafeInteger(configuredContext) && configuredContext > 0
-    ? configuredContext : 32_768
-  return [
-    ...(chat === undefined ? [] : [
-      createOpenAICompatibleProvider({ id: 'openai-chat', apiKey: chat.value, models: [{ id: 'gpt-4o-mini', tools: true, vision: true }] }),
-      createOpenAICompatibleProvider({ id: 'openai-responses', protocol: 'openai-responses', apiKey: chat.value, models: [{ id: 'gpt-4o-mini', tools: true, vision: true }] }),
-    ]),
-    ...(messages === undefined || !messagesUrl || !messagesModel ? [] : [
-      createMessagesProvider({ baseUrl: messagesUrl, apiKey: messages.value,
-        models: [{ id: messagesModel, tools: true, vision: true, contextWindow: messagesContextWindow }] }),
-    ]),
-    createOllamaProvider({ responseHeaderTimeoutMs: LOCAL_PROBE_TIMEOUT_MS }),
-    createLmStudioProvider({ id: 'lm-studio', responseHeaderTimeoutMs: LOCAL_PROBE_TIMEOUT_MS }),
-  ]
 }
 
 export function mountByokRuntime(
   llm: LlmService, providers: readonly ByokProviderAdapter[], store?: AgentRunStore,
 ): ByokRuntime {
-  const adapters = new Map(providers.map(adapter => [adapter.id, adapter]))
+  const adapters = new Map<string, ByokProviderAdapter>()
+  const unregisterAdapters = new Map<string, () => void>()
   const persisted = store?.getSetting<unknown>(SETTINGS_KEY)
   let active = persisted === undefined ? DEFAULTS : parseFailoverSettings(persisted)
   const healthRouters = new Map<string, ByokFailoverRouter>()
@@ -62,7 +36,10 @@ export function mountByokRuntime(
 
   let chain = candidates(active)
   const newRouter = (routes: readonly FailoverCandidate[]) =>
-    new ByokFailoverRouter({ chain: routes, autoFailoverEnabled: active.autoFailoverEnabled })
+    new ByokFailoverRouter({
+      chain: routes, autoFailoverEnabled: active.autoFailoverEnabled,
+      isActive: adapter => adapters.get(adapter.id) === adapter,
+    })
   let router = newRouter(chain)
 
   function matchingRouter(adapter: ByokProviderAdapter, modelId: string): ByokFailoverRouter {
@@ -96,7 +73,14 @@ export function mountByokRuntime(
     }
   }
 
-  const registered = providers.map(adapter => {
+  const rebuildRouter = () => {
+    chain = candidates(active)
+    router = newRouter(chain)
+    healthRouters.clear()
+  }
+
+  function register(adapter: ByokProviderAdapter): () => void {
+    if (adapters.has(adapter.id)) throw new Error('LLM provider is already registered')
     const routed: LlmProviderAdapter = {
       id: adapter.id,
       displayName: adapter.displayName,
@@ -140,8 +124,25 @@ export function mountByokRuntime(
         throw ProviderError.normalize(undefined, 'STREAM_CLOSED')
       },
     }
-    return llm.registerProvider(routed)
-  })
+    const unregister = llm.registerProvider(routed)
+    const dispose = () => {
+      if (unregisterAdapters.get(adapter.id) !== dispose) return
+      unregister()
+      unregisterAdapters.delete(adapter.id)
+      adapters.delete(adapter.id)
+      rebuildRouter()
+    }
+    adapters.set(adapter.id, adapter)
+    unregisterAdapters.set(adapter.id, dispose)
+    rebuildRouter()
+    return dispose
+  }
+  try {
+    for (const adapter of providers) register(adapter)
+  } catch (error) {
+    for (const unregister of unregisterAdapters.values()) unregister()
+    throw error
+  }
 
   function snapshot() {
     const results = new Map(router.getHealthSnapshot().map(entry => [JSON.stringify([entry.providerId, entry.modelId]), entry]))
@@ -194,6 +195,7 @@ export function mountByokRuntime(
       failures.delete(sessionId)
       return failure
     },
-    dispose() { for (const unregister of registered) unregister() },
+    register,
+    dispose() { for (const unregister of unregisterAdapters.values()) unregister() },
   }
 }

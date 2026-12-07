@@ -28,6 +28,7 @@ import {
 } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import { assertModelPluginPayload, MODEL_PLUGIN_FILES, SHIPPED_MODEL_PLUGINS } from './model-plugin-payload.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 const DESKTOP_DIR = resolve(REPO_ROOT, 'apps/desktop')
@@ -147,6 +148,9 @@ const requiredPackageFiles = [
   'apps/desktop/dist-electron/preload.cjs',
   'apps/desktop/dist-renderer/index.html',
   'apps/desktop/dist-runtime/primary-runtime/index.mjs',
+  ...SHIPPED_MODEL_PLUGINS.flatMap(id => MODEL_PLUGIN_FILES.map(
+    file => 'apps/desktop/dist-runtime/primary-runtime/model-plugins/' + id + '/' + file,
+  )),
   'apps/web/dist/index.html',
   'THIRD_PARTY_NOTICES.md',
   'presets/mcp/catalog.json',
@@ -174,6 +178,9 @@ export function assembleWinUnpacked(
   }
 
   const desktopDir = join(repoRoot, 'apps/desktop')
+  const builtRuntimeDir = join(desktopDir, 'dist-runtime/primary-runtime')
+  // Refuse incomplete or mismatched official manifests before changing the target payload directory.
+  assertModelPluginPayload(join(builtRuntimeDir, 'model-plugins'))
   const resourcesDir = join(unpackedDir, 'resources')
   rmSync(unpackedDir, { recursive: true, force: true })
   mkdirSync(unpackedDir, { recursive: true })
@@ -227,7 +234,7 @@ export function assembleWinUnpacked(
 
   // Copy standalone self-contained Host runtime (`primary-runtime/` incl. native koffi win32-x64 addon),
   // primary Route A web SPA (`resources/web-dist/`), bundled presets, third-party notices, and official icons.
-  cpSync(join(desktopDir, 'dist-runtime/primary-runtime'), join(resourcesDir, 'primary-runtime'), { recursive: true })
+  cpSync(builtRuntimeDir, join(resourcesDir, 'primary-runtime'), { recursive: true })
   cpSync(join(repoRoot, 'presets'), join(resourcesDir, 'presets'), { recursive: true })
   // The Host mounts mods and the base bundle from paths relative to its own `index.mjs`, so they
   // ride inside `primary-runtime/`: that also puts `@tzs/*` imports in reach of the runtime's

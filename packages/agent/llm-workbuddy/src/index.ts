@@ -173,3 +173,5 @@ export {
 } from './adapter.ts'
 
 export { workBuddyPlugin as default } from './adapter.ts'
+
+export { createDesktopWorkBuddyPlugin, providerPlugin } from './desktop-plugin.ts'

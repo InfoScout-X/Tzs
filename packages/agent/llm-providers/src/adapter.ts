@@ -15,6 +15,8 @@ export interface ProviderModelConfig {
   readonly tools?: boolean
   readonly vision?: boolean
   readonly reasoning?: boolean
+  readonly reasoningEfforts?: readonly CanonicalEffort[]
+  readonly defaultReasoningEffort?: CanonicalEffort
   readonly contextWindow?: number
   readonly realServingCeiling?: number
   readonly maxOutputTokens?: number
@@ -81,6 +83,10 @@ function descriptor(config: AdapterConfig, model: ProviderModelConfig): Provider
   const messages = wire === 'messages-v1'
   const local = config.local === true
   const supported = model.reasoning === true
+  const efforts = !supported ? noEffort : model.reasoningEfforts === undefined ? reasoningEfforts
+    : Object.freeze<CanonicalEffort[]>([...new Set<CanonicalEffort>(['off', ...model.reasoningEfforts])])
+  const defaultEffort = model.defaultReasoningEffort !== undefined && efforts.includes(model.defaultReasoningEffort)
+    ? model.defaultReasoningEffort : 'off'
   const ceiling = config.contextLimit === undefined ? model.realServingCeiling
     : Math.min(model.realServingCeiling ?? Infinity, config.contextLimit)
   return Object.freeze({
@@ -97,8 +103,8 @@ function descriptor(config: AdapterConfig, model: ProviderModelConfig): Provider
     isFree: local,
     wireOverheadTokens: 0,
     reasoning: Object.freeze({
-      supported, canDisable: true, efforts: supported ? reasoningEfforts : noEffort,
-      defaultEffort: 'off',
+      supported, canDisable: true, efforts,
+      defaultEffort,
       dialect: !supported ? 'none' : messages ? 'token_ladder' : wire === 'openai-responses' ? 'reasoning_object' : 'reasoning_effort',
       alwaysThinkingFactor: 1,
     }),

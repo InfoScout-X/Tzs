@@ -1,5 +1,5 @@
 // 复用形态: F2 | 来源: packages/client/ui-settings-models/src/client/slot-contract.ts:29
-import React, { useCallback, useEffect, useId, useState } from 'react'
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Button, IconBranchOutlineRegular, Modal, SegmentedControl, Tooltip } from '@tzs/client-ui-primitives'
 import type { Context } from '@tzs/cordis'
 import type {} from '../../../../packages/client/ui-settings-models/src/client/slot-contract.ts'
@@ -8,7 +8,9 @@ import type {} from '../../../../packages/api/session-controller/src/client/inde
 import type { TurnTailOwnerProps } from '../../../../packages/client/ui-chat/src/client/contract/slots.ts'
 import type {} from '../../../../packages/client/ui-sidebar/src/client/contract/slots.ts'
 import type {} from '../../../../packages/client/ui-workspace/src/client/contract/slots.ts'
-import { TzsHostClient, type HostConnection, type LlmCatalogModel } from '../api/host-client.ts'
+import { TzsHostClient, type HostConnection, type LlmCatalogModel, type PluginSummary } from '../api/host-client.ts'
+import { ModelPluginAccounts } from './model-plugin-accounts.tsx'
+import type {} from '../../../../packages/client/ui-plugin-manager/src/client/index.ts'
 import type { Checkpoint } from '../api/wave2.ts'
 import { getPrimitiveLabels } from '../components/primitive-labels.ts'
 import { CheckpointControls, useCheckpoints } from '../views/CheckpointControls.tsx'
@@ -89,12 +91,50 @@ export function mountWave2Seats(ctx: Context, connection: HostConnection): void 
   }))
   ctx.slots.inject('settings.models.footer', () => ctx.slots.register({ name: 'settings.models.footer', id: 'tzs.wave2.models' }, function ModelsSeat() {
     const [models, setModels] = useState<readonly LlmCatalogModel[]>([])
+    const [plugins, setPlugins] = useState<readonly PluginSummary[]>([])
+    const modelRequest = useRef(0)
+    const pluginRequest = useRef(0)
     const refresh = useCallback(() => {
+      const current = ++modelRequest.current
       void client.get<{ readonly models?: readonly LlmCatalogModel[]; readonly items?: readonly LlmCatalogModel[] }>('/api/v1/llm/models')
-        .then(result => setModels(result.models ?? result.items ?? []), () => undefined)
+        .then(result => {
+          if (current === modelRequest.current) setModels(result.models ?? result.items ?? [])
+        }, () => {
+          if (current === modelRequest.current) setModels([])
+        })
     }, [])
-    useEffect(refresh, [refresh])
-    return <FailoverSettings api={client.wave2} models={models} zh={language()} onCatalogChanged={refresh} />
+    const refreshPlugins = useCallback(() => {
+      const current = ++pluginRequest.current
+      void client.get<{ readonly items: readonly PluginSummary[] }>('/api/v1/plugins').then(result => {
+        if (current === pluginRequest.current) setPlugins(result.items)
+      }, () => {
+        if (current === pluginRequest.current) setPlugins([])
+      })
+    }, [])
+    useEffect(() => {
+      const refreshAll = (): void => { refresh(); refreshPlugins() }
+      const reset = (): void => {
+        setModels([])
+        setPlugins([])
+        refreshAll()
+      }
+      refreshAll()
+      const disposers = [
+        ctx.remote.$on('llm/adapters-updated', refreshAll),
+        ctx.remote.$on('llm/models-updated', refresh),
+        ctx.get('desktopExternalPluginCatalog')?.subscribe?.(refreshAll),
+        ctx.on('connection/reset', reset),
+      ]
+      return () => {
+        modelRequest.current += 1
+        pluginRequest.current += 1
+        for (const dispose of disposers) dispose?.()
+      }
+    }, [refresh, refreshPlugins])
+    return <>
+      <ModelPluginAccounts client={client} plugins={plugins} zh={language()} onCatalogChanged={refresh} />
+      <FailoverSettings api={client.wave2} models={models} zh={language()} onCatalogChanged={refresh} />
+    </>
   }))
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section', id: 'tzs.wave2.memory', order: 59,

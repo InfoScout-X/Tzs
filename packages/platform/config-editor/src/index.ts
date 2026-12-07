@@ -18,6 +18,18 @@ declare module '@tzs/cordis' {
   }
 }
 
+// A settings-only Host plugin can validate and hot-apply its own config through
+// the same persistence/revision path as ordinary adopted plugin fibers.
+interface AdoptedConfigHooks {
+  validate(config: Record<string, unknown>): void
+  apply(config: Record<string, unknown>): Promise<void>
+}
+
+/** Read settings of an adopted plugin before its Host starts. */
+export function readExternalPluginConfig(profileDir: string, id: string): Promise<Record<string, unknown> | undefined> {
+  return new ExternalPluginSettings(profileDir).read(id)
+}
+
 function flatten(rows: EntryOptions[]): EntryOptions[] {
   return rows.flatMap(row => [row, ...row.group && Array.isArray(row.config) ? flatten(row.config as EntryOptions[]) : []])
 }
@@ -32,6 +44,7 @@ export class ConfigEditor extends Service {
 
   /** Settings rows for plugins mounted outside the profile Loader tree. */
   private readonly externalEntries: Entry[] = []
+  private readonly externalHooks = new WeakMap<Entry, AdoptedConfigHooks>()
 
   /** Profile-scoped storage for those rows; they can never be composed into the patch. */
   private externalStore: ExternalPluginSettings | undefined
@@ -42,9 +55,12 @@ export class ConfigEditor extends Service {
 
   /** Register an externally mounted plugin fiber as an addressable settings row.
    * @param entry Loader-shaped view of the fiber, keyed by the plugin id it answers as.
+   * @param hooks Optional strict validation and transactional live application.
    */
-  adopt(entry: Entry): void {
-    if (!this.externalEntries.some(row => row.options.id === entry.options.id)) this.externalEntries.push(entry)
+  adopt(entry: Entry, hooks?: AdoptedConfigHooks): void {
+    if (this.externalEntries.some(row => row.options.id === entry.options.id)) return
+    this.externalEntries.push(entry)
+    if (hooks !== undefined) this.externalHooks.set(entry, hooks)
   }
 
   /** Stored config of an external plugin, for boot-time resolution.
@@ -93,7 +109,7 @@ export class ConfigEditor extends Service {
           : structuredClone((composed.get(entry.options.id)?.config ?? {}) as Record<string, unknown>),
       override: structuredClone((loaded.patches.findLast(
         row => row.id === entry.options.id && row.config !== undefined,
-      )?.config ?? {}) as Record<string, unknown>),
+      )?.config ?? (this.externalEntries.includes(entry) ? entry.options.config : undefined) ?? {}) as Record<string, unknown>),
     }))
   }
 
@@ -194,11 +210,13 @@ export class ConfigEditor extends Service {
     if (fiber === undefined || fiber.state !== FiberState.ACTIVE) {
       throw new Error(`Configuration plugin "${entry.options.id}" is no longer active`)
     }
+    const hooks = this.externalHooks.get(entry)
     const stored = await this.externalSettings.update(entry.options.id, (current) => {
       const next = change(current, {})
+      hooks?.validate(next)
       fiber.resolveConfig(next)
       return next
-    })
+    }, hooks === undefined ? undefined : next => hooks.apply(next))
     ;(entry.options as { config?: Record<string, unknown> }).config = stored
     commitVolatileConfig(fiber.effectiveConfig, fiber.resolveConfig(stored))
   }

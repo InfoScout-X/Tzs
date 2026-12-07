@@ -7,7 +7,7 @@
  * The image check supplies only the packaged native dependencies after the zero-module smoke.
  */
 
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -22,8 +22,16 @@ const ELECTRON_EXE = process.env['TZS_ELECTRON_PATH'] === undefined
   : join(process.env['TZS_ELECTRON_PATH'], 'electron.exe')
 
 const tempDirs: string[] = []
+const children: ChildProcess[] = []
 
-afterEach(() => {
+afterEach(async () => {
+  for (const child of children.splice(0)) {
+    if (child.exitCode !== null || child.signalCode !== null) continue
+    await new Promise<void>(resolve => {
+      child.once('exit', () => resolve())
+      child.kill()
+    })
+  }
   for (const dir of tempDirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   }
@@ -98,15 +106,25 @@ describe('Packaged Electron Host standalone smoke', () => {
       }
       return { id: manifest.name, inject: [...manifest.tzs?.client?.inject ?? []].sort() }
     })
-    expect(expectedModules).toHaveLength(77) // §13 S14 and appendix A require 74 packages and three RPC foundations.
-    expect(new Set(expectedModules.map(row => row.id)).size).toBe(77)
+    const providerModules = ['@tzs/llm-provider-byok', '@tzs/llm-provider-lm-studio', '@tzs/llm-provider-ollama']
+    const ids = expectedModules.map(row => row.id)
+    // Keep the original S14 roster count; require exactly the three new
+    // provider client halves alongside it and reject duplicate module IDs.
+    expect(ids.filter(id => !providerModules.includes(id))).toHaveLength(77)
+    expect(ids.filter(id => providerModules.includes(id)).sort()).toEqual(providerModules)
+    expect(new Set(ids).size).toBe(77 + providerModules.length)
     const runner = ELECTRON_EXE !== undefined && existsSync(ELECTRON_EXE) ? ELECTRON_EXE : process.execPath
-    const isolatedDir = mkdtempSync(join(tmpdir(), 'tzs-isolated-host-'))
-    const stateDir = join(isolatedDir, 'state')
-    tempDirs.push(isolatedDir)
+    const tempRoot = mkdtempSync(join(tmpdir(), 'tzs-isolated-host-'))
+    tempDirs.push(tempRoot)
+    const isolatedDir = join(tempRoot, 'primary-runtime')
+    const stateDir = join(tempRoot, 'state')
+    mkdirSync(isolatedDir)
 
     const isolatedEntry = join(isolatedDir, 'index.mjs')
     copyFileSync(BUNDLED_HOST, isolatedEntry)
+    // The official provider payload is an installation asset, not a
+    // node_modules dependency. Recreate that sibling directory in isolation.
+    cpSync(join(dirname(BUNDLED_HOST), 'model-plugins'), join(isolatedDir, 'model-plugins'), { recursive: true })
 
     const secret = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
     const child = spawn(
@@ -125,6 +143,7 @@ describe('Packaged Electron Host standalone smoke', () => {
       },
     )
 
+    children.push(child)
     const stderrChunks: string[] = []
     child.stderr?.on('data', (chunk: Buffer) => {
       stderrChunks.push(chunk.toString('utf8'))
@@ -289,7 +308,7 @@ describe('Packaged Electron Host standalone smoke', () => {
     expect(uploadResult).toMatchObject({ ok: true, value: {
       receiptId: expect.stringMatching(/^[0-9a-f-]{36}$/u), image: { name: 'packaged.png', width: 128, height: 128 },
     } })
-    // Booting a 6 MiB bundle, then fetching 77 client bundles plus every batch, takes ~24 s on a
+    // Booting a 6 MiB bundle, then fetching the full client graph plus every batch, takes ~24 s on a
     // development machine. A shared 2-core CI runner needs several times that, and the case proves
     // the packaged host serves its module graph, not that it does so inside 30 s.
   }, 180_000)

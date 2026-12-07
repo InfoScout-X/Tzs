@@ -21,7 +21,7 @@
  * post-apply reload.
  */
 
-import { useId, useState } from 'react'
+import { Fragment, useId, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Button, IconPlusOutlineRegular, Modal, SegmentedControl } from '@tzs/client-ui-primitives'
 import type { InjectFace, PropsRenderSlots } from '@tzs/client-ui-slots'
@@ -49,6 +49,8 @@ export interface ModelsSectionInjected {
   operations: ModelsOperations
   /** Settings schema and immutable path callbacks. */
   schema: SettingsSchemaOperations
+  /** Opens the plugin manager if it is available for this peer. */
+  openPlugins?: () => boolean
   /** Section copy. */
   t: (key: keyof typeof en) => string
 }
@@ -60,7 +62,7 @@ export interface ModelsSectionInjected {
 type AddMode = 'catalog' | 'custom'
 
 /** The child slots this section declares and dispatches (see ./slot-contract.ts). */
-type ModelsChildSlots = 'settings.models.provider-card' | 'settings.models.footer'
+type ModelsChildSlots = 'settings.models.provider-card' | 'settings.models.footer' | 'settings.models.plugin-config'
 
 /** The child-slot dispatch function the renderer binds for the section. */
 type ModelsRenderSlot = PropsRenderSlots<ModelsChildSlots>['renderSlot']
@@ -73,6 +75,7 @@ type ModelsRenderSlot = PropsRenderSlots<ModelsChildSlots>['renderSlot']
  * direct render that forgets it fails to compile instead of mounting nothing.
  */
 export type ModelsSectionProps = Partial<InjectFace<ModelsSectionInjected>> & PropsRenderSlots<ModelsChildSlots>
+  & { close?: () => void }
 
 type ModelsSectionFace = InjectFace<ModelsSectionInjected>
 
@@ -236,16 +239,22 @@ export function providerCopy(template: string, target: ProviderIdentity): string
  * @returns the section, or null while the shell has not injected yet.
  */
 export function ModelsSection(props: ModelsSectionProps): ReactNode {
-  const { controller, useSnapshot, operations, schema, t, renderSlot } = props
+  const { controller, useSnapshot, operations, schema, t, renderSlot, openPlugins, close } = props
   if (
     controller === undefined || useSnapshot === undefined || operations === undefined
     || schema === undefined || t === undefined
   ) return null
-  return <Loaded injected={{ controller, useSnapshot, operations, schema, t }} renderSlot={renderSlot} />
+  return <Loaded injected={{ controller, useSnapshot, operations, schema, t,
+    ...(openPlugins === undefined ? {} : { openPlugins: () => {
+      const opened = openPlugins()
+      if (opened) close?.()
+      return opened
+    } }),
+  }} renderSlot={renderSlot} />
 }
 
 function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderSlot: ModelsRenderSlot }): ReactNode {
-  const { controller, operations, schema, t } = injected
+  const { controller, operations, schema, t, openPlugins } = injected
   const snapshot = injected.useSnapshot(value => value)
   const state = { ...snapshot, rows: snapshot.rows.map(row => row.entry.provider === 'deepseek-account'
     ? { ...row, entry: { ...row.entry, displayName: t('deepSeekAccount') } } : row) }
@@ -365,12 +374,17 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
   // One fact decides both first-run postures on this page and the onboarding
   // step: whether the user already has a provider to talk to.
   const anyUsable = state.rows.some(providerUsable)
-  const configured = state.rows.filter(row => row.configured)
-  const runtimeProviders = state.rows.filter(row => row.entry.active && row.entry.settingsNs === '')
-  const configurable = state.rows.filter(row => state.namespaces.has(row.entry.settingsNs))
+  const isPluginNamespace = (namespace: string): boolean => namespace.startsWith('llm-provider-')
+  const configured = state.rows.filter(row => row.configured && !isPluginNamespace(row.entry.settingsNs))
+  const enabledPluginNamespaces = new Set(state.rows
+    .filter(({ entry }) => isPluginNamespace(entry.settingsNs) && entry.provider === entry.settingsNs)
+    .map(({ entry }) => entry.settingsNs))
+  const pluginNamespaces = [...state.namespaces.values()].filter(namespace => enabledPluginNamespaces.has(namespace.ns))
+  const activeProviders = state.rows.filter(row => row.entry.active && !state.namespaces.has(row.entry.settingsNs))
+  const configurable = state.rows.filter(row => state.namespaces.has(row.entry.settingsNs) && !isPluginNamespace(row.entry.settingsNs))
   const addable: AddableRow[] = state.rows.flatMap((row) => {
     const namespace = state.namespaces.get(row.entry.settingsNs)
-    return namespace === undefined || row.configured ? [] : [{ row, namespace }]
+    return namespace === undefined || row.configured || isPluginNamespace(row.entry.settingsNs) ? [] : [{ row, namespace }]
   })
   // Hand-declared routes live in the pi-ai namespace, which is also the only
   // one whose schema names the protocols one may speak; without it mounted
@@ -415,7 +429,7 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
     <div className={styles['section']}>
       <div className={styles['sectionHeader']}>
         <h2 className={styles['title']}>{t('title')}</h2>
-        <p className={styles['intro']}>{t(runtimeProviders.length > 0 && configurable.length === 0 ? 'runtimeIntro' : 'intro')}</p>
+        <p className={styles['intro']}>{t('intro')}</p>
       </div>
       {!state.writable && state.status === 'ready' ? <p className={styles['notice']}>{t('readOnly')}</p> : null}
       {savedIdentity === undefined
@@ -425,15 +439,29 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
             {providerCopy(t('savedProvider'), savedIdentity)}
           </p>
         )}
+      {activeProviders.length === 0 && pluginNamespaces.length === 0 && !catalogOffered && !customOffered ? (
+        <div className={styles['rowCard']}>
+          <p className={styles['notice']}>{t('noEnabledProviders')}</p>
+          {openPlugins === undefined ? null : (
+            <button type="button" className={styles['secondaryButton']} onClick={openPlugins}>
+              {t('openPluginManager')}
+            </button>
+          )}
+        </div>
+      ) : null}
       <ul className={styles['rows']}>
-        {runtimeProviders.map(({ entry }) => (
+        {activeProviders.map(({ entry }) => (
           <li key={entry.provider} className={styles['rowCard']}>
             <div className={styles['rowHead']}>
               <span className={styles['rowIdentity']}>
                 <span className={styles['rowName']}>{entry.displayName}</span>
-                <span className={styles['rowTag']}>{t('runtimeProvider')}</span>
               </span>
             </div>
+            {entry.settingsNs === '' ? null : renderSlot(
+              'settings.models.provider-card',
+              { provider: entry, configured: true, keyConfigured: false },
+              { entryKey: entry.settingsNs },
+            )}
           </li>
         ))}
         {configured.map((row) => {
@@ -730,6 +758,13 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
             )
             : null}
       </div>
+      {pluginNamespaces.map(namespace => (
+        <Fragment key={namespace.ns}>
+          {renderSlot('settings.models.plugin-config', {
+            namespace, operations, reload: () => controller.load(), writable: state.writable && state.status === 'ready', t,
+          }, { entryKey: namespace.ns })}
+        </Fragment>
+      ))}
       {renderSlot('settings.models.footer', {})}
       <Modal
         open={deleteTarget !== undefined}

@@ -1,0 +1,8 @@
+{
+  "name": "@tzs/llm-workbuddy",
+  "version": "0.0.0",
+  "description": "WorkBuddy CN and Global model provider.",
+  "author": {
+    "name": "Tzs"
+  }
+}

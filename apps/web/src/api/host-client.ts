@@ -169,8 +169,10 @@ export interface PluginSummary {
   readonly name: string
   readonly version: string
   readonly description: string
-  readonly kind: 'builtin' | 'external'
+  readonly kind: 'builtin' | 'bundled' | 'external'
   readonly enabled: boolean
+  readonly installed?: boolean | undefined
+  readonly settingsNamespace?: string | undefined
   readonly hasClientUi: boolean
   readonly clientUrl?: string | undefined
   readonly sourcePath?: string | undefined

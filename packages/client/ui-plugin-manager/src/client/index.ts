@@ -45,6 +45,8 @@ declare module '@tzs/cordis' {
       list(): Promise<readonly DesktopPluginSummary[]>
       registerLocal(path: string): Promise<DesktopPluginSummary>
       setEnabled(id: string, enabled: boolean): Promise<DesktopPluginSummary>
+      removeBundled?(id: string): Promise<DesktopPluginSummary>
+      subscribe?(listener: () => void): () => void
     }
 
     /** Read-only management activity, independent of the visible Plugins page. */

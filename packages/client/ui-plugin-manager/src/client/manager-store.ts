@@ -416,7 +416,9 @@ export interface PluginManagerState {
 export interface DesktopPluginSummary {
   readonly id: string
   readonly name: string
-  readonly kind: 'builtin' | 'external'
+  readonly kind: 'builtin' | 'bundled' | 'external'
+  readonly installed?: boolean | undefined
+  readonly settingsNamespace?: string | undefined
   readonly version: string
   readonly description: string
   readonly enabled: boolean
@@ -921,6 +923,13 @@ export class PluginManagerController {
       uninstall: (packageName) => {
         this.pendingConfirm = () => this.run(packageName, { packageName, action: 'uninstall' }, async () => {
           this.ctx.get('productAnalytics')?.track('confirm_uninstall_plugin', { plugin_name: packageName })
+          const desktop = this.ctx.get('desktopExternalPluginCatalog')
+          if (desktop?.removeBundled !== undefined && this.getSnapshot().packages.some(item =>
+            item.name === packageName && item.desktop?.kind === 'bundled'
+          )) {
+            await desktop.removeBundled(packageName)
+            return
+          }
           this.applied(await this.ctx.remote.pluginManager.removeBundle(packageName), packageName)
         })
         this.patch({ confirm: { action: 'uninstall', packageName } })
@@ -1189,8 +1198,10 @@ export class PluginManagerController {
                 ...packageView({
                   name: entry.id, version: entry.version, description: entry.description,
                   meta: { title: entry.name || entry.id, description: entry.description },
-                  installed: true, enabled: entry.enabled, availability: entry.kind === 'builtin' ? 'installation' : 'profile',
-                  official: false, optional: false, removable: false, rows: [], overrides: [],
+                  installed: entry.installed !== false, enabled: entry.enabled,
+                  availability: entry.installed === false ? 'missing' : entry.kind === 'external' ? 'profile' : 'installation',
+                  official: entry.kind === 'bundled', optional: entry.kind === 'bundled',
+                  removable: entry.kind === 'bundled' && entry.installed !== false, rows: [], overrides: [],
                   // Unloading can retain the previous error; a stopped plugin must remain restartable.
                   ...entry.enabled && entry.lastError ? { error: { code: 'operation-error', diagnostic: entry.lastError } } : {},
                 }, []),

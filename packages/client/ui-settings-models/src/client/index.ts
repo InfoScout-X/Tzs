@@ -15,6 +15,7 @@ import type {} from '@tzs/client-ui-settings/client'
 // Type-only: pulls the locale plugin's Context merge (ctx.locale).
 import type {} from '@tzs/client-locale/client'
 import type {} from '@tzs/client-ui-renderer/client'
+import type {} from '@tzs/client-ui-plugin-manager/client'
 // Type-only: pulls the ctx.remote merge and the forwarded-event key face
 // (settings/credentials invalidations ride the allowlist) into this program.
 import type {} from '@tzs/api-remotes/client'
@@ -33,7 +34,8 @@ import { WELCOME_NOTICE_SETTINGS_NAMESPACE } from '../onboarding-copy.ts'
 import type { ModelsConfig } from '../types.ts'
 
 export type { ModelsSectionInjected, ModelsSectionProps } from './ModelsSection.tsx'
-export type { ModelsFooterOwnerProps, ProviderCardExtrasOwnerProps } from './slot-contract.ts'
+export { mountByokModelPluginCard, mountLocalModelPluginCard } from './ModelPluginCards.tsx'
+export type { ModelPluginCardOwnerProps, ModelsFooterOwnerProps, ProviderCardExtrasOwnerProps } from './slot-contract.ts'
 export type { ModelsKey } from './locales.ts'
 
 declare module '@tzs/client-ui-slots' {
@@ -103,6 +105,12 @@ export function apply(ctx: ClientContext, config: SyncedConfig<ModelsConfig>): v
     hooks: { snapshot: controller.store },
     operations,
     schema,
+    openPlugins: () => {
+      const navigation = ctx.get('pluginNavigation')
+      if (navigation === undefined) return false
+      navigation.openList()
+      return true
+    },
     t,
   })
   const deepSeekOnboardingInjected = (): DeepSeekOnboardingInjected => ({
@@ -147,6 +155,7 @@ export function apply(ctx: ClientContext, config: SyncedConfig<ModelsConfig>): v
     label: () => t('nav'),
     inject: injected,
     children: {
+      'settings.models.plugin-config': { kind: 'keyed', scope: 'root' },
       'settings.models.provider-card': { kind: 'keyed', scope: 'root' },
       'settings.models.footer': { kind: 'list', scope: 'root' },
     },
