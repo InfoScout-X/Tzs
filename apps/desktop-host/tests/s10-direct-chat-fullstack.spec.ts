@@ -1549,6 +1549,97 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
     }
   })
 
+  it('rediscovers a forked local model after cold start without falling back to a cloud model', async () => {
+    const harness = await makeHarness(async function* () { yield { type: 'finish', finishReason: 'stop' } })
+    cleanups.push(harness.cleanup)
+    await harness.directChat.dispose()
+    const local = { ...FAKE_MODEL, provider: 'ollama', id: 's10-local-model', displayName: 's10-local-model' }
+    const routes: string[] = []
+    let visible = true
+    let online = true
+    let probes = 0
+    const llm: CodingAgentLlmPort = {
+      listProviders: () => [{ id: FAKE_MODEL.provider }, { id: local.provider }],
+      listModels: filter => [FAKE_MODEL, ...(visible ? [local] : [])]
+        .filter(model => filter?.provider === undefined || filter.provider === model.provider),
+      resolveModel: (provider, model) => [FAKE_MODEL, ...(visible ? [local] : [])]
+        .find(row => row.provider === provider && row.id === model),
+      async *stream(provider, request) {
+        routes.push(provider + ':' + request.model)
+        yield { type: 'text-delta', text: 'local answer' }
+        yield { type: 'finish', finishReason: 'stop' }
+      },
+    }
+    const open = () => new DirectChatService({
+      stateDir: harness.stateDir, spillDir: join(harness.tmpDir, 'spill'), runStore: harness.runStore, llm,
+      byok: {
+        takeFailure: () => undefined,
+        probe: async provider => {
+          expect(provider).toBe('ollama')
+          probes++
+          visible = online
+        },
+      },
+    })
+    const signal = AbortSignal.timeout(18_000)
+    const addressFor = (sessionId: string) => ({ kind: 'session' as const, sessionId: SessionId(sessionId) })
+    const submit = (direct: DirectChatService, sessionId: string, requestId: string) => {
+      const request: SessionPromptRequest = {
+        sessionId: SessionId(sessionId), requestId: requestId as SessionPromptRequest['requestId'],
+        mode: 'queue', content: [{ type: 'text', text: 'Continue on the bound local model.' }],
+      }
+      return direct.rpcPrompt(request, sessionPromptSource(request, undefined), signal)
+    }
+    let direct = open()
+    try {
+      const { sessionId } = await direct.port.createSession({
+        workspaceDir: harness.workspaceDir, provider: local.provider, modelId: local.id,
+      })
+      await submit(direct, sessionId, 'local-parent')
+      await direct.waitRpcSession({ sessionId: SessionId(sessionId) }, signal)
+      const parent = await direct.rpcEvents({ address: addressFor(sessionId) }, signal)
+      const cut = parent.records.find(row => row.event.type === 'assistant/message')?.event.seq
+      if (cut === undefined) throw new Error('No assistant message to fork from')
+      const child = await direct.rpcFork({ sessionId: SessionId(sessionId), atSeq: cut, clientRequestId: 'cold-local-fork' })
+      await direct.dispose()
+      visible = false
+      direct = open()
+      const address = addressFor(child.sessionId)
+      const follow = direct.rpcFollow({ address, activate: true }, signal)[Symbol.asyncIterator]()
+      try {
+        await expect(follow.next()).resolves.toMatchObject({ done: false })
+        await pollUntil(
+          async () => direct.listSessionMetadata(signal).some(row => row.sessionId === child.sessionId && row.agentAvailable),
+          ready => ready,
+          5_000,
+        ).catch(async () => {
+          const journal = await direct.rpcEvents({ address }, signal)
+          throw new Error(JSON.stringify({ probes, visible, last: journal.records.slice(-4) }))
+        })
+        const restarted = await direct.rpcEvents({ address }, signal)
+        expect(probes).toBeGreaterThan(0)
+        // A matching recorded selection may be deduplicated; what must never appear is a cloud route.
+        expect(restarted.records.some(row => row.event.seq > cut && row.event.type === 'model/selection' &&
+          (row.event.data.provider !== 'ollama' || row.event.data.model !== local.id))).toBe(false)
+        await submit(direct, child.sessionId, 'local-child-after-restart')
+        await direct.waitRpcSession({ sessionId: child.sessionId }, signal)
+        expect(routes).toEqual(['ollama:' + local.id, 'ollama:' + local.id])
+        expect((await direct.rpcFork({ sessionId: SessionId(sessionId), atSeq: cut, clientRequestId: 'cold-local-fork' })).sessionId)
+          .toBe(child.sessionId)
+      } finally {
+        await follow.return?.()
+      }
+      await direct.dispose()
+      visible = false
+      online = false
+      direct = open()
+      await expect(submit(direct, child.sessionId, 'local-offline')).rejects.toMatchObject({ code: 'session/model-unavailable' })
+      expect(routes).toHaveLength(2)
+    } finally {
+      await direct.dispose()
+    }
+  }, 25_000)
+
   it('shares Direct Chat Agent activation between a follow opening and the first turn', async () => {
     const harness = await makeHarness(async function* () {
       yield { type: 'text-delta', text: 'activated once' }

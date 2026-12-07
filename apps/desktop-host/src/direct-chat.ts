@@ -142,6 +142,7 @@ import {
   WorkspaceGuard,
   buildSanitizedChildEnv,
   killProcessTree,
+  resolveExactModel,
   resolvePreferredModel,
   type AgentRunStore,
   type CodingAgentLlmPort,
@@ -452,7 +453,7 @@ export interface DirectChatServiceOptions {
   readonly defaultPermissionPreset?: () => PermissionPreset
   readonly approvalTimeoutMs?: number
   readonly checkpoints?: TurnCheckpointRecorder
-  readonly byok?: Pick<ByokRuntime, 'takeFailure'>
+  readonly byok?: Pick<ByokRuntime, 'takeFailure'> & Partial<Pick<ByokRuntime, 'probe'>>
   readonly taint?: TaintRuntime
   readonly cua?: CuaRuntime
   /**
@@ -1685,20 +1686,23 @@ export class DirectChatService {
     try { this.persistSessions() } catch { runtime.logger.warn('Direct Chat recovered fork index could not be finalized') }
   }
 
+  private async resolveBoundModel(
+    llm: CodingAgentLlmPort, provider: string, modelId: string,
+  ): Promise<ReturnType<typeof resolvePreferredModel>> {
+    const binding = { provider, modelId }
+    if (provider !== 'ollama' && provider !== 'lm-studio') return resolvePreferredModel(llm, binding)
+    const exact = resolveExactModel(llm, binding)
+    if (exact !== undefined) return exact
+    // Local adapter model lists start empty on Host restart. Discover only the
+    // bound local provider, and do not silently turn a local session into a cloud session.
+    await this.options.byok?.probe?.(provider).catch(() => undefined)
+    return resolveExactModel(llm, binding)
+  }
+
   async rpcPrompt(request: SessionPromptRequest, source: MessageSource, signal: AbortSignal): Promise<SessionPromptValue> {
     const address = { kind: 'session', sessionId: request.sessionId } as const
     const scope = await this.rpcHistoryScope(address, signal)
     const { runtime, owner: live, signal: scopedSignal } = scope
-    const agent = await this.resolveOwnedRpcAgent(scope)
-    scopedSignal.throwIfAborted()
-    this.syncProviders(runtime)
-    if (agent.status === 'idle' && this.options.llm !== undefined) {
-      const selected = resolvePreferredModel(this.options.llm, live.record)
-      if (selected !== undefined) {
-        this.ensureProviderRegistered(runtime, selected.provider)
-        this.selectTurnModel(agent, live.record, selected.provider, selected.model.id)
-      }
-    }
     // The shipped composer sends ordinary text through session/prompt; a state
     // command must not reach the model, so it takes the same persisted path as
     // the Direct Chat REST entry and reuses requestId as its idempotency key.
@@ -1708,6 +1712,21 @@ export class DirectChatService {
       await this.runGoalPlanTodoCommand(live, stateCommand, String(request.requestId))
       await runtime.sessionPersistence.flush()
       return { accepted: true }
+    }
+    const { provider, modelId } = live.record
+    const llm = this.options.llm
+    const selected = llm === undefined ? undefined : await this.resolveBoundModel(llm, provider, modelId)
+    scopedSignal.throwIfAborted()
+    if (llm !== undefined && selected === undefined && (provider === 'ollama' || provider === 'lm-studio')) {
+      throw new RemoteError('session/model-unavailable', 'The bound local model is unavailable', { provider, model: modelId })
+    }
+    const agent = await this.resolveOwnedRpcAgent(scope)
+    scopedSignal.throwIfAborted()
+    this.syncProviders(runtime)
+    if (agent.status === 'idle' && selected !== undefined
+        && live.record.provider === provider && live.record.modelId === modelId) {
+      this.ensureProviderRegistered(runtime, selected.provider)
+      this.selectTurnModel(agent, live.record, selected.provider, selected.model.id)
     }
     const commands = this.sessionCommands
     if (commands === undefined) throw new Error('Direct Chat Session commands are unavailable')
@@ -1816,7 +1835,9 @@ export class DirectChatService {
     if (llm === undefined || this.disposed || live.deleting || signal.aborted) return
     try {
       const { provider, modelId } = live.record
-      const selection = resolvePreferredModel(llm, { provider, modelId })
+      const selection = await this.resolveBoundModel(llm, provider, modelId)
+      signal.throwIfAborted()
+      if (live.record.provider !== provider || live.record.modelId !== modelId) return
       if (selection === undefined) return
       this.syncProviders(runtime)
       this.ensureProviderRegistered(runtime, selection.provider)
@@ -3251,10 +3272,8 @@ export class DirectChatService {
 
       const runtimeCtx = await this.ensureCordisContext()
       this.syncProviders(runtimeCtx)
-      const selection = resolvePreferredModel(this.options.llm, {
-        provider: rec.provider,
-        modelId: rec.modelId,
-      })
+      const selection = await this.resolveBoundModel(this.options.llm, rec.provider, rec.modelId)
+      abortController.signal.throwIfAborted()
       if (selection === undefined) {
         throw new Error(`No LLM model registered for ${rec.provider}::${rec.modelId}`)
       }
