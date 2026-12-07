@@ -9,7 +9,7 @@ import { constants, createZstdCompress, zstdCompressSync } from 'node:zlib'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { PAGED_SESSION_BUDGET, V03_ERROR_CODES, type PagedSessionMessage } from '@tzs/contracts'
 import { TzsError } from '@tzs/error'
-import { acquireSessionIndexLock, detachSlicedString, readSessionIndex, readSessionMetadata, readSessionPage, writeSessionMetadata } from '../src/index.ts'
+import { acquireSessionIndexLock, detachSlicedString, readSessionIndex, readSessionMetadata, readSessionPage, shortenPagedSessionRecord, writeSessionMetadata } from '../src/index.ts'
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const fs = await importOriginal<typeof import('node:fs/promises')>()
@@ -410,4 +410,47 @@ it('serializes writers, preserves live expired locks, and reclaims an expired de
   const index = await readSessionIndex(live)
   await writeSessionMetadata(meta, index)
   expect(await readSessionMetadata(meta)).toEqual({ version: 1, entries: index })
+})
+
+it('preserves the displayed prefix and truncation of escaped SQLite JSON records', async () => {
+  const row = user(0, 'first ' + ('🙂\\\n\tquote"\\').repeat(20_000), 'user')
+  const encoded = Buffer.from(JSON.stringify(row))
+  const projected = shortenPagedSessionRecord(encoded)
+  expect(projected.byteLength).toBeLessThan(encoded.byteLength / 2)
+  const fullSource = async function* () { yield row }
+  const shortSource = async function* () { yield JSON.parse(projected.toString('utf8')) }
+  expect(await readSessionIndex(shortSource)).toEqual(await readSessionIndex(fullSource))
+  expect(await readSessionPage(shortSource)).toEqual(await readSessionPage(fullSource))
+  expect((await readSessionPage(shortSource)).items[0]?.truncated).toBe(true)
+})
+
+it('does not conceal an invalid escape beyond the display prefix or admit an oversized row', () => {
+  const invalid = Buffer.from('{"seq":0,"type":"user/message","data":{"content":"' + 'x'.repeat(75_000) + '\\x"}}')
+  expect(() => JSON.parse(shortenPagedSessionRecord(invalid).toString('utf8'))).toThrow(SyntaxError)
+  expect(() => shortenPagedSessionRecord(Buffer.alloc(2 * MiB + 1))).toThrow(/line limit/)
+})
+
+it('keeps oversized presentation lookalikes in metadata, and rejects malformed UTF-8', () => {
+  const body = 'message ' + 'x'.repeat(96_000)
+  const metadata = 'metadata ' + 'z'.repeat(96_000)
+  const row = {
+    ...user(0, body, 'runtime-context'),
+    data: { ...user(0, body, 'runtime-context').data, metadata: { content: metadata },
+      'message.content': metadata },
+  }
+  const bytes = Buffer.from(JSON.stringify(row))
+  const wire = JSON.parse(shortenPagedSessionRecord(bytes).toString('utf8'))
+  expect(wire.seq).toBe(row.seq)
+  expect(wire.type).toBe(row.type)
+  expect(wire.data.source).toEqual(row.data.source)
+  expect(wire.data.metadata).toEqual(row.data.metadata)
+  expect(wire.data['message.content']).toBe(metadata)
+  expect(Buffer.byteLength(JSON.stringify(wire))).toBeLessThan(bytes.length)
+  const internal = Buffer.from(JSON.stringify({ seq: 1, type: 'checkpoint/state', data: { content: metadata } }))
+  expect(shortenPagedSessionRecord(internal)).toBe(internal)
+  const reordered = Buffer.from(JSON.stringify({ data: row.data, seq: row.seq, type: row.type }))
+  expect(JSON.parse(shortenPagedSessionRecord(reordered).toString('utf8'))).toEqual(wire)
+
+  const malformed = Buffer.concat([Buffer.from('{"data":{"content":"'), Buffer.from([0xff]), Buffer.from('"}}')])
+  expect(() => shortenPagedSessionRecord(malformed)).toThrow(/session log/i)
 })

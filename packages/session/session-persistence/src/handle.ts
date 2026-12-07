@@ -30,6 +30,13 @@ export interface SessionHandleReadResult {
   readonly events: readonly SessionEvent[]
 }
 
+/** Bounded projection hook for Host history pages; normal persistence consumers use read(). */
+export interface SessionReadProjection {
+  readonly maxLineBytes: number
+  readonly lineLimitError: () => Error
+  readonly projectUtf8: (line: Uint8Array) => string
+}
+
 /** Options for {@link SessionHandle.append}. */
 export interface SessionHandleAppendOptions {
   /** Optional cancellation observed before the write starts. */
@@ -81,6 +88,14 @@ export interface SessionHandle extends AsyncDisposable {
    * @returns the caller-owned outer slice plus the ownership state of its event values.
    */
   read(offset?: number, length?: number, options?: SessionHandleReadOptions): Promise<SessionHandleReadResult>
+
+  /**
+   * Optional read-only presentation projection, never used to replay or mutate a session.
+   * Backends validate the original sequence and envelope. Only renderer-facing body
+   * values may be clipped by the supplied function. The byte view is ephemeral.
+   */
+  readProjected?(offset: number, length: number, projection: SessionReadProjection,
+    options?: SessionHandleReadOptions): Promise<SessionHandleReadResult>
 
   /**
    * Append a contiguous batch continuing the current logical end. The first

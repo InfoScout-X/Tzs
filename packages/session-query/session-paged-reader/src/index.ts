@@ -13,7 +13,7 @@ import { isSequence, jsonBytes, type boundedString } from './values.ts'
 export const VERSION = '0.0.0'
 
 export type { PagedSessionBudget, PagedSessionIndexEntry, PagedSessionMessage, PagedSessionPage } from '@tzs/contracts'
-export { SESSION_LOG_LIMITS, SessionLogLimitError } from './log.ts'
+export { SESSION_LOG_LIMITS, SessionLogLimitError, shortenPagedSessionRecord } from './log.ts'
 export { acquireSessionIndexLock, readSessionMetadata, writeSessionMetadata, type PagedSessionMetadata } from './metadata.ts'
 export { detachSlicedString } from './values.ts'
 

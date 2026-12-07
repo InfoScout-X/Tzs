@@ -3,8 +3,28 @@ import { join } from 'node:path'
 import { ApiError, V03_ERROR_CODES, type RollbackOutcome } from '@tzs/contracts'
 import type { Context } from '@tzs/cordis'
 import type { SessionId } from '@tzs/session'
-import { readSessionMetadata, SESSION_LOG_LIMITS, type SessionEventSource } from '@tzs/session-paged-reader'
+import { readSessionMetadata, SESSION_LOG_LIMITS, SessionLogLimitError,
+  shortenPagedSessionRecord, type SessionEventSource } from '@tzs/session-paged-reader'
 import { BlobStore, readTurns, resolveWorkspacePath, sessionLayout, type TurnCheckpointRecorder } from '@tzs/turn-checkpoint'
+
+const projection = {
+  maxLineBytes: SESSION_LOG_LIMITS.line,
+  lineLimitError: () => new SessionLogLimitError('line'),
+  projectUtf8: (line: Uint8Array) => {
+    const text = shortenPagedSessionRecord(Buffer.from(line.buffer, line.byteOffset, line.byteLength)).toString('utf8')
+    if (line.byteLength > SESSION_LOG_LIMITS.line - 32) {
+      // Preserve the live limit after the Host adds its synthesized parentSeq.
+      // Ordinary records need no extra parse or stringify.
+      const row = JSON.parse(text) as { sourceEventSeqs?: unknown } | null
+      const seqs = row?.sourceEventSeqs
+      const last = Array.isArray(seqs) ? seqs.at(-1) : undefined
+      if (typeof last === 'number' && line.byteLength + JSON.stringify({ parentSeq: last }).length - 1 > SESSION_LOG_LIMITS.line) {
+        throw new SessionLogLimitError('line')
+      }
+    }
+    return text
+  },
+}
 
 export function sessionEventSource(
   persistence: Context['sessionPersistence'], stateDir: string, id: SessionId, signal: AbortSignal,
@@ -19,13 +39,26 @@ export function sessionEventSource(
     await using handle = await persistence.open(id, 'read', { signal })
     for (let offset = start; offset < end;) {
       signal.throwIfAborted()
-      const { events } = await handle.read(offset, Math.min(16, end - offset), { signal })
+      const length = Math.min(16, end - offset)
+      let read
+      try {
+        read = handle.readProjected === undefined
+          ? await handle.read(offset, length, { signal })
+          : await handle.readProjected(offset, length, projection, { signal })
+      } catch (cause: unknown) {
+        if (cause instanceof SessionLogLimitError ||
+          (cause instanceof Error && cause.cause instanceof SessionLogLimitError)) {
+          throw new ApiError('budget-exceeded', 'Session record exceeds the bounded reader budget')
+        }
+        throw cause
+      }
+      const { events } = read
       if (events.length === 0) return
       for (const event of events) {
         signal.throwIfAborted()
         const parentSeq = event.sourceEventSeqs?.at(-1)
         const row = parentSeq === undefined ? event : { ...event, parentSeq }
-        if (Buffer.byteLength(JSON.stringify(row)) > SESSION_LOG_LIMITS.line) {
+        if (handle.readProjected === undefined && Buffer.byteLength(JSON.stringify(row)) > SESSION_LOG_LIMITS.line) {
           throw new ApiError('budget-exceeded', 'Session record exceeds the bounded reader budget')
         }
         yield row

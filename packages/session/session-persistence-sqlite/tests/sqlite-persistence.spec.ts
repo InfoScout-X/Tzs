@@ -102,3 +102,62 @@ describe('Slice S2: SQLite Segment Persistence & Legacy JSONL Takeover', () => {
     ])
   })
 })
+
+describe('bounded SQLite paging view', () => {
+  it.each(['none', 'zstd'] as const)('decodes %s without changing replay, cursor, or overflow behavior', async compression => {
+    const root = mkdtempSync(join(tmpdir(), 'tzs-m22-sqlite-view-'))
+    const ctx = new Context()
+    try {
+      await ctx.plugin(SqlitePersistenceModule, { root, compression, listConcurrency: 1, frameEvents: 64 })
+      const id = SessionId('sess-sqlite-bounded-view')
+      const count = 24
+      const events = Array.from({ length: count }, (_, n) => ({
+        type: 'user/message' as const,
+        seq: SessionSeq(n),
+        time: 1700000020001 + n,
+        surfaceOp: 'append' as const,
+        data: createUserMessage({
+          content: [{ type: 'text', text: String(n) + ':content-' + 'x'.repeat(n === 0 ? 1_950_000 : 910_000) }],
+          source: { kind: 'user' },
+        }),
+      }))
+      {
+        await using writer = await ctx.sessionPersistence.create({
+          version: SESSION_FORMAT_VERSION, id, createdAt: 1700000020000,
+          isSeeded: false, delegationDepth: 0, ownerKind: 'direct',
+        })
+        await writer.append(events)
+        await writer.flush()
+      }
+      await using reader = await ctx.sessionPersistence.open(id, 'read')
+      expect(reader.readProjected).toBeTypeOf('function')
+      if (reader.readProjected === undefined) throw new Error('SQLite view missing')
+      const projection = {
+        maxLineBytes: 2 * 1024 * 1024,
+        lineLimitError: () => new Error('test-line-limit'),
+        projectUtf8: (line: Uint8Array) => {
+          const row = JSON.parse(Buffer.from(line.buffer, line.byteOffset, line.byteLength).toString('utf8')) as {
+            data: { content: [{ text: string }] }; seq: number
+          }
+          row.data.content[0].text = row.data.content[0].text.slice(0, 16)
+          return JSON.stringify(row)
+        },
+      }
+      for (const offset of [0, 1, count - 1]) {
+        const view = await reader.readProjected(offset, 1, projection)
+        expect(view.events).toMatchObject([{ seq: offset,
+          data: { content: [{ text: (String(offset) + ':content-xxxxxx').slice(0, 16) }], source: { kind: 'user' } },
+        }])
+      }
+      expect((await reader.read(0, 1)).events).toEqual(events.slice(0, 1))
+      expect((await reader.readProjected(count, 1, projection)).events).toHaveLength(0)
+      const limited = { ...projection, maxLineBytes: 128 }
+      await expect(reader.readProjected(0, 1, limited)).rejects.toMatchObject({ cause: { message: 'test-line-limit' } })
+      const aborted = AbortSignal.abort(new Error('halt test read'))
+      await expect(reader.readProjected(0, 1, projection, { signal: aborted })).rejects.toThrow('halt test read')
+    } finally {
+      await ctx.fiber.dispose()
+      rmSync(root, { recursive: true, force: true })
+    }
+  }, 15_000)
+})

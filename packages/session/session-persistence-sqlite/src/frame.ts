@@ -6,8 +6,10 @@
  * compressed log file, while a frame of one event costs no more than storing
  * it raw. @module
  */
-import { constants, zstdCompressSync, zstdDecompress } from 'node:zlib'
+import { Readable } from 'node:stream'
+import { constants, createZstdDecompress, zstdCompressSync, zstdDecompress } from 'node:zlib'
 import { promisify } from 'node:util'
+import type { SessionReadProjection } from '@tzs/session-persistence'
 
 const decompress = promisify(zstdDecompress)
 
@@ -64,4 +66,69 @@ export async function decodeFrame(codec: number, bytes: Uint8Array): Promise<str
     case FRAME_CODEC_ZSTD: return (await decompress(bytes)).toString('utf8').split('\n')
     default: throw new RangeError(`unknown SQLite frame codec ${String(codec)}`)
   }
+}
+
+/** Only Node SQLite's fresh, full-view BLOB is eligible; no source byte view escapes. */
+function releaseOwnedBlob(bytes: Uint8Array): void {
+  const backing = bytes.buffer
+  if (!(backing instanceof ArrayBuffer) || bytes.byteOffset !== 0 || bytes.byteLength !== backing.byteLength) return
+  const transferable: ArrayBuffer & { transfer?: (length: number) => ArrayBuffer } = backing
+  transferable.transfer?.(0)
+}
+
+/** Read one projected frame without allocating its full raw/decoded payload in JS. */
+export async function decodeProjectedFrame(codec: number, chunks: Iterable<Uint8Array>,
+  physicalBytes: number, count: number, projection: SessionReadProjection, signal?: AbortSignal): Promise<readonly string[]> {
+  const lines: string[] = []
+  const maxLine = projection.maxLineBytes
+  const maxDecoded = count * (maxLine + 1)
+  let decoded = 0
+  let carry: Buffer | undefined
+  let pending = 0
+  const push = (line: Buffer) => {
+    if (lines.length >= count) throw new RangeError('SQLite frame contains too many physical lines')
+    lines.push(projection.projectUtf8(line))
+  }
+  const consume = (bytes: Uint8Array, final = false) => {
+    signal?.throwIfAborted()
+    decoded += bytes.byteLength
+    if (decoded > maxDecoded) throw projection.lineLimitError()
+    const chunk = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    for (let start = 0; start < chunk.length;) {
+      const newline = chunk.indexOf(10, start)
+      const end = newline === -1 ? chunk.length : newline
+      const length = end - start
+      if (pending + length > maxLine) throw projection.lineLimitError()
+      if (pending === 0 && (newline !== -1 || final)) push(chunk.subarray(start, end))
+      else {
+        carry ??= Buffer.allocUnsafe(maxLine)
+        chunk.copy(carry, pending, start, end)
+        pending += length
+        if (newline !== -1 || final) { push(carry.subarray(0, pending)); pending = 0 }
+      }
+      start = end + 1
+    }
+  }
+  if (codec === FRAME_CODEC_UTF8) {
+    for (const chunk of chunks) {
+      try { consume(chunk, decoded + chunk.byteLength === physicalBytes) } finally { releaseOwnedBlob(chunk) }
+    }
+    if (decoded !== physicalBytes) throw new RangeError('SQLite frame payload length changed')
+  } else if (codec === FRAME_CODEC_ZSTD) {
+    const input = Readable.from(chunks, { objectMode: false })
+    const decoder = createZstdDecompress({ chunkSize: 64 * 1024 })
+    input.on('error', error => decoder.destroy(error))
+    input.pipe(decoder)
+    try {
+      for await (const chunk of decoder) consume(chunk as Buffer)
+    } finally {
+      input.destroy()
+      decoder.destroy()
+    }
+  } else {
+    throw new RangeError('unknown SQLite frame codec ' + String(codec))
+  }
+  if (pending > 0 && carry !== undefined) push(carry.subarray(0, pending))
+  if (lines.length !== count) throw new RangeError('SQLite frame does not match its physical line count')
+  return lines
 }

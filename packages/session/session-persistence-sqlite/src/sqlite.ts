@@ -17,7 +17,7 @@ import { assertContiguous, materializeAppendBatch, validateStoredEvents, Session
   SessionPersistenceNotFoundError, SessionPersistenceRevision, SessionReadOnlyError,
   sessionFormatVersionRefusal } from '@tzs/session-persistence'
 import type { SessionAccess, SessionHandle, SessionHandleAppendOptions, SessionHandleFlushOptions,
-  SessionHandleReadOptions, SessionPersistenceCreateOptions, SessionPersistenceSnapshot } from '@tzs/session-persistence'
+  SessionHandleReadOptions, SessionPersistenceCreateOptions, SessionPersistenceSnapshot, SessionReadProjection } from '@tzs/session-persistence'
 import { decodeHeader, decodeEvent, materializeHeader } from './codec.ts'
 import { SessionWriteLease } from './lease.ts'
 import { ensureDurableDirectoryWin32 } from './win32.ts'
@@ -25,7 +25,7 @@ import { SessionFormatUnsupportedMigrationError } from '@tzs/session-format'
 import type { SessionFormatEvent } from '@tzs/session-format'
 import { restoreReleasedV4Artifact } from '@tzs/session-format-v3-to-v4'
 import { sessionDir } from './paths.ts'
-import { decodeFrame, encodeFrame } from './frame.ts'
+import { decodeFrame, decodeProjectedFrame, encodeFrame } from './frame.ts'
 import type { EncodedFrame, FrameCompression } from './frame.ts'
 
 /** Private Segment storage database schema version; incompatible versions are refused, never reset. */
@@ -63,8 +63,17 @@ interface PendingAppend {
 const metadata = z.object({ header: z.string(), event_count: z.number().int().nonnegative(), base_seq: z.number().int().nonnegative(),
   tail_segment_uuid: z.string().transform(segmentId), inherited_count: z.number().int().nonnegative() })
 const traceIdentity = z.object({ trace_uuid: z.string().transform(sessionIdentity) })
-const frameRow = z.object({ start_seq: z.number().int().nonnegative(), end_seq: z.number().int().positive(),
-  codec: z.number().int(), payload: z.instanceof(Uint8Array) })
+const frameFields = { start_seq: z.number().int().nonnegative(), end_seq: z.number().int().positive(), codec: z.number().int() }
+const frameRow = z.object({ ...frameFields, payload: z.instanceof(Uint8Array) })
+const viewFrameRow = z.object({ ...frameFields, payloadSize: z.number().int().positive() })
+type StoredFrame = { codec: number; skip: number; take: number } & (
+  { bytes: Uint8Array } | { segment: SegmentId; start: number; count: number; payloadSize: number })
+const MiB = 1024 * 1024
+const VIEW_CACHE_LIMIT = 8 * MiB
+// Wide legacy frames use smaller SQL slices. Normal wide frames avoid repeated
+// native SQLite reconstruction of the same BLOB: one owned snapshot is detached.
+const VIEW_FULL_FRAME_LIMIT = 20 * MiB
+const VIEW_SLICE = 4 * MiB
 const TRACE_METADATA_SQL = `SELECT t.trace_uuid, header, tail_segment_uuid, inherited_count, base_seq,
   base_seq + COALESCE((SELECT end_seq FROM frames WHERE segment_uuid = s.segment_uuid ORDER BY start_seq DESC LIMIT 1), 0) AS event_count
   FROM traces t LEFT JOIN segments s ON s.segment_uuid = t.tail_segment_uuid`
@@ -137,6 +146,8 @@ export class SqliteStore {
   private readonly creating = new Set<SessionId>()
   private readonly directorySyncs = new Set<string>()
   private readonly statements = new Map<string, StatementSync>()
+  private readonly frameViews = new Map<string, { projection: SessionReadProjection; lines: readonly string[]; cost: number }>()
+  private frameViewBytes = 0
   private ready: Promise<DatabaseSync> | undefined
   private closing: Promise<void> | undefined
   private failure: Error | undefined
@@ -688,7 +699,8 @@ export class SqliteStore {
    * @param length - maximum number of events.
    * @returns independently owned event slice.
    */
-  async read(header: SessionHeader, offset: number, length: number): Promise<SessionEvent[]> {
+  async read(header: SessionHeader, offset: number, length: number,
+    projection?: SessionReadProjection, signal?: AbortSignal): Promise<SessionEvent[]> {
     this.assertHealthy()
     if (this.pendingCreates.has(header.id)) return []
     const db = await this.database()
@@ -718,20 +730,25 @@ export class SqliteStore {
         if (current.base_seq + end !== child.base_seq) throw new TzsError('Invalid segment offset', 'SESSION_STORAGE_CORRUPT')
       }
       // Frames overlapping each Segment range, with the slice of their events the read covers.
-      const frames: { codec: number; bytes: Uint8Array; skip: number; take: number }[] = []
+      const frames: StoredFrame[] = []
       const stop = offset + Math.min(length, Math.max(0, meta.event_count - offset))
-      const select = this.statement(db, `SELECT start_seq, end_seq, codec, payload FROM frames
+      const select = this.statement(db, projection === undefined ? `SELECT start_seq, end_seq, codec, payload FROM frames
+        WHERE segment_uuid = ? AND end_seq > ? AND start_seq < ? ORDER BY start_seq` : `SELECT start_seq, end_seq, codec, length(payload) AS payloadSize FROM frames
         WHERE segment_uuid = ? AND end_seq > ? AND start_seq < ? ORDER BY start_seq`)
       for (const { segment, end } of ranges.reverse()) {
         const start = Math.max(0, offset - segment.base_seq), finish = Math.min(end, stop - segment.base_seq)
         if (finish <= start) continue
         let expected = start
         for (const row of select.all(segment.segment_uuid, start, finish)) {
-          const frame = frameRow.safeParse(row)
+          const frame = projection === undefined ? frameRow.safeParse(row) : viewFrameRow.safeParse(row)
           if (!frame.success) throw this.corruption(`session "${header.id}": stored SQLite frame is invalid`, frame.error)
           if (frame.data.start_seq > expected) break
           const until = Math.min(finish, frame.data.end_seq)
-          frames.push({ codec: frame.data.codec, bytes: frame.data.payload, skip: expected - frame.data.start_seq, take: until - expected })
+          const slice = { codec: frame.data.codec, skip: expected - frame.data.start_seq, take: until - expected }
+          frames.push('payload' in frame.data ? { ...slice, bytes: frame.data.payload } : {
+            ...slice, segment: segment.segment_uuid, start: frame.data.start_seq,
+            count: frame.data.end_seq - frame.data.start_seq, payloadSize: frame.data.payloadSize,
+          })
           expected = until
         }
         if (expected !== finish) throw new TzsError('SQLite segment is incomplete', 'SESSION_STORAGE_CORRUPT')
@@ -741,11 +758,17 @@ export class SqliteStore {
     const decoded: (SessionFormatEvent & SessionEvent)[] = []
     // One synchronous transaction fetched the frames; compressed frames decode on the thread pool a group at a
     // time, and parsing each group yields the event loop before the next, so a long history does not stall it.
-    for (let group = 0; group < stored.frames.length; group += READ_DECODE_GROUP_FRAMES) {
+    const frameGroup = projection === undefined ? READ_DECODE_GROUP_FRAMES : 1
+    for (let group = 0; group < stored.frames.length; group += frameGroup) {
       if (group > 0) await setImmediate()
-      const frames = stored.frames.slice(group, group + READ_DECODE_GROUP_FRAMES)
+      const frames = stored.frames.slice(group, group + frameGroup)
       const texts = await Promise.all(frames.map(async (frame, index) => {
-        try { return await decodeFrame(frame.codec, frame.bytes) } catch (error: unknown) {
+        try {
+          if ('bytes' in frame) return await decodeFrame(frame.codec, frame.bytes)
+          if (projection === undefined) throw new Error('SQLite page projection was omitted')
+          return await this.projectFrame(db, frame, projection, signal)
+        } catch (error: unknown) {
+          if (signal?.aborted === true) signal.throwIfAborted()
           throw this.corruption(`session "${header.id}": stored frame holding event ${offset + decoded.length + index} cannot be decoded`, error)
         }
       }))
@@ -776,6 +799,58 @@ export class SqliteStore {
     const events = validateStoredEvents(header, decoded, { kind: 'sqlite', path: this.path })
     assertContiguous(header.id, events, offset)
     return events
+  }
+
+  /** Project append-only frames without sharing payloads or cursor state across requests. */
+  private async projectFrame(db: DatabaseSync, frame: Exclude<StoredFrame, { bytes: Uint8Array }>,
+    projection: SessionReadProjection, signal?: AbortSignal): Promise<readonly string[]> {
+    const key = frame.segment + ':' + frame.start
+    const previous = this.frameViews.get(key)
+    if (previous?.projection === projection) {
+      this.frameViews.delete(key)
+      this.frameViews.set(key, previous)
+      return previous.lines
+    }
+    const statement = frame.payloadSize <= VIEW_FULL_FRAME_LIMIT
+      ? this.statement(db, 'SELECT payload AS part FROM frames WHERE segment_uuid = ? AND start_seq = ?')
+      : this.statement(db, 'SELECT substr(payload, ?, ?) AS part FROM frames WHERE segment_uuid = ? AND start_seq = ?')
+    function* bytes() {
+      if (frame.payloadSize <= VIEW_FULL_FRAME_LIMIT) {
+        const row = statement.get(frame.segment, frame.start)
+        if (!(row?.['part'] instanceof Uint8Array) || row['part'].byteLength !== frame.payloadSize) throw new Error('SQLite frame payload changed')
+        yield row['part']
+        return
+      }
+      for (let offset = 0; offset < frame.payloadSize; offset += VIEW_SLICE) {
+        signal?.throwIfAborted()
+        const row = statement.get(offset + 1, VIEW_SLICE, frame.segment, frame.start)
+        if (!(row?.['part'] instanceof Uint8Array) || row['part'].byteLength !== Math.min(VIEW_SLICE, frame.payloadSize - offset)) {
+          throw new Error('SQLite frame payload slice changed')
+        }
+        yield row['part']
+      }
+    }
+    const lines = await decodeProjectedFrame(frame.codec, bytes(), frame.payloadSize, frame.count, projection, signal)
+    if (frame.payloadSize > 512 * 1024) {
+      // Cache only bounded display encodings of wide frames, never raw payloads.
+      const cost = lines.reduce((total, line) => total + 2 * line.length + 64, 128)
+      if (cost <= VIEW_CACHE_LIMIT) {
+        const replaced = this.frameViews.get(key)
+        if (replaced !== undefined) {
+          this.frameViewBytes -= replaced.cost
+          this.frameViews.delete(key)
+        }
+        while (this.frameViewBytes + cost > VIEW_CACHE_LIMIT) {
+          const oldest = this.frameViews.entries().next().value
+          if (oldest === undefined) break
+          this.frameViewBytes -= oldest[1].cost
+          this.frameViews.delete(oldest[0])
+        }
+        this.frameViews.set(key, { projection, lines, cost })
+        this.frameViewBytes += cost
+      }
+    }
+    return lines
   }
 
   /**
@@ -1082,6 +1157,21 @@ export class SqliteSessionHandle implements SessionHandle {
     const events = primed === undefined
       ? await this.store.read(this.header, offset, length) : primed.slice(offset, offset + length)
     // The synchronous SQLite read cannot be interrupted; a cancelled read still returns no events.
+    options?.signal?.throwIfAborted()
+    return { eventState: 'detached' as const, events }
+  }
+
+  async readProjected(offset: number, length: number, projection: SessionReadProjection, options?: SessionHandleReadOptions) {
+    this.check()
+    options?.signal?.throwIfAborted()
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length < 0 ||
+      !Number.isSafeInteger(projection.maxLineBytes) || projection.maxLineBytes <= 0) {
+      throw new RangeError('invalid bounded projection range')
+    }
+    await this.pending
+    this.check()
+    options?.signal?.throwIfAborted()
+    const events = await this.store.read(this.header, offset, length, projection, options?.signal)
     options?.signal?.throwIfAborted()
     return { eventState: 'detached' as const, events }
   }
