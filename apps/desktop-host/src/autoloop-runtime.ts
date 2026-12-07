@@ -17,11 +17,14 @@ export type AutoloopDispatch = (
 ) => Promise<{ readonly sessionId: string; readonly output: string }>
 
 type AutoloopFeishuConfig = {
+  readonly enabled?: boolean
+  readonly larkCliPath?: string
   readonly answerers: readonly string[]
   readonly briefSources?: string
 } & ({ readonly userId: string; readonly chatId?: never } | { readonly chatId: string; readonly userId?: never })
 
 export interface AutoloopHostConfig {
+  readonly enabled?: boolean
   readonly workspaceDir: string
   readonly rules?: readonly AutoloopRule[]
   readonly feishu?: AutoloopFeishuConfig
@@ -30,6 +33,7 @@ export interface AutoloopHostConfig {
 type Feishu = Pick<NodeLarkCliPort, 'watchCardActions' | 'sendCardMessage' | 'patchCardMessage'> & Partial<Pick<NodeLarkCliPort, 'sendChatCardMessage'>>
 
 export interface HostedAutoloop extends NonNullable<V03ManagementPort['autoloop']> {
+  status(): Partial<ReturnType<AutoloopKernel['snapshot']>> & { readonly feishu: 'off' | 'listening' | 'unavailable' }
   close(): Promise<void>
 }
 
@@ -43,6 +47,7 @@ export async function readAutoloopConfig(file: string): Promise<AutoloopHostConf
     throw new Error('Autoloop configuration requires workspaceDir')
   }
   const config = parsed as AutoloopHostConfig
+  if (config.enabled !== undefined && typeof config.enabled !== 'boolean') throw new Error('Invalid Autoloop enabled flag')
   if (config.rules !== undefined && !Array.isArray(config.rules)) throw new Error('Autoloop rules must be an array')
   const feishu = config.feishu
   if (feishu !== undefined) {
@@ -51,6 +56,8 @@ export async function readAutoloopConfig(file: string): Promise<AutoloopHostConf
     if (typeof feishu !== 'object' || feishu === null || Array.isArray(feishu)
       || !(typeof feishu.userId === 'string' && feishu.chatId === undefined
         || validChatId(feishu.chatId) && feishu.userId === undefined)
+      || (feishu.enabled !== undefined && typeof feishu.enabled !== 'boolean')
+      || (feishu.larkCliPath !== undefined && typeof feishu.larkCliPath !== 'string')
       || !Array.isArray(feishu.answerers) || feishu.answerers.some(id => typeof id !== 'string')
       || (feishu.briefSources !== undefined && typeof feishu.briefSources !== 'string')) {
       throw new Error('Autoloop Feishu configuration requires exactly one of userId or chatId and an answerer list')
@@ -73,25 +80,30 @@ export async function startAutoloop(
   dispatch: AutoloopDispatch,
   log: (message: string) => void,
   feishuPort?: Feishu,
+  resolveCardBinary?: () => Promise<string>,
 ): Promise<HostedAutoloop> {
-  const feishu = config?.feishu
+  const enabled = config?.enabled !== false
+  const feishu = enabled && config?.feishu?.enabled !== false ? config?.feishu : undefined
   const briefSources = feishu?.briefSources
-  const rules = config?.rules ?? (briefSources === undefined ? [] : (
+  const rules = !enabled ? [] : config?.rules ?? (briefSources === undefined ? [] : (
     JSON.parse(await readFile(join(recipeDir, 'rules.json'), 'utf8')) as { readonly rules: readonly AutoloopRule[] }
   ).rules)
+  let feishuStatus: 'off' | 'listening' | 'unavailable' = feishu === undefined ? 'off' : 'unavailable'
   const port = config === undefined || feishu === undefined ? undefined
-    : feishuPort ?? new NodeLarkCliPort({ cwd: config.workspaceDir })
+    : feishuPort ?? new NodeLarkCliPort({
+        ...(resolveCardBinary === undefined ? { cwd: config.workspaceDir } : { resolveCardBinary }),
+        onCardListenerState: ready => { feishuStatus = ready ? 'listening' : 'unavailable' },
+      })
   const kernel = new AutoloopKernel(stateDir, { rules, leaseMs, answerers: ['root_user', 'admin', ...(feishu?.answerers ?? [])] })
   const lifetime = new AbortController()
   let callbacks: Promise<void> | undefined
-  let feishuStatus: 'off' | 'listening' | 'unavailable' = 'off'
   if (port !== undefined && feishu !== undefined) {
     await mkdir(stateDir, { recursive: true, mode: 0o700 })
     const started = Promise.withResolvers<void>()
     callbacks = withFileLock(join(stateDir, 'autoloop-feishu'), async () => {
       started.resolve()
       while (!lifetime.signal.aborted) {
-        feishuStatus = 'listening'
+        if (feishuPort !== undefined) feishuStatus = 'listening'
         try {
           for await (const payload of port.watchCardActions(lifetime.signal)) {
             const id = feishuCallbackCardId(payload)
@@ -178,7 +190,7 @@ export async function startAutoloop(
     }
   }
   const wake = (): void => {
-    if (closed || active !== undefined) return
+    if (!enabled || closed || active !== undefined) return
     active = processRun().catch(() => log('Autoloop processing failed')).finally(() => { active = undefined })
   }
   const tick = setInterval(wake, 1_000)
@@ -193,6 +205,7 @@ export async function startAutoloop(
     },
     wakeups: rule => kernel.wakeups(rule),
     mutate(input, actor) {
+      if (!enabled) throw new ApiError('conflict', 'Autoloop is disabled')
       if (input.action === 'answer') {
         const card = kernel.getCard(input.cardId)
         if (card?.ref == null) throw new ApiError('not-found', 'Autoloop card has not been delivered')

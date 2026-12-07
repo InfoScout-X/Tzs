@@ -103,6 +103,7 @@ it('waits for the Host handshake listener before sending the secret and an early
   const starting = { type: 'starting' }
   const complete = { type: 'shutdown-complete' }
   child.emit('message', starting)
+  child.emit('message', { type: 'autoloop-cli-approved', path: 'fixture', sha256: '0'.repeat(64) })
   child.emit('message', { type: 'url' })
   child.emit('message', complete)
   child.emit('close', 0)

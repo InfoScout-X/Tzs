@@ -1,10 +1,19 @@
 // reuse-exempt: S33 的窗口白名单与前台、命中控件一致性校验为本切片独立策略。
+import { win32 } from 'node:path'
 import type { DesktopCuaTarget } from '@tzs/contracts'
 import { contains } from './dpi.ts'
 import type { DesktopObservation, DesktopWindow, DriverAction, DriverControl } from './driver.ts'
 import { DesktopCuaError } from './errors.ts'
 
 export type DesktopAllowRule = Partial<Pick<DesktopCuaTarget, 'windowHandle' | 'processName' | 'windowTitle'>>
+  & { readonly executablePath?: string }
+
+export function canonicalCuaExecutablePath(value: string): string | undefined {
+  if (!/^[a-z]:[\\/][^\x00-\x1f\x7f:*?"<>|]+\.exe$/i.test(value) || value.length > 1024) return undefined
+  const components = value.slice(3).split(/[\\/]/)
+  if (components.some(part => part === '' || part === '.' || part === '..' || /[ .]$/.test(part))) return undefined
+  return win32.normalize(value).toLowerCase()
+}
 
 export function handle(value: string): string {
   value = value.replace(/^w-(?=\d+$)/i, '')
@@ -20,6 +29,11 @@ export function processName(value: string): string {
   return /^(?=.*[\p{L}\p{N}])[\p{L}\p{N} ._-]{1,128}$/u.test(name) ? name : ''
 }
 
+function matchesExecutable(expected: string, observed: string | undefined): boolean {
+  const path = canonicalCuaExecutablePath(expected)
+  return path !== undefined && observed !== undefined && canonicalCuaExecutablePath(observed) === path
+}
+
 function title(value: string): string {
   return value.length <= 1024 && !/[\u0000-\u001f\u007f]/u.test(value) ? value.trim().toLowerCase() : ''
 }
@@ -29,7 +43,7 @@ const secureTitles = /\b(?:user account control|windows security|windows sign.in
 const deniedProcesses = /^(?:1password(?:[- ._].*)?|bitwarden(?:[- ._].*)?|keepass(?:xc|x|2)?(?:[- ._].*)?|lastpass|dashlane|credentialui)$/i
 const deniedTitles = /\b(?:1password|bitwarden|keepass(?:xc)?|internet banking|online banking|banking|credential manager|password manager)\b|网上银行|手机银行|银行登录|凭据管理器|密码管理器/i
 
-export function checkTarget(target: DesktopCuaTarget, allow: readonly DesktopAllowRule[]): void {
+export function checkTarget(target: DesktopCuaTarget, allow: readonly DesktopAllowRule[], observed?: DesktopWindow): void {
   const hwnd = handle(target.windowHandle)
   const process = processName(target.processName)
   const name = title(target.windowTitle)
@@ -42,6 +56,7 @@ export function checkTarget(target: DesktopCuaTarget, allow: readonly DesktopAll
     return (rule.windowHandle === undefined || handle(rule.windowHandle) === hwnd)
       && (rule.processName === undefined || processName(rule.processName) === process)
       && (rule.windowTitle === undefined || title(rule.windowTitle) === name)
+      && (rule.executablePath === undefined || observed === undefined || matchesExecutable(rule.executablePath, observed.executablePath))
   })
   if (!permitted) throw new DesktopCuaError('target-denied')
 }
@@ -52,7 +67,7 @@ export function sameTarget(a: DesktopCuaTarget, b: DesktopCuaTarget): boolean {
 }
 
 export function sameWindow(a: DesktopWindow, b: DesktopWindow): boolean {
-  return sameTarget(a, b) && a.processId === b.processId && Number.isSafeInteger(a.processId) && a.processId > 0
+  return sameTarget(a, b) && a.processId === b.processId && a.executablePath === b.executablePath && Number.isSafeInteger(a.processId) && a.processId > 0
 }
 
 export function sameControl(a: DriverControl, b: DriverControl): boolean {

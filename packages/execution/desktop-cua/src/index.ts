@@ -9,6 +9,7 @@ export { logicalToPhysical, physicalToLogical, calibrateDisplays, type Point, ty
 export type { DesktopUiaDriver, DesktopWindow, DesktopObservation, DesktopScreenshot,
   DriverControl, DriverNode, DriverAction, LocatedControl } from './driver.ts'
 export { type DesktopAllowRule } from './policy.ts'
+export { parseDesktopAllowlist, type ParsedDesktopAllowRule } from './allowlist.ts'
 export type { UiNode, DesktopSnapshot } from './snapshot.ts'
 export { AgentDesktopCliDriver, selectDesktopUiaDriver, type AgentDesktopCliDriverOptions } from './cli.ts'
 export { Win32UiaDriver, type Win32UiaDriverOptions } from './win32.ts'

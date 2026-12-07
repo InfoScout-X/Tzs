@@ -59,6 +59,8 @@ export interface ShellIpcBridge {
   requestClose(windowId: string): Promise<CloseActionDecision>
   /** Optional native folder picker dialog exposed by the Electron Shell. */
   pickDirectory?(): Promise<string | null>
+  /** Select and authorize a specific local Feishu CLI executable in the Shell. */
+  pickLarkCli?(): Promise<string | null>
   /** Optional safe external URL opener (for WorkBuddy OAuth login in the user's browser). */
   openExternal?(url: string): Promise<void>
   /** Optional Windows titlebar overlay theme sync (light vs dark). */

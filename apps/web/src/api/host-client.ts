@@ -32,6 +32,7 @@ export interface TzsShellBridge {
   openWindow?(route: string): Promise<string>
   requestClose?(windowId: string): Promise<unknown>
   pickDirectory(): Promise<string | null>
+  pickLarkCli?(): Promise<string | null>
   openExternal(url: string): Promise<void>
   setTitleBarTheme(dark: boolean): Promise<void>
 }

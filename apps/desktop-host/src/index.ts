@@ -76,7 +76,7 @@ import { LocalManifestResolver } from './plugin-resolver.ts'
 import { createWebFrontendHandler, resolveDefaultWebDistDir } from './web-frontend.ts'
 import { createDesktopWorkbench } from './workbench.ts'
 import { resolveProjectSkillDirs, selectProjectRoot } from './skill-resources.ts'
-import { readAutoloopConfig, startAutoloop, type HostedAutoloop } from './autoloop-runtime.ts'
+import { createAutoloopSettings, type LarkCliApproval } from './autoloop-settings.ts'
 import { readCuaAllowlist, startCua, type CuaRuntime } from './cua-runtime.ts'
 import { loadTaintRuntime, mountWorkerTaint } from './taint-runtime.ts'
 import { diagnosticsManagement, memoryManagement } from './v03-management.ts'
@@ -301,6 +301,8 @@ export class ProcessIpcChannel implements HostSpeakChannel {
   private receiveHandler: ((raw: unknown) => void) | undefined
   private shutdownHandler: (() => void) | undefined
   private handshakeCompleted = false
+  private cliApproval: LarkCliApproval | undefined
+  private cliApprovalListener: (() => void) | undefined
   private readonly earlyMessages: unknown[] = []
   private readonly pendingSends: Promise<void>[] = []
   private readonly onBeforeShutdownComplete: (() => void) | undefined
@@ -356,6 +358,10 @@ export class ProcessIpcChannel implements HostSpeakChannel {
     }
   }
 
+  get autoloopCliApproval(): LarkCliApproval | undefined { return this.cliApproval }
+
+  onAutoloopCliApproval(listener: () => void): void { this.cliApprovalListener = listener }
+
   /** Await completion of all queued `process.send` writes. */
   async flush(): Promise<void> {
     await Promise.all(this.pendingSends.splice(0))
@@ -365,10 +371,24 @@ export class ProcessIpcChannel implements HostSpeakChannel {
   detach(): void {
     this.receiveHandler = undefined
     this.shutdownHandler = undefined
+    this.cliApproval = undefined
+    this.cliApprovalListener = undefined
     process.off('message', this.boundMessageListener)
   }
 
   private handleMessage(raw: unknown): void {
+    // Only the parent process can write this node IPC pipe; never accept this approval over HTTP.
+    if (typeof raw === 'object' && raw !== null && 'type' in raw && raw.type === 'autoloop-cli-approval') {
+      if ('path' in raw && typeof raw.path === 'string' && raw.path.length <= 4096
+        && 'sha256' in raw && typeof raw.sha256 === 'string' && /^[a-f0-9]{64}$/iu.test(raw.sha256)) {
+        this.cliApproval = { path: raw.path, sha256: raw.sha256 }
+        if (typeof process.send === 'function' && process.connected) {
+          process.send({ type: 'autoloop-cli-approved', ...this.cliApproval }, () => {})
+        }
+        this.cliApprovalListener?.()
+      }
+      return
+    }
     if (this.receiveHandler !== undefined) {
       this.receiveHandler(raw)
       return
@@ -434,7 +454,7 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
   let llmRuntime: DesktopLlmRuntime | undefined
   let contextRuntime: ContextRuntime | undefined
   let pluginHost: DesktopPluginHost | undefined
-  let autoloop: HostedAutoloop | undefined
+  let autoloop: Awaited<ReturnType<typeof createAutoloopSettings>> | undefined
   let cua: CuaRuntime | undefined
   let llmStartupError: string | undefined
   const closeMemory = (): void => {
@@ -854,11 +874,11 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
       projectSkillDirs: () => resolveProjectSkillDirs(projectSkillRoot()),
     })
     activeDirectChat = directChat
-    const automation = args.autoloopConfig === undefined ? undefined : await readAutoloopConfig(args.autoloopConfig)
-    autoloop = await startAutoloop(
-      args.stateDir, join(ASSET_ROOT, 'presets', 'recipes', 'feishu-brief'), automation,
-      directChat.autoloopDispatch(automation?.workspaceDir ?? args.stateDir), note,
+    autoloop = await createAutoloopSettings(
+      args.stateDir, join(ASSET_ROOT, 'presets', 'recipes', 'feishu-brief'), args.autoloopConfig,
+      workspace => directChat.autoloopDispatch(workspace), note, () => ipcChannel?.autoloopCliApproval,
     )
+    ipcChannel?.onAutoloopCliApproval(autoloop.refreshCliApproval)
 
     host = await startHost({
       stateDirectory: args.stateDir,
