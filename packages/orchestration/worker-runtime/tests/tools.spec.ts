@@ -92,6 +92,18 @@ describe('WorkspaceGuard and child environment sanitization', () => {
 })
 
 describe('CodingToolExecutor filesystem, search, git, and shell tools', () => {
+  it.each([
+    ['Owned spill is unavailable', 'Owned spill is unavailable'],
+    ['private resolver diagnostic for the fixture', 'Spill is unavailable'],
+  ])('sanitizes spill lookup failure for workspace preflight (%s)', async (detail, expected) => {
+    const executor = new CodingToolExecutor(makeTempDir('tzs-tools-ws-'), {
+      resolveSpillReadPath: () => { throw new Error(detail) },
+    })
+    await expect(executor.preflightWorkspacePath('read_file', { path: 'fixture.txt' })).resolves.toEqual({
+      reason: expected, info: { name: 'SpillStore', code: 'spill/unavailable' },
+    })
+  })
+
   it('supports write_file, read_file, edit_file, list_dir, and search_text safely', async () => {
     const workspace = makeTempDir('tzs-tools-fs-')
     const executor = new CodingToolExecutor(workspace)

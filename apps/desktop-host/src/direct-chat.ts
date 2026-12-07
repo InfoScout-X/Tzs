@@ -3331,12 +3331,8 @@ export class DirectChatService {
             ? exec.arguments as Readonly<Record<string, unknown>> : {}
           if (exec.name === 'read_file' && typeof args['path'] === 'string'
             && args['path'].startsWith(ATTACHMENT_PATH_PREFIX)) return await next()
-          try {
-            await toolExecutor.preflightWorkspacePath(exec.name, args)
-          } catch {
-            return { kind: 'deny', reason: 'File tool path is not permitted in this workspace',
-              info: { name: 'WorkspaceGuard', code: 'workspace-file/outside-workspace' } }
-          }
+          const denial = await toolExecutor.preflightWorkspacePath(exec.name, args)
+          if (denial !== undefined) return { kind: 'deny', ...denial }
           return await next()
         }, { prepend: true }))
         const taint = this.options.taint
