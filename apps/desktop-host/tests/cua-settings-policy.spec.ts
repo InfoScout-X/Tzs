@@ -29,6 +29,10 @@ describe('CUA Host policy loading', () => {
     await expect(readCuaAllowlist(path)).resolves.toEqual([rule])
     writeFileSync(path, JSON.stringify([{ ...rule, windowTitle: 'Different window' }]))
     await expect(readCuaAllowlist(path)).rejects.toThrow()
+    const extra = JSON.stringify([{ ...rule, processId: 42 }])
+    vi.stubEnv(hashEnv, createHash('sha256').update(extra).digest('hex'))
+    writeFileSync(path, extra)
+    await expect(readCuaAllowlist(path)).rejects.toThrow()
   })
 
   it('keeps the legacy CLI policy pinned to HWND and refuses UNC/relative executable rules', async () => {
@@ -36,7 +40,8 @@ describe('CUA Host policy loading', () => {
     vi.stubEnv(hashEnv, undefined)
     writeFileSync(path, JSON.stringify([rule]))
     await expect(readCuaAllowlist(path)).rejects.toThrow()
-    writeFileSync(path, JSON.stringify([{ ...rule, windowHandle: 'w-123' }]))
+    writeFileSync(path, JSON.stringify([{ ...rule, windowHandle: 'w-123', processId: 42,
+      windowBounds: { x: 0, y: 0, width: 400, height: 300 } }]))
     await expect(readCuaAllowlist(path)).resolves.toEqual([{ ...rule, windowHandle: 'w-123' }])
     writeFileSync(path, JSON.stringify([{ ...rule, windowHandle: 'w-123', executablePath: '\\\\share\\test-window.exe' }]))
     await expect(readCuaAllowlist(path)).rejects.toThrow()

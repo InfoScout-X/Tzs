@@ -31,7 +31,19 @@ export async function readCuaAllowlist(path: string): Promise<readonly DesktopAl
     if (source.length > 512 * 1024 || (sha256 !== undefined && createHash('sha256').update(source).digest('hex') !== sha256)) {
       throw new Error('Invalid policy source')
     }
-    const rules = parseDesktopAllowlist(JSON.parse(source.toString('utf8')))
+    const decoded: unknown = JSON.parse(source.toString('utf8'))
+    // Local legacy launches accepted snapshots of observed windows. Ignore their
+    // unrelated metadata without letting it participate in the Shell policy.
+    const selected = sha256 === undefined && Array.isArray(decoded) && decoded.length <= 64
+      ? decoded.map((value: unknown) => {
+        const rule = field(value, 'target')
+        return {
+          windowHandle: rule['windowHandle'], processName: rule['processName'],
+          windowTitle: rule['windowTitle'], executablePath: rule['executablePath'],
+        }
+      })
+      : decoded
+    const rules = parseDesktopAllowlist(selected)
     if (sha256 === undefined && rules.some(rule => rule.windowHandle === undefined)) {
       // Keep the existing local CLI contract pinned to a particular HWND. Only a
       // native-confirmed Shell policy may bind future windows by exact identity.
