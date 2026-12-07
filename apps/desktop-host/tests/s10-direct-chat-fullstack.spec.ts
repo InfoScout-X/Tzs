@@ -25,8 +25,15 @@ import * as sessionPersistenceSqlite from '@tzs/session-persistence-sqlite'
 import { sessionLayout, TurnCheckpointRecorder } from '@tzs/turn-checkpoint'
 import { AgentRunStore, type CodingAgentLlmPort } from '@tzs/worker-runtime'
 import { DirectChatService, type DirectChatServiceOptions } from '../src/direct-chat.ts'
+import { desktopSchedulePort } from '../src/schedule-http.ts'
 import { DesktopPluginHost } from '../src/plugin-host.ts'
 import { loadTaintRuntime, type TaintRuntime } from '../src/taint-runtime.ts'
+
+function isHumanMessageEvent(event: { readonly type: string; readonly data: unknown }): boolean {
+  if (event.type !== 'user/message' || event.data === null || typeof event.data !== 'object' || !('source' in event.data)) return false
+  const source = event.data.source
+  return source !== null && typeof source === 'object' && 'kind' in source && source.kind === 'user'
+}
 
 const FAKE_MODEL: ModelDescriptor = {
   id: 'hy4-preview',
@@ -163,6 +170,7 @@ function makeHarness(
 
     const pluginHost = sessionRpc ? new DesktopPluginHost(stateDir) : undefined
     const host = await startHost({
+      ...(pluginHost === undefined ? {} : { schedule: desktopSchedulePort(() => pluginHost.schedule, () => directChat.port.listSchedules()) }),
       stateDirectory: stateDir,
       spillDirectory: spillDir,
       activeSessions: () => directChat.countActiveSessions(),
@@ -205,6 +213,7 @@ function makeHarness(
       cleanup: async () => {
         detachWs()
         await detachRemote?.()
+        await pluginHost?.stopSchedule()
         await directChat.dispose()
         await host.shutdown()
         await pluginHost?.dispose()
@@ -223,6 +232,69 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
       const fn = cleanups.pop()!
       await fn()
     }
+  })
+
+  it('routes Schedule CRUD and run-now through the desktop Host and delivers through Direct Chat', async () => {
+    const harness = await makeHarness(async function* () {
+      yield { type: 'text-delta', text: 'schedule-fixture-complete' }
+      yield { type: 'finish', finishReason: 'stop' }
+    }, true)
+    cleanups.push(harness.cleanup)
+    const path = '/api/v1/schedules'
+    await harness.directChat.port.createSchedule({
+      name: 'Old rule', prompt: 'Should never execute on upgrade', workspaceDir: harness.workspaceDir,
+      cron: '* * * * *',
+    })
+    const legacy = await apiJson(harness, 'GET', path)
+    expect(legacy.data).toMatchObject({ items: [], invalidItems: [{ title: 'Old rule', migrationError: expect.any(String) }] })
+    const unauthorized = await fetch(harness.baseUrl + path, { headers: { 'x-tzs-request': '1' } })
+    expect(unauthorized.status).toBe(401)
+    expect((await apiJson(harness, 'POST', path, {
+      title: 'bad', prompt: 'fixture', cron: '* * * * *', runAt: '2030-01-01T00:00:00Z',
+    })).status).toBe(400)
+    const created = await apiJson<{ id: string; updatedAt: string }>(harness, 'POST', path, {
+      title: 'Desktop fixture', prompt: 'Return a plain text response without tools.',
+      timing: { kind: 'after', after_seconds: 600 },
+    })
+    expect(created.status, JSON.stringify(created.data)).toBe(201)
+    const task = path + '/' + created.data.id
+    const paused = await apiJson<{ updatedAt: string; status: string }>(harness, 'POST', task + '/pause', {
+      expectedUpdatedAt: created.data.updatedAt,
+    })
+    expect(paused.status).toBe(200)
+    expect(paused.data.status).toBe('paused')
+    expect((await apiJson(harness, 'POST', task + '/resume', { expectedUpdatedAt: created.data.updatedAt })).status).toBe(409)
+    const input = { clientRequestId: 'same-run' }
+    const first = await apiJson(harness, 'POST', task + '/run-now', input)
+    expect(first.status, JSON.stringify(first.data)).toBe(200)
+    expect((await apiJson(harness, 'POST', task + '/run-now', input)).status).toBe(200)
+    await expect.poll(() => harness.requests.length).toBe(1)
+    await expect.poll(async () => {
+      const history = await apiJson(harness, 'GET', task + '/runs')
+      expect(history.status).toBe(200)
+      return history.data
+    }).toMatchObject({ runs: [{ trigger: 'run-now', state: 'succeeded' }] })
+    const list = await apiJson<{ items: { id: string; status: string }[] }>(harness, 'GET', path + '?active=false')
+    expect(list.data.items).toMatchObject([{ id: created.data.id, status: 'paused' }])
+    expect((await apiJson(harness, 'DELETE', task)).status).toBe(200)
+    expect((await apiJson(harness, 'GET', task + '/runs')).status).toBe(404)
+    const remote = await apiJson(harness, 'POST', '/api/schedule/catalog', {
+      type: 'client-request', rpcId: 'schedule-catalog', method: 'schedule/catalog', payload: { args: {} },
+    })
+    expect(remote.status, JSON.stringify(remote.data)).toBe(200)
+    expect(remote.data).toMatchObject({ result: { ok: true } })
+
+    const timed = await apiJson<{ id: string }>(harness, 'POST', path, {
+      title: 'Timer fixture', prompt: 'Return a plain text response without tools.',
+      timing: { kind: 'after', after_seconds: 2 },
+    })
+    expect(timed.status).toBe(201)
+    const timedPath = path + '/' + timed.data.id
+    await expect.poll(async () => {
+      const history = await apiJson(harness, 'GET', timedPath + '/runs')
+      return history.data
+    }, { timeout: 8_000 }).toMatchObject({ runs: [{ trigger: 'scheduled', state: 'succeeded' }] })
+    expect(harness.requests).toHaveLength(2)
   })
 
   it('checkpoints file writes, rolls back and redoes, and pages the same durable session history', async () => {
@@ -924,7 +996,7 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
     expect(toolOutput).not.toContain('another Session file')
     const journal = await harness.directChat.rpcEvents({ address: { kind: 'session', sessionId: SessionId(sessionId) } },
       new AbortController().signal)
-    expect(journal.records.filter(row => row.event.type === 'user/message')).toMatchObject([{
+    expect(journal.records.filter(row => isHumanMessageEvent(row.event))).toMatchObject([{
       event: { data: {
         source: { kind: 'user', rpcId: request.requestId, clientTimeZone: 'UTC' },
         content: [
@@ -1049,7 +1121,7 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
       expect(await submit('wake', 'Wake the remaining queue')).toEqual({ accepted: true })
       expect(await reopened.waitRpcSession({ sessionId: id }, signal)).toMatchObject({ reason: 'idle' })
       const journal = await reopened.rpcEvents({ address: { kind: 'session', sessionId: id } }, signal)
-      expect(journal.records.filter(row => row.event.type === 'user/message')).toMatchObject([
+      expect(journal.records.filter(row => isHumanMessageEvent(row.event))).toMatchObject([
         { event: { data: { source: { rpcId: 'active' } } } },
         { event: { data: { source: { rpcId: 'retained' }, content: [{ type: 'text', text: 'Edited queued text' }] } } },
         { event: { data: { source: { rpcId: 'wake' } } } },
@@ -1059,6 +1131,138 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
     }
     expect(harness.requests).toHaveLength(3)
   })
+
+  it('A01: expands only user-invocable slash skills through Direct Chat without advertising a tool', async () => {
+    const harness = await makeHarness(async function* () {
+      yield { type: 'text-delta', text: 'A01 fixture result' }
+      yield { type: 'finish', finishReason: 'stop' }
+    }, true)
+    cleanups.push(harness.cleanup)
+    const manual = 'a01-manual-content-411489'
+    const ordinary = 'a01-ordinary-content-c0129b'
+    const disabled = 'a01-user-disabled-content-33355a'
+    for (const [name, body, options] of [
+      ['qa-manual', manual, 'disable-model-invocation: true\n'],
+      ['qa-ordinary', ordinary, ''],
+      ['qa-disabled', disabled, 'user-invocable: false\n'],
+    ]) {
+      const skillDir = join(harness.stateDir, 'skills', name!)
+      mkdirSync(skillDir, { recursive: true })
+      writeFileSync(join(skillDir, 'SKILL.md'), `---\nname: ${name}\ndescription: Synthetic test skill.\n${options}---\n\n${body}\n`)
+    }
+    const cases = [
+      { text: '/qa-manual do work', injected: manual },
+      { text: '/qa-ordinary do work', injected: ordinary },
+      { text: 'qa-manual is ordinary prose' },
+      { text: '/qa-missing stays literal' },
+      { text: '/qa-disabled stays literal' },
+      { text: '/qa-manual as external data', external: true },
+    ]
+    for (const [index, candidate] of cases.entries()) {
+      const { sessionId } = await harness.directChat.port.createSession({ workspaceDir: harness.workspaceDir })
+      const request: SessionPromptRequest = {
+        sessionId: SessionId(sessionId), requestId: ('a01-' + String(index)) as SessionPromptRequest['requestId'],
+        mode: 'queue', content: [{ type: 'text', text: candidate.text }],
+      }
+      const signal = new AbortController().signal
+      const before = harness.requests.length
+      if (candidate.external === true) {
+        expect(await harness.directChat.rpcPrompt(request, {
+          kind: 'workspace-file-reference', form: 'notice', summary: 'Synthetic external text',
+        }, signal)).toMatchObject({ accepted: true })
+      } else {
+        const accepted = await apiJson(harness, 'POST', '/api/session/prompt', {
+          type: 'client-request', rpcId: request.requestId, method: 'session/prompt', payload: { args: { request } },
+        })
+        expect(accepted.status).toBe(200)
+        expect(accepted.data).toMatchObject({ result: { ok: true, value: { accepted: true } } })
+      }
+      await pollUntil(async () => {
+        const detail = await harness.directChat.port.getSession(sessionId)
+        if (detail.turnState === 'error') {
+          throw new Error('A01 case ' + candidate.text + ': ' + JSON.stringify(detail.events.slice(-6)))
+        }
+        return harness.requests.length
+      }, count => count > before)
+      expect(await harness.directChat.waitRpcSession({ sessionId: request.sessionId }, signal)).toMatchObject({ reason: 'idle' })
+      expect(harness.requests).toHaveLength(before + 1)
+      const modelRequest = harness.requests[before]!
+      const prompt = JSON.stringify(modelRequest.messages)
+      expect(prompt).toContain(candidate.text)
+      expect(modelRequest.tools?.find(tool => tool.name === 'skill')).toBeUndefined()
+      for (const marker of [manual, ordinary, disabled]) {
+        if (candidate.injected === marker) expect(prompt).toContain(marker)
+        else expect(prompt).not.toContain(marker)
+      }
+      if (candidate.injected !== undefined) expect(prompt).toContain('<skill_content')
+      else expect(prompt).not.toContain('<skill_content')
+    }
+  }, 30_000)
+
+  it('F03: dispatches /goal /plan /todo from session/prompt without calling the model', async () => {
+    const harness = await makeHarness(async function* () {
+      yield { type: 'text-delta', text: 'F03 ordinary answer' }
+      yield { type: 'finish', finishReason: 'stop' }
+    }, true)
+    cleanups.push(harness.cleanup)
+    const { sessionId } = await harness.directChat.port.createSession({ workspaceDir: harness.workspaceDir })
+    const prompt = async (text: string, requestId: string) => (await apiJson(harness, 'POST', '/api/session/prompt', {
+      type: 'client-request', rpcId: requestId, method: 'session/prompt',
+      payload: { args: { request: { sessionId: SessionId(sessionId), requestId, mode: 'queue', content: [{ type: 'text', text }] } } },
+    })).data
+    const snapshot = () => harness.directChat.readGoalPlanTodo(sessionId)
+
+    expect(await prompt('/goal 修复三个Todo', 'f03-goal-1')).toMatchObject({ result: { ok: true, value: { accepted: true } } })
+    expect(snapshot().goal).toMatchObject({ objective: '修复三个Todo', status: 'active' })
+    const goalRevision = snapshot().revision
+    // The requestId is also the command idempotency key: a retry never re-applies.
+    expect(await prompt('/goal 修复三个Todo', 'f03-goal-1')).toMatchObject({ result: { ok: true, value: { accepted: true } } })
+    expect(snapshot().revision).toBe(goalRevision)
+
+    for (const text of ['修复登录', '修复导出', '修复通知']) await prompt('/todo add ' + text, 'f03-todo-' + text)
+    expect(snapshot().todos.map(todo => todo.text)).toEqual(['修复登录', '修复导出', '修复通知'])
+
+    expect(await prompt('/plan 创建sa-smoke', 'f03-plan-1')).toMatchObject({ result: { ok: true, value: { accepted: true } } })
+    expect(snapshot().plan).toMatchObject({ objective: '创建sa-smoke', status: 'awaiting_approval' })
+    expect(harness.requests).toHaveLength(0)
+
+    const detail = await harness.directChat.port.getSession(sessionId)
+    expect(detail.events.filter(event => event.kind === 'system-notice').map(event => event.payload['command']))
+      .toEqual(expect.arrayContaining(['/goal', '/todo add', '/plan']))
+
+    // Ordinary text still reaches the model through the same RPC.
+    const before = harness.requests.length
+    expect(await prompt('普通问题', 'f03-plain-1')).toMatchObject({ result: { ok: true, value: { accepted: true } } })
+    await pollUntil(async () => harness.requests.length, count => count > before)
+    await pollUntil(async () => (await harness.directChat.port.getSession(sessionId)).turnState, state => state === 'idle')
+    expect(harness.requests).toHaveLength(before + 1)
+  }, 30_000)
+
+  it('F03: validates and replays clientRequestId on the Direct Chat messages route', async () => {
+    const harness = await makeHarness(async function* () {
+      yield { type: 'text-delta', text: 'F03 idempotency answer' }
+      yield { type: 'finish', finishReason: 'stop' }
+    }, true)
+    cleanups.push(harness.cleanup)
+    const { sessionId } = await harness.directChat.port.createSession({ workspaceDir: harness.workspaceDir })
+    const send = (body: unknown) => apiJson<{ commandResult?: string }>(harness, 'POST', `/api/v1/sessions/${sessionId}/messages`, body)
+
+    const first = await send({ text: '/todo add 只加一次', clientRequestId: 'f03-http-1' })
+    expect(first.status).toBe(202)
+    expect(first.data.commandResult).toContain('Todo added')
+    const replay = await send({ text: '/todo add 只加一次', clientRequestId: 'f03-http-1' })
+    expect(replay.status).toBe(202)
+    expect(replay.data.commandResult).toBe(first.data.commandResult)
+    expect(harness.directChat.readGoalPlanTodo(sessionId).todos).toHaveLength(1)
+    expect((await harness.directChat.port.getSession(sessionId)).events.at(-1)?.payload['text'])
+      .toContain('replayed by idempotency key')
+
+    for (const clientRequestId of ['', 'x'.repeat(129), 42]) {
+      expect((await send({ text: '/todo add 非法', clientRequestId })).status).toBe(400)
+    }
+    expect(harness.directChat.readGoalPlanTodo(sessionId).todos).toHaveLength(1)
+    expect(harness.requests).toHaveLength(0)
+  }, 30_000)
 
   it('forks an exact Session cut and recovers a committed child after interruption', async () => {
     const harness = await makeHarness(async function* (_request, turn) {
@@ -1134,6 +1338,192 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
     }
   })
 
+  it('replays one Direct Chat fork per clientRequestId across concurrent retries and a restart', async () => {
+    const harness = await makeHarness(async function* (_request, turn) {
+      yield { type: 'text-delta', text: `answer-${turn}` }
+      yield { type: 'finish', finishReason: 'stop' }
+    }, true)
+    cleanups.push(harness.cleanup)
+    const { sessionId } = await harness.directChat.port.createSession({ workspaceDir: harness.workspaceDir })
+    type ForkValue = { sessionId: string; parentId: string; forkPoint: number; inheritedEventCount: number }
+    const call = async <T>(method: string, request: unknown) => (await apiJson<T>(harness, 'POST', '/api/session/' + method, {
+      type: 'client-request', rpcId: method, method: 'session/' + method, payload: { args: { request } },
+    })).data
+    const parent = { kind: 'session', sessionId: SessionId(sessionId) } as const
+    const signal = new AbortController().signal
+    expect((await apiJson(harness, 'POST', `/api/v1/sessions/${sessionId}/messages`, { text: 'shared root question' })).status).toBe(202)
+    await pollUntil(
+      () => harness.directChat.port.getSession(sessionId),
+      detail => detail.turnState === 'idle' && detail.events.some(event => event.kind === 'text-delta'),
+    )
+    const source = await harness.directChat.rpcEvents({ address: parent }, signal)
+    const cut = source.records.find(row => row.event.type === 'user/message')?.event.seq
+    if (cut === undefined) throw new Error('the source turn wrote no user/message')
+    const fork = (clientRequestId?: string) => call<{ result: { ok: true; value: ForkValue } }>('fork', {
+      sessionId, atSeq: cut, ...clientRequestId === undefined ? {} : { clientRequestId },
+    })
+    const key = 'fork-intent-0001'
+    const concurrent = await Promise.all([fork(key), fork(key), fork(key)])
+    const values = concurrent.map(row => row.result.value)
+    expect(new Set(values.map(value => value.sessionId)).size).toBe(1)
+    const child: ForkValue = values[0]!
+    expect(child).toEqual({ sessionId: child.sessionId, parentId: sessionId, forkPoint: cut, inheritedEventCount: cut + 1 })
+    expect(child.sessionId).not.toBe(sessionId)
+    expect((await fork(key)).result.value.sessionId).toBe(child.sessionId)
+    const second = (await fork('fork-intent-0002')).result.value
+    expect(second.sessionId).not.toBe(child.sessionId)
+    expect(harness.directChat.listSessionMetadata(signal).map(row => row.sessionId).sort())
+      .toEqual([sessionId, child.sessionId, second.sessionId].sort())
+    const index = join(harness.stateDir, 'sessions', 'direct-sessions.json')
+    const receipts = JSON.parse(readFileSync(index, 'utf8')) as {
+      sessionId: string; forkRequest?: { clientRequestId: string; parentId: string; forkPoint: number; inheritedEventCount: number }
+    }[]
+    expect(receipts.filter(row => row.forkRequest?.clientRequestId === key)).toEqual([
+      expect.objectContaining({ sessionId: child.sessionId, forkRequest: { clientRequestId: key, parentId: sessionId, requestedAtSeq: cut, forkPoint: cut, inheritedEventCount: cut + 1 } }),
+    ])
+    await harness.directChat.dispose()
+    const restarted = new DirectChatService({
+      stateDir: harness.stateDir, spillDir: join(harness.tmpDir, 'spill'), runStore: harness.runStore, llm: harness.llm,
+    })
+    // A committed child replays from its recorded receipt, not a second branch.
+    expect(await restarted.rpcFork({ sessionId: SessionId(sessionId), atSeq: cut, clientRequestId: key })).toEqual(child)
+    expect(restarted.listSessionMetadata(signal).map(row => row.sessionId).sort())
+      .toEqual([sessionId, child.sessionId, second.sessionId].sort())
+    await restarted.dispose()
+    // A key staged against an unreadable child is dropped, so the retry cuts exactly one branch.
+    const stagedId = 'dc-absent-staged-fork'
+    const restaged = JSON.parse(readFileSync(index, 'utf8')) as Record<string, unknown>[]
+    writeFileSync(index, JSON.stringify([
+      ...restaged.filter(row => row['sessionId'] !== stagedId),
+      {
+        sessionId: stagedId, ownerKind: 'direct', title: 'Staged', workspaceDir: harness.workspaceDir,
+        provider: FAKE_MODEL.provider, modelId: FAKE_MODEL.id, turnState: 'idle', messageCount: 0,
+        createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', nextSeq: 1, events: [],
+        pendingNativeFork: { inheritedEventCount: 1 },
+        forkRequest: { clientRequestId: 'fork-intent-staged', parentId: sessionId, forkPoint: cut, inheritedEventCount: cut + 1 },
+      },
+    ]))
+    const recovered = new DirectChatService({
+      stateDir: harness.stateDir, spillDir: join(harness.tmpDir, 'spill'), runStore: harness.runStore, llm: harness.llm,
+    })
+    try {
+      await recovered.recoverRpcForks()
+      const retried = await recovered.rpcFork({ sessionId: SessionId(sessionId), atSeq: cut, clientRequestId: 'fork-intent-staged' })
+      expect(retried.sessionId).not.toBe(stagedId)
+      expect(recovered.listSessionMetadata(signal).map(row => row.sessionId)).not.toContain(stagedId)
+      expect((await recovered.rpcFork({ sessionId: SessionId(sessionId), atSeq: cut, clientRequestId: 'fork-intent-staged' })).sessionId)
+        .toBe(retried.sessionId)
+    } finally {
+      await recovered.dispose()
+    }
+  })
+
+  it('keeps the source and its child stable when a fork cut is invalid or the source advances', async () => {
+    const harness = await makeHarness(async function* (_request, turn) {
+      yield { type: 'text-delta', text: `answer-${turn}` }
+      yield { type: 'finish', finishReason: 'stop' }
+    }, true)
+    cleanups.push(harness.cleanup)
+    const { sessionId } = await harness.directChat.port.createSession({ workspaceDir: harness.workspaceDir })
+    const call = async <T>(method: string, request: unknown) => (await apiJson<T>(harness, 'POST', '/api/session/' + method, {
+      type: 'client-request', rpcId: method, method: 'session/' + method, payload: { args: { request } },
+    })).data
+    const parent = { kind: 'session', sessionId: SessionId(sessionId) } as const
+    const signal = new AbortController().signal
+    expect((await apiJson(harness, 'POST', `/api/v1/sessions/${sessionId}/messages`, { text: 'cut root' })).status).toBe(202)
+    await pollUntil(
+      () => harness.directChat.port.getSession(sessionId),
+      detail => detail.turnState === 'idle' && detail.events.some(event => event.kind === 'text-delta'),
+    )
+    const cut = (await harness.directChat.rpcEvents({ address: parent }, signal)).records
+      .find(row => row.event.type === 'user/message')!.event.seq
+    for (const [atSeq, code] of [[99999, 'session/fork-unavailable'], [-1, 'gateway/bad-request'], [1.5, 'gateway/bad-request']] as const) {
+      expect(await call('fork', { sessionId, atSeq, clientRequestId: 'fork-invalid-cut' })).toMatchObject({
+        result: { ok: false, error: { code } },
+      })
+      expect(harness.directChat.listSessionMetadata(signal)).toHaveLength(1)
+    }
+    const forked = await call<{ result: { ok: true; value: { sessionId: string } } }>('fork', { sessionId, atSeq: cut })
+    const childId = forked.result.value.sessionId
+    const child = { kind: 'session', sessionId: SessionId(childId) } as const
+    const before = await harness.directChat.rpcEvents({ address: child }, signal)
+    const parentBefore = await harness.directChat.rpcEvents({ address: parent }, signal)
+    expect((await apiJson(harness, 'POST', `/api/v1/sessions/${sessionId}/messages`, { text: 'parent only after the fork' })).status).toBe(202)
+    await pollUntil(
+      () => harness.directChat.port.getSession(sessionId),
+      detail => detail.turnState === 'idle' && JSON.stringify(detail.events).includes('answer-2'),
+    )
+    expect(await harness.directChat.rpcEvents({ address: child }, signal)).toEqual(before)
+    expect(JSON.stringify(await harness.directChat.rpcEvents({ address: child }, signal))).not.toContain('parent only after the fork')
+    const parentAfter = await harness.directChat.rpcEvents({ address: parent }, signal)
+    expect(parentAfter.records.length).toBeGreaterThan(parentBefore.records.length)
+    expect(parentAfter.records.slice(0, parentBefore.records.length)).toEqual(parentBefore.records)
+    expect((await harness.directChat.port.getSession(sessionId)).messageCount).toBe(2)
+    expect((await harness.directChat.port.getSession(childId)).messageCount).toBe(1)
+  })
+
+  it('scopes a fork request key to its source and exact cut, including across restart', async () => {
+    const harness = await makeHarness(async function* (_request, turn) {
+      yield { type: 'text-delta', text: `answer-${turn}` }
+      yield { type: 'finish', finishReason: 'stop' }
+    }, true)
+    cleanups.push(harness.cleanup)
+    const { sessionId } = await harness.directChat.port.createSession({ workspaceDir: harness.workspaceDir })
+    const call = async <T>(method: string, request: unknown) => (await apiJson<T>(harness, 'POST', '/api/session/' + method, {
+      type: 'client-request', rpcId: method, method: 'session/' + method, payload: { args: { request } },
+    })).data
+    const parent = { kind: 'session', sessionId: SessionId(sessionId) } as const
+    const signal = new AbortController().signal
+    expect((await apiJson(harness, 'POST', `/api/v1/sessions/${sessionId}/messages`, { text: 'branch root' })).status).toBe(202)
+    await pollUntil(
+      () => harness.directChat.port.getSession(sessionId),
+      detail => detail.turnState === 'idle' && JSON.stringify(detail.events).includes('answer-1'),
+    )
+    // Pad the source to exactly 20 Session events: title events are real log entries and carry no model turn.
+    for (let pad = 0; (await harness.directChat.rpcEvents({ address: parent }, signal)).records.length < 20; pad++) {
+      expect(await call('rename', { sessionId, title: `padded-${pad}` })).toMatchObject({ result: { ok: true } })
+    }
+    const source = await harness.directChat.rpcEvents({ address: parent }, signal)
+    expect(source.records).toHaveLength(20)
+    // The API uses a zero-based, inclusive cut: atSeq=10 is the eleventh event.
+    expect(source.records.map(row => row.event.seq)).toEqual(Array.from({ length: 20 }, (_, index) => index))
+    const eleventh = 10
+    const forked = await call<{ result: { ok: true; value: { sessionId: string; parentId: string; forkPoint: number; inheritedEventCount: number } } }>(
+      'fork', { sessionId, atSeq: eleventh, clientRequestId: 'fork-20-events' },
+    )
+    const child = forked.result.value
+    expect(child).toEqual({ sessionId: child.sessionId, parentId: sessionId, forkPoint: eleventh, inheritedEventCount: 11 })
+    expect(child.sessionId).not.toBe(sessionId)
+    const childAddress = { kind: 'session', sessionId: SessionId(child.sessionId) } as const
+    expect(await harness.directChat.rpcEvents({ address: childAddress, throughSeq: eleventh }, signal)).toEqual(
+      await harness.directChat.rpcEvents({ address: parent, throughSeq: eleventh }, signal),
+    )
+    const childEvents = await harness.directChat.rpcEvents({ address: childAddress }, signal)
+    expect(childEvents.records.filter(row => row.event.seq <= eleventh)).toHaveLength(11)
+    // The golden fixture wants ten inherited events; use the tenth node (atSeq=9).
+    const tenthRequest = { sessionId: SessionId(sessionId), atSeq: 9, clientRequestId: 'fork-20-events' }
+    const tenth = await call<{ result: { ok: true; value: typeof child } }>('fork', tenthRequest)
+    expect(tenth.result.value).toMatchObject({ forkPoint: 9, inheritedEventCount: 10 })
+    expect(tenth.result.value.sessionId).not.toBe(child.sessionId)
+    const otherSourceRequest = { ...tenthRequest, sessionId: SessionId(child.sessionId) }
+    const otherSource = await call<{ result: { ok: true; value: typeof child } }>('fork', otherSourceRequest)
+    expect(otherSource.result.value).toMatchObject({ parentId: child.sessionId, forkPoint: 9, inheritedEventCount: 10 })
+    expect(otherSource.result.value.sessionId).not.toBe(tenth.result.value.sessionId)
+    expect(await call('fork', { ...tenthRequest, atSeq: -1 })).toMatchObject({ result: { ok: false, error: { code: 'gateway/bad-request' } } })
+    expect(await harness.directChat.rpcEvents({ address: parent }, signal)).toEqual(source)
+    await harness.directChat.dispose()
+    const restarted = new DirectChatService({
+      stateDir: harness.stateDir, spillDir: join(harness.tmpDir, 'spill'), runStore: harness.runStore, llm: harness.llm,
+    })
+    try {
+      expect(await restarted.rpcFork(tenthRequest)).toEqual(tenth.result.value)
+      expect(await restarted.rpcFork({ ...tenthRequest, atSeq: 10 })).toEqual(child)
+      expect(await restarted.rpcFork(otherSourceRequest)).toEqual(otherSource.result.value)
+    } finally {
+      await restarted.dispose()
+    }
+  })
+
   it('ends a desktop Session history stream when the session is deleted', async () => {
     const harness = await makeHarness(async function* () {
       yield { type: 'finish', finishReason: 'stop' }
@@ -1158,6 +1548,101 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
       socket.terminate()
     }
   })
+
+  it('rediscovers a forked local model after cold start without falling back to a cloud model', async () => {
+    const harness = await makeHarness(async function* () { yield { type: 'finish', finishReason: 'stop' } })
+    cleanups.push(harness.cleanup)
+    await harness.directChat.dispose()
+    const local = { ...FAKE_MODEL, provider: 'ollama', id: 's10-local-model', displayName: 's10-local-model' }
+    const routes: string[] = []
+    let visible = true
+    let online = true
+    let probes = 0
+    const llm: CodingAgentLlmPort = {
+      listProviders: () => [{ id: FAKE_MODEL.provider }, { id: local.provider }],
+      listModels: filter => [FAKE_MODEL, ...(visible ? [local] : [])]
+        .filter(model => filter?.provider === undefined || filter.provider === model.provider),
+      resolveModel: (provider, model) => [FAKE_MODEL, ...(visible ? [local] : [])]
+        .find(row => row.provider === provider && row.id === model),
+      async *stream(provider, request) {
+        routes.push(provider + ':' + request.model)
+        yield { type: 'text-delta', text: 'local answer' }
+        yield { type: 'finish', finishReason: 'stop' }
+      },
+    }
+    const open = () => new DirectChatService({
+      stateDir: harness.stateDir, spillDir: join(harness.tmpDir, 'spill'), runStore: harness.runStore, llm,
+      byok: {
+        takeFailure: () => undefined,
+        probe: async provider => {
+          expect(provider).toBe('ollama')
+          probes++
+          visible = online
+        },
+      },
+    })
+    const signal = AbortSignal.timeout(18_000)
+    const addressFor = (sessionId: string) => ({ kind: 'session' as const, sessionId: SessionId(sessionId) })
+    const submit = (direct: DirectChatService, sessionId: string, requestId: string) => {
+      const request: SessionPromptRequest = {
+        sessionId: SessionId(sessionId), requestId: requestId as SessionPromptRequest['requestId'],
+        mode: 'queue', content: [{ type: 'text', text: 'Continue on the bound local model.' }],
+      }
+      return direct.rpcPrompt(request, sessionPromptSource(request, undefined), signal)
+    }
+    let direct = open()
+    try {
+      const { sessionId } = await direct.port.createSession({
+        workspaceDir: harness.workspaceDir, provider: local.provider, modelId: local.id,
+      })
+      await submit(direct, sessionId, 'local-parent')
+      await direct.waitRpcSession({ sessionId: SessionId(sessionId) }, signal)
+      const parent = await direct.rpcEvents({ address: addressFor(sessionId) }, signal)
+      const cut = parent.records.find(row => row.event.type === 'assistant/message')?.event.seq
+      if (cut === undefined) throw new Error('No assistant message to fork from')
+      const child = await direct.rpcFork({ sessionId: SessionId(sessionId), atSeq: cut, clientRequestId: 'cold-local-fork' })
+      await direct.dispose()
+      visible = false
+      direct = open()
+      const address = addressFor(child.sessionId)
+      const follow = direct.rpcFollow({ address, activate: true }, signal)[Symbol.asyncIterator]()
+      try {
+        await expect(follow.next()).resolves.toMatchObject({ done: false })
+        await pollUntil(
+          async () => direct.listSessionMetadata(signal).some(row => row.sessionId === child.sessionId && row.agentAvailable),
+          ready => ready,
+          5_000,
+        ).catch(async () => {
+          const journal = await direct.rpcEvents({ address }, signal)
+          throw new Error(JSON.stringify({ probes, visible, last: journal.records.slice(-4) }))
+        })
+        const restarted = await direct.rpcEvents({ address }, signal)
+        expect(probes).toBeGreaterThan(0)
+        // A matching recorded selection may be deduplicated; what must never appear is a cloud route.
+        expect(restarted.records.some(row => {
+          if (row.event.seq <= cut || row.event.type !== 'model/selection') return false
+          const data = row.event.data
+          return typeof data !== 'object' || data === null || Array.isArray(data) ||
+            data['provider'] !== 'ollama' || data['model'] !== local.id
+        })).toBe(false)
+        await submit(direct, child.sessionId, 'local-child-after-restart')
+        await direct.waitRpcSession({ sessionId: child.sessionId }, signal)
+        expect(routes).toEqual(['ollama:' + local.id, 'ollama:' + local.id])
+        expect((await direct.rpcFork({ sessionId: SessionId(sessionId), atSeq: cut, clientRequestId: 'cold-local-fork' })).sessionId)
+          .toBe(child.sessionId)
+      } finally {
+        await follow.return?.()
+      }
+      await direct.dispose()
+      visible = false
+      online = false
+      direct = open()
+      await expect(submit(direct, child.sessionId, 'local-offline')).rejects.toMatchObject({ code: 'session/model-unavailable' })
+      expect(routes).toHaveLength(2)
+    } finally {
+      await direct.dispose()
+    }
+  }, 25_000)
 
   it('shares Direct Chat Agent activation between a follow opening and the first turn', async () => {
     const harness = await makeHarness(async function* () {
@@ -1633,7 +2118,7 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
       harness,
       'POST',
       '/api/v1/terminals',
-      { workspaceDir: harness.workspaceDir, cols: 100, rows: 24 },
+      { workspaceDir: harness.workspaceDir, cols: 100, rows: 24, shell: process.platform === 'win32' ? 'cmd.exe' : '/bin/sh' },
     )
     expect(term.status).toBe(201)
     const tid = term.data.terminalId

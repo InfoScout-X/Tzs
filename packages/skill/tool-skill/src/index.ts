@@ -72,6 +72,57 @@ export const Config: z<Config> = z.object({
   catalogDescriptionMaxLength: z.number().default(DEFAULT_CATALOG_DESCRIPTION_MAX_LENGTH),
 })
 
+/** Register explicit user slash invocation without exposing a model tool or publishing a model catalog. */
+export function registerUserSkillInvocation(
+  ctx: Context,
+  skills: Pick<Context['skills'], 'get'>,
+  workspaceRoot: (agent: Agent, signal: AbortSignal) => Promise<string>,
+): () => void {
+  // User-explicit skill invocation: a claimed user message whose first line
+  // starts with `/<name>` naming a user-invocable skill is a deterministic
+  // load gesture. The rendered body enters this step as injected
+  // instructions context appended after every other injection — background
+  // first (workspace rules, runtime policy, the catalog), the material the
+  // model must act on last, closest to its answer. Registration order makes
+  // that placement deterministic: this listener registers before the catalog
+  // listener, so the waterfall hands it the catalog-bearing list to extend.
+  // Only `source.kind === 'user'` messages are scanned — external text
+  // cannot forge the gesture — and a token naming no user-invocable skill
+  // stays ordinary prose (the command registry is a different closed
+  // namespace, resolved client-side before a line ever becomes a prompt).
+  // This is the only entry point for `disable-model-invocation` skills; the
+  // catalog and the `skill` tool below never see them.
+  return ctx.on('agent/pre-step', async (
+    { agent, messages, signal },
+    next,
+  ): Promise<PreStepDecision> => {
+    const decision = await next()
+    if (decision.kind === 'reject') return decision
+    const names = invokedSkillNames(messages)
+    if (names.length === 0) return decision
+    signal.throwIfAborted()
+    const lookup = { cwd: await workspaceRoot(agent, signal), signal, scope: agent }
+    const injections: UserMessage[] = []
+    for (const name of names) {
+      const skill = await skills.get(name, lookup)
+      signal.throwIfAborted()
+      // Unknown names and user-disabled skills stay plain prose: the
+      // gesture was never a claim this boundary recognizes. The check sits
+      // on the loaded definition — the single lookup that produces what is
+      // actually injected.
+      if (skill === undefined || !isUserInvocable(skill)) continue
+      const source: SkillInvocationSource = { kind: 'skill-invocation', name, form: 'instructions' }
+      injections.push(createUserMessage({
+        content: [{ type: 'text', text: renderSkillContent(skill) }],
+        source,
+      }))
+    }
+    if (injections.length === 0) return decision
+    return { ...decision, messages: [...decision.messages, ...injections] }
+  })
+
+}
+
 /**
  * Register the model-facing skill loader and its visibility-matched
  * durable session catalog. The catalog is emitted only when the calling agent
@@ -165,48 +216,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   })
   ctx.tools.register(skillTool)
 
-  // User-explicit skill invocation: a claimed user message whose first line
-  // starts with `/<name>` naming a user-invocable skill is a deterministic
-  // load gesture. The rendered body enters this step as injected
-  // instructions context appended after every other injection — background
-  // first (workspace rules, runtime policy, the catalog), the material the
-  // model must act on last, closest to its answer. Registration order makes
-  // that placement deterministic: this listener registers before the catalog
-  // listener, so the waterfall hands it the catalog-bearing list to extend.
-  // Only `source.kind === 'user'` messages are scanned — external text
-  // cannot forge the gesture — and a token naming no user-invocable skill
-  // stays ordinary prose (the command registry is a different closed
-  // namespace, resolved client-side before a line ever becomes a prompt).
-  // This is the only entry point for `disable-model-invocation` skills; the
-  // catalog and the `skill` tool below never see them.
-  ctx.on('agent/pre-step', async (
-    { agent, messages, signal },
-    next,
-  ): Promise<PreStepDecision> => {
-    const decision = await next()
-    if (decision.kind === 'reject') return decision
-    const names = invokedSkillNames(messages)
-    if (names.length === 0) return decision
-    signal.throwIfAborted()
-    const lookup = { cwd: await ctx.workingDirectory.ensure(agent, signal), signal, scope: agent }
-    const injections: UserMessage[] = []
-    for (const name of names) {
-      const skill = await ctx.skills.get(name, lookup)
-      signal.throwIfAborted()
-      // Unknown names and user-disabled skills stay plain prose: the
-      // gesture was never a claim this boundary recognizes. The check sits
-      // on the loaded definition — the single lookup that produces what is
-      // actually injected.
-      if (skill === undefined || !isUserInvocable(skill)) continue
-      const source: SkillInvocationSource = { kind: 'skill-invocation', name, form: 'instructions' }
-      injections.push(createUserMessage({
-        content: [{ type: 'text', text: renderSkillContent(skill) }],
-        source,
-      }))
-    }
-    if (injections.length === 0) return decision
-    return { ...decision, messages: [...decision.messages, ...injections] }
-  })
+  registerUserSkillInvocation(ctx, ctx.skills, (agent, signal) => ctx.workingDirectory.ensure(agent, signal))
 
   // Register after the tool so reverse teardown removes guidance first. Exact definition
   // identity prevents a scoped shadow merely named `skill` from inheriting this catalog.

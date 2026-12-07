@@ -12,7 +12,15 @@
 import { existsSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type {
+  McpConnectRequest,
+  McpConnectResultView,
+  McpDisconnectRequest,
+  McpDisconnectResultView,
   McpServerConfigView,
+  McpServerDiagnosticsView,
+  McpToolCallRequest,
+  McpToolCallResultView,
+  McpToolListView,
   PluginSummaryView,
   UpdateUserPreferencesRequest,
   UpsertMcpServerRequest,
@@ -20,9 +28,24 @@ import type {
   WorkbenchManagementPort,
 } from '@tzs/api'
 import { resolvePluginEntrypoints, type ResolvedPluginEntrypoints } from '@tzs/compat'
-import { ApiError } from '@tzs/contracts'
+import { ApiError, type ErrorCode } from '@tzs/contracts'
+import {
+  McpLifecycle,
+  McpLifecycleError,
+  mcpConfigHash,
+  type McpConnectorConfig,
+  type McpLifecycleErrorCode,
+} from '@tzs/mcp-presets'
 import { DEFAULT_MCP_CATALOG_PATH, loadMcpPresetCatalog } from '@tzs/mcp-presets'
-import { SkillRegistry } from '@tzs/skills'
+import {
+  buildSkillCatalog,
+  presentSkillCatalog,
+  type SkillCatalogEntry,
+  type SkillCatalogPage,
+  type SkillCatalogQuery,
+} from './skill-catalog.ts'
+import { skillCatalogRoots } from './skill-resources.ts'
+import { installExternalPluginProcessGuard, recordPluginFailure } from './plugin-failure-log.ts'
 import type { AgentRunStore } from '@tzs/worker-runtime'
 import type { DesktopPluginHost } from './plugin-host.ts'
 import type { ClientModuleRegistration } from './web-frontend.ts'
@@ -31,6 +54,114 @@ const SETTING_PLUGIN_ENABLED = 'plugin_enabled_map'
 const SETTING_LOCAL_PLUGINS = 'registered_local_plugins'
 const SETTING_USER_PREFERENCES = 'tzs_user_preferences'
 const SETTING_MCP_SERVERS = 'tzs_mcp_servers'
+
+/** Persisted MCP entry: superset of the legacy view, additive only (no migration is required). */
+interface StoredMcpServer {
+  readonly name: string
+  readonly transport: 'stdio' | 'streamable-http'
+  readonly command?: string
+  readonly args?: readonly string[]
+  readonly url?: string
+  readonly env?: Readonly<Record<string, string>>
+  readonly headers?: Readonly<Record<string, string>>
+  readonly envRefs?: Readonly<Record<string, string>>
+  readonly headerRefs?: Readonly<Record<string, string>>
+  readonly enabled: boolean
+  readonly presetId?: string
+  readonly createdAt: string
+  readonly revision: number
+}
+
+/** Resolves a credential reference for an MCP connection; the Host supplies the real provider. */
+export interface McpCredentialLookupPort {
+  resolve(key: string): string | undefined | Promise<string | undefined>
+}
+
+/**
+ * Lifecycle refusals mapped onto the closed `§8.0` code table. The MCP-native
+ * code travels in `details.code`, so an operator sees both the stable HTTP code
+ * and the connector's own reason.
+ */
+const MCP_ERROR_TO_API: Readonly<Record<McpLifecycleErrorCode, ErrorCode>> = {
+  MCP_CONFIG_INVALID: 'invalid-params',
+  MCP_CONFIG_CONFLICT: 'stale-revision',
+  MCP_NOT_CONFIGURED: 'not-found',
+  MCP_DISABLED: 'not-terminal',
+  MCP_UNAVAILABLE: 'provider-unavailable',
+  MCP_NOT_CONNECTED: 'not-terminal',
+  MCP_DEGRADED: 'not-terminal',
+  MCP_STALE_HANDLE: 'stale-revision',
+  MCP_TOOL_NOT_FOUND: 'not-found',
+  MCP_TOOL_CONFLICT: 'conflict',
+  MCP_APPROVAL_REQUIRED: 'sandbox-denied',
+  MCP_CALL_TIMEOUT: 'internal',
+  MCP_IDEMPOTENCY_CONFLICT: 'conflict',
+  MCP_CREDENTIAL_MISSING: 'invalid-params',
+}
+
+function toMcpApiError(error: unknown): never {
+  if (error instanceof McpLifecycleError) {
+    throw new ApiError(MCP_ERROR_TO_API[error.code], error.message, { code: error.code, retryable: error.retryable })
+  }
+  throw error
+}
+
+/** Accept legacy records (no revision, inline env) without rewriting the stored setting. */
+function normalizeStoredMcpServer(raw: unknown): StoredMcpServer | undefined {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined
+  const record = raw as Record<string, unknown>
+  const name = typeof record['name'] === 'string' ? record['name'].trim() : ''
+  if (name === '') return undefined
+  const transport = record['transport'] === 'streamable-http' ? 'streamable-http' : 'stdio'
+  const args = Array.isArray(record['args'])
+    ? record['args'].filter((item): item is string => typeof item === 'string')
+    : undefined
+  const env = mapOfStrings(record['env'])
+  const headers = mapOfStrings(record['headers'])
+  const envRefs = mapOfStrings(record['envRefs'])
+  const headerRefs = mapOfStrings(record['headerRefs'])
+  return {
+    name,
+    transport,
+    ...typeof record['command'] === 'string' ? { command: record['command'] } : {},
+    ...args === undefined ? {} : { args },
+    ...typeof record['url'] === 'string' ? { url: record['url'] } : {},
+    ...env === undefined ? {} : { env },
+    ...headers === undefined ? {} : { headers },
+    ...envRefs === undefined ? {} : { envRefs },
+    ...headerRefs === undefined ? {} : { headerRefs },
+    enabled: record['enabled'] !== false,
+    ...typeof record['presetId'] === 'string' && record['presetId'] !== '' ? { presetId: record['presetId'] } : {},
+    createdAt: typeof record['createdAt'] === 'string' ? record['createdAt'] : new Date(0).toISOString(),
+    revision: typeof record['revision'] === 'number' && Number.isFinite(record['revision']) ? record['revision'] : 1,
+  }
+}
+
+function mapOfStrings(value: unknown): Record<string, string> | undefined {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter((entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1] !== '')
+  return entries.length === 0 ? undefined : Object.fromEntries(entries)
+}
+
+/** One accepted write: keeps the original creation time and bumps the revision. */
+function mergeMcpEntry(input: UpsertMcpServerRequest, prev: StoredMcpServer | undefined): StoredMcpServer {
+  return {
+    name: input.name,
+    transport: input.transport,
+    ...input.command === undefined ? {} : { command: input.command },
+    ...input.args === undefined ? {} : { args: [...input.args] },
+    ...input.url === undefined ? {} : { url: input.url },
+    ...input.env === undefined ? {} : { env: { ...input.env } },
+    ...input.headers === undefined ? {} : { headers: { ...input.headers } },
+    ...input.envRefs === undefined ? {} : { envRefs: { ...input.envRefs } },
+    ...input.headerRefs === undefined ? {} : { headerRefs: { ...input.headerRefs } },
+    enabled: input.enabled ?? true,
+    ...input.presetId === undefined ? {} : { presetId: input.presetId },
+    createdAt: prev?.createdAt ?? new Date().toISOString(),
+    revision: (prev?.revision ?? 0) + 1,
+  }
+}
 
 const DEFAULT_PREFERENCES: UserPreferencesView = {
   defaultMode: 'direct-chat',
@@ -81,19 +212,34 @@ const BUILTIN_PLUGINS: readonly BuiltinPluginDef[] = [
 
 export interface DesktopWorkbench extends WorkbenchManagementPort {
   listPlugins(): readonly PluginSummaryView[]
+  listSkillCatalog(query?: SkillCatalogQuery): SkillCatalogPage
   registerLocalPlugin(dirPath: string): Promise<PluginSummaryView>
   reportClientPluginStatus(id: string, ok: boolean, error?: string, generation?: string): Promise<PluginSummaryView>
   getClientModules(): readonly ClientModuleRegistration[]
   bootstrapEnabledExternalPlugins(): Promise<void>
+  /** Close every live MCP connection; called on Host shutdown. */
+  closeMcpLifecycle(): Promise<void>
 }
 
 export function createDesktopWorkbench(options: {
   readonly stateDir: string
   readonly runStore: AgentRunStore
-  readonly repoRoot?: string
+  /**
+   * Middle precedence tier (`<project>/presets/skills`). A string pins it; a
+   * function is asked on every catalog read so a workspace bound after launch is
+   * picked up without restarting the Host.
+   */
+  readonly repoRoot?: string | (() => string | undefined)
+  /** Overrides how the packaged resource root is found; tests pin `TZS_RESOURCE_ROOT`. */
+  readonly resourceRootEnv?: Readonly<Record<string, string | undefined>>
+  /** Overrides the shared agents home (`~/.agents`); tests point it at a fixture. */
+  readonly agentsHome?: string
   readonly pluginHost?: DesktopPluginHost
+  /** Credential provider used to resolve `envRefs`/`headerRefs` at connect time. */
+  readonly credentials?: McpCredentialLookupPort
 }): DesktopWorkbench {
   const pluginsRootDir = join(resolve(options.stateDir), 'plugins')
+  let disposePluginGuard: (() => void) | undefined
 
   const getEnabledMap = (): Record<string, boolean> => {
     const saved = options.runStore.getSetting<Record<string, boolean>>(SETTING_PLUGIN_ENABLED)
@@ -182,38 +328,19 @@ export function createDesktopWorkbench(options: {
     return items
   }
 
-  const loadSkillsList = (): readonly Readonly<Record<string, unknown>>[] => {
-    const registry = new SkillRegistry()
-    const searchDirs = [
-      join(resolve(options.stateDir), 'skills'),
-      ...(options.repoRoot === undefined
-        ? []
-        : [
-            join(resolve(options.repoRoot), 'skills'),
-            join(resolve(options.repoRoot), 'presets', 'skills'),
-          ]),
-      resolve(import.meta.dirname, '../presets/skills'),
-      resolve(import.meta.dirname, '../../../skills'),
-      resolve(import.meta.dirname, '../../skills'),
-      resolve(import.meta.dirname, '../../../presets/skills'),
-      resolve(import.meta.dirname, '../../presets/skills'),
-    ]
-    for (const dir of searchDirs) {
-      if (existsSync(dir)) {
-        try {
-          registry.discover(dir)
-        } catch {
-          // ignore invalid or partial skill dirs
-        }
-      }
-    }
-    return registry.listSkills().map((skill) => ({
-      name: skill.name,
-      description: skill.description,
-      license: skill.license ?? null,
-      disableModelInvocation: skill.disableModelInvocation === true,
-    }))
+  const loadSkillCatalog = (query: SkillCatalogQuery = {}): SkillCatalogPage => {
+    const projectRoot = typeof options.repoRoot === 'function' ? options.repoRoot() : options.repoRoot
+    const roots = skillCatalogRoots({
+      stateDir: options.stateDir,
+      startDir: import.meta.dirname,
+      ...(options.agentsHome === undefined ? {} : { agentsHome: options.agentsHome }),
+      ...(projectRoot === undefined ? {} : { projectRoot }),
+      ...(options.resourceRootEnv === undefined ? {} : { env: options.resourceRootEnv }),
+    })
+    return presentSkillCatalog(buildSkillCatalog(roots), query)
   }
+
+  const loadSkillsList = (): readonly SkillCatalogEntry[] => loadSkillCatalog({ limit: 200 }).items
 
   const loadMcpList = (): readonly Readonly<Record<string, unknown>>[] => {
     const candidates = [
@@ -244,6 +371,70 @@ export function createDesktopWorkbench(options: {
     return []
   }
 
+  // ------------------------------------------------------------- MCP lifecycle
+
+  const readMcpServers = (): StoredMcpServer[] => {
+    const saved = options.runStore.getSetting<readonly unknown[]>(SETTING_MCP_SERVERS)
+    if (!Array.isArray(saved)) return []
+    return saved.flatMap((raw) => {
+      const entry = normalizeStoredMcpServer(raw)
+      return entry === undefined ? [] : [entry]
+    })
+  }
+
+  const writeMcpServers = (entries: readonly StoredMcpServer[]): void => {
+    options.runStore.setSetting(SETTING_MCP_SERVERS, entries)
+  }
+
+  const toConnectorConfig = (entry: StoredMcpServer): McpConnectorConfig => ({
+    serverId: entry.name,
+    transport: entry.transport,
+    ...entry.command === undefined ? {} : { command: entry.command },
+    ...entry.args === undefined ? {} : { args: entry.args },
+    ...entry.url === undefined ? {} : { url: entry.url },
+    ...entry.env === undefined ? {} : { env: entry.env },
+    ...entry.headers === undefined ? {} : { headers: entry.headers },
+    ...entry.envRefs === undefined ? {} : { envRefs: entry.envRefs },
+    ...entry.headerRefs === undefined ? {} : { headerRefs: entry.headerRefs },
+    enabled: entry.enabled,
+    revision: entry.revision,
+  })
+
+  const mcpLifecycle = new McpLifecycle({
+    listConfigs: () => readMcpServers().map(toConnectorConfig),
+    // A configured reference resolves through the Host credential seam when one is
+    // wired; otherwise the reference is read as a POSIX environment name.
+    resolveSecret: async (key: string) => (options.credentials === undefined
+      ? process.env[key]
+      : await options.credentials.resolve(key)),
+    log: (event) => {
+      process.stderr.write(`tzs-desktop-host: ${JSON.stringify({ scope: 'mcp.lifecycle', at: new Date().toISOString(), ...event })}\n`)
+    },
+  })
+
+  const toMcpView = (entry: StoredMcpServer): McpServerConfigView => {
+    const live = mcpLifecycle.list().find((item) => item.serverId === entry.name)
+    return {
+      name: entry.name,
+      transport: entry.transport,
+      ...entry.command === undefined ? {} : { command: entry.command },
+      ...entry.args === undefined ? {} : { args: entry.args },
+      ...entry.url === undefined ? {} : { url: entry.url },
+      ...entry.envRefs === undefined ? {} : { envRefs: entry.envRefs },
+      ...entry.headerRefs === undefined ? {} : { headerRefs: entry.headerRefs },
+      enabled: entry.enabled,
+      ...entry.presetId === undefined ? {} : { presetId: entry.presetId },
+      createdAt: entry.createdAt,
+      revision: entry.revision,
+      configHash: live?.configHash ?? mcpConfigHash(toConnectorConfig(entry)),
+      state: live?.state ?? (entry.enabled ? 'disconnected' : 'disabled'),
+      generation: live?.generation ?? 0,
+      toolCount: live?.toolCount ?? 0,
+      ...live?.lastError === undefined ? {} : { lastError: live.lastError },
+      ...entry.env === undefined && entry.headers === undefined ? {} : { hasInlineSecrets: true },
+    }
+  }
+
   return {
     listPlugins(): readonly PluginSummaryView[] {
       return buildPluginList()
@@ -251,13 +442,20 @@ export function createDesktopWorkbench(options: {
     async bootstrapEnabledExternalPlugins(): Promise<void> {
       if (options.pluginHost === undefined) return
       const enabledMap = getEnabledMap()
-      for (const ext of discoverExternalPlugins()) {
+      const externals = discoverExternalPlugins()
+      // Only arm the guard when a plugin can actually run: without one, a Host bug must
+      // still fail loudly instead of being filed as a plugin problem.
+      if (externals.some(ext => (enabledMap[ext.id] ?? true) && ext.hostEntryPath !== undefined)) {
+        disposePluginGuard ??= installExternalPluginProcessGuard(options.stateDir)
+      }
+      for (const ext of externals) {
         const enabled = enabledMap[ext.id] ?? true
         if (!enabled || ext.hostEntryPath === undefined) continue
         try {
           await options.pluginHost.load(ext.rootDir, { approved: true })
         } catch (error: unknown) {
           const message = error instanceof Error ? error.message : String(error)
+          recordPluginFailure(options.stateDir, ext.id, message)
           process.stderr.write(`tzs-desktop-host: plugin "${ext.id}" failed on startup: ${message}\n`)
         }
       }
@@ -268,7 +466,13 @@ export function createDesktopWorkbench(options: {
       if (ext !== undefined) {
         if (options.pluginHost !== undefined) {
           if (enabled) {
-            await options.pluginHost.load(ext.rootDir, { approved: true })
+            disposePluginGuard ??= installExternalPluginProcessGuard(options.stateDir)
+            try {
+              await options.pluginHost.load(ext.rootDir, { approved: true })
+            } catch (error: unknown) {
+              recordPluginFailure(options.stateDir, ext.id, error instanceof Error ? error.message : String(error))
+              throw error
+            }
           } else if (!enabled) {
             await options.pluginHost.unload(id)
           }
@@ -299,7 +503,13 @@ export function createDesktopWorkbench(options: {
         )
       }
       if (options.pluginHost !== undefined) {
-        await options.pluginHost.load(inspected.rootDir, { approved: true })
+        disposePluginGuard ??= installExternalPluginProcessGuard(options.stateDir)
+        try {
+          await options.pluginHost.load(inspected.rootDir, { approved: true })
+        } catch (error: unknown) {
+          recordPluginFailure(options.stateDir, inspected.id, error instanceof Error ? error.message : String(error))
+          throw error
+        }
       }
       const existingPaths = getLocalPluginPaths()
       if (!existingPaths.some((p) => resolve(p) === inspected.rootDir)) {
@@ -331,7 +541,10 @@ export function createDesktopWorkbench(options: {
       return toExternalSummary(ext, ok)
     },
     listSkills(): readonly Readonly<Record<string, unknown>>[] {
-      return loadSkillsList()
+      return loadSkillsList().map((entry) => ({ ...entry }) as Readonly<Record<string, unknown>>)
+    },
+    listSkillCatalog(query: SkillCatalogQuery = {}): SkillCatalogPage {
+      return loadSkillCatalog(query)
     },
     listMcpPresets(): readonly Readonly<Record<string, unknown>>[] {
       return loadMcpList()
@@ -359,37 +572,80 @@ export function createDesktopWorkbench(options: {
       return next
     },
     listMcpServers(): readonly McpServerConfigView[] {
-      const saved = options.runStore.getSetting<readonly McpServerConfigView[]>(SETTING_MCP_SERVERS)
-      return Array.isArray(saved) ? saved : []
+      return readMcpServers().map((entry) => toMcpView(entry))
     },
-    upsertMcpServer(input: UpsertMcpServerRequest): McpServerConfigView {
-      const existing = [...(this.listMcpServers!())]
-      const now = new Date().toISOString()
+    async upsertMcpServer(input: UpsertMcpServerRequest): Promise<McpServerConfigView> {
+      const existing = readMcpServers()
       const prev = existing.find((s) => s.name === input.name)
-      const entry: McpServerConfigView = {
-        name: input.name,
-        transport: input.transport,
-        ...(input.command === undefined ? {} : { command: input.command }),
-        ...(input.args === undefined ? {} : { args: [...input.args] }),
-        ...(input.env === undefined ? {} : { env: { ...input.env } }),
-        ...(input.url === undefined ? {} : { url: input.url }),
-        ...(input.headers === undefined ? {} : { headers: { ...input.headers } }),
-        enabled: input.enabled ?? true,
-        ...(input.presetId === undefined ? {} : { presetId: input.presetId }),
-        createdAt: prev?.createdAt ?? now,
-      }
-      const next = [entry, ...existing.filter((s) => s.name !== input.name)]
-      options.runStore.setSetting(SETTING_MCP_SERVERS, next)
-      return entry
+      const entry = mergeMcpEntry(input, prev)
+      writeMcpServers([entry, ...existing.filter((s) => s.name !== input.name)])
+      // A changed entry retires its live generation; old tool handles must not survive the write.
+      await mcpLifecycle.retire(entry.name, 'configuration written')
+      return toMcpView(entry)
     },
-    removeMcpServer(name: string): { readonly deleted: true; readonly name: string } {
-      const existing = this.listMcpServers!()
+    async putMcpServerConfig(serverId: string, input: UpsertMcpServerRequest): Promise<McpServerConfigView> {
+      const existing = readMcpServers()
+      const prev = existing.find((s) => s.name === serverId)
+      const entry = mergeMcpEntry({ ...input, name: serverId }, prev)
+      writeMcpServers([entry, ...existing.filter((s) => s.name !== serverId)])
+      await mcpLifecycle.retire(entry.name, 'configuration written')
+      return toMcpView(entry)
+    },
+    async removeMcpServer(name: string): Promise<{ readonly deleted: true; readonly name: string }> {
+      const existing = readMcpServers()
       const next = existing.filter((s) => s.name !== name)
       if (next.length === existing.length) {
         throw new ApiError('not-found', `MCP server "${name}" not found`)
       }
-      options.runStore.setSetting(SETTING_MCP_SERVERS, next)
+      writeMcpServers(next)
+      await mcpLifecycle.retire(name, 'configuration removed')
       return { deleted: true, name }
+    },
+    async connectMcpServer(serverId: string, input: McpConnectRequest): Promise<McpConnectResultView> {
+      try {
+        return await mcpLifecycle.connect(serverId, {
+          clientRequestId: input.clientRequestId,
+          ...input.configHash === undefined ? {} : { configHash: input.configHash },
+        })
+      } catch (error: unknown) {
+        return toMcpApiError(error)
+      }
+    },
+    async listMcpTools(serverId: string): Promise<McpToolListView> {
+      try {
+        return await mcpLifecycle.listTools(serverId)
+      } catch (error: unknown) {
+        return toMcpApiError(error)
+      }
+    },
+    async callMcpTool(serverId: string, toolName: string, input: McpToolCallRequest): Promise<McpToolCallResultView> {
+      try {
+        return await mcpLifecycle.callTool(serverId, toolName, input.args ?? {}, {
+          clientRequestId: input.clientRequestId,
+          ...input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs },
+          ...input.generation === undefined ? {} : { generation: input.generation },
+          ...input.confirm === true ? { confirmed: true } : {},
+        })
+      } catch (error: unknown) {
+        return toMcpApiError(error)
+      }
+    },
+    async disconnectMcpServer(serverId: string, input: McpDisconnectRequest): Promise<McpDisconnectResultView> {
+      try {
+        return await mcpLifecycle.disconnect(serverId, input.reason === undefined ? {} : { reason: input.reason })
+      } catch (error: unknown) {
+        return toMcpApiError(error)
+      }
+    },
+    mcpDiagnostics(serverId: string): McpServerDiagnosticsView {
+      try {
+        return mcpLifecycle.diagnostics(serverId)
+      } catch (error: unknown) {
+        return toMcpApiError(error)
+      }
+    },
+    async closeMcpLifecycle(): Promise<void> {
+      await mcpLifecycle.closeAll()
     },
     getClientModules(): readonly ClientModuleRegistration[] {
       const enabledMap = getEnabledMap()

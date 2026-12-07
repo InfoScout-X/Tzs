@@ -402,8 +402,24 @@ export class CommandUiRuntime extends Service implements CommandUiContract {
       token,
       ...(desc.input !== undefined ? { hint: desc.input.hint } : {}),
       ...(desc.input?.attachments === true ? { attachments: true } : {}),
-      submit: (args, _actx, attachments) => this.execute(session, line + args, attachments),
+      submit: (args, _actx, attachments) => {
+        // The Direct Chat state parser leaves /plan off to the command runtime.
+        const planModeExit = desc.name === 'plan' && /^off(?:\s|$)/iu.test(args.trim())
+        if (desc.input?.sessionPrompt === true && !planModeExit && attachments.length === 0) {
+          return this.submitSessionPrompt(session, line + args)
+        }
+        return this.execute(session, line + args, attachments)
+      },
     }
+  }
+
+  /** Send state commands through the same prompt admission as an unclaimed draft. */
+  private async submitSessionPrompt(session: ClientSessionContext, line: string): Promise<SubmitOutcome> {
+    const binding = this.sessions().binding(session.sessionId)
+    if (binding === undefined) throw new Error('No retained session for this command')
+    const result = await binding.session.prompt([{ type: 'text', text: line }], 'queue')
+    if (!result.ok) return { kind: 'error', text: result.error.message }
+    return { kind: 'success' }
   }
 
   /**

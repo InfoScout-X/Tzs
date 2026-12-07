@@ -5,6 +5,7 @@
  */
 
 import { dirname } from 'node:path'
+import type { ToolReceipt } from '@tzs/contracts'
 import type { LlmToolDefinition } from '@tzs/llm'
 import { redactSecrets } from '@tzs/outbound-guard'
 import {
@@ -16,7 +17,7 @@ import {
   runWriteFileTool,
 } from './fs-tools.ts'
 import { GIT_TOOL_DEFINITION, runGitStatusDiffTool } from './git-tool.ts'
-import { WorkspaceGuard } from './guard.ts'
+import { WorkspaceGuard, WorkspacePathError } from './guard.ts'
 import { SHELL_TOOL_DEFINITION, runShellCommandTool } from './shell-tool.ts'
 
 /** Canonical names of all built-in coding engineering tools. */
@@ -47,6 +48,10 @@ export interface CodingToolExecutionResult {
   readonly output: string
   readonly durationMs: number
   readonly error?: string
+  readonly status: ToolReceipt['status']
+  readonly errorCode?: string
+  readonly policyId?: string
+  readonly ruleId?: string
 }
 
 /** Options accepted by {@link CodingToolExecutor.execute}. */
@@ -120,6 +125,9 @@ export class CodingToolExecutor {
     options: CodingToolExecuteOptions = {},
   ): Promise<CodingToolExecutionResult> {
     const startedAt = Date.now()
+    if (options.signal?.aborted === true) {
+      return { ok: false, toolName, output: 'Tool cancelled', durationMs: 0, status: 'cancelled', errorCode: 'TOOL_CANCELLED' }
+    }
 
     if (options.allowedTools !== undefined && !options.allowedTools.has(toolName)) {
       const msg = `Tool "${toolName}" is not permitted on this worker tool surface`
@@ -129,6 +137,10 @@ export class CodingToolExecutor {
         output: `Error: ${msg}`,
         durationMs: 0,
         error: msg,
+        status: 'denied',
+        errorCode: 'TOOL_SURFACE_DENIED',
+        policyId: 'worker-tool-surface',
+        ruleId: 'allowed-tools',
       }
     }
 
@@ -140,23 +152,23 @@ export class CodingToolExecutor {
           const output = redactSecrets(await (path === undefined
             ? runReadFileTool(this.guard, args)
             : runReadFileTool(new WorkspaceGuard(dirname(path)), { ...args, path })))
-          return { ok: true, toolName, output, durationMs: Date.now() - startedAt }
+          return { ok: true, toolName, output, durationMs: Date.now() - startedAt, status: 'succeeded' }
         }
         case 'write_file': {
           const output = redactSecrets(await runWriteFileTool(this.guard, args))
-          return { ok: true, toolName, output, durationMs: Date.now() - startedAt }
+          return { ok: true, toolName, output, durationMs: Date.now() - startedAt, status: 'succeeded' }
         }
         case 'edit_file': {
           const output = redactSecrets(await runEditFileTool(this.guard, args))
-          return { ok: true, toolName, output, durationMs: Date.now() - startedAt }
+          return { ok: true, toolName, output, durationMs: Date.now() - startedAt, status: 'succeeded' }
         }
         case 'list_dir': {
           const output = redactSecrets(await runListDirTool(this.guard, args))
-          return { ok: true, toolName, output, durationMs: Date.now() - startedAt }
+          return { ok: true, toolName, output, durationMs: Date.now() - startedAt, status: 'succeeded' }
         }
         case 'search_text': {
           const output = redactSecrets(await runSearchTextTool(this.guard, args))
-          return { ok: true, toolName, output, durationMs: Date.now() - startedAt }
+          return { ok: true, toolName, output, durationMs: Date.now() - startedAt, status: 'succeeded' }
         }
         case 'run_command': {
           const outcome = await runShellCommandTool(this.guard, args, {
@@ -169,12 +181,16 @@ export class CodingToolExecutor {
             toolName,
             output: outcome.output,
             durationMs: Date.now() - startedAt,
-            ...(outcome.ok ? {} : { error: `Command exited with status ${String(outcome.result.exitCode ?? -1)}` }),
+            status: outcome.ok ? 'succeeded' : outcome.result.aborted ? 'cancelled' : 'failed',
+            ...(outcome.ok ? {} : {
+              error: `Command exited with status ${String(outcome.result.exitCode ?? -1)}`,
+              errorCode: outcome.result.aborted ? 'TOOL_CANCELLED' : outcome.result.timedOut ? 'TOOL_TIMEOUT' : 'TOOL_COMMAND_FAILED',
+            }),
           }
         }
         case 'git_status_diff': {
           const output = redactSecrets(await runGitStatusDiffTool(this.guard, args))
-          return { ok: true, toolName, output, durationMs: Date.now() - startedAt }
+          return { ok: true, toolName, output, durationMs: Date.now() - startedAt, status: 'succeeded' }
         }
         default: {
           const msg = `Unknown coding tool "${toolName}"`
@@ -184,6 +200,8 @@ export class CodingToolExecutor {
             output: `Error: ${msg}`,
             durationMs: Date.now() - startedAt,
             error: msg,
+            status: 'unknown',
+            errorCode: 'TOOL_UNKNOWN',
           }
         }
       }
@@ -195,6 +213,9 @@ export class CodingToolExecutor {
         output: `Error: ${detail}`,
         durationMs: Date.now() - startedAt,
         error: detail,
+        ...(error instanceof WorkspacePathError && error.ruleId !== undefined
+          ? { status: 'denied', errorCode: 'SANDBOX_PATH_DENIED', policyId: 'workspace-fs', ruleId: error.ruleId }
+          : { status: 'failed', errorCode: error instanceof WorkspacePathError && error.missing ? 'TOOL_PATH_MISSING' : 'TOOL_EXECUTION_FAILED' }),
       }
     }
   }

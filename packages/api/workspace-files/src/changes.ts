@@ -69,7 +69,7 @@ export class WorkspaceChangeFeed {
           throw error
         })
         if (info?.type === 'directory' && !this.ctx.fs.contains(root, target)) {
-          throw new RemoteError('workspace-file/outside-workspace', 'Directory is outside the workspace', { path })
+          throw new RemoteError('workspace-file/outside-workspace', 'Path is outside the workspace', {})
         }
         return info
       }

@@ -947,6 +947,19 @@ describe('fork', () => {
     expect(b.mock.log.requests(FOLLOW)).toHaveLength(0)
   })
 
+  it('forwards a caller idempotency key so a retry replays the same child', async ({ bench }) => {
+    const b = bench()
+    b.mock.remote.session.fork.mockResolvedValue(ok({ sessionId: sid('child') }))
+    const source = sid('source')
+
+    await expect(b.svc.fork({ sessionId: source, atSeq: 7, clientRequestId: 'fork-intent-1' })).resolves.toBe(sid('child'))
+    await expect(b.svc.fork({ sessionId: source, atSeq: 7, clientRequestId: 'fork-intent-1' })).resolves.toBe(sid('child'))
+
+    expect(b.mock.remote.session.fork).toHaveBeenNthCalledWith(1, { sessionId: source, atSeq: 7, clientRequestId: 'fork-intent-1' })
+    expect(b.mock.remote.session.fork).toHaveBeenNthCalledWith(2, { sessionId: source, atSeq: 7, clientRequestId: 'fork-intent-1' })
+    expect(b.mock.remote.session.fork).toHaveBeenCalledTimes(2)
+  })
+
   it('preserves the Host migration refusal without creating or opening a Session', async ({ bench }) => {
     const b = bench()
     const source = sid('source')

@@ -126,26 +126,25 @@ describe('workspaceFiles.read — the line window', () => {
 })
 
 describe('workspaceFiles.read — read access and file kinds', () => {
-  it('reads an absolute path outside the workspace without mutating it', async () => {
+  it('refuses an absolute path outside the workspace without touching it', async () => {
     await writeFile(join(outside, 'notes.txt'), 'outside\nread only\n', 'utf8')
-    const write = vi.spyOn(harness.ctx.fs, 'writeText')
-    const edit = vi.spyOn(harness.ctx.fs, 'editText')
-    const result = await endpoint().read(harness.scope, join(outside, 'notes.txt'), {}, signal())
-    expect(result).toMatchObject({ text: 'outside\nread only', lines: 2, eof: true })
-    expect(write).not.toHaveBeenCalled()
-    expect(edit).not.toHaveBeenCalled()
+    const read = vi.spyOn(harness.ctx.fs, 'streamText')
+    const failure = await failureOf(endpoint().read(harness.scope, join(outside, 'notes.txt'), {}, signal()))
+    expect(failure).toEqual({ code: 'workspace-file/outside-workspace', details: {} })
+    expect(read).not.toHaveBeenCalled()
   })
 
-  it('resolves a relative file outside the workspace on the Host', async () => {
+  it('refuses a relative file that resolves outside the workspace on the Host', async () => {
     await writeFile(join(outside, 'notes.txt'), 'outside', 'utf8')
-    expect(await endpoint().read(harness.scope, '../outside/notes.txt', {}, signal())).toMatchObject({ text: 'outside', eof: true })
+    const failure = await failureOf(endpoint().read(harness.scope, '../outside/notes.txt', {}, signal()))
+    expect(failure).toEqual({ code: 'workspace-file/outside-workspace', details: {} })
   })
 
-  it('preserves a filesystem provider refusal for an outside file', async () => {
+  it('refuses an outside file before the filesystem backend is asked to read it', async () => {
     await writeFile(join(outside, 'notes.txt'), 'outside', 'utf8')
-    const refusal = new FsError('backend denied read', 'FS_SANDBOX_DENIED')
-    vi.spyOn(harness.ctx.fs, 'streamText').mockRejectedValue(refusal)
-    await expect(endpoint().read(harness.scope, join(outside, 'notes.txt'), {}, signal())).rejects.toBe(refusal)
+    const stream = vi.spyOn(harness.ctx.fs, 'streamText')
+    await failureOf(endpoint().read(harness.scope, join(outside, 'notes.txt'), {}, signal()))
+    expect(stream).not.toHaveBeenCalled()
   })
 
   // A file symlink needs developer mode or SeCreateSymbolicLinkPrivilege on Windows, and a
@@ -153,11 +152,10 @@ describe('workspaceFiles.read — read access and file kinds', () => {
   it.skipIf(!fileSymlinksUsable)('rejects a symlink that points out of the workspace — the case a prefix test cannot see', async () => {
     await writeFile(join(outside, 'secret.txt'), 'no', 'utf8')
     // The path itself is inside the workspace and would pass any string
-    // comparison; only lstat (before the follow) or realpath containment catches it.
+    // comparison; only containment on the resolved target catches it.
     await symlink(join(outside, 'secret.txt'), join(workspace, 'link.txt'))
     const failure = await failureOf(endpoint().read(harness.scope, 'link.txt', {}, signal()))
-    expect(failure.code).toBe('workspace-file/not-regular-file')
-    expect(failure.details).toMatchObject({ kind: 'symlink' })
+    expect(failure.code).toBe('workspace-file/outside-workspace')
   })
 
   it.skipIf(!fileSymlinksUsable)('rejects a symlink even when it points back inside the workspace', async () => {

@@ -16,13 +16,18 @@ export type AutoloopDispatch = (
   job: Job, signal: AbortSignal,
 ) => Promise<{ readonly sessionId: string; readonly output: string }>
 
+type AutoloopFeishuConfig = {
+  readonly answerers: readonly string[]
+  readonly briefSources?: string
+} & ({ readonly userId: string; readonly chatId?: never } | { readonly chatId: string; readonly userId?: never })
+
 export interface AutoloopHostConfig {
   readonly workspaceDir: string
   readonly rules?: readonly AutoloopRule[]
-  readonly feishu?: { readonly userId: string; readonly answerers: readonly string[]; readonly briefSources?: string }
+  readonly feishu?: AutoloopFeishuConfig
 }
 
-type Feishu = Pick<NodeLarkCliPort, 'watchCardActions' | 'sendCardMessage' | 'patchCardMessage'>
+type Feishu = Pick<NodeLarkCliPort, 'watchCardActions' | 'sendCardMessage' | 'patchCardMessage'> & Partial<Pick<NodeLarkCliPort, 'sendChatCardMessage'>>
 
 export interface HostedAutoloop extends NonNullable<V03ManagementPort['autoloop']> {
   close(): Promise<void>
@@ -40,10 +45,16 @@ export async function readAutoloopConfig(file: string): Promise<AutoloopHostConf
   const config = parsed as AutoloopHostConfig
   if (config.rules !== undefined && !Array.isArray(config.rules)) throw new Error('Autoloop rules must be an array')
   const feishu = config.feishu
-  if (feishu !== undefined && (feishu === null || typeof feishu.userId !== 'string'
-    || !Array.isArray(feishu.answerers) || feishu.answerers.some(id => typeof id !== 'string')
-    || (feishu.briefSources !== undefined && typeof feishu.briefSources !== 'string'))) {
-    throw new Error('Autoloop Feishu configuration requires userId and an answerer list')
+  if (feishu !== undefined) {
+    const validChatId = (value: unknown): value is string =>
+      typeof value === 'string' && value === value.trim() && /^oc_[A-Za-z0-9_-]{1,125}$/u.test(value)
+    if (typeof feishu !== 'object' || feishu === null || Array.isArray(feishu)
+      || !(typeof feishu.userId === 'string' && feishu.chatId === undefined
+        || validChatId(feishu.chatId) && feishu.userId === undefined)
+      || !Array.isArray(feishu.answerers) || feishu.answerers.some(id => typeof id !== 'string')
+      || (feishu.briefSources !== undefined && typeof feishu.briefSources !== 'string')) {
+      throw new Error('Autoloop Feishu configuration requires exactly one of userId or chatId and an answerer list')
+    }
   }
   const base = dirname(resolve(file))
   return {
@@ -86,7 +97,7 @@ export async function startAutoloop(
             const id = feishuCallbackCardId(payload)
             const card = id === undefined ? undefined : kernel.getCard(id)
             if (card === undefined) continue
-            const answer = parseFeishuCardCallback(payload, card, feishu.answerers)
+            const answer = parseFeishuCardCallback(payload, card, feishu.answerers, feishu.chatId)
             if (answer !== null) kernel.answerCard(answer.cardId, answer)
           }
         } catch {
@@ -127,7 +138,7 @@ export async function startAutoloop(
       try {
         if (feishu !== undefined && (port === undefined || feishuStatus !== 'listening')) continue
         const ref = feishu === undefined || port === undefined ? card.ref ?? `local:${card.id}`
-          : await deliverFeishuCard(port, feishu.userId, card)
+          : await deliverFeishuCard(port, feishu.chatId === undefined ? feishu.userId : { chatId: feishu.chatId, deliveryScope: resolve(stateDir) }, card)
         kernel.recordDelivery(card.id, card.version, ref)
       } catch {
         kernel.retryDelivery(card.id, card.version)

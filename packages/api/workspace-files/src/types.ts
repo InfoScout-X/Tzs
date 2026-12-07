@@ -211,8 +211,8 @@ declare module '@tzs/typert-protocol' {
     'workspace-file/watch-unsupported': { readonly path: string }
     /** No entry exists at that path inside the workspace. */
     'workspace-file/not-found': { readonly path: string }
-    /** The directory listing or watch path resolves outside the Session's workspace root. */
-    'workspace-file/outside-workspace': { readonly path: string }
+    /** A file read, directory listing or watch path resolves outside the Session's workspace root. */
+    'workspace-file/outside-workspace': Record<string, never>
     /** The requested page exceeds the configured byte cap; nothing is returned. */
     'workspace-file/too-large': { readonly path: string; readonly limit: number }
     /** The content read so far is not decodable UTF-8 text, or the page carries NUL bytes. */

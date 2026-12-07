@@ -129,6 +129,18 @@ function sha256File(filePath: string): string {
 /** Mods the Host mounts by id; nothing else under `mods/` is read at runtime. */
 const SHIPPED_MODS = ['tzs-ponytail', 'tzs-taint-guard']
 
+/**
+ * One probe SKILL.md per preset group besides ponytail. A whole group missing
+ * from the payload used to ship silently and only surface as an empty skill menu.
+ */
+const shippedSkillProbes = [
+  'egm/skills/egm-brainstorm',
+  'ms/engineering/tdd',
+  'ms/productivity/handoff',
+  'thermos/skills/thermos',
+  'cp/skills/advisor',
+]
+
 const requiredPackageFiles = [
   'apps/desktop/build/icon.ico',
   'apps/desktop/dist-electron/main.cjs',
@@ -142,6 +154,7 @@ const requiredPackageFiles = [
   ...['ponytail', 'ponytail-audit', 'ponytail-debt', 'ponytail-review'].map(
     (skill) => `presets/skills/ponytail/skills/${skill}/SKILL.md`,
   ),
+  ...shippedSkillProbes.map((skill) => `presets/skills/${skill}/SKILL.md`),
   ...SHIPPED_MODS.map((id) => `mods/${id}/hooks/register.ts`),
   'mods/tzs-ponytail/hooks/rules.ts',
   'packages/util/tzs-base/package.json',
@@ -299,8 +312,17 @@ export function withShortRoot<T>(root: string, use: (shortRoot: string) => T): T
  * @param payloadRoot - Directory `File /r` walks; a `subst` root keeps it short.
  */
 export function renderNsisScript(appVersion: string, payloadRoot: string = UNPACKED_DIR): string {
+  // Shared shell entries belong to one install directory per Windows user.
+  // A separate /D install gets program files but does not take over those entries.
+  const shortcuts = [
+    { link: '$DESKTOP\\${APP_NAME}.lnk', target: '$INSTDIR\\${APP_EXE}', icon: ' "$INSTDIR\\resources\\icon.ico"' },
+    { link: '$SMPROGRAMS\\${APP_NAME}\\${APP_NAME}.lnk', target: '$INSTDIR\\${APP_EXE}', icon: ' "$INSTDIR\\resources\\icon.ico"' },
+    { link: '$SMPROGRAMS\\${APP_NAME}\\Uninstall ${APP_NAME}.lnk', target: '$INSTDIR\\Uninstall ${APP_NAME}.exe', icon: '' },
+  ]
   return [
     'Unicode True',
+    '!include "LogicLib.nsh"',
+    '!include "Win\\COM.nsh"',
     `!define APP_NAME "${APP_NAME}"`,
     `!define APP_VERSION "${appVersion}"`,
     `!define APP_EXE "${APP_NAME}.exe"`,
@@ -320,15 +342,64 @@ export function renderNsisScript(appVersion: string, payloadRoot: string = UNPAC
     'UninstPage uninstConfirm',
     'UninstPage instfiles',
     '',
+    // Read the stored target without resolving the link or following a moved target.
+    // Win\\COM.nsh ships with NSIS. Unreadable shortcuts must never be changed.
+    '!macro ReadShortcutTarget LINK',
+    '  StrCpy $2 ""',
+    '  !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ShellLink} ${IID_IShellLink} r0 ""',
+    '  ${If} $0 P<> 0',
+    '    ${IUnknown::QueryInterface} $0 \'("${IID_IPersistFile}",.r1)\'',
+    '    ${If} $1 P<> 0',
+    '      ${IPersistFile::Load} $1 \'("${LINK}",0).r3\'',
+    '      ${If} $3 = 0',
+    '        ${IShellLink::GetPath} $0 \'(.r2,${NSIS_MAX_STRLEN},0,4).r3\'',
+    '        ${If} $3 != 0',
+    '          StrCpy $2 ""',
+    '        ${EndIf}',
+    '      ${EndIf}',
+    '      ${IUnknown::Release} $1 ""',
+    '    ${EndIf}',
+    '    ${IUnknown::Release} $0 ""',
+    '  ${EndIf}',
+    '!macroend',
+    '',
     'Section "Install"',
     '  SetOutPath "$INSTDIR"',
     `  File /r "${payloadRoot}\\*.*"`,
     '  WriteUninstaller "$INSTDIR\\Uninstall ${APP_NAME}.exe"',
+    '  GetFullPathName $R0 "$INSTDIR"',
+    '  ClearErrors',
+    '  WriteINIStr "$INSTDIR\\.tzs-install.ini" "Tzs" "InstallLocation" "$R0"',
+    '  ${If} ${Errors}',
+    '    SetErrorLevel 1',
+    '    Abort "Cannot record the Tzs installation location."',
+    '  ${EndIf}',
     '',
+    '  GetFullPathName $R0 "$INSTDIR"',
+    '  ReadRegStr $R1 HKCU "${UNINST_KEY}" "InstallLocation"',
+    '  ${If} $R1 != ""',
+    '    GetFullPathName $R1 "$R1"',
+    '    ${If} $R1 != $R0',
+    '      Goto install_files_only',
+    '    ${EndIf}',
+    '  ${Else}',
+    '    ClearErrors',
+    '    EnumRegValue $R1 HKCU "${UNINST_KEY}" 0',
+    '    ${IfNot} ${Errors}',
+    '      Goto install_files_only',
+    '    ${EndIf}',
+    '  ${EndIf}',
+    ...shortcuts.flatMap(({ link, target }) => [
+      `  \${If} \${FileExists} "${link}"`,
+      `    !insertmacro ReadShortcutTarget "${link}"`,
+      `    GetFullPathName $R2 "${target}"`,
+      '    ${If} $2 != $R2',
+      '      Goto install_files_only',
+      '    ${EndIf}',
+      '  ${EndIf}',
+    ]),
     '  CreateDirectory "$SMPROGRAMS\\${APP_NAME}"',
-    '  CreateShortCut "$SMPROGRAMS\\${APP_NAME}\\${APP_NAME}.lnk" "$INSTDIR\\${APP_EXE}" "" "$INSTDIR\\resources\\icon.ico"',
-    '  CreateShortCut "$SMPROGRAMS\\${APP_NAME}\\Uninstall ${APP_NAME}.lnk" "$INSTDIR\\Uninstall ${APP_NAME}.exe"',
-    '  CreateShortCut "$DESKTOP\\${APP_NAME}.lnk" "$INSTDIR\\${APP_EXE}" "" "$INSTDIR\\resources\\icon.ico"',
+    ...shortcuts.map(({ link, target, icon }) => `  CreateShortCut "${link}" "${target}" ""${icon}`),
     '',
     '  WriteRegStr HKCU "${UNINST_KEY}" "DisplayName" "${APP_NAME}"',
     `  WriteRegStr HKCU "\${UNINST_KEY}" "DisplayVersion" "${appVersion}"`,
@@ -338,15 +409,33 @@ export function renderNsisScript(appVersion: string, payloadRoot: string = UNPAC
     '  WriteRegStr HKCU "${UNINST_KEY}" "UninstallString" "$\\"$INSTDIR\\Uninstall ${APP_NAME}.exe$\\""',
     '  WriteRegDWORD HKCU "${UNINST_KEY}" "NoModify" 1',
     '  WriteRegDWORD HKCU "${UNINST_KEY}" "NoRepair" 1',
+    '  install_files_only:',
     'SectionEnd',
     '',
     'Section "Uninstall"',
-    '  Delete "$DESKTOP\\${APP_NAME}.lnk"',
-    '  Delete "$SMPROGRAMS\\${APP_NAME}\\${APP_NAME}.lnk"',
-    '  Delete "$SMPROGRAMS\\${APP_NAME}\\Uninstall ${APP_NAME}.lnk"',
-    '  RMDir "$SMPROGRAMS\\${APP_NAME}"',
+    // The generated uninstaller must verify the install root before touching files or shell entries.
+    '  GetFullPathName $R0 "$INSTDIR"',
+    '  ReadINIStr $R1 "$INSTDIR\\.tzs-install.ini" "Tzs" "InstallLocation"',
+    '  ${If} $R1 != $R0',
+    '    SetErrorLevel 1',
+    '    Abort "The Tzs installation location could not be verified."',
+    '  ${EndIf}',
+    ...shortcuts.flatMap(({ link, target }) => [
+      `  !insertmacro ReadShortcutTarget "${link}"`,
+      `  GetFullPathName $R2 "${target}"`,
+      '  ${If} $2 == $R2',
+      `    Delete "${link}"`,
+      '  ${EndIf}',
+    ]),
+    '  GetFullPathName $R0 "$INSTDIR"',
+    '  ReadRegStr $R1 HKCU "${UNINST_KEY}" "InstallLocation"',
+    '  ${If} $R1 != ""',
+    '    GetFullPathName $R1 "$R1"',
+    '    ${If} $R1 == $R0',
+    '      DeleteRegKey HKCU "${UNINST_KEY}"',
+    '    ${EndIf}',
+    '  ${EndIf}',
     '  RMDir /r "$INSTDIR"',
-    '  DeleteRegKey HKCU "${UNINST_KEY}"',
     'SectionEnd',
     '',
   ].join('\r\n')

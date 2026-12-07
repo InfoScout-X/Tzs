@@ -248,6 +248,15 @@ format orchestration-records version 1
   ticket.execution.directory: type=string
   ticket.execution.link: type=string
   ticket.execution.link?: optional
+  ticket.execution.modelSnapshot.boundAt: type=string
+  ticket.execution.modelSnapshot.modelId: type=string
+  ticket.execution.modelSnapshot.provider: type=string
+  ticket.execution.modelSnapshot.reasoningEffort: type=string
+  ticket.execution.modelSnapshot.reasoningEffort?: optional
+  ticket.execution.modelSnapshot.source: type=string enum=ticket_override|superagent_default|legacy_default|system_fallback
+  ticket.execution.modelSnapshot: closed
+  ticket.execution.modelSnapshot: type=object
+  ticket.execution.modelSnapshot?: optional
   ticket.execution.name: type=string
   ticket.execution.prepare: type=string
   ticket.execution.prepare?: optional

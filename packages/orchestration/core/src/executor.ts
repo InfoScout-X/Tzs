@@ -7,7 +7,7 @@
  * @module @tzs/core/executor
  */
 
-import type { AssignmentRecordValue } from '@tzs/contracts'
+import type { AssignmentRecordValue, DeliveryReportPayload } from '@tzs/contracts'
 import type { FindingKind, Severity } from '@tzs/orchestration-store'
 
 /** Artifact reference produced by a worker turn (`§8.3`, `§8.12`). */
@@ -20,6 +20,7 @@ export interface TurnArtifactRef {
 
 /** Optional structured payload accompanying a worker turn report (`§8.12`). */
 export interface ReportPayload {
+  readonly delivery?: DeliveryReportPayload
   /** Human-readable English summary of what the turn accomplished or why it paused. */
   readonly summary?: string
   /** Verifiable artifacts produced during the turn. */
@@ -80,6 +81,8 @@ export interface AssignmentSnapshot {
   readonly observedAt?: string
   /** Whether a person is actively working on the ticket (`§9.1.5`: observe only, never intervene). */
   readonly userActive?: boolean
+  /** Process identity observed with this snapshot (`pid@start`); an intervention must re-check it. */
+  readonly processIdentity?: string
   /** Whether the grace period since the previous intervention elapsed without progress. */
   readonly graceElapsed?: boolean
   /** Milliseconds elapsed since the last worker heartbeat (`no_heartbeat`). */

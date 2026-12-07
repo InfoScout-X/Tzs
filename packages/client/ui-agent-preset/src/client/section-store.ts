@@ -16,7 +16,8 @@ export interface PresetView {
 }
 /** Settings page state. */
 export interface AgentPresetSectionState {
-  status: 'idle' | 'loading' | 'ready' | 'error'
+  /** `unavailable` is the Host declining the capability itself, not a read that failed. */
+  status: 'idle' | 'loading' | 'ready' | 'unavailable' | 'error'
   error: string | null
   saving: boolean
   rows: readonly AgentPresetRow[]
@@ -44,11 +45,13 @@ export class AgentPresetSectionController {
     return this.loading ??= this.readRoster().finally(() => { this.loading = undefined })
   }
   private async readRoster(): Promise<void> {
-    try {
-      const result = await readRoster(this.ctx)
-      if (!result.ok) throw new Error(result.error)
+    const result = await readRoster(this.ctx)
+    if (result.ok) {
       this.set({ status: 'ready', error: null, rows: result.value.presets })
-    } catch (error) { this.set({ status: 'error', error: message(error) }) }
+      return
+    }
+    // A Host that declines the capability keeps the reason for the placeholder's detail line.
+    this.set({ status: result.unavailable ? 'unavailable' : 'error', error: result.error })
   }
 
   /** Open one preset's declared composition in the viewer.

@@ -14,3 +14,4 @@ export { AgentDesktopCliDriver, selectDesktopUiaDriver, type AgentDesktopCliDriv
 export { Win32UiaDriver, type Win32UiaDriverOptions } from './win32.ts'
 export { MockDesktopUiaDriver, type MockDesktopOptions, type MockDesktopWindow } from './mock.ts'
 export type { ProcessRequest, ProcessResponse, DesktopProcessRunner } from './process.ts'
+export { CUA_TRACE_DIR_ENV, createCuaTrace, type CuaTraceSink } from './trace.ts'

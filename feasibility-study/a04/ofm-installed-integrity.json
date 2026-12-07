@@ -1,0 +1,68 @@
+{
+  "package": "dsh-our-free-model",
+  "version": "2.8.0",
+  "manifestPath": "D:\\Tzs\\local-plugins\\dsh-our-free-model\\feed\\manifest.json",
+  "manifestSha256": "9d98d840fd1ffe7f5bf88094ac8a55f1590733ff1efb157e3893f969ca5674d1",
+  "signature": {
+    "signed": true,
+    "valid": false
+  },
+  "listedFiles": 77,
+  "verified": 62,
+  "missing": [
+    "icon.svg",
+    "LICENSE",
+    "src/engine-parts/win32-x64.000.part",
+    "src/engine-parts/win32-x64.001.part",
+    "src/engine-parts/win32-x64.002.part",
+    "src/engine-parts/win32-x64.003.part",
+    "src/engine-parts/win32-x64.004.part",
+    "src/engine-parts/win32-x64.005.part",
+    "src/engine-parts/win32-x64.006.part"
+  ],
+  "mismatched": [
+    {
+      "path": "client.js",
+      "expectedSha256": "50fde567b5df46eb92546f1a251f91d0c4cb9af9b4b255e8f7369627b492859a",
+      "actualSha256": "3efb7e4f93317fc89bcdb3944824aa7f35ad072c7722170c7fd3c86a8c31b09b",
+      "expectedSize": 566288,
+      "actualSize": 579233
+    },
+    {
+      "path": "index.js",
+      "expectedSha256": "62ae7ac1aa7b66df5b621d8333dacab5555a376488604524ac0a9fc03b0cc6d7",
+      "actualSha256": "0f421735b2cf708427357421d53d3fe618acc68f4494216e6a975d17d1da6df9",
+      "expectedSize": 121745,
+      "actualSize": 121922
+    },
+    {
+      "path": "package.json",
+      "expectedSha256": "5438b75fa1835d7e69aa41480468280c9e42ac6fc7697fefa91f43432a016417",
+      "actualSha256": "f651733e3edebe71726b922c512e310e66d70fbe4bb2560846872fcab86d1fe6",
+      "expectedSize": 5110,
+      "actualSize": 5208
+    },
+    {
+      "path": "src/adapter.js",
+      "expectedSha256": "e8c81ec379ceeb08470861f56d05ce40dc0b46ec8c3bc838549f36a484a2bcc9",
+      "actualSha256": "f77f57a2e7c4b286be7e1d4acae3467d1a6558957ce753cdec9d742def65dc48",
+      "expectedSize": 50242,
+      "actualSize": 49405
+    },
+    {
+      "path": "src/catalog.js",
+      "expectedSha256": "9f530588b879827c0a104420e789249234d9187ce11a7c095707a8505bd81aa4",
+      "actualSha256": "e7f03d132616c6c420dc2c81796ad0f516a33256f0eaa8d362ae714c060551ea",
+      "expectedSize": 31733,
+      "actualSize": 32788
+    },
+    {
+      "path": "vendor/channel-pack/pack.js",
+      "expectedSha256": "4a67b6e26045b4f19ab1631ed0248f49f1d3737504824fc17d9da3398ec3e565",
+      "actualSha256": "5ece32618a0cb22ce1c6ac8a5a83172db00ee1fba647d29faa18d36f78f94235",
+      "expectedSize": 2846954,
+      "actualSize": 2263871
+    }
+  ],
+  "checkedAt": "2026-12-05T04:04:55.643Z"
+}

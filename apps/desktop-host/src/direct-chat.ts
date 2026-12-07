@@ -93,6 +93,7 @@ import type {
 import { discoverBrowserExecutable } from '@tzs/browser-use'
 import { TokenCalibrator, createCompactionSnapshotPolicy } from '@tzs/context-forge'
 import { ApiError, workerSessionId } from '@tzs/contracts'
+import type {} from '@tzs/schedule'
 import type { FileReferenceCandidate } from '@tzs/file-reference/types'
 import { WorkspaceFileSearch } from '@tzs/file-reference-local'
 import {
@@ -109,7 +110,13 @@ import {
   type UserMessage,
 } from '@tzs/llm'
 import * as llmRetry from '@tzs/llm-retry'
-import { discoverLocalLspServers } from '@tzs/lsp-stdio'
+import { brandString } from '@tzs/brand'
+import Lsp, { LspError, finalExtension, type LspProviderId } from '@tzs/lsp'
+import * as lspStdio from '@tzs/lsp-stdio'
+import LocalFileSystem from '@tzs/fs-local'
+import LocalSubprocessRuntime from '@tzs/subprocess-local'
+import * as toolLsp from '@tzs/tool-lsp'
+import WorkingDirectoryService from '@tzs/working-directory'
 import { redactSecrets, redactUnknown } from '@tzs/outbound-guard'
 import { resolveSessionOwnerKind, SessionId, SessionStore, type SessionEvent } from '@tzs/session'
 import * as sessionPersistenceSqlite from '@tzs/session-persistence-sqlite'
@@ -120,9 +127,11 @@ import { readTurns, sessionLayout, type TurnCheckpointRecorder } from '@tzs/turn
 import SessionTitleService, { foldSessionTitle, normalizeSessionTitle } from '@tzs/session-title'
 import * as filesystemSkills from '@tzs/skill-filesystem'
 import { SkillService } from '@tzs/skills'
+import { resolveBundledPresetDirs } from './skill-resources.ts'
 import SystemPrompt, { PONYTAIL_RULES_SECTION, type PromptSectionOrderName } from '@tzs/system-prompt'
 import TokenMeter from '@tzs/token-meter'
 import * as nativeToolExecutor from '@tzs/tool-executor-native'
+import { registerUserSkillInvocation } from '@tzs/tool-skill'
 import { ToolsService, type JsonSchemaNode, type ToolDefinition } from '@tzs/tools'
 import { RemoteError } from '@tzs/typert-protocol'
 import { fullyQualifiedWorkspacePath, WorkspaceId } from '@tzs/workspace'
@@ -133,11 +142,25 @@ import {
   WorkspaceGuard,
   buildSanitizedChildEnv,
   killProcessTree,
+  resolveExactModel,
   resolvePreferredModel,
   type AgentRunStore,
   type CodingAgentLlmPort,
 } from '@tzs/worker-runtime'
 import { ATTACHMENT_PATH_PREFIX, readSessionFile } from './attachment-read.ts'
+import {
+  applyDirectSlashCommand,
+  emptyGoalPlanTodoState,
+  goalPlanTodoSnapshot,
+  inheritGoalPlanTodoState,
+  markPlanExecuting,
+  parseDirectPromptCommand,
+  parseDirectSlashCommand,
+  type DirectActor,
+  type DirectGoalPlanTodoSnapshot,
+  type DirectGoalPlanTodoState,
+  type DirectSlashCommand,
+} from './direct-chat-goal-plan-todo.ts'
 import { checkpointPaths, rollbackWithConflicts, sessionEventSource } from './session-v03.ts'
 import type { ByokRuntime } from './byok-runtime.ts'
 import type { TaintRuntime } from './taint-runtime.ts'
@@ -299,10 +322,37 @@ const ASK_USER_SCHEMA: JsonSchemaNode = {
   required: ['prompt'],
 }
 
+/** A blank or whitespace-only key means the caller did not ask for idempotency. */
+function normalizeForkRequestId(value: string | undefined): string | undefined {
+  const key = value?.trim()
+  return key === undefined || key.length === 0 ? undefined : key
+}
+
+/** Prove a committed fork child is readable back through the store the UI reads. */
+async function assertCommittedFork(
+  runtime: Context, sessionId: SessionId, inheritedEventCount: number,
+): Promise<void> {
+  await using reader = await runtime.sessionPersistence.open(sessionId, 'read')
+  const marker = (await reader.read(inheritedEventCount, 1)).events[0]
+  if (reader.inheritedEventCount !== inheritedEventCount
+      || marker?.type !== 'session/end-seed' || marker.data.inherited !== true) {
+    throw new Error(`forked Session "${sessionId}" is not readable at its inherited cut`)
+  }
+}
+
 interface PersistedDirectSession {
   readonly sessionId: string
   readonly ownerKind: 'direct'
   pendingNativeFork?: { readonly inheritedEventCount: number }
+  /** Durable receipt of the fork request that created this child, for idempotent replay. */
+  forkRequest?: {
+    readonly clientRequestId: string
+    readonly parentId: string
+    /** Null is a request for the latest completed prefix; absent in legacy receipts. */
+    readonly requestedAtSeq?: number | null
+    readonly forkPoint: number
+    readonly inheritedEventCount: number
+  }
   title: string
   readonly workspaceDir: string
   provider: string
@@ -317,6 +367,8 @@ interface PersistedDirectSession {
   nextSeq: number
   events: DirectSessionEventView[]
   pendingNativeTitle?: { readonly title: string; readonly offset: number }
+  /** `/goal`, `/plan`, `/todo` state; absent on records written before the commands had state. */
+  goalPlanTodo?: DirectGoalPlanTodoState
 }
 
 interface PendingApprovalEntry {
@@ -401,7 +453,7 @@ export interface DirectChatServiceOptions {
   readonly defaultPermissionPreset?: () => PermissionPreset
   readonly approvalTimeoutMs?: number
   readonly checkpoints?: TurnCheckpointRecorder
-  readonly byok?: Pick<ByokRuntime, 'takeFailure'>
+  readonly byok?: Pick<ByokRuntime, 'takeFailure'> & Partial<Pick<ByokRuntime, 'probe'>>
   readonly taint?: TaintRuntime
   readonly cua?: CuaRuntime
   /**
@@ -415,6 +467,12 @@ export interface DirectChatServiceOptions {
    * platform, which spawns PowerShell on win32.
    */
   readonly documentsDirectory?: string
+  /**
+   * Project-tier skill directories (`<workspace>/presets/skills/*`). Asked once
+   * per session build, so they outrank the bundled presets but stay below the
+   * user's own skills — the same order `/api/v1/skills` presents.
+   */
+  readonly projectSkillDirs?: () => readonly string[]
 }
 
 /**
@@ -770,6 +828,8 @@ export class DirectChatService {
   /** Coalesces concurrent first-use calls so one profile creates one Workspace. */
   private defaultWorkspaceInFlight: Promise<WorkspaceValue | undefined> | undefined
   private readonly pendingForks = new Map<string, PersistedDirectSession>()
+  /** Single-flight fork attempts by source, requested cut, and client key. */
+  private readonly forkAttempts = new Map<string, Promise<SessionForkValue>>()
   private readonly terminals = new Map<string, LiveTerminalSession>()
   private readonly browserSessions = new Map<string, LiveBrowserSession>()
   private readonly bridgedProviders = new Map<string, () => void>()
@@ -785,6 +845,11 @@ export class DirectChatService {
   private bootPromise: Promise<Context> | undefined
   private disposed = false
 
+  /** Project-tier skill directories for the next session build; empty when unbound. */
+  private get projectSkillDirs(): readonly string[] {
+    return this.options.projectSkillDirs?.() ?? []
+  }
+
   constructor(private readonly options: DirectChatServiceOptions) {
     this.sessionsDir = join(resolve(options.stateDir), 'sessions')
     this.sessionsIndexPath = join(this.sessionsDir, 'direct-sessions.json')
@@ -798,6 +863,9 @@ export class DirectChatService {
       listSessions: (query) => this.listSessions(query),
       createSession: (input) => this.createSession(input),
       getSession: (sessionId) => this.getSession(sessionId),
+      readGoalPlanTodo: (sessionId) => this.readGoalPlanTodo(sessionId),
+      decideGoalPlan: (sessionId, input, actor) =>
+        this.decideGoalPlan(sessionId, input.planId, input.decision, input.revision, actor, input.note),
       getPendingInteractions: (sessionId) => this.pendingInteractions(this.requireLiveSession(sessionId)),
       updateSession: (sessionId, patch) => this.updateSession(sessionId, patch),
       deleteSession: (sessionId) => this.deleteSession(sessionId),
@@ -1010,6 +1078,24 @@ export class DirectChatService {
       }
     })
     return items.sort((a, b) => b.updatedAt - a.updatedAt)
+  }
+
+  /**
+   * The workspace root a Direct Chat session's file views use.
+   *
+   * <p>`workspaceFiles` resolves a Session through the Session store, which never sees these
+   * sessions; the Host publishes this as its `workspaceFileScopes` resolver so the file panel,
+   * and every other reader of `session/<id>/<path>`, gets the Workspace this session was made in.
+   * @param sessionId - Session identity received on the wire.
+   * @returns the scope, or undefined when this Host owns no such session.
+   */
+  workspaceFileScopeOf(sessionId: string): { sessionId: SessionId; workspaceRoot: string } | undefined {
+    const live = this.sessions.get(sessionId)
+    if (live === undefined) {
+      const fork = this.pendingForks.get(sessionId)
+      return fork === undefined ? undefined : { sessionId: SessionId(sessionId), workspaceRoot: fork.workspaceDir }
+    }
+    return { sessionId: SessionId(sessionId), workspaceRoot: live.record.workspaceDir }
   }
 
   async renameSession(sessionId: string, title: string): Promise<SessionRenameValue> {
@@ -1385,6 +1471,16 @@ export class DirectChatService {
     return this.resolveOwnedRpcAgent(await this.rpcHistoryScope(address, live.historyLifetime.signal))
   }
 
+  /** Admit a scheduled reminder through the same guarded turn path as an interactive prompt. */
+  async enqueueScheduleMessage(agent: Agent, message: UserMessage): Promise<void> {
+    const sessionId = agent.session.id
+    const live = this.sessions.get(sessionId)
+    if (live === undefined || live.deleting || live.handle?.agent !== agent) {
+      rejectNotFound({ kind: 'session', sessionId })
+    }
+    await this.deliverRpcPrompt(live, agent, message, async () => { agent.followup(message) }, live.historyLifetime.signal)
+  }
+
   private async resolveOwnedRpcAgent(scope: { runtime: Context; owner: LiveDirectSession; signal: AbortSignal }): Promise<Agent> {
     const { runtime, owner, signal } = scope
     const { provider, modelId } = owner.record
@@ -1414,7 +1510,31 @@ export class DirectChatService {
 
   async rpcFork(request: SessionForkRequest): Promise<SessionForkValue> {
     const cursor = resolveSessionForkSeq(request.atSeq)
+    const clientRequestId = normalizeForkRequestId(request.clientRequestId)
+    const key = clientRequestId === undefined ? undefined : JSON.stringify([request.sessionId, cursor ?? null, clientRequestId])
+    if (key !== undefined) {
+      const inFlight = this.forkAttempts.get(key)
+      if (inFlight !== undefined) return inFlight
+    }
+    const attempt = this.attemptRpcFork(request, cursor, clientRequestId)
+    if (key !== undefined) {
+      this.forkAttempts.set(key, attempt)
+      void attempt.finally(() => {
+        if (this.forkAttempts.get(key) === attempt) this.forkAttempts.delete(key)
+      }).catch(() => undefined)
+    }
+    return attempt
+  }
+
+  /** Replay the recorded child for the exact request before cutting another branch. */
+  private async attemptRpcFork(
+    request: SessionForkRequest, cursor: ReturnType<typeof resolveSessionForkSeq>, clientRequestId: string | undefined,
+  ): Promise<SessionForkValue> {
     const { sessionId } = request
+    if (clientRequestId !== undefined) {
+      const recorded = await this.replayRecordedFork(sessionId, cursor ?? null, clientRequestId)
+      if (recorded !== undefined) return recorded
+    }
     const address = { kind: 'session', sessionId } as const
     const live = this.sessions.get(sessionId)
     if (live === undefined || live.deleting) rejectNotFound(address)
@@ -1426,8 +1546,38 @@ export class DirectChatService {
     }
     return scope.controller.usingAddress(address, scope.signal, source => {
       if (resolveSessionOwnerKind(source.header) !== 'direct') rejectNotFound(address)
-      return this.createRpcFork(scope.runtime, live.record, prepareSessionFork(source, cursor), scope.signal)
+      return this.createRpcFork(
+        scope.runtime, live.record, prepareSessionFork(source, cursor), scope.signal, clientRequestId, cursor ?? null,
+      )
     })
+  }
+
+  /**
+   * Find the child committed for an idempotency key. A staged record whose child never
+   * became readable is dropped by the same recovery pass, so a retry cuts a fresh branch.
+   */
+  private async replayRecordedFork(
+    parentId: SessionId, requestedAtSeq: number | null, clientRequestId: string,
+  ): Promise<SessionForkValue | undefined> {
+    const matches = ({ forkRequest }: PersistedDirectSession): boolean =>
+      forkRequest?.clientRequestId === clientRequestId
+      && forkRequest.parentId === parentId
+      // Legacy receipts can prove the resolved cut, not that the caller omitted it.
+      && (forkRequest.requestedAtSeq === undefined ? forkRequest.forkPoint : forkRequest.requestedAtSeq) === requestedAtSeq
+    const staged = Array.from(this.pendingForks.values()).find(matches)
+    if (staged !== undefined) {
+      await this.recoverRpcForks()
+      if (!this.sessions.has(staged.sessionId)) return undefined
+    }
+    const record = Array.from(this.sessions.values(), live => live.record).find(matches) ?? staged
+    const receipt = record?.forkRequest
+    if (record === undefined || receipt === undefined) return undefined
+    return {
+      sessionId: SessionId(record.sessionId),
+      parentId: SessionId(receipt.parentId),
+      forkPoint: receipt.forkPoint,
+      inheritedEventCount: receipt.inheritedEventCount,
+    }
   }
 
   private async createRpcFork(
@@ -1435,16 +1585,29 @@ export class DirectChatService {
     parent: PersistedDirectSession,
     plan: ReturnType<typeof prepareSessionFork>,
     signal: AbortSignal,
+    clientRequestId: string | undefined,
+    requestedAtSeq: number | null,
   ): Promise<SessionForkValue> {
     signal.throwIfAborted()
     const sessionId = SessionId(`dc-${randomUUID()}`)
     const now = new Date().toISOString()
     const record: PersistedDirectSession = {
       sessionId, ownerKind: 'direct', pendingNativeFork: { inheritedEventCount: plan.inheritedEventCount },
+      ...(clientRequestId === undefined ? {} : {
+        forkRequest: {
+          clientRequestId,
+          parentId: parent.sessionId,
+          requestedAtSeq,
+          forkPoint: plan.forkPoint,
+          inheritedEventCount: plan.inheritedEventCount,
+        },
+      }),
       title: foldSessionTitle(plan.seed)?.title ?? 'New Chat',
       workspaceDir: parent.workspaceDir, provider: parent.provider, modelId: parent.modelId,
       reasoningEffort: parent.reasoningEffort, permissionPreset: parent.permissionPreset, maxSteps: parent.maxSteps,
       turnState: 'idle', messageCount: 0, createdAt: now, updatedAt: now, nextSeq: 1, events: [],
+      // A fork inherits a snapshot; later commands in either session stay local (agreed with A06).
+      ...(parent.goalPlanTodo === undefined ? {} : { goalPlanTodo: inheritGoalPlanTodoState(parent.goalPlanTodo) }),
     }
     const child = this.createLiveEntry(record)
     for (const event of plan.seed) {
@@ -1472,6 +1635,8 @@ export class DirectChatService {
       })
       await runtime.sessionPersistence.flush()
       this.assertRunning()
+      // The UI may switch only to a child this Host can already read back.
+      await assertCommittedFork(runtime, sessionId, plan.inheritedEventCount)
     } catch (error) {
       await child.handle?.dispose({ keepInbox: true }).catch(() => {})
       if (await runtime.sessionPersistence.stat(sessionId).then(stored => stored === undefined, () => false)) {
@@ -1484,7 +1649,12 @@ export class DirectChatService {
     delete record.pendingNativeFork
     this.sessions.set(sessionId, child)
     try { this.persistSessions() } catch { runtime.logger.warn('Direct Chat fork index will be recovered on restart') }
-    return { sessionId }
+    return {
+      sessionId,
+      parentId: SessionId(parent.sessionId),
+      forkPoint: plan.forkPoint,
+      inheritedEventCount: plan.inheritedEventCount,
+    }
   }
 
   async recoverRpcForks(): Promise<void> {
@@ -1516,19 +1686,47 @@ export class DirectChatService {
     try { this.persistSessions() } catch { runtime.logger.warn('Direct Chat recovered fork index could not be finalized') }
   }
 
+  private async resolveBoundModel(
+    llm: CodingAgentLlmPort, provider: string, modelId: string,
+  ): Promise<ReturnType<typeof resolvePreferredModel>> {
+    const binding = { provider, modelId }
+    if (provider !== 'ollama' && provider !== 'lm-studio') return resolvePreferredModel(llm, binding)
+    const exact = resolveExactModel(llm, binding)
+    if (exact !== undefined) return exact
+    // Local adapter model lists start empty on Host restart. Discover only the
+    // bound local provider, and do not silently turn a local session into a cloud session.
+    await this.options.byok?.probe?.(provider).catch(() => undefined)
+    return resolveExactModel(llm, binding)
+  }
+
   async rpcPrompt(request: SessionPromptRequest, source: MessageSource, signal: AbortSignal): Promise<SessionPromptValue> {
     const address = { kind: 'session', sessionId: request.sessionId } as const
     const scope = await this.rpcHistoryScope(address, signal)
     const { runtime, owner: live, signal: scopedSignal } = scope
+    // The shipped composer sends ordinary text through session/prompt; a state
+    // command must not reach the model, so it takes the same persisted path as
+    // the Direct Chat REST entry and reuses requestId as its idempotency key.
+    const stateCommand = parseDirectPromptCommand(request.content)
+    if (stateCommand !== undefined) {
+      scopedSignal.throwIfAborted()
+      await this.runGoalPlanTodoCommand(live, stateCommand, String(request.requestId))
+      await runtime.sessionPersistence.flush()
+      return { accepted: true }
+    }
+    const { provider, modelId } = live.record
+    const llm = this.options.llm
+    const selected = llm === undefined ? undefined : await this.resolveBoundModel(llm, provider, modelId)
+    scopedSignal.throwIfAborted()
+    if (llm !== undefined && selected === undefined && (provider === 'ollama' || provider === 'lm-studio')) {
+      throw new RemoteError('session/model-unavailable', 'The bound local model is unavailable', { provider, model: modelId })
+    }
     const agent = await this.resolveOwnedRpcAgent(scope)
     scopedSignal.throwIfAborted()
     this.syncProviders(runtime)
-    if (agent.status === 'idle' && this.options.llm !== undefined) {
-      const selected = resolvePreferredModel(this.options.llm, live.record)
-      if (selected !== undefined) {
-        this.ensureProviderRegistered(runtime, selected.provider)
-        this.selectTurnModel(agent, live.record, selected.provider, selected.model.id)
-      }
+    if (agent.status === 'idle' && selected !== undefined
+        && live.record.provider === provider && live.record.modelId === modelId) {
+      this.ensureProviderRegistered(runtime, selected.provider)
+      this.selectTurnModel(agent, live.record, selected.provider, selected.model.id)
     }
     const commands = this.sessionCommands
     if (commands === undefined) throw new Error('Direct Chat Session commands are unavailable')
@@ -1637,7 +1835,9 @@ export class DirectChatService {
     if (llm === undefined || this.disposed || live.deleting || signal.aborted) return
     try {
       const { provider, modelId } = live.record
-      const selection = resolvePreferredModel(llm, { provider, modelId })
+      const selection = await this.resolveBoundModel(llm, provider, modelId)
+      signal.throwIfAborted()
+      if (live.record.provider !== provider || live.record.modelId !== modelId) return
       if (selection === undefined) return
       this.syncProviders(runtime)
       this.ensureProviderRegistered(runtime, selection.provider)
@@ -2219,8 +2419,10 @@ export class DirectChatService {
     const delivery: DirectMessageDelivery = input.delivery ?? (live.running ? 'steer' : 'prompt')
 
     const queuedCommand = live.running && /^\/compact(?:\s|$)/iu.test(input.text)
-    if (input.text.startsWith('/') && (!live.running || queuedCommand)) {
-      const handled = await this.handleSlashCommand(live, input.text)
+    // Goal/plan/todo commands own persistent state and never reach the model, even mid-turn.
+    const stateCommand = parseDirectSlashCommand(input.text)
+    if (input.text.startsWith('/') && (stateCommand !== undefined || !live.running || queuedCommand)) {
+      const handled = await this.handleSlashCommand(live, input.text, input.clientRequestId)
       if (handled !== undefined) {
         return {
           accepted: true,
@@ -2659,8 +2861,37 @@ export class DirectChatService {
 
   // ----------------------------------------------------------------------- lsp
 
+  /**
+   * Publish one refusing route for every language whose server was not discovered.
+   *
+   * Without it the seam answers `no LSP provider handles "x.py"`, which sends an operator looking
+   * for a file extension problem instead of the missing executable. The discovery hint (install
+   * path or `PATH`) is the actionable sentence, and a refusal is never an empty success.
+   * @param ctx - the Direct Chat tree being booted.
+   * @param missing - discovery entries whose server is absent.
+   */
+  private registerLspDiagnostics(ctx: Context, missing: readonly lspStdio.MissingLspLanguage[]): void {
+    const extensionToLanguage: Record<string, string> = {}
+    const hints = new Map<string, string>()
+    for (const entry of missing) {
+      for (const extension of entry.extensions) {
+        extensionToLanguage[extension] = entry.id
+        hints.set(extension, entry.hint)
+      }
+    }
+    const fallback = missing[0]?.hint ?? 'no local language server is installed'
+    ctx.effect(() => ctx.lsp.registerProvider({
+      id: brandString<LspProviderId>('unavailable'),
+      extensionToLanguage,
+      query: async request => {
+        const hint = hints.get(finalExtension(request.filePath)) ?? fallback
+        throw new LspError(`language server unavailable: ${hint}`, 'LSP_SERVER_UNAVAILABLE')
+      },
+    }), 'direct-chat lsp diagnostics')
+  }
+
   private async getLspStatus(): Promise<{ readonly servers: readonly LspServerStatusView[] }> {
-    const result = discoverLocalLspServers()
+    const result = lspStdio.discoverLocalLspServers()
     const servers: LspServerStatusView[] = [
       ...result.detected.map(d => ({
         language: d.id,
@@ -2735,6 +2966,7 @@ export class DirectChatService {
   private async handleSlashCommand(
     live: LiveDirectSession,
     rawText: string,
+    clientRequestId?: string,
   ): Promise<string | undefined> {
     const trimmed = rawText.trim()
     const [cmdRaw, ...restParts] = trimmed.split(/\s+/u)
@@ -2751,6 +2983,8 @@ export class DirectChatService {
         '- `/permission <read-only|workspace-write|auto-review|full-access>` — Switch permission preset',
         '- `/plan <goal>` — Start structured planning turn',
         '- `/goal <objective>` — Start multi-step goal turn',
+        '- `/todo` — List, add, tick or remove persisted todos',
+        '- Plan decisions: `/plan approve [revision]`, `/plan reject [note]`, `/plan revise [note]`',
       ].join('\n')
       this.appendEvent(live, 'system-notice', 0, { command: '/help', text: msg })
       return msg
@@ -2791,6 +3025,11 @@ export class DirectChatService {
 
     // A mounted mod owns the commands it registered; the built-ins above win so
     // a mod can never take over /clear or /permission.
+    const stateCommand = parseDirectSlashCommand(trimmed)
+    if (stateCommand !== undefined) {
+      return await this.runGoalPlanTodoCommand(live, stateCommand, clientRequestId)
+    }
+
     const mount = this.ponytailMounts.get(live.record.sessionId)
     const modCommand = cmd.startsWith('/') ? cmd.slice(1) : ''
     if (mount !== undefined && modCommand.length > 0) {
@@ -2807,6 +3046,92 @@ export class DirectChatService {
     }
 
     return undefined
+  }
+
+  /**
+   * Apply one goal/plan/todo command to the session record and answer with its card.
+   * The caller already authenticated the session, so the actor is its owner; a
+   * plan decision through the Remote contract passes an explicit actor instead.
+   */
+  private async runGoalPlanTodoCommand(
+    live: LiveDirectSession,
+    command: DirectSlashCommand,
+    clientRequestId?: string,
+  ): Promise<string> {
+    const current = live.record.goalPlanTodo ?? emptyGoalPlanTodoState()
+    const actor: DirectActor = { id: 'session-owner', role: 'owner' }
+    const requestId = clientRequestId?.trim() ?? ''
+    const key = requestId === '' ? undefined : `command:${live.record.sessionId}:${requestId}`
+    const outcome = applyDirectSlashCommand(current, command, {
+      actor,
+      ...(key === undefined ? {} : { idempotencyKey: key }),
+    })
+    if (outcome.replayed) {
+      this.appendEvent(live, 'system-notice', live.activeStep, {
+        command: outcome.result.command,
+        text: `${outcome.result.text}\n(replayed by idempotency key)`,
+        card: outcome.result.card,
+      })
+      return outcome.result.text
+    }
+    live.record.goalPlanTodo = outcome.state
+    this.appendEvent(live, 'system-notice', live.activeStep, {
+      command: outcome.result.command,
+      text: outcome.result.text,
+      card: outcome.result.card,
+    })
+    try {
+      this.persistSessions()
+    } catch (error) {
+      live.record.goalPlanTodo = current
+      throw error
+    }
+    return outcome.result.text
+  }
+
+  /** Contract `goal.get` / `plan.get` / `todo.list` (`35 §7.3`); the HTTP route is wired by the integrator. */
+  readGoalPlanTodo(sessionId: string): DirectGoalPlanTodoSnapshot {
+    const live = this.requireLiveSession(sessionId)
+    return goalPlanTodoSnapshot(live.record.goalPlanTodo ?? emptyGoalPlanTodoState())
+  }
+
+  /**
+   * Contract `plan.decide(planId, decision, revision)` (`35 §7.3`).
+   * Only the session owner or an administrator may decide; a repeated decision
+   * replays, a stale revision is a 409.
+   */
+  async decideGoalPlan(
+    sessionId: string,
+    planId: string,
+    decision: 'approve' | 'reject' | 'revise',
+    revision: number,
+    actor: DirectActor,
+    note?: string,
+  ): Promise<DirectGoalPlanTodoSnapshot> {
+    const live = this.requireLiveSession(sessionId)
+    const current = live.record.goalPlanTodo ?? emptyGoalPlanTodoState()
+    if (current.plan === undefined || current.plan.planId !== planId) {
+      throw new ApiError('not-found', `Plan "${planId}" not found`)
+    }
+    const command: DirectSlashCommand = {
+      kind: 'plan',
+      action: decision,
+      ...(note === undefined || note.trim() === '' ? {} : { argument: note }),
+    }
+    const outcome = applyDirectSlashCommand(current, command, { actor, revision })
+    live.record.goalPlanTodo = outcome.state
+    this.appendEvent(live, 'system-notice', live.activeStep, {
+      command: `plan ${decision}`,
+      text: outcome.result.text,
+      card: outcome.result.card,
+    })
+    try {
+      this.persistSessions()
+    } catch (error) {
+      live.record.goalPlanTodo = current
+      throw error
+    }
+    return goalPlanTodoSnapshot(outcome.state)
   }
 
   private async compactSession(live: LiveDirectSession, text: string): Promise<string> {
@@ -2947,10 +3272,8 @@ export class DirectChatService {
 
       const runtimeCtx = await this.ensureCordisContext()
       this.syncProviders(runtimeCtx)
-      const selection = resolvePreferredModel(this.options.llm, {
-        provider: rec.provider,
-        modelId: rec.modelId,
-      })
+      const selection = await this.resolveBoundModel(this.options.llm, rec.provider, rec.modelId)
+      abortController.signal.throwIfAborted()
       if (selection === undefined) {
         throw new Error(`No LLM model registered for ${rec.provider}::${rec.modelId}`)
       }
@@ -3185,7 +3508,8 @@ export class DirectChatService {
                   })
                   .catch(() => {})
               }
-            } else if (event.type === 'user/message' && event.data.source.kind === 'user' && 'rpcId' in event.data.source) {
+            } else if (event.type === 'user/message' && (event.data.source.kind === 'schedule'
+              || (event.data.source.kind === 'user' && 'rpcId' in event.data.source))) {
               const text = event.data.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n')
               if (rec.messageCount === 0 && (rec.title === 'New Chat' || rec.title === '新对话') && text.length > 0) {
                 rec.title = deriveAutoTitle(text)
@@ -3291,6 +3615,25 @@ export class DirectChatService {
     submission?: DirectPromptSubmission,
   ): void {
     if (this.checkpointMutations.has(live.record.workspaceDir)) throw new ApiError('conflict', 'The workspace is restoring a checkpoint')
+    // Approval alone runs nothing: the plan enters `executing` when its turn starts,
+    // and this turn keeps the session's existing permission, taint and CUA gates.
+    const planned = live.record.goalPlanTodo
+    if (planned !== undefined) {
+      const executing = markPlanExecuting(planned)
+      if (executing !== undefined) {
+        live.record.goalPlanTodo = executing
+        this.appendEvent(live, 'system-notice', live.activeStep, {
+          command: 'plan executing',
+          text: 'Approved plan is now executing; its tools still pass the normal permission gates.',
+        })
+        try {
+          this.persistSessions()
+        } catch (error) {
+          live.record.goalPlanTodo = planned
+          throw error
+        }
+      }
+    }
     const turn: DirectTurn = { ready: Promise.withResolvers<void>(), accepting: false }
     live.turn = turn
     if (submission === undefined) this.setTurnState(live, 'preparing_context')
@@ -3577,6 +3920,19 @@ export class DirectChatService {
         await ctx.plugin(ToolsService)
         await ctx.plugin(nativeToolExecutor)
         await ctx.plugin(TokenMeter)
+        // §12.1 G-LSP: the `lsp` tool stands on `fs`/`subprocess`/`workingDirectory`, and discovery
+        // is the only server source, so the stack mounts only when an operator opted in with
+        // `TZS_LSP_TOOLS_DIR` (or a server is already on PATH).
+        const lspDiscovery = lspStdio.discoverLocalLspServers()
+        if (lspDiscovery.detected.length > 0) {
+          await ctx.plugin(LocalFileSystem)
+          await ctx.plugin(LocalSubprocessRuntime)
+          await ctx.plugin(WorkingDirectoryService)
+          await ctx.plugin(Lsp)
+          await ctx.plugin(lspStdio, { servers: lspDiscovery.servers })
+          if (lspDiscovery.missing.length > 0) this.registerLspDiagnostics(ctx, lspDiscovery.missing)
+          await ctx.plugin(toolLsp)
+        }
         await ctx.plugin(CommandRuntime)
         ctx.commands.register({
           name: 'help',
@@ -3588,15 +3944,42 @@ export class DirectChatService {
             )].join('\n'),
           }),
         })
+        for (const { name, description, hint } of [
+          { name: 'goal', description: 'Show or update this session goal', hint: 'Objective or action' },
+          { name: 'plan', description: 'Show, draft or decide this session plan', hint: 'Objective or action' },
+          { name: 'todo', description: 'Show or update this session todo list', hint: 'Task or action' },
+        ]) {
+          ctx.commands.register({
+            name,
+            description,
+            input: { hint, sessionPrompt: true },
+            recordInput: false,
+            handler: async ({ agent, rawInput, signal }) => {
+              signal.throwIfAborted()
+              const sessionId = agent.session.id
+              const live = this.sessions.get(sessionId)
+              if (live === undefined || live.deleting || live.handle?.agent !== agent) {
+                return { kind: 'error', text: 'The Direct Chat session is no longer available.' }
+              }
+              const command = parseDirectSlashCommand('/' + name + rawInput)
+              if (command === undefined) return { kind: 'error', text: 'This plan action is not supported.' }
+              return { kind: 'success', text: await this.runGoalPlanTodoCommand(live, command) }
+            },
+          })
+        }
         await ctx.plugin(AgentRegistry)
         await ctx.plugin(AgentLoop)
         await this.options.configureContext?.(ctx)
         await ctx.plugin(SessionTitleService, SESSION_TITLE_CONFIG)
         await ctx.plugin(FileUploads)
         await ctx.plugin(SkillService)
+        // Presets resolve from the running module's resource root, never from a
+        // fixed `../../..` depth: the packaged Host lives at
+        // `resources/primary-runtime/`, a source run at `apps/desktop-host/src/`.
         await ctx.plugin(filesystemSkills, {
           tzsHome: this.options.stateDir,
-          customSkillDirs: filesystemSkills.resolveBundledSkillDirs(resolve(import.meta.dirname, '../../..')),
+          bundledSkillDirs: resolveBundledPresetDirs(import.meta.dirname),
+          ...(this.projectSkillDirs.length === 0 ? {} : { customSkillDirs: [...this.projectSkillDirs] }),
           watch: false,
         })
         ctx.effect(() => ctx.fileUploads.registerAgentResolver(id => this.resolveRpcAgent(id)), 'direct-chat file upload ownership')
@@ -3715,6 +4098,9 @@ export class DirectChatService {
     }
     try {
       reconcileContextCheckpoints(runtimeCtx, handle.agent.session)
+      const skills = runtimeCtx.get('skills')
+      if (skills === undefined) throw new Error('Direct Chat skill registry is unavailable')
+      registerUserSkillInvocation(handle.agent.ctx, skills, (_agent, control) => this.rpcWorkspaceRoot(live.record.workspaceDir, control))
     } catch (error: unknown) {
       await handle.dispose()
       throw error
@@ -3819,7 +4205,10 @@ export class DirectChatService {
     const redacted = redactUnknown(payload)
     const facts = redacted.value as Readonly<Record<string, unknown>>
     // Keep the legacy envelope while giving new consumers typed checkpoint and routing facts.
-    const view = kind === 'workspace/checkpoint_ready' || (kind === 'turn-error' && 'manualCandidates' in facts)
+    // `system-notice` is flattened too: the composer renders its `text`, and the goal/plan/todo
+    // cards need `command`/`card` beside it instead of inside the envelope.
+    const view = kind === 'workspace/checkpoint_ready' || kind === 'system-notice'
+      || (kind === 'turn-error' && 'manualCandidates' in facts)
       ? { ...redacted, ...facts } : redacted
     const event: DirectSessionEventView = {
       seq: live.record.nextSeq++,

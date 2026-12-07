@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from 'node:util'
 import z from '@tzs/schemastery'
 import { Context, Service } from '@tzs/cordis'
 import type { Agent } from '@tzs/agent'
-import { createUserMessage } from '@tzs/llm'
+import { createUserMessage, type UserMessage } from '@tzs/llm'
 import { RemoteError, TypertRemoteService, Remote } from '@tzs/typert-protocol'
 import type { Domain } from '@tzs/storage-domain'
 import { delegationDepthOf } from '@tzs/subagent'
@@ -13,16 +13,19 @@ import type { SessionId } from '@tzs/session/types'
 import type { SessionActivity } from '@tzs/workspace'
 import type {} from '@tzs/api-session-controller'
 import { ScheduleRuntime, type ScheduleRuntimeLimits } from './runtime.ts'
-import { scheduleDomain, scheduleTaskSchema, type ScheduleTask } from './storage.ts'
+import { scheduleDomain, scheduleTaskSchema, type ScheduleTask, type QuarantinedScheduleTask } from './storage.ts'
 import { deliveryHistoryPage } from './delivery-history.ts'
+import { DEFAULT_RUN_HISTORY_RECORDS, retainedRuns, runsPage, runsPageLimit } from './runs.ts'
 import { createScheduleRecord, updateScheduleRecord } from './update.ts'
 import {
   ScheduleInputError, MIN_EVERY_INTERVAL_SECONDS,
 } from './domain.ts'
 import type {
   ScheduleId, ScheduleCatalogEntry, ScheduleCreateRequest, ScheduleDeleteInactiveResult, ScheduleDeliveryHistoryRequest,
-  ScheduleDeliveryHistoryResult, ScheduleEditRequest, ScheduleEditResult, ScheduleListRequest,
-  ScheduleListResult, SchedulePatch, ScheduleRecord, ScheduleRunRequest, ScheduleRunResult, ScheduleSessionCreateSpec,
+  ScheduleDeliveryHistoryResult, ScheduleEditRequest, ScheduleEditResult, ScheduleInvalidEntry,
+  ScheduleLifecycleRequest, ScheduleListRequest,
+  ScheduleListResult, SchedulePatch, ScheduleRecord, ScheduleRunRequest, ScheduleRunRecord, ScheduleRunResult,
+  ScheduleRunsRequest, ScheduleRunsResult, ScheduleSessionCreateSpec,
   ScheduleTarget, ScheduleTargetRequest, ScheduleViewRequest, ScheduleViewResult,
 } from './types.ts'
 export type * from './types.ts'
@@ -61,6 +64,13 @@ export {
 } from './domain.ts'
 
 
+import type { ContextFormed } from '@tzs/llm'
+declare module '@tzs/llm' {
+  interface MessageSourceMap {
+    'schedule': { kind: 'schedule' } & ContextFormed
+  }
+}
+
 declare module '@tzs/cordis' {
   interface Events {
     /**
@@ -70,6 +80,10 @@ declare module '@tzs/cordis' {
      * @mode waterfall
      */
     'schedule/resolve-agent'(sessionId: SessionId, next: () => Promise<Agent>): Promise<Agent>
+    /** Create the reserved Session through its embedding's owning controller. @mode waterfall */
+    'schedule/create-session'(sessionId: SessionId, create: ScheduleSessionCreateSpec, next: () => Promise<void>): Promise<void>
+    /** Admit a delivery through the Session owner's normal turn controls. @mode waterfall */
+    'schedule/enqueue'(agent: Agent, message: UserMessage, next: () => Promise<void>): Promise<void>
   }
   interface Context {
     /** Durable Host-wide reminder management. */
@@ -94,6 +108,10 @@ export interface Config {
    * creates a Session at every delivery; omission defaults to 60. Timed and manual deliveries both wait for it.
    */
   newSessionIntervalSeconds?: number
+  /** Run attempts retained per task; omission defaults to 200. The newest survive. */
+  runHistoryRecords?: number
+  /** The embedding supplies the schedule/create-session hook. */
+  embeddedSessionCreation?: boolean
 }
 
 /** Retained delivery-history window applied when the deployment states none. */
@@ -155,8 +173,18 @@ function throwRemoteScheduleInput(error: unknown): never {
 /** Active tasks that deliver to one existing Session. */
 function activeSessionTasks(domain: Domain<typeof scheduleDomain>, sessionId: SessionId): ScheduleTask[] {
   return [...domain.table('tasks').entries()]
-    .map(([, task]) => task)
+    .map(([, row]) => row)
+    .filter((row): row is ScheduleTask => !('quarantined' in row))
     .filter(task => task.status === 'active' && task.target.kind !== 'new' && task.target.sessionId === sessionId)
+}
+
+/** A stored task row that no longer decodes, as published to a reader. */
+function invalidEntry(row: QuarantinedScheduleTask): ScheduleInvalidEntry {
+  return {
+    id: row.id,
+    ...(row.title === undefined ? {} : { title: row.title }),
+    migrationError: row.migrationError,
+  }
 }
 
 /**
@@ -229,10 +257,14 @@ export class ScheduleService extends TypertRemoteService {
     deliveryHistoryRecords: z.number().step(1).min(1).max(10_000).default(DEFAULT_DELIVERY_HISTORY_RECORDS),
     newSessionIntervalSeconds: z.number().step(1).min(MIN_EVERY_INTERVAL_SECONDS).max(604_800)
       .default(DEFAULT_NEW_SESSION_INTERVAL_SECONDS),
+    runHistoryRecords: z.number().step(1).min(1).max(10_000).default(DEFAULT_RUN_HISTORY_RECORDS),
+    embeddedSessionCreation: z.boolean().default(false),
   })
 
   /** Resolved retention and admission limits shared with the runtime that appends acknowledgments. */
   private readonly limits: ScheduleRuntimeLimits
+  /** Runs retained per task; kept separate from the delivery-history bounds. */
+  private readonly runRetention: number
   private readonly ready: Promise<Domain<typeof scheduleDomain>>
   private readonly initialized: PromiseLike<unknown>
   private chain: Promise<unknown> = Promise.resolve()
@@ -240,6 +272,7 @@ export class ScheduleService extends TypertRemoteService {
   private runtime: ScheduleRuntime | undefined
   private resolveWebAgent: ((sessionId: SessionId) => Promise<Agent>) | undefined
   private stopping = false
+  private readonly embeddedSessionCreation: boolean
 
   /**
    * @param ctx - Host services owning storage, dispatch, and Session restoration.
@@ -247,6 +280,7 @@ export class ScheduleService extends TypertRemoteService {
    */
   constructor(ctx: Context, config: Config) {
     super(ctx, 'schedule')
+    this.embeddedSessionCreation = config.embeddedSessionCreation === true
     ctx.inject(['sessionController'], (webCtx) => {
       webCtx.effect(() => {
         this.resolveWebAgent = async (sessionId) => {
@@ -266,10 +300,12 @@ export class ScheduleService extends TypertRemoteService {
       },
       newSessionIntervalMs: (config.newSessionIntervalSeconds ?? DEFAULT_NEW_SESSION_INTERVAL_SECONDS) * 1_000,
     }
+    this.runRetention = config.runHistoryRecords ?? DEFAULT_RUN_HISTORY_RECORDS
     this.ready = ctx.storageDomain.open(scheduleDomain).then(async (domain) => {
       try {
         for (const [key, task] of domain.table('tasks').entries()) {
-          if (key !== task.record.id) {
+          // A quarantined row keeps the key it was stored under; its identity is what failed decoding.
+          if (!('quarantined' in task) && key !== task.record.id) {
             throw new Error(`schedule: stored task key "${key}" differs from record id "${task.record.id}"`)
           }
         }
@@ -302,7 +338,7 @@ export class ScheduleService extends TypertRemoteService {
       }
       const tasks = domain.table('tasks')
       this.runtime = new ScheduleRuntime(ctx,
-        () => [...tasks.entries()].map(([, task]) => task),
+        () => [...tasks.entries()].map(([, task]) => task).filter((task): task is ScheduleTask => !('quarantined' in task)),
         work => this.serialize(work),
         async (task) => {
           await tasks.put(task.record.id, scheduleTaskSchema.parse(task))
@@ -313,6 +349,11 @@ export class ScheduleService extends TypertRemoteService {
         (sessionId) => {
           if (this.resolveWebAgent === undefined) throw new Error('schedule: no Session activation provider')
           return this.resolveWebAgent(sessionId)
+        },
+        {
+          read: scheduleId => this.readRuns(scheduleId),
+          write: run => this.writeRun(run),
+          closeIfActive: (runId, patch) => this.closeRunIfActive(runId, patch),
         })
       this.runtime.requestDrive()
       return cleanup
@@ -417,7 +458,10 @@ export class ScheduleService extends TypertRemoteService {
     const items = (await this.entries())
       .filter(entry => request.active === undefined || (entry.status === 'active') === request.active)
     const page = items.slice(offset, offset + limit)
-    return { items: page, shown: page.length, total: items.length, limit, offset }
+    // A row the Host disabled must stay visible: it is listed apart from the timed tasks, which
+    // never include it, so a rejected upgrade neither hides nor silently re-arms it.
+    const invalidItems = request.active === true ? [] : await this.invalidEntries()
+    return { items: page, invalidItems, shown: page.length, total: items.length, limit, offset }
   }
 
   /**
@@ -446,12 +490,12 @@ export class ScheduleService extends TypertRemoteService {
   /**
    * Read one task without activating its target Sessions.
    * @param request - Task identity.
-   * @returns The task, or a non-mutating miss.
+   * @returns The task, or a non-mutating miss; a disabled row is not a task.
    */
   @Remote('view')
   async view(request: ScheduleViewRequest): Promise<ScheduleViewResult> {
-    const task = (await this.getDomain()).table('tasks').get(request.id)
-    return task === undefined ? { id: request.id, code: 'schedule_not_found' } : this.entry(task)
+    const row = (await this.getDomain()).table('tasks').get(request.id)
+    return row === undefined || 'quarantined' in row ? { id: request.id, code: 'schedule_not_found' } : this.entry(row)
   }
 
   /**
@@ -463,10 +507,10 @@ export class ScheduleService extends TypertRemoteService {
     if (!Number.isSafeInteger(request.limit) || request.limit < 1 || request.limit > 100) {
       throw new ScheduleInputError('invalid_rule', 'Delivery history limit must be a safe integer from 1 through 100.')
     }
-    const task = (await this.getDomain()).table('tasks').get(request.id)
-    return task === undefined
+    const row = (await this.getDomain()).table('tasks').get(request.id)
+    return row === undefined || 'quarantined' in row
       ? { id: request.id, code: 'schedule_not_found' }
-      : deliveryHistoryPage(task, request, this.limits.retention)
+      : deliveryHistoryPage(row, request, this.limits.retention)
   }
 
   /**
@@ -487,7 +531,7 @@ export class ScheduleService extends TypertRemoteService {
   /**
    * Deliver one task now without consuming or moving its scheduled occurrence; an archived destination Session rejects
    * with `schedule/target-archived`.
-   * @param request - Task identity.
+   * @param request - Task identity and optional idempotency key.
    * @param signal - Cancellation checked after entering the delivery transaction and before delivery.
    * @returns Task state after Session persistence acknowledged the delivery, `schedule_execution_pending` while
    * another execution of the task is queued, running, or inside its delivery floor, or a non-mutating miss.
@@ -497,9 +541,56 @@ export class ScheduleService extends TypertRemoteService {
     await this.getDomain()
     /* v8 ignore next -- initialization installs the runtime before the domain becomes readable. */
     if (this.runtime === undefined) throw new Error('Schedule runtime is unavailable')
-    const result = await this.runtime.runNow(request.id, signal)
+    const result = await this.runtime.runNow(request.id, request.clientRequestId, signal)
     if (result === undefined) return { id: request.id, code: 'schedule_not_found' }
-    return result.admitted ? this.entry(result.task) : { id: request.id, code: 'schedule_execution_pending' }
+    // A skipped run delivered nothing: the caller sees the same pending/refused answer as before.
+    return result.run.state === 'skipped'
+      ? { id: request.id, code: 'schedule_execution_pending' }
+      : this.entry(result.task)
+  }
+
+  /**
+   * Pause one task without touching its run history.
+   * @param request - Task identity and the revision token the caller read.
+   * @param signal - Cancellation checked before the durable write begins.
+   * @returns The paused task, or a miss or conflict.
+   */
+  @Remote('pause')
+  pause(request: ScheduleLifecycleRequest, signal?: AbortSignal): Promise<ScheduleEditResult> {
+    return this.remoteEdit({ id: request.id, action: 'update', patch: { active: false },
+      ...(request.expectedUpdatedAt === undefined ? {} : { expectedUpdatedAt: request.expectedUpdatedAt }) }, signal)
+  }
+
+  /**
+   * Resume one task from its first future occurrence; history is never replayed.
+   * @param request - Task identity and the revision token the caller read.
+   * @param signal - Cancellation checked before the durable write begins.
+   * @returns The resumed task, or a miss or conflict.
+   */
+  @Remote('resume')
+  resume(request: ScheduleLifecycleRequest, signal?: AbortSignal): Promise<ScheduleEditResult> {
+    return this.remoteEdit({ id: request.id, action: 'update', patch: { active: true },
+      ...(request.expectedUpdatedAt === undefined ? {} : { expectedUpdatedAt: request.expectedUpdatedAt }) }, signal)
+  }
+
+  /**
+   * Read one newest-first page of run attempts for a task.
+   * @param request - Task identity, optional page size, and optional exclusive cursor.
+   * @returns The page, or a miss for an unknown task or cursor.
+   */
+  @Remote('runs')
+  async runs(request: ScheduleRunsRequest): Promise<ScheduleRunsResult> {
+    let limit: number
+    try {
+      limit = runsPageLimit(request.limit)
+    } catch (error: unknown) {
+      throw new RemoteError('schedule/input-invalid', error instanceof Error ? error.message : String(error), { code: 'invalid_rule' })
+    }
+    const row = (await this.getDomain()).table('tasks').get(request.id)
+    if (row === undefined || 'quarantined' in row) return { id: request.id, code: 'schedule_not_found' }
+    return runsPage(await this.readRuns(request.id), {
+      id: request.id, limit, ...(request.cursor === undefined ? {} : { cursor: request.cursor }),
+    }, this.runRetention)
   }
 
   /**
@@ -522,7 +613,7 @@ export class ScheduleService extends TypertRemoteService {
     return this.serialize<ScheduleDeleteInactiveResult>(async () => {
       const tasks = (await this.getDomain()).table('tasks')
       const ended = [...tasks.entries()]
-        .filter(([, task]) => task.status === 'ended')
+        .filter(([, row]) => !('quarantined' in row) && row.status === 'ended')
         .map(([id]) => id)
       return { deleted: await this.removeRows(ended, 'schedule ended-task removal failed', false) }
     })
@@ -567,12 +658,16 @@ export class ScheduleService extends TypertRemoteService {
     return this.serialize<ScheduleEditResult>(async () => {
       const tasks = (await this.getDomain()).table('tasks')
       signal?.throwIfAborted()
-      const current = tasks.get(request.id)
-      if (current === undefined) return { id: request.id, code: 'schedule_not_found' }
+      const row = tasks.get(request.id)
+      if (row === undefined || 'quarantined' in row) return { id: request.id, code: 'schedule_not_found' }
+      const current = row
       if (request.expectedUpdatedAt !== undefined && request.expectedUpdatedAt !== (current.updatedAt ?? null)) {
         return { id: request.id, code: 'schedule_conflict' }
       }
       if (request.action === 'delete') {
+        // Runs stop here; the Host does not claim that a delivered side effect was undone.
+        await this.cancelActiveRuns(request.id, new Date().toISOString())
+        await this.removeRuns([request.id])
         await tasks.delete(request.id)
         this.emitChanged()
         this.runtime?.requestDrive()
@@ -675,14 +770,81 @@ export class ScheduleService extends TypertRemoteService {
 
   /** New destinations require a provider before a task can be armed. */
   private requireSessionCreation(): void {
-    if (this.ctx.get('sessionController') === undefined) {
+    if (!this.embeddedSessionCreation && this.ctx.get('sessionController') === undefined) {
       throw new ScheduleInputError('invalid_rule', 'This Host cannot create Sessions; choose an existing Session target.')
     }
   }
 
-  /** Every stored task as a catalog entry, in {@link compareEntries} order. */
+  /** Every stored task as a catalog entry, in {@link compareEntries} order; disabled rows are not tasks. */
   private async entries(): Promise<ScheduleCatalogEntry[]> {
-    return [...(await this.getDomain()).table('tasks').entries()].map(([, task]) => this.entry(task)).sort(compareEntries)
+    return [...(await this.getDomain()).table('tasks').entries()]
+      .map(([, row]) => row)
+      .filter((row): row is ScheduleTask => !('quarantined' in row))
+      .map(task => this.entry(task))
+      .sort(compareEntries)
+  }
+
+  /** Every stored row the Host disabled, in identity order. */
+  private async invalidEntries(): Promise<ScheduleInvalidEntry[]> {
+    return [...(await this.getDomain()).table('tasks').entries()]
+      .map(([, row]) => row)
+      .filter((row): row is QuarantinedScheduleTask => 'quarantined' in row)
+      .map(invalidEntry)
+      .sort((left, right) => left.id.localeCompare(right.id))
+  }
+
+  /** Retained runs of one task, in storage order. */
+  private async readRuns(scheduleId: ScheduleId): Promise<ScheduleRunRecord[]> {
+    return [...(await this.getDomain()).table('runs').entries()]
+      .map(([, run]) => run)
+      .filter(run => run.scheduleId === scheduleId)
+  }
+
+  /** Store one run inside the caller's queue slot and apply the per-task retention cap. */
+  private async writeRun(run: ScheduleRunRecord): Promise<void> {
+    const table = (await this.getDomain()).table('runs')
+    const family = [...table.entries()]
+      .filter(([, stored]) => stored.scheduleId === run.scheduleId && stored.runId !== run.runId)
+      .map(([, stored]) => stored as ScheduleRunRecord)
+    const { kept } = retainedRuns([...family, run], this.runRetention)
+    await table.put(run.runId, run)
+    const survivors = new Set(kept.map(entry => entry.runId))
+    for (const stored of family) if (!survivors.has(stored.runId)) await table.delete(stored.runId)
+  }
+
+  /** Close one run only while it is still non-terminal, so a late completion cannot overwrite a cancellation. */
+  private async closeRunIfActive(
+    runId: string, patch: Partial<ScheduleRunRecord>,
+  ): Promise<ScheduleRunRecord | undefined> {
+    const table = (await this.getDomain()).table('runs')
+    const stored = table.get(runId)
+    if (stored === undefined || stored.state !== 'queued' && stored.state !== 'running') return undefined
+    const closed = { ...stored, ...patch, runId: stored.runId, scheduleId: stored.scheduleId } as ScheduleRunRecord
+    await table.put(runId, closed)
+    return closed
+  }
+
+  /** Close every non-terminal run of one task; the delivery they owned is not undone. */
+  private async cancelActiveRuns(scheduleId: ScheduleId, at: string): Promise<number> {
+    const table = (await this.getDomain()).table('runs')
+    let cancelled = 0
+    for (const [runId, stored] of [...table.entries()]) {
+      if (stored.scheduleId !== scheduleId) continue
+      if (stored.state !== 'queued' && stored.state !== 'running') continue
+      await table.put(runId, { ...stored, state: 'cancelled', endedAt: at })
+      cancelled += 1
+    }
+    return cancelled
+  }
+
+  /** Remove the run rows of deleted tasks, which no longer have a reader. */
+  private async removeRuns(scheduleIds: readonly ScheduleId[]): Promise<void> {
+    if (scheduleIds.length === 0) return
+    const table = (await this.getDomain()).table('runs')
+    const doomed = [...table.entries()]
+      .filter(([, run]) => scheduleIds.includes(run.scheduleId))
+      .map(([runId]) => runId)
+    if (doomed.length > 0) await table.deleteMany(doomed)
   }
 
   private entry(task: ScheduleTask): ScheduleCatalogEntry {
@@ -788,6 +950,7 @@ export class ScheduleService extends TypertRemoteService {
       throw error instanceof Error ? error : new Error(`${label}: ${String(error)}`)
     }
     // Rows enumerated in this slot are present, so a non-empty batch always removed rows.
+    await this.removeRuns(ids)
     this.emitChanged()
     if (rearm) this.runtime?.requestDrive()
     return removed

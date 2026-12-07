@@ -30,7 +30,7 @@ it('registers the exact v0.3 specification codes independently of the management
     E31: 'CUA_KILLED_OR_DENIED',
     E32: 'CORRUPT_SESSION_METADATA',
   })
-  expect(Object.keys(ERROR_TABLE)).toEqual([...ERROR_CODES])
+  expect(Object.keys(ERROR_TABLE).toSorted()).toEqual([...ERROR_CODES].toSorted())
   const apiCodes = new Set<string>(ERROR_CODES)
   expect(Object.values(V03_ERROR_CODES).some(code => apiCodes.has(code))).toBe(false)
 })

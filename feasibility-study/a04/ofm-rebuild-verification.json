@@ -1,0 +1,133 @@
+{
+  "source": "D:\\DeepSeek_Harness_tools\\plugins\\dsh-our-free-model-main\\dsh-our-free-model-main",
+  "out": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\a04-ofm-rebuild",
+  "package": "dsh-our-free-model",
+  "version": "2.8.0",
+  "listedFromOfficialManifest": 77,
+  "reconstructed": 77,
+  "reconstructedDigest": "d5038a6bd0aaea6cb61f0aec283fdd2ef5e42369ca7b035aad3c9a0e97b1b420",
+  "clean": {
+    "ok": false,
+    "checked": 77,
+    "issues": 6,
+    "mismatched": [
+      "client.js",
+      "index.js",
+      "package.json",
+      "src/adapter.js",
+      "src/catalog.js",
+      "vendor/channel-pack/pack.js"
+    ]
+  },
+  "tampered": {
+    "ok": false,
+    "issues": [
+      {
+        "kind": "hash-mismatch",
+        "path": "client.js",
+        "expected": "50fde567b5df46eb92546f1a251f91d0c4cb9af9b4b255e8f7369627b492859a",
+        "actual": "3efb7e4f93317fc89bcdb3944824aa7f35ad072c7722170c7fd3c86a8c31b09b"
+      },
+      {
+        "kind": "hash-mismatch",
+        "path": "index.js",
+        "expected": "62ae7ac1aa7b66df5b621d8333dacab5555a376488604524ac0a9fc03b0cc6d7",
+        "actual": "0f421735b2cf708427357421d53d3fe618acc68f4494216e6a975d17d1da6df9"
+      },
+      {
+        "kind": "hash-mismatch",
+        "path": "package.json",
+        "expected": "5438b75fa1835d7e69aa41480468280c9e42ac6fc7697fefa91f43432a016417",
+        "actual": "f651733e3edebe71726b922c512e310e66d70fbe4bb2560846872fcab86d1fe6"
+      },
+      {
+        "kind": "hash-mismatch",
+        "path": "src/adapter.js",
+        "expected": "e8c81ec379ceeb08470861f56d05ce40dc0b46ec8c3bc838549f36a484a2bcc9",
+        "actual": "f77f57a2e7c4b286be7e1d4acae3467d1a6558957ce753cdec9d742def65dc48"
+      },
+      {
+        "kind": "hash-mismatch",
+        "path": "src/catalog.js",
+        "expected": "9f530588b879827c0a104420e789249234d9187ce11a7c095707a8505bd81aa4",
+        "actual": "e7f03d132616c6c420dc2c81796ad0f516a33256f0eaa8d362ae714c060551ea"
+      },
+      {
+        "kind": "hash-mismatch",
+        "path": "src/http.js",
+        "expected": "29c0f69afdb065009de4069cb0a5fc2b2dc292b827b7ef08519cf1f6cab489ab",
+        "actual": "3eb846f2c448cea95af9c8865769cb46a0471232359cd6986fc7032ace6b2139"
+      },
+      {
+        "kind": "hash-mismatch",
+        "path": "vendor/channel-pack/pack.js",
+        "expected": "4a67b6e26045b4f19ab1631ed0248f49f1d3737504824fc17d9da3398ec3e565",
+        "actual": "5ece32618a0cb22ce1c6ac8a5a83172db00ee1fba647d29faa18d36f78f94235"
+      }
+    ],
+    "message": "Plugin package integrity check failed; enablement blocked: hash mismatch for 7 file(s): client.js, index.js, package.json, src/adapter.js, src/catalog.js … (+2) (77 listed file(s), manifest feed/manifest.json)"
+  },
+  "removed": {
+    "ok": false,
+    "issues": [
+      {
+        "kind": "hash-mismatch",
+        "path": "client.js",
+        "expected": "50fde567b5df46eb92546f1a251f91d0c4cb9af9b4b255e8f7369627b492859a",
+        "actual": "3efb7e4f93317fc89bcdb3944824aa7f35ad072c7722170c7fd3c86a8c31b09b"
+      },
+      {
+        "kind": "hash-mismatch",
+        "path": "index.js",
+        "expected": "62ae7ac1aa7b66df5b621d8333dacab5555a376488604524ac0a9fc03b0cc6d7",
+        "actual": "0f421735b2cf708427357421d53d3fe618acc68f4494216e6a975d17d1da6df9"
+      },
+      {
+        "kind": "hash-mismatch",
+        "path": "package.json",
+        "expected": "5438b75fa1835d7e69aa41480468280c9e42ac6fc7697fefa91f43432a016417",
+        "actual": "f651733e3edebe71726b922c512e310e66d70fbe4bb2560846872fcab86d1fe6"
+      },
+      {
+        "kind": "hash-mismatch",
+        "path": "src/adapter.js",
+        "expected": "e8c81ec379ceeb08470861f56d05ce40dc0b46ec8c3bc838549f36a484a2bcc9",
+        "actual": "f77f57a2e7c4b286be7e1d4acae3467d1a6558957ce753cdec9d742def65dc48"
+      },
+      {
+        "kind": "hash-mismatch",
+        "path": "src/catalog.js",
+        "expected": "9f530588b879827c0a104420e789249234d9187ce11a7c095707a8505bd81aa4",
+        "actual": "e7f03d132616c6c420dc2c81796ad0f516a33256f0eaa8d362ae714c060551ea"
+      },
+      {
+        "kind": "missing-file",
+        "path": "src/http.js",
+        "expected": "29c0f69afdb065009de4069cb0a5fc2b2dc292b827b7ef08519cf1f6cab489ab"
+      },
+      {
+        "kind": "hash-mismatch",
+        "path": "vendor/channel-pack/pack.js",
+        "expected": "4a67b6e26045b4f19ab1631ed0248f49f1d3737504824fc17d9da3398ec3e565",
+        "actual": "5ece32618a0cb22ce1c6ac8a5a83172db00ee1fba647d29faa18d36f78f94235"
+      }
+    ],
+    "message": "Plugin package integrity check failed; enablement blocked: missing 1 file(s): src/http.js; hash mismatch for 6 file(s): client.js, index.js, package.json, src/adapter.js, src/catalog.js … (+1) (77 listed file(s), manifest feed/manifest.json)"
+  },
+  "installedAgainstReconstructed": {
+    "dir": "D:\\Tzs\\local-plugins\\dsh-our-free-model",
+    "missing": [
+      "icon.svg",
+      "LICENSE",
+      "src/engine-parts/win32-x64.000.part",
+      "src/engine-parts/win32-x64.001.part",
+      "src/engine-parts/win32-x64.002.part",
+      "src/engine-parts/win32-x64.003.part",
+      "src/engine-parts/win32-x64.004.part",
+      "src/engine-parts/win32-x64.005.part",
+      "src/engine-parts/win32-x64.006.part"
+    ],
+    "mismatched": []
+  },
+  "checkedAt": "2026-12-05T09:16:06.684Z"
+}

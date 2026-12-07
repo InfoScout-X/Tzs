@@ -74,6 +74,8 @@ export {
   type TriggerInput,
 } from './engine.ts'
 
+export { readDeliveryContract } from './delivery-acceptance.ts'
+
 export {
   type AssignmentSignal,
   type AssignmentSnapshot,
@@ -214,7 +216,7 @@ export {
   type WatchedKind,
 } from './stall.ts'
 
-export { WorkerSlots, type SlotOutcome, type SlotRequest } from './slots.ts'
+export { WorkerSlots, type SlotOutcome, type SlotRequest, type WorkerSlotSnapshot } from './slots.ts'
 
 export {
   MAX_DESTRUCTIVE_ATTEMPTS,
@@ -228,9 +230,14 @@ export {
 export {
   WatchdogService,
   type HeartbeatStatus,
+  type InterventionReceipt,
   type InterventionRequestOptions,
   type MarkProgressOptions,
   type Watchdog,
   type WatchdogHeartbeat,
+  type WatchdogScanRecord,
+  type WatchdogScanReport,
+  type WatchdogScanResult,
+  type WatchdogScanStats,
   type WatchdogServiceOptions,
 } from './watchdog-service.ts'

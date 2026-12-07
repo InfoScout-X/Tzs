@@ -16,7 +16,7 @@
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import {
-  appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync,
+  appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync,
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import {
@@ -58,6 +58,7 @@ import {
   type CrashEventInput,
   type RecoveryPageKind,
 } from '../src/crash-recovery.ts'
+import { createHostStderrCapture, type HostStderrCapture } from '../src/host-stderr.ts'
 import {
   createSealedCredentialChannels,
   SEALED_CREDENTIAL_CHANNELS,
@@ -79,6 +80,7 @@ import {
 } from '../src/cua-kill-switch.ts'
 import { checkTitlebarLayout, WINDOWS_TITLEBAR_HEIGHT } from '../src/titlebar-layout.ts'
 import { createUpdateBootGuard } from '@tzs/updater/src/boot-guard.ts'
+import { CUA_TRACE_DIR_ENV, createCuaTrace, type CuaTraceSink } from '@tzs/desktop-cua/src/trace.ts'
 import {
   attachQaCapture,
   qaCaptureDir,
@@ -140,6 +142,8 @@ const hostTimers = createHostTimers()
 let supervisor: HostSupervisor | undefined
 let hostPid: number | undefined
 let lastHostExit: number | null = null
+/** Every Host launch writes stderr to this one capped diagnostics file. */
+let hostStderr: HostStderrCapture | undefined
 
 type RendererFailure = Pick<CrashEventInput, 'reason' | 'exitCode' | 'pid'> & {
   readonly route: string
@@ -152,6 +156,8 @@ let recoveryPage: { window: BrowserWindow; kind: RecoveryPageKind; route: string
 let manualReopenRoute: string | undefined
 let initialWindowPending = true
 let bootProbe: BootProbe | undefined
+let cuaTrace: CuaTraceSink | undefined
+let cuaTraceDir: string | undefined
 let killSwitch: CuaKillSwitch | undefined
 let cuaHostLaunch: ReturnType<typeof createCuaHostLaunchGate> | undefined
 let rollbackRelaunched = false
@@ -168,6 +174,15 @@ function dumpDir(): string {
 
 function gpuFlagPath(): string {
   return join(diagnosticsDir(), 'gpu-fallback.json')
+}
+
+/** The one Host stderr log this run writes; created lazily so early spawn paths share it. */
+function hostStderrCapture(): HostStderrCapture {
+  hostStderr ??= createHostStderrCapture({
+    file: join(diagnosticsDir(), 'host-stderr.log'),
+    maxBytes: MAX_CRASH_LOG_BYTES,
+  })
+  return hostStderr
 }
 
 function hasGpuFallback(): boolean {
@@ -462,10 +477,14 @@ function createSupervisor(): HostSupervisor {
         `--tzs-secret=${secret}`,
         ...(webDistDir === undefined ? [] : ['--web-dist', webDistDir]),
       ], {
-        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
-        stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+        env: { ...process.env, [CUA_TRACE_DIR_ENV]: cuaArgs.length === 0 ? undefined : cuaTraceDir, ELECTRON_RUN_AS_NODE: '1' },
+        stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
         windowsHide: true,
       })
+      // A Host refusal (held state directory, failed plugin) is only visible on
+      // stderr; keep it on disk so `exit 1` is diagnosable after the fact.
+      child.stderr?.setEncoding('utf8')
+      child.stderr?.on('data', (chunk: string) => { hostStderrCapture().push(chunk) })
       hostPid = child.pid
       return createHostChannel(child, SHUTDOWN_TIMEOUT_MS)
     },
@@ -478,6 +497,7 @@ function createSupervisor(): HostSupervisor {
         }).catch(showHostFailure)
       },
       onExit: (code) => {
+        hostStderrCapture().push(`\n=== host exit code=${String(code)} at ${new Date().toISOString()} ===\n`)
         const hadHost = managedHost !== undefined
         if (cuaHostLaunch?.active === true) {
           cuaHostLaunch.retire()
@@ -1177,7 +1197,10 @@ if (!gotSingleInstanceLock) {
     setupTray()
     killSwitch = createCuaKillSwitch({
       shortcuts: globalShortcut,
-      kill: triggerCuaKill,
+      kill: () => {
+        cuaTrace?.('esc-callback')
+        return triggerCuaKill()
+      },
       onError: () => { recordCrash({ kind: 'main', processType: 'Main', reason: 'cua-kill-failed' }) },
     })
     bootProbe = createBootProbe({
@@ -1204,9 +1227,19 @@ if (!gotSingleInstanceLock) {
       }
       if (allowlist === undefined) console.warn('CUA remains disabled: no readable local allowlist file')
     }
+    // A local launch flag alone never arms CUA; diagnostics require the same readable allowlist.
+    if (allowlist !== undefined && process.argv.includes('--desktop-cua-trace')) {
+      try {
+        const profile = app.getPath('userData')
+        mkdirSync(profile, { recursive: true, mode: 0o700 })
+        cuaTraceDir = mkdtempSync(join(profile, 'cua-trace-'))
+        cuaTrace = createCuaTrace(cuaTraceDir, 'shell')
+      } catch { /* optional diagnostics must not change startup or safety */ }
+    }
     cuaHostLaunch = createCuaHostLaunchGate(allowlist, {
       arm: () => {
         const armed = killSwitch?.arm() === true
+        cuaTrace?.(armed ? 'armed' : 'arm-refused')
         if (!armed) recordCrash({ kind: 'main', processType: 'Main', reason: 'cua-hotkey-unavailable' })
         return armed
       },

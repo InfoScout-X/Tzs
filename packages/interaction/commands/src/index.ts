@@ -204,6 +204,7 @@ function normalizeDefinition(definition: CommandDefinition): RegisteredCommand {
     }
     input = Object.freeze({
       hint: rawInput.hint,
+      ...('sessionPrompt' in rawInput && rawInput.sessionPrompt === true) ? { sessionPrompt: true as const } : {},
       ...('attachments' in rawInput && rawInput.attachments === true) ? { attachments: true } : {},
     })
   }

@@ -7,6 +7,8 @@
  * @module @tzs/api/direct-chat-types
  */
 
+import type { DirectActor, DirectGoalPlanTodoSnapshot, DirectPlanDecisionRequest } from '@tzs/contracts'
+
 /** Permission presets available in Direct Chat (`§5.2`, `§7`). */
 export type PermissionPreset =
   | 'read-only'
@@ -141,6 +143,11 @@ export interface SendDirectMessageRequest {
   readonly delivery?: DirectMessageDelivery
   readonly attachments?: readonly string[]
   readonly fileReferences?: readonly string[]
+  /**
+   * Idempotency key for one composer submission (`35 §6.4`:
+   * `command:<sessionId>:<clientRequestId>` for goal/plan/todo commands).
+   */
+  readonly clientRequestId?: string
 }
 
 /** Reply for `POST /api/v1/sessions/:id/messages`. */
@@ -224,6 +231,8 @@ export interface DirectChatPort {
   }>
   createSession(input: CreateDirectSessionRequest): Promise<DirectSessionDetailView>
   getSession(sessionId: string): Promise<DirectSessionDetailView>
+  readGoalPlanTodo?(sessionId: string): DirectGoalPlanTodoSnapshot
+  decideGoalPlan?(sessionId: string, input: DirectPlanDecisionRequest, actor: DirectActor): Promise<DirectGoalPlanTodoSnapshot>
   /** Live decisions only; never serializes the session history. */
   getPendingInteractions?(sessionId: string): Pick<DirectSessionDetailView, 'sessionId' | 'pendingApprovals' | 'pendingQuestions'>
   updateSession(
@@ -332,13 +341,40 @@ export interface McpServerConfigView {
   readonly transport: 'stdio' | 'streamable-http'
   readonly command?: string
   readonly args?: readonly string[]
+  /** Legacy inline environment, accepted from old profiles; never returned by a view. */
   readonly env?: Readonly<Record<string, string>>
   readonly url?: string
+  /** Legacy inline headers, accepted from old profiles; never returned by a view. */
   readonly headers?: Readonly<Record<string, string>>
+  /** Environment name → credential key. Resolved only when a connection starts. */
+  readonly envRefs?: Readonly<Record<string, string>>
+  /** Header name → credential key. Resolved only when a connection starts. */
+  readonly headerRefs?: Readonly<Record<string, string>>
   readonly enabled: boolean
   readonly presetId?: string
   readonly createdAt: string
+  /** Configuration revision, bumped by every accepted write. */
+  readonly revision?: number
+  /** Hash of the fields that decide which process or endpoint the connection talks to. */
+  readonly configHash?: string
+  /** Live connector state; absent means the host did not report one. */
+  readonly state?: McpConnectionStateView
+  readonly generation?: number
+  readonly toolCount?: number
+  readonly lastError?: { readonly code: string; readonly message: string }
+  /** True when a legacy inline env/header value is still stored for this entry. */
+  readonly hasInlineSecrets?: boolean
 }
+
+/** Connector state machine values (35 号方案 §6.2 `mcp.state`). */
+export type McpConnectionStateView =
+  | 'disabled'
+  | 'disconnected'
+  | 'connecting'
+  | 'connected'
+  | 'degraded'
+  | 'error'
+  | 'failed'
 
 /** Payload for `POST /api/v1/mcp/servers`. */
 export interface UpsertMcpServerRequest {
@@ -349,6 +385,104 @@ export interface UpsertMcpServerRequest {
   readonly env?: Readonly<Record<string, string>>
   readonly url?: string
   readonly headers?: Readonly<Record<string, string>>
+  readonly envRefs?: Readonly<Record<string, string>>
+  readonly headerRefs?: Readonly<Record<string, string>>
   readonly enabled?: boolean
   readonly presetId?: string
+}
+
+/** Payload for `POST /api/v1/mcp/servers/:id/connect`. */
+export interface McpConnectRequest {
+  /** Hash the caller saw in the server list; a mismatch means the entry changed underneath it. */
+  readonly configHash?: string
+  /** Idempotency key; a repeat while connected returns the current generation. */
+  readonly clientRequestId: string
+}
+
+/** Payload for `POST /api/v1/mcp/servers/:id/disconnect`. */
+export interface McpDisconnectRequest {
+  readonly reason?: string
+}
+
+/** Payload for `POST /api/v1/mcp/servers/:id/tools/:tool/call`. */
+export interface McpToolCallRequest {
+  readonly args?: Readonly<Record<string, unknown>>
+  readonly clientRequestId: string
+  /** Required for tools that are not declared read-only. */
+  readonly confirm?: boolean
+  readonly timeoutMs?: number
+  /** Tool handle generation; a stale value is refused instead of retargeted. */
+  readonly generation?: number
+}
+
+/** One tool as `tools/list` reported it. */
+export interface McpToolView {
+  readonly qualifiedName: string
+  readonly name: string
+  readonly description?: string
+  readonly inputSchema?: unknown
+  readonly readOnly: boolean
+  readonly idempotentHint: boolean
+}
+
+/** Response of `POST /api/v1/mcp/servers/:id/connect`. */
+export interface McpConnectResultView {
+  readonly state: McpConnectionStateView
+  readonly generation: number
+  readonly configHash: string
+  readonly protocolVersion?: string
+  readonly serverInfo?: { readonly name?: string; readonly version?: string }
+  readonly tools: readonly McpToolView[]
+}
+
+/** Response of `GET /api/v1/mcp/servers/:id/tools`. */
+export interface McpToolListView {
+  readonly generation: number
+  readonly tools: readonly McpToolView[]
+}
+
+/** Response of `POST /api/v1/mcp/servers/:id/tools/:tool/call`. */
+export interface McpToolCallResultView {
+  readonly callId: string
+  readonly serverId: string
+  readonly toolName: string
+  readonly qualifiedName: string
+  readonly status: 'succeeded' | 'failed' | 'unknown'
+  readonly structuredContent?: unknown
+  readonly contentText?: string
+  readonly errorCode?: string
+  readonly errorMessage?: string
+  readonly durationMs: number
+  readonly generation: number
+  readonly readOnly: boolean
+  readonly idempotentReplay: boolean
+}
+
+/** Response of `POST /api/v1/mcp/servers/:id/disconnect`. */
+export interface McpDisconnectResultView {
+  readonly state: 'disconnected'
+  readonly generation: number
+  readonly stoppedCalls: readonly {
+    readonly callId: string
+    readonly toolName: string
+    readonly status: 'unknown'
+  }[]
+  readonly closeConfirmed: boolean
+  readonly cleanupError?: string
+}
+
+/** Response of `GET /api/v1/mcp/servers/:id/diagnostics`. */
+export interface McpServerDiagnosticsView {
+  readonly serverId: string
+  readonly state: McpConnectionStateView
+  readonly generation: number
+  readonly configHash?: string
+  readonly transport?: 'stdio' | 'streamable-http'
+  readonly toolCount: number
+  readonly lastError?: { readonly code: string; readonly message: string }
+  readonly transportDiagnostics?: string
+  readonly closeResult?: {
+    readonly closeConfirmed: boolean
+    readonly cleanupError?: string
+  }
 }

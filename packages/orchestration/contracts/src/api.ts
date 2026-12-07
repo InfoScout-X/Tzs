@@ -48,6 +48,9 @@ export const TriggerRequest = z.strictObject({
   text: bodyText,
   sender: sender.optional(),
   idempotencyKey: idempotencyKey.optional(),
+  workspaceDir: z.string().trim().min(1).optional(),
+  automation: z.boolean().optional(),
+  automationSource: z.string().optional(),
 })
 
 /** Inferred request body of `POST /triggers`. */

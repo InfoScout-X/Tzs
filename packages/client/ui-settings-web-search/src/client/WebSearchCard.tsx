@@ -58,7 +58,7 @@ export function WebSearchCard(props: WebSearchCardProps) {
   const state = props.useWebSearchCard(snapshot => snapshot)
   if (props.view === 'summary') return t('description')
   const disabled = !state.writable || state.saving
-  const menuDisabled = disabled || state.selectionBlocked
+  const menuDisabled = disabled || state.selectionBlocked || state.providersUnavailable
   const { search, fetch } = state
   // The selected provider's own description, in the active language; an empty translation shows nothing.
   const describe = (section: WebSearchCardState['search' | 'fetch']): string | undefined => {
@@ -69,6 +69,7 @@ export function WebSearchCard(props: WebSearchCardProps) {
   const searchAuto = search.auto && search.selected === AUTO_ID
   return (
     <SettingsForm labels={formLabels(t)} state={state} onSave={props.save} onDiscard={props.discard}>
+      {state.providersUnavailable && <p role="status" className={styles.hint}>{t('providersUnavailable')}</p>}
       <section className={styles.section} aria-labelledby="plugin-config-web-search-section">
         <h4 id="plugin-config-web-search-section" className={styles.sectionTitle}>{t('searchSection')}</h4>
         <ProviderSelect id="plugin-config-web-search-provider" labelledBy="plugin-config-web-search-section" t={t}

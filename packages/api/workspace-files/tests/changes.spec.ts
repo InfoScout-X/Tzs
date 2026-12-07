@@ -405,28 +405,29 @@ describe('workspaceFiles.changes — backends and access', () => {
   it('rejects an outside directory before opening a watcher', async () => {
     const stream = open(harness.endpoint(), harness.outside)
     await expect(failureOf(stream.next())).resolves.toEqual({
-      code: 'workspace-file/outside-workspace', details: { path: harness.outside },
+      code: 'workspace-file/outside-workspace', details: {},
     })
     expect(watch).not.toHaveBeenCalled()
   })
 
-  it('allows an outside file under the same read authority', async () => {
+  it('watches an outside file while its content stays unreadable', async () => {
     const path = join(harness.outside, 'allowed.txt')
     await writeFile(path, 'outside contents')
     const service = harness.endpoint()
-    const current = await service.stat(harness.scope, path, new AbortController().signal)
+    const target = await harness.ctx.fs.resolve(path)
+    const info = await harness.ctx.fs.stat(target)
     const stream = open(service, path)
     await ready(stream)
-    expect(watch.mock.calls[0]![0]).toEqual(await harness.ctx.fs.resolve(path))
+    expect(watch.mock.calls[0]![0]).toEqual(target)
     const pending = stream.next()
     await observe(path, present('outdated'))
     await expect(pending).resolves.toEqual({
       done: false,
-      value: { kind: 'change', change: { absolutePath: current.absolutePath, version: current.version } },
+      value: { kind: 'change', change: { absolutePath: harness.ctx.fs.processPath(target), version: info?.version } },
     })
-    await expect(service.read(harness.scope, path, {}, stream.controller.signal)).resolves.toMatchObject({
-      text: 'outside contents', eof: true,
-    })
+    // A file watch keeps the backend's read authority; the read itself is fenced.
+    await expect(service.read(harness.scope, path, {}, stream.controller.signal))
+      .rejects.toMatchObject({ code: 'workspace-file/outside-workspace' })
   })
 
   it('rejects and closes an outside target when a later stat finds a directory', async () => {
@@ -442,7 +443,7 @@ describe('workspaceFiles.changes — backends and access', () => {
     const pending = stream.next()
     changed()
     await expect(failureOf(pending)).resolves.toEqual({
-      code: 'workspace-file/outside-workspace', details: { path },
+      code: 'workspace-file/outside-workspace', details: {},
     })
     expect(stat.mock.calls).toEqual([[target, signal], [target, signal]])
     expect(unwatch).toHaveBeenCalledTimes(1)
@@ -476,11 +477,12 @@ describe('workspaceFiles.changes — backends and access', () => {
     mark('renaming')
     await rename(staging, path)
     mark('reading-stat')
-    const current = await service.stat(harness.scope, path, stream.controller.signal)
+    const target = await harness.ctx.fs.resolve(path)
+    const current = await harness.ctx.fs.stat(target, stream.controller.signal)
     mark('waiting-change')
     await expect(pending).resolves.toEqual({
       done: false,
-      value: { kind: 'change', change: { absolutePath: current.absolutePath, version: current.version } },
+      value: { kind: 'change', change: { absolutePath: harness.ctx.fs.processPath(target), version: current?.version } },
     })
     mark('closing')
     await stream.close()

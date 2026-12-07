@@ -1,0 +1,5 @@
+/* The disabled web search entry: one gray line in the summary, one short page under the title. */
+.summary { color: var(--dsw-alias-label-tertiary); font-size: 13px; }
+.page { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-radius: 8px; background: var(--dsw-alias-bg-module-platform); }
+.title { margin: 0; font-size: 14px; color: var(--dsw-alias-label-primary); }
+.detail { margin: 0; font-size: 12px; color: var(--dsw-alias-label-tertiary); }

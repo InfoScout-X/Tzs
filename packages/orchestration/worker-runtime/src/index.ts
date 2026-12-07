@@ -74,8 +74,32 @@ export {
   type WorkerInputItem,
   type WorkerRuntimeOptions,
   type WorkerSessionAdapter,
+  type WorkerStatusContext,
   type WorkerTurnResult,
 } from './runtime.ts'
+
+export {
+  WorkerProcessRegistry,
+  type WorkerProcessAttachment,
+  type WorkerProcessCandidate,
+  type WorkerProcessMode,
+} from './worker-process-registry.ts'
+
+export {
+  WatchdogScanner,
+  type WatchdogAssignmentClass,
+  type WatchdogAssignmentObservation,
+  type WatchdogScannerOptions,
+  type WatchdogScannerPort,
+  type WatchdogScanReportWithObservations,
+  type WorkerStallProbe,
+} from './watchdog-scanner.ts'
+
+export {
+  WorkerInterventionExecutor,
+  type WorkerControlPort,
+  type WorkerInterventionExecutorOptions,
+} from './intervention-executor.ts'
 
 export {
   AGENT_RUNS_SCHEMA_VERSION,
@@ -92,7 +116,21 @@ export {
 } from './run-store.ts'
 
 export {
+  SYSTEM_FALLBACK_MODEL,
+  bindSuperAgentTicketModel,
+  type BindSuperAgentTicketModelInput,
+  type BindSuperAgentTicketModelResult,
+  type ModelBindingSource,
+  type ModelSelection,
+  type SuperAgentModelDefault,
+  type TicketModelBindingStore,
+  type TicketModelBindingView,
+  type TicketModelSnapshot,
+} from './model-binding.ts'
+
+export {
   CodingAgentSessionAdapter,
+  resolveExactModel,
   resolvePreferredModel,
   type CodingAgentLlmPort,
   type CodingAgentSessionAdapterOptions,

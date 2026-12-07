@@ -25,6 +25,7 @@
     { "path": "../../packages/context/file-reference-local" },
     { "path": "../../packages/context/skills" },
     { "path": "../../packages/skill/skill-filesystem" },
+    { "path": "../../packages/skill/tool-skill" },
     { "path": "../../packages/execution/attachment-local" },
     { "path": "../../packages/execution/mcp-presets" },
     { "path": "../../packages/interaction/commands" },
@@ -82,8 +83,16 @@
     { "path": "../../packages/shell/pwsh-sandbox" },
     { "path": "../../packages/sandbox/sandbox-local" },
     { "path": "../../packages/sandbox/sandbox-policy" },
+    { "path": "../../packages/schedule/schedule" },
+    { "path": "../../packages/storage/storage" },
+    { "path": "../../packages/storage/storage-domain" },
+    { "path": "../../packages/storage/storage-json" },
     { "path": "../../packages/subprocess/subprocess-local" },
     { "path": "../../packages/interaction/user-approval" },
-    { "path": "../../packages/lsp/lsp-stdio" }
+    { "path": "../../packages/lsp/lsp-stdio" },
+    { "path": "../../packages/lsp/lsp" },
+    { "path": "../../packages/lsp/tool-lsp" },
+    { "path": "../../packages/fs/fs-local" },
+    { "path": "../../packages/session/working-directory" }
   ]
 }

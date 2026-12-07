@@ -3,6 +3,7 @@ import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
 import type { Context } from '@tzs/cordis'
+import { LayoutController, type PanelActions } from '../../../packages/client/ui-layout/src/client/service.ts'
 import { TzsHostClient } from '../src/api/host-client.ts'
 import { mountSuperAgentSeat } from '../src/plugins/superagent-seat.tsx'
 
@@ -52,5 +53,34 @@ it('mounts the actual kernel seat, preserves Session selection and uses Host pre
     // Read-only checks: leave the test process in the original global state.
     expect(globalThis.window).toBe(previousWindow)
     expect(globalThis.document).toBe(previousDocument)
+  }
+})
+
+
+it('leaves a Direct Chat row visible when the earlier startup preference arrives late', async () => {
+  const pending = Promise.withResolvers<{ preferences: { lastActiveMode: string } }>()
+  const get = vi.spyOn(TzsHostClient.prototype, 'get').mockImplementation(() => pending.promise)
+  const selected = vi.fn()
+  const layout = new LayoutController({ selectPanel: selected } as unknown as PanelActions,
+    () => true, { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} })
+  const cleanups: (() => void)[] = []
+  const ctx = {
+    slots: { inject: (_name: string, register: () => void) => register(), register: vi.fn() },
+    effect: (start: () => () => void) => cleanups.push(start()),
+    layout,
+    logger: { warn: vi.fn() },
+  } as unknown as Context
+  vi.stubGlobal('window', {})
+  try {
+    mountSuperAgentSeat(ctx, { origin: 'http://127.0.0.1:1', token: 'isolated-test' })
+    // Workspace navigation reveals the selected row with this layout action.
+    layout.selectPanel(null)
+    pending.resolve({ preferences: { lastActiveMode: 'superagent' } })
+    await pending.promise
+    expect(selected.mock.calls).toEqual([[null]])
+  } finally {
+    for (const cleanup of cleanups) cleanup()
+    get.mockRestore()
+    vi.unstubAllGlobals()
   }
 })

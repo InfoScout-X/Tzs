@@ -122,6 +122,16 @@ describe('workspaceFiles.list — gates', () => {
     expect(failure.details).toMatchObject({ path: 'dangling', kind: 'symlink' })
   })
 
+  it('reports an outside file as outside-workspace rather than as a kind', async () => {
+    await writeFile(join(outside, 'secret.txt'), 'no', 'utf8')
+    await directoryLink(outside, join(workspace, 'escape'))
+    const endpoint = harness.endpoint()
+    for (const path of [join(outside, 'secret.txt'), '../outside/secret.txt', 'escape/secret.txt']) {
+      expect(await failureOf(endpoint.list(harness.scope, path, signal())), path)
+        .toEqual({ code: 'workspace-file/outside-workspace', details: {} })
+    }
+  })
+
   it('rejects a file, which has no children to list', async () => {
     await writeFile(join(workspace, 'notes.txt'), 'hello', 'utf8')
     const failure = await failureOf(endpoint().list(harness.scope, 'notes.txt', signal()))
