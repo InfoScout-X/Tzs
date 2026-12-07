@@ -423,13 +423,17 @@ async function triggerCuaKill(): Promise<void> {
     return
   }
   try {
+    cuaTrace?.('kill-request')
     await requestHostCuaKill(connection)
+    cuaTrace?.('kill-ack')
     if (trustedHost) {
       cuaLatestKill = new Date().toISOString()
       launch.retire()
       killSwitch?.disarm()
+      cuaTrace?.('disarmed')
     }
   } catch (error) {
+    cuaTrace?.('kill-failed')
     recordCrash({ kind: 'main', processType: 'Main', reason: 'cua-kill-failed' })
     console.warn('CUA kill request failed:', error instanceof Error ? error.message : 'unknown error')
     // Never leave an opted-in Host running if its authenticated stop route failed.
@@ -498,6 +502,17 @@ function resolveAppIcon(): Electron.NativeImage {
   return nativeImage.createFromDataURL(FALLBACK_TRAY_ICON_DATA_URL)
 }
 
+/** Optional local, payload-free tracing for a trusted CLI or Settings activation. */
+function beginCuaTrace(): void {
+  if (process.platform !== 'win32' || !process.argv.includes('--desktop-cua-trace')) return
+  try {
+    const profile = app.getPath('userData')
+    mkdirSync(profile, { recursive: true, mode: 0o700 })
+    cuaTraceDir = mkdtempSync(join(profile, 'cua-trace-'))
+    cuaTrace = createCuaTrace(cuaTraceDir, 'shell')
+  } catch { /* Diagnostics never change activation or emergency-stop behavior. */ }
+}
+
 async function enableConfiguredCua(path: string, policySha: string): Promise<void> {
   const host = supervisor
   const board = killSwitch
@@ -505,7 +520,9 @@ async function enableConfiguredCua(path: string, policySha: string): Promise<voi
     throw new Error('Host 尚未就绪 / Host is not ready')
   }
   const launchEpoch = cuaLaunchEpoch
+  beginCuaTrace()
   cuaHotkeyConflict = !board.arm()
+  cuaTrace?.(cuaHotkeyConflict ? 'arm-refused' : 'armed')
   if (cuaHotkeyConflict) return
   // Stop the old child before creating a gate for the one allowed armed launch.
   await host.stop()
@@ -1395,15 +1412,8 @@ if (!gotSingleInstanceLock) {
       }
       if (allowlist === undefined) console.warn('CUA remains disabled: no readable local allowlist file')
     }
-    // A local launch flag alone never arms CUA; diagnostics require the same readable allowlist.
-    if (allowlist !== undefined && process.argv.includes('--desktop-cua-trace')) {
-      try {
-        const profile = app.getPath('userData')
-        mkdirSync(profile, { recursive: true, mode: 0o700 })
-        cuaTraceDir = mkdtempSync(join(profile, 'cua-trace-'))
-        cuaTrace = createCuaTrace(cuaTraceDir, 'shell')
-      } catch { /* optional diagnostics must not change startup or safety */ }
-    }
+    // A local launch flag alone never arms CUA; CLI diagnostics require a readable allowlist.
+    if (allowlist !== undefined) beginCuaTrace()
     cuaHostLaunch = createCuaHostLaunchGate(allowlist, {
       arm: () => {
         const armed = killSwitch?.arm() === true

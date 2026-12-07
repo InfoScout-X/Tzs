@@ -49,6 +49,8 @@ export interface DesktopScreenshot {
 }
 
 export interface DesktopUiaDriver {
+  /** Trusted, bounded OS inventory for the controller's policy filter. */
+  listWindows?(signal: AbortSignal): Promise<readonly DesktopWindow[]>
   observe(target: DesktopCuaTarget, signal: AbortSignal, point?: Point): Promise<DesktopObservation>
   screenshot(window: DesktopWindow, signal: AbortSignal): Promise<DesktopScreenshot>
   perform(window: DesktopWindow, action: DriverAction, signal: AbortSignal): Promise<void>

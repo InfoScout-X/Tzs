@@ -33,22 +33,27 @@ export class Win32UiaDriver implements DesktopUiaDriver {
   }
 
   private async call(
-    operation: 'observe' | 'perform' | 'screenshot', target: DesktopCuaTarget, signal: AbortSignal,
+    operation: 'observe' | 'perform' | 'screenshot' | 'list', target: DesktopCuaTarget | undefined, signal: AbortSignal,
     extra: Record<string, unknown> = {},
   ): Promise<unknown> {
     if (signal.aborted) throw new DesktopCuaError('killed')
     if (this.#platform !== 'win32') throw new DesktopCuaError('driver-unavailable')
-    const rawHandle = handle(target.windowHandle).replace(/^w-(?=\d+$)/, '')
-    const processId = 'processId' in target ? target.processId : undefined
-    const executablePath = 'executablePath' in target ? target.executablePath : undefined
-    if (!/^[1-9]\d{0,18}$/.test(rawHandle) || BigInt(rawHandle) > 0x7fff_ffff_ffff_ffffn) {
-      throw new DesktopCuaError('target-denied')
+    let nativeTarget
+    if (target !== undefined) {
+      const rawHandle = handle(target.windowHandle).replace(/^w-(?=\d+$)/, '')
+      if (!/^[1-9]\d{0,18}$/.test(rawHandle) || BigInt(rawHandle) > 0x7fff_ffff_ffff_ffffn) {
+        throw new DesktopCuaError('target-denied')
+      }
+      const processId = 'processId' in target ? target.processId : undefined
+      const executablePath = 'executablePath' in target ? target.executablePath : undefined
+      nativeTarget = { windowHandle: rawHandle, processName: processName(target.processName), windowTitle: target.windowTitle,
+        processId, executablePath }
     }
     try {
       const executable = win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
       const request = {
         operation, ...extra,
-        target: { windowHandle: rawHandle, processName: processName(target.processName), windowTitle: target.windowTitle, processId, executablePath },
+        ...(nativeTarget === undefined ? {} : { target: nativeTarget }),
       }
       const response = await this.#run({
         executable, args: ['-NoLogo', '-NoProfile', '-NonInteractive', '-Mta', '-Command', win32Script],
@@ -65,6 +70,12 @@ export class Win32UiaDriver implements DesktopUiaDriver {
     } catch (error) {
       throw safeError(error, signal)
     }
+  }
+
+  async listWindows(signal: AbortSignal): Promise<readonly DesktopWindow[]> {
+    const result = await this.call('list', undefined, signal)
+    if (!Array.isArray(result) || result.length > 256) throw new DesktopCuaError('driver-unavailable')
+    return result as readonly DesktopWindow[]
   }
 
   async observe(target: DesktopCuaTarget, signal: AbortSignal, point?: Point): Promise<DesktopObservation> {

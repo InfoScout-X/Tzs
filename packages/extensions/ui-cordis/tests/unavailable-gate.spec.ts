@@ -1,14 +1,13 @@
 /**
  * 复用形态: F1 | 来源: packages/client/ui-agent-preset/tests/availability.spec.ts 的替身 Context 形态
  *
- * The Cordis sidebar entry under a Host that declares the dynamic runner
- * unavailable: the badge is still drawn, disabled, and nothing reads the runner.
+ * An unavailable runner is surfaced in System & Diagnostics, not the sidebar.
+ * The Cordis plugin never reads the unavailable runner.
  */
 
 import { describe, expect, it } from 'vitest'
 import type { Context } from '@tzs/cordis'
 import { apply, CORDIS_CAPABILITY_ENDPOINTS, declaresCapabilityUnavailable } from '../src/client/index.ts'
-import { CordisUnavailableEntry } from '../src/client/CordisUnavailableEntry.tsx'
 
 /** The report as the page holds it, with every Cordis endpoint in one state. */
 const reportWith = (state: 'available' | 'unavailable') => ({
@@ -66,11 +65,11 @@ describe('declaresCapabilityUnavailable', () => {
   })
 })
 
-describe('Cordis sidebar entry', () => {
-  it('registers the disabled badge and never mounts the runner surfaces', async () => {
+describe('Cordis capability gate', () => {
+  it('leaves the footer clear and never mounts the runner surfaces', async () => {
     const { ctx, registered, runnerReads } = harness('unavailable')
     await apply(ctx)
-    expect(registered).toEqual([{ id: 'cordis-panel', component: CordisUnavailableEntry }])
+    expect(registered).toEqual([])
     expect(runnerReads).toEqual([])
   })
 })

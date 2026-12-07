@@ -8,6 +8,7 @@ const INITIAL_MODE = 0o600
 
 export type CuaTraceEvent = 'armed' | 'arm-refused' | 'esc-callback' | 'enqueued' | 'active'
   | 'native-dispatch' | 'kill-begin' | 'kill-applied' | 'settled'
+  | 'kill-request' | 'kill-ack' | 'kill-failed' | 'disarmed'
 
 export interface CuaTraceCounts {
   readonly active: number

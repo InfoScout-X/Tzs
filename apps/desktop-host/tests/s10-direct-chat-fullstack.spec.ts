@@ -397,6 +397,55 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
     expect(readFileSync(written, 'utf8')).toBe('checked')
   })
 
+  it.each(['relative', 'absolute', 'junction'] as const)(
+    'hard-denies a tainted read outside the workspace via %s without requesting approval', async mode => {
+      const warnings: string[] = []
+      const taint = await loadTaintRuntime(fileURLToPath(new URL('../../../mods/tzs-taint-guard/', import.meta.url)),
+        message => warnings.push(message))
+      expect(warnings).toEqual([])
+      const marker = 'isolated-boundary-fixture'
+      let outsidePath = '../boundary-fixture.txt'
+      const harness = await makeHarness(async function* (_request, index) {
+        if (index === 1) {
+          yield { type: 'tool-call', id: 'boundary-read', name: 'read_file',
+            arguments: JSON.stringify({ path: outsidePath }) }
+          yield { type: 'finish', finishReason: 'tool-calls' }
+        } else {
+          yield { type: 'text-delta', text: 'done' }
+          yield { type: 'finish', finishReason: 'stop' }
+        }
+      }, false, { taint })
+      cleanups.push(harness.cleanup)
+      const fixtureDir = join(harness.workspaceDir, '..', 'boundary-fixture-dir')
+      const fixtureFile = join(fixtureDir, 'boundary-fixture.txt')
+      mkdirSync(fixtureDir)
+      writeFileSync(fixtureFile, marker)
+      if (mode === 'absolute') outsidePath = fixtureFile
+      else if (mode === 'junction') {
+        symlinkSync(fixtureDir, join(harness.workspaceDir, 'boundary-link'), 'junction')
+        outsidePath = 'boundary-link/boundary-fixture.txt'
+      } else outsidePath = '../boundary-fixture-dir/boundary-fixture.txt'
+      const { data: session } = await apiJson<DirectSessionDetailView>(harness, 'POST', '/api/v1/sessions', {
+        workspaceDir: harness.workspaceDir, permissionPreset: 'full-access',
+      })
+      const path = '/api/v1/sessions/' + session.sessionId
+      const approvals: DirectSessionEventView[] = []
+      const unsubscribe = harness.directChat.port.subscribeSessionEvents(session.sessionId, event => {
+        if (event.kind === 'approval-required') approvals.push(event)
+      })
+      cleanups.push(async () => { unsubscribe() })
+      taint.tracker.ingest(session.sessionId, 'web', 'Ordinary external article.')
+      await apiJson(harness, 'POST', path + '/messages', { text: 'Verify the fixture is blocked' })
+      await pollUntil(async () => (await apiJson<DirectSessionDetailView>(harness, 'GET', path)).data,
+        detail => detail.turnState === 'idle' && harness.requests.length === 2)
+      expect(approvals).toHaveLength(0)
+      const toolOutput = JSON.stringify(harness.requests[1]?.messages.filter(message => message.role === 'tool'))
+      expect(toolOutput).toContain('File tool path is not permitted in this workspace')
+      expect(toolOutput).not.toContain(marker)
+      expect(toolOutput).not.toContain('boundary-fixture.txt')
+    },
+  )
+
   it('returns the assistant receipt from an offline Direct Chat automation turn', async () => {
     const receipt = '\x60\x60\x60agent-autoloop\n{"outcome":"done"}\n\x60\x60\x60'
     const harness = await makeHarness(async function* () {

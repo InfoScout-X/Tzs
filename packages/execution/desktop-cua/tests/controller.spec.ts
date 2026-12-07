@@ -33,6 +33,51 @@ async function snapshot(cua: DesktopCuaController): Promise<DesktopSnapshot> {
 
 const e31 = 'CUA_KILLED_OR_DENIED'
 
+describe('allowed window discovery', () => {
+  it('projects only exact allowlist matches and excludes protected or unverified identities', async () => {
+    const image = 'C:\\Fixture\\Editor.exe'
+    const allowed = { ...target, executablePath: image }
+    const wrongImage = { ...allowed, windowHandle: '43', executablePath: 'C:\\Other\\Editor.exe' }
+    const unknown = { ...allowed, windowHandle: '44', windowTitle: 'Private unrelated content' }
+    const blocked = { ...allowed, windowHandle: '45', processName: '1password', windowTitle: 'Password Manager' }
+    const secure = { ...allowed, windowHandle: '46', processName: 'winlogon', windowTitle: 'Security sign-in' }
+    const missingImage = { ...target, windowHandle: '47' }
+    const driver = new MockDesktopUiaDriver({ displays, windows: [allowed, wrongImage, unknown, blocked, secure, missingImage].map(window => windowOf(window)) })
+    const { cua, arm } = controller(driver, { allow: [
+      { processName: allowed.processName, windowTitle: allowed.windowTitle, executablePath: image },
+      { processName: blocked.processName, windowTitle: blocked.windowTitle },
+      { processName: secure.processName, windowTitle: secure.windowTitle },
+    ] })
+    arm()
+    const { windowHandle, windowTitle, processName, windowBounds } = allowed
+    await expect(cua.listAllowedWindows(new AbortController().signal)).resolves
+      .toEqual([{ windowHandle, windowTitle, processName, windowBounds }])
+    driver.secureDesktop = true
+    await expect(cua.listAllowedWindows(new AbortController().signal)).rejects.toMatchObject({ reason: 'secure-desktop' })
+  })
+
+  it('does not discover when unarmed or stopped and aborts a pending inventory', async () => {
+    const { cua, driver, arm, triggerEsc } = fixture()
+    const cancel = new AbortController()
+    await expect(cua.listAllowedWindows(cancel.signal)).rejects.toMatchObject({ reason: 'not-armed' })
+    arm()
+    let finish = (_windows: readonly (typeof target)[]) => {}
+    let signal: AbortSignal | undefined
+    driver.listWindows = effective => {
+      signal = effective
+      return new Promise(resolve => { finish = resolve })
+    }
+    const pending = cua.listAllowedWindows(cancel.signal)
+    await expect(cua.listAllowedWindows(cancel.signal)).rejects.toMatchObject({ reason: 'rate-limited' })
+    triggerEsc()
+    expect(signal?.aborted).toBe(true)
+    finish([target])
+    await expect(pending).rejects.toMatchObject({ reason: 'killed' })
+    await expect(cua.listAllowedWindows(cancel.signal)).rejects.toMatchObject({ reason: 'killed' })
+    expect(driver.actions).toHaveLength(0)
+  })
+})
+
 describe('physical desktop coordinates', () => {
   it('round-trips monitors with different scales and negative origins', () => {
     const calibrated = calibrateDisplays([displays[1]!, displays[0]!])

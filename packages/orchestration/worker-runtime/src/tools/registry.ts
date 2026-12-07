@@ -113,6 +113,19 @@ export class CodingToolExecutor {
   }
 
   /**
+   * Reject out-of-scope filesystem arguments before any approval can be requested.
+   * The actual tool still rechecks the path at execution time.
+   */
+  async preflightWorkspacePath(toolName: string, args: Readonly<Record<string, unknown>>): Promise<void> {
+    const allowRoot = toolName === 'list_dir' || toolName === 'search_text'
+    if (!allowRoot && toolName !== 'read_file' && toolName !== 'write_file' && toolName !== 'edit_file') return
+    const path = typeof args['path'] === 'string' ? args['path'] : ''
+    if (toolName === 'read_file' && await this.resolveSpillReadPath?.(path) !== undefined) return
+    // Resolve the closest existing ancestor too, so missing children of a junction are checked.
+    await this.guard.resolvePath(path, { mustExist: false, allowRoot })
+  }
+
+  /**
    * Execute one tool call safely inside the workspace boundary.
    * @param toolName - requested tool name.
    * @param rawArgs - JSON string or object arguments emitted by the LLM.

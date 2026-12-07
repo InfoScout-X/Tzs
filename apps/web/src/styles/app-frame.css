@@ -1109,20 +1109,6 @@ html[data-windows-titlebar] #root :is(button, a[href], input, select, textarea, 
 .tzs-wave2-panel :is(input[type='checkbox'], input[type='radio'], progress) {
   accent-color: var(--dsw-alias-state-business-primary);
 }
-.tzs-memory-launcher[aria-haspopup] {
-  width: calc(100% - 12px);
-  height: 32px;
-  margin-inline: 6px;
-  padding-inline: 12px;
-  justify-content: flex-start;
-  gap: 8px;
-}
-.tzs-memory-launcher[data-icon-only] {
-  width: 36px;
-  margin-inline: 0;
-  padding: 0;
-  justify-content: center;
-}
 .tzs-session-tools-trigger[aria-haspopup] {
   width: 24px;
   height: 24px;

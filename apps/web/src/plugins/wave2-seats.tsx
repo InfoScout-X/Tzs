@@ -1,8 +1,9 @@
 // 复用形态: F2 | 来源: packages/client/ui-settings-models/src/client/slot-contract.ts:29
 import React, { useCallback, useEffect, useId, useState } from 'react'
-import { Button, IconBranchOutlineRegular, IconDatabaseOutlineRegular, Modal, SegmentedControl, Tooltip } from '@tzs/client-ui-primitives'
+import { Button, IconBranchOutlineRegular, Modal, SegmentedControl, Tooltip } from '@tzs/client-ui-primitives'
 import type { Context } from '@tzs/cordis'
 import type {} from '../../../../packages/client/ui-settings-models/src/client/slot-contract.ts'
+import type {} from '../../../../packages/client/ui-settings/src/client/contract/slots.ts'
 import type {} from '../../../../packages/api/session-controller/src/client/index.ts'
 import type { TurnTailOwnerProps } from '../../../../packages/client/ui-chat/src/client/contract/slots.ts'
 import type {} from '../../../../packages/client/ui-sidebar/src/client/contract/slots.ts'
@@ -95,12 +96,12 @@ export function mountWave2Seats(ctx: Context, connection: HostConnection): void 
     useEffect(refresh, [refresh])
     return <FailoverSettings api={client.wave2} models={models} zh={language()} onCatalogChanged={refresh} />
   }))
-  ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({ name: 'sidebar.footer.action', id: 'tzs.wave2.memory' }, function MemorySeat({ wide }: { readonly wide: boolean }) {
+  ctx.slots.inject('settings.section', () => ctx.slots.register({
+    name: 'settings.section', id: 'tzs.wave2.memory', order: 59,
+    label: () => language() ? '记忆' : 'Memory',
+  }, function MemorySeat() {
     const zh = language()
-    return <SeatDialog label={zh ? '记忆' : 'Memory'} zh={zh} showLabel={wide} triggerClassName="tzs-memory-launcher"
-      icon={<IconDatabaseOutlineRegular size={16} aria-hidden="true" />}>
-      {() => <MemoryInspector api={client.wave2} zh={zh} />}
-    </SeatDialog>
+    return <MemoryInspector api={client.wave2} zh={zh} />
   }))
   ctx.slots.inject('sidebar.workspaces.session.row.action', () => ctx.slots.register({
     name: 'sidebar.workspaces.session.row.action', id: 'tzs.wave2.session',

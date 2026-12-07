@@ -2,7 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { CuaTraceCounts, CuaTraceEvent, CuaTraceSink } from './trace.ts'
 import { V03_ERROR_CODES, type DesktopCuaAction, type DesktopCuaGuardDecision, type DesktopCuaTarget } from '@tzs/contracts'
-import { contains, logicalToPhysical, physicalToLogical, validPoint, type Point } from './dpi.ts'
+import { contains, logicalToPhysical, physicalToLogical, validBounds, validPoint, type Point } from './dpi.ts'
 import type { DesktopObservation, DesktopScreenshot, DesktopUiaDriver, DesktopWindow, DriverAction, DriverControl, DriverNode } from './driver.ts'
 import { DesktopCuaError, safeError } from './errors.ts'
 import { checkAction, checkTarget, handle, sameControl, sameTarget, sameWindow, virtualKey, type DesktopAllowRule } from './policy.ts'
@@ -102,6 +102,7 @@ export class DesktopCuaController {
   readonly #audit: DesktopCuaAuditEntry[] = []
   readonly #approvals = new Map<string, { readonly key: string; readonly expires: number }>()
   #active: { job: Job; abort: AbortController } | undefined
+  #listing: AbortController | undefined
   #latest: { state: SnapshotState; window: DesktopWindow } | undefined
   #unregister: (() => void) | undefined
   readonly #trace: CuaTraceSink | undefined
@@ -169,6 +170,7 @@ export class DesktopCuaController {
   kill(): void {
     this.traceQueue('kill-begin')
     this.#state = 'killed'
+    this.#listing?.abort(new DesktopCuaError('killed'))
     this.#latest = undefined
     this.#approvals.clear()
     const error = new DesktopCuaError('killed')
@@ -182,6 +184,42 @@ export class DesktopCuaController {
       job.reject(error)
     }
     this.traceQueue('kill-applied')
+  }
+
+  /** Only allowed metadata leaves the controller; native identities and nonmatches never enter the tool response. */
+  async listAllowedWindows(signal: AbortSignal): Promise<readonly Pick<DesktopWindow,
+    'windowHandle' | 'windowTitle' | 'processName' | 'windowBounds'>[]> {
+    if (this.#state === 'killed' || signal.aborted) throw new DesktopCuaError('killed')
+    if (this.#state !== 'armed') throw new DesktopCuaError('not-armed')
+    if (this.#listing !== undefined) throw new DesktopCuaError('rate-limited')
+    const listing = new AbortController()
+    this.#listing = listing
+    const effectiveSignal = AbortSignal.any([signal, listing.signal, AbortSignal.timeout(5_000)])
+    try {
+      const windows = await this.#driver.listWindows?.(effectiveSignal)
+      if (effectiveSignal.aborted) throw new DesktopCuaError('killed')
+      if (windows === undefined || windows.length > 256) throw new DesktopCuaError('driver-unavailable')
+      const allowed = []
+      const seen = new Set<string>()
+      for (const window of windows) {
+        try {
+          checkTarget(window, this.#allow, window)
+          if (!sameWindow(window, window) || !validBounds(window.windowBounds)) continue
+        } catch { continue }
+        const windowHandle = handle(window.windowHandle)
+        if (seen.has(windowHandle)) continue
+        seen.add(windowHandle)
+        const { x, y, width, height } = window.windowBounds
+        allowed.push({ windowHandle, windowTitle: window.windowTitle, processName: window.processName,
+          windowBounds: { x, y, width, height } })
+        if (allowed.length >= 64) break
+      }
+      return allowed
+    } catch (error) {
+      throw safeError(error, effectiveSignal)
+    } finally {
+      this.#listing = undefined
+    }
   }
 
   /** Register a single-use approval from the trusted UI for the exact proposed action. */

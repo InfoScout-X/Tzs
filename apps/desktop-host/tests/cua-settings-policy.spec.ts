@@ -4,7 +4,9 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { readCuaAllowlist } from '../src/cua-runtime.ts'
+import { MockDesktopUiaDriver } from '@tzs/desktop-cua'
+import type { ToolRunContext } from '@tzs/tools'
+import { readCuaAllowlist, startCua } from '../src/cua-runtime.ts'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -46,4 +48,30 @@ describe('CUA Host policy loading', () => {
     writeFileSync(path, JSON.stringify([{ ...rule, windowHandle: 'w-123', executablePath: '\\\\share\\test-window.exe' }]))
     await expect(readCuaAllowlist(path)).rejects.toThrow()
   })
+})
+
+it('discovery through the Host desktop tool reveals only authorized metadata while armed and untainted', async () => {
+  const windowBounds = { x: 0, y: 0, width: 300, height: 200 }
+  const target = { windowHandle: '42', windowTitle: rule.windowTitle, processName: rule.processName, windowBounds }
+  const tree = { id: 'fixture-root', automationId: '', name: 'contents must not leave inventory', controlType: 'Window',
+    bounds: windowBounds, children: [], isPassword: false, isEnabled: true }
+  const driver = new MockDesktopUiaDriver({ displays: [], windows: [
+    { window: { ...target, processId: 999, executablePath: 'C:\\Fixture\\test-window.exe' }, tree },
+    { window: { ...target, windowHandle: '43', processId: 998, windowTitle: 'Private window' }, tree },
+  ] })
+  const context = { signal: AbortSignal.timeout(3_000) } as ToolRunContext
+  const approval = vi.fn(async () => true)
+  const args = { action: { kind: 'listAllowedWindows' } }
+  const runtime = await startCua([rule], true, driver)
+  const run = (input: unknown, tainted = false) => runtime.tool(() => tainted, approval).execute(input, context)
+  try {
+    await expect(run(args)).resolves.toEqual({ kind: 'listAllowedWindows', windows: [target] })
+    await expect(run({ ...args, target })).rejects.toThrow('Window discovery does not accept')
+    await expect(run({ action: { kind: 'inspect' } })).rejects.toThrow()
+    await expect(run(args, true)).rejects.toMatchObject({ reason: 'target-denied' })
+    runtime.kill()
+    await expect(run(args)).rejects.toMatchObject({ reason: 'killed' })
+    expect(approval).not.toHaveBeenCalled()
+    expect(driver.actions).toEqual([])
+  } finally { runtime.close() }
 })

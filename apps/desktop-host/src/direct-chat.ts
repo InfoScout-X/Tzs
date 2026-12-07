@@ -3326,6 +3326,19 @@ export class DirectChatService {
             return await next()
           }))
         }
+        disposers.push(agent.ctx.on('tools/pre-execute', async (exec, next) => {
+          const args = typeof exec.arguments === 'object' && exec.arguments !== null
+            ? exec.arguments as Readonly<Record<string, unknown>> : {}
+          if (exec.name === 'read_file' && typeof args['path'] === 'string'
+            && args['path'].startsWith(ATTACHMENT_PATH_PREFIX)) return await next()
+          try {
+            await toolExecutor.preflightWorkspacePath(exec.name, args)
+          } catch {
+            return { kind: 'deny', reason: 'File tool path is not permitted in this workspace',
+              info: { name: 'WorkspaceGuard', code: 'workspace-file/outside-workspace' } }
+          }
+          return await next()
+        }, { prepend: true }))
         const taint = this.options.taint
         if (taint !== undefined) {
           const release = await taint.mount(agent.ctx, rec.sessionId, rec.workspaceDir, String(agent.session.seq),

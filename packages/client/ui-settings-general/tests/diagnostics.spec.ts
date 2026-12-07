@@ -6,6 +6,10 @@
  */
 
 import { describe, expect, it } from 'vitest'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { DiagnosticsSection, type DiagnosticsSectionProps } from '../src/client/DiagnosticsSection.tsx'
+import { en, zh } from '../src/client/diagnostics-locales.ts'
 import type { Context } from '@tzs/cordis'
 import type {} from '@tzs/api-remotes/client'
 import {
@@ -121,4 +125,21 @@ describe('DiagnosticsController', () => {
     expect(snapshot.error).toContain('neither')
     expect(diagnosticsView(snapshot).readiness).toBe('unknown')
   })
+})
+
+it('shows an unavailable Cordis runner only in settings diagnostics, in both languages', () => {
+  function render(copy: typeof en, capabilityState: 'available' | 'unavailable') {
+    const snapshot = state({ capabilities: report([
+      row({ endpoint: 'dynamicCordisRunner/inventory', requirement: 'optional', state: capabilityState }),
+    ]) })
+    const props = {
+      useDiagnostics: (select: (value: DiagnosticsState) => unknown) => select(snapshot),
+      load: async () => {},
+      t: (key: keyof typeof copy) => copy[key],
+    } as unknown as DiagnosticsSectionProps
+    return renderToStaticMarkup(createElement(DiagnosticsSection, props))
+  }
+  expect(render(zh, 'unavailable')).toContain('此安装包未启用动态 Cordis 插件')
+  expect(render(en, 'unavailable')).toContain('Dynamic Cordis plugins are unavailable on this Host')
+  expect(render(en, 'available')).not.toContain('data-cordis-unavailable')
 })

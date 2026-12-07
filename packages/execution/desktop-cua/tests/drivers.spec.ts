@@ -111,6 +111,22 @@ it('serializes Windows targets and input as JSON stdin and keeps the PowerShell 
   expect(JSON.parse(second?.input ?? '')).toMatchObject({ action: { kind: 'pressKey', virtualKey: 13 } })
 })
 
+it('lists through the trusted Windows inventory protocol with no target or CLI request', async () => {
+  const requests: ProcessRequest[] = []
+  const guard = new Win32UiaDriver({ platform: 'win32', runner: async request => {
+    requests.push(request)
+    return ok([target])
+  } })
+  const cli = new AgentDesktopCliDriver({ guardDriver: guard, runner: () => {
+    throw new Error('Discovery must not use the external CLI')
+  } })
+  const signal = new AbortController().signal
+  await expect(cli.listWindows(signal)).resolves.toEqual([target])
+  expect(requests).toHaveLength(1)
+  expect(JSON.parse(requests[0]?.input ?? '')).toEqual({ operation: 'list' })
+  expect(requests[0]?.args.at(-1)).toContain('EnumWindows')
+})
+
 it('does not spawn PowerShell on non-Windows and sanitizes native failures', async () => {
   let called = false
   const runner: DesktopProcessRunner = async () => {

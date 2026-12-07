@@ -55,6 +55,7 @@ export function DiagnosticsSection({ useDiagnostics, load, t }: DiagnosticsSecti
   const state = useDiagnostics(value => value)
   useEffect(() => { if (state.status === 'idle') void load() }, [state.status, load])
   const view = diagnosticsView(state)
+  const cordisUnavailable = view.optional.some(row => row.endpoint.startsWith('dynamicCordisRunner/'))
   const failed = view.readiness === 'failed'
   const time = view.checkedAt === null ? undefined : new Date(view.checkedAt)
   return (
@@ -99,6 +100,7 @@ export function DiagnosticsSection({ useDiagnostics, load, t }: DiagnosticsSecti
       {view.optional.length === 0 ? null : (
         <section className={css.block}>
           <h3 className={css.subtitle}>{t('optional')}</h3>
+          {cordisUnavailable && <p className={css.why} data-cordis-unavailable>{t('cordisUnavailable')}</p>}
           <ul className={css.rows} data-diagnostics-optional>
             {view.optional.map(row => (
               <li key={row.endpoint} className={css.row}>

@@ -18,9 +18,9 @@ export interface TaintPolicyContext {
   readonly consumeApproval?: (actionFingerprint: string) => boolean
 }
 
-const localRead = new Set(['read', 'glob', 'grep', 'list', 'ls', 'listdirectory', 'searchfiles'])
+const localRead = new Set(['read', 'readfile', 'glob', 'grep', 'list', 'ls', 'listdirectory', 'searchfiles', 'searchtext'])
 const directoryRead = new Set(['glob', 'list', 'ls', 'listdirectory'])
-const bulkRead = new Set([...directoryRead, 'grep', 'searchfiles'])
+const bulkRead = new Set([...directoryRead, 'grep', 'searchfiles', 'searchtext'])
 const localWrite = new Set(['write', 'writefile', 'edit', 'multiedit', 'notebookedit'])
 const shellTool = /^(?:bash|shell|powershell|pwsh|exec|execfile|spawn|terminal|repl|runcommand|executecommand|subprocess|processrun|processspawn|cmd)$/u
 const desktopTool = /(?:desktop|computer|window)(?:cua|use|control|click|action)|^(?:desktop|computer|cua)$/u

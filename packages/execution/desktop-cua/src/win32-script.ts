@@ -28,6 +28,7 @@ public static class TzsDesktop {
     [StructLayout(LayoutKind.Sequential)]
     struct Input { public uint Kind; public Data Data; }
     public class Monitor { public Rect Rect; public int Scale; }
+    delegate bool WindowCallback(IntPtr window, IntPtr data);
     delegate bool MonitorCallback(IntPtr monitor, IntPtr dc, ref Rect rect, IntPtr data);
 
     [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
@@ -35,6 +36,7 @@ public static class TzsDesktop {
     [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr desktop);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern bool GetUserObjectInformation(IntPtr handle, int index, StringBuilder info, int length, out int needed);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool EnumWindows(WindowCallback callback, IntPtr data);
     [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hwnd);
@@ -63,6 +65,18 @@ public static class TzsDesktop {
         var title = new StringBuilder(1026);
         GetWindowText(hwnd, title, title.Capacity);
         return title.ToString();
+    }
+
+    public static IntPtr[] VisibleWindows() {
+        const int limit = 256;
+        int visited = 0;
+        var windows = new List<IntPtr>();
+        WindowCallback add = delegate(IntPtr h, IntPtr data) {
+            if (IsWindowVisible(h) && !IsIconic(h) && GetAncestor(h, 2) == h) windows.Add(h);
+            return ++visited < limit;
+        };
+        if (!EnumWindows(add, IntPtr.Zero) && visited < limit) throw new InvalidOperationException();
+        return windows.ToArray();
     }
 
     public static Monitor[] Monitors() {
@@ -134,26 +148,52 @@ public static class TzsDesktop {
     return @{ x = $rect.Left; y = $rect.Top; width = $rect.Right - $rect.Left; height = $rect.Bottom - $rect.Top }
   }
 
-  function Current-Window {
-    Assert-Desktop
+  function Window-Identity($hwnd) {
     if ($hwnd -ne [TzsDesktop]::GetAncestor($hwnd, 2) -or -not [TzsDesktop]::IsWindowVisible($hwnd) -or [TzsDesktop]::IsIconic($hwnd)) { throw 'target-denied' }
     [uint32]$ownerPid = 0
     $null = [TzsDesktop]::GetWindowThreadProcessId($hwnd, [ref]$ownerPid)
-    if ($ownerPid -eq 0 -or ($request.target.processId -and $ownerPid -ne $request.target.processId)) { throw 'target-denied' }
+    if ($ownerPid -eq 0) { throw 'target-denied' }
     $process = [Diagnostics.Process]::GetProcessById([int]$ownerPid)
     $imagePath = $null
     try {
       $name = $process.ProcessName
       try { $imagePath = $process.MainModule.FileName } catch { }
     } finally { $process.Dispose() }
-    if ($request.target.executablePath -and $imagePath -ine ([string]$request.target.executablePath)) { throw 'target-denied' }
     $title = [TzsDesktop]::Title($hwnd)
-    if ($name -ine ([string]$request.target.processName).Trim() -or $title.Trim() -ine ([string]$request.target.windowTitle).Trim()) { throw 'target-denied' }
     $rect = New-Object TzsDesktop+Rect
     if (-not [TzsDesktop]::GetWindowRect($hwnd,[ref]$rect)) { throw 'target-denied' }
     $windowInfo = @{ windowHandle = $hwnd.ToInt64().ToString(); processId = $ownerPid; processName = $name; windowTitle = $title; windowBounds = (Bounds $rect) }
     if ($imagePath) { $windowInfo.executablePath = $imagePath }
     return $windowInfo
+  }
+
+  function Current-Window {
+    Assert-Desktop
+    $identity = Window-Identity $hwnd
+    if (($request.target.processId -and $identity.processId -ne $request.target.processId) -or
+        ($request.target.executablePath -and $identity.executablePath -ine ([string]$request.target.executablePath)) -or
+        $identity.processName -ine ([string]$request.target.processName).Trim() -or
+        $identity.windowTitle.Trim() -ine ([string]$request.target.windowTitle).Trim()) { throw 'target-denied' }
+    return $identity
+  }
+
+  function Visible-WindowIdentities {
+    Assert-Desktop
+    $windows = @(
+      foreach ($candidate in [TzsDesktop]::VisibleWindows()) {
+        try {
+          $identity = Window-Identity $candidate
+          [uint32]$observedPid = 0
+          $null = [TzsDesktop]::GetWindowThreadProcessId($candidate, [ref]$observedPid)
+          if ($observedPid -eq $identity.processId -and [TzsDesktop]::IsWindowVisible($candidate) -and
+              -not [TzsDesktop]::IsIconic($candidate) -and [TzsDesktop]::Title($candidate) -ceq $identity.windowTitle) {
+            $identity
+          }
+        } catch { }
+      }
+    )
+    Assert-Desktop
+    return ,$windows
   }
 
   $walker = [Windows.Automation.TreeWalker]::RawViewWalker
@@ -250,6 +290,12 @@ public static class TzsDesktop {
     $nativePoint = [TzsDesktop+Point]::new([int]$point.x,[int]$point.y)
     if ([TzsDesktop]::GetAncestor([TzsDesktop]::WindowFromPoint($nativePoint),2) -ne $hwnd) { return $null }
     return (Locate ([Windows.Automation.AutomationElement]::FromPoint([Windows.Point]::new($nativePoint.X,$nativePoint.Y))))
+  }
+
+  if ($request.operation -ceq 'list') {
+    $reply = @{ ok = $true; data = (Visible-WindowIdentities) }
+    [Console]::WriteLine(($reply | ConvertTo-Json -Compress -Depth 48))
+    return
   }
 
   $hwnd = [IntPtr]::new([long]$request.target.windowHandle)
