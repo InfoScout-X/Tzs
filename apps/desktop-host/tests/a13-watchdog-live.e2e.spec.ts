@@ -29,13 +29,16 @@ it('scans an actual in-process Worker in the built desktop Host', { timeout: 70_
   await Promise.all([mkdir(stateDir), mkdir(nested, { recursive: true }), mkdir(other)])
   execFileSync('git', ['init', '--quiet'], { cwd: workspaceDir, windowsHide: true })
   let reachedModel = false
+  const modelInputs: string[] = []
   let release = Promise.withResolvers<void>()
   const server = await startLoopbackServer(async (request, response) => {
     if (request.method !== 'POST' || request.url?.endsWith('/messages') !== true) {
       response.writeHead(404).end()
       return
     }
-    for await (const _chunk of request) { /* consume the synthetic request only */ }
+    let input = ''
+    for await (const chunk of request) input += String(chunk)
+    modelInputs.push(input)
     reachedModel = true
     await release.promise
     if (response.destroyed) return
@@ -98,7 +101,9 @@ it('scans an actual in-process Worker in the built desktop Host', { timeout: 70_
     const ticket = await call('/tasks', {
       workspaceDir, provider, modelId: 'a13-live-fixture', text: 'Return a short text greeting. Do not call tools.',
     })
-    expect(ticket.status, await ticket.text()).toBe(202)
+    const initialTicket = await ticket.text()
+    expect(ticket.status, initialTicket).toBe(202)
+    const { ticketId: initialTicketId } = JSON.parse(initialTicket) as { ticketId: string }
     await expect.poll(() => reachedModel, { timeout: 6_000 }).toBe(true)
     await expect.poll(async () => {
       const state = await snapshot()
@@ -114,6 +119,34 @@ it('scans an actual in-process Worker in the built desktop Host', { timeout: 70_
       const state = await snapshot()
       return [state.watchdog.activeWorkers, state.workers.running]
     }, { timeout: 8_000 }).toEqual([0, 0])
+
+
+    // The human reviews the completed result; the ordinary Host must start one
+    // new attempt, advancing the same ticket's lease rather than stranding a queued note.
+    const reviewedPath = '/tickets/' + initialTicketId
+    const detail = await call(reviewedPath)
+    expect(detail.status).toBe(200)
+    const beforeReview = await detail.json() as { readonly revision: number; readonly stage: { readonly stage: string; readonly action?: string } }
+    expect(beforeReview.stage).toEqual({ stage: 'person', action: 'review' })
+    reachedModel = false
+    release = Promise.withResolvers<void>()
+    const reviewResponse = await fetch(url + '/api/v1' + reviewedPath + '/decide', {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + token, 'x-tzs-request': '1', 'content-type': 'application/json',
+        'if-match': String(beforeReview.revision), 'idempotency-key': 'a13-live-settled-rework' },
+      body: JSON.stringify({ action: 'rework', text: 'Give a different short text greeting. Do not call tools.' }),
+      signal: AbortSignal.timeout(4_000),
+    })
+    expect(reviewResponse.status, await reviewResponse.text()).toBe(200)
+    await expect.poll(() => reachedModel, { timeout: 8_000 }).toBe(true)
+    expect(modelInputs.filter(input => input.includes('Give a different short text greeting. Do not call tools.'))).toHaveLength(1)
+    const attemptsDb = new DatabaseSync(join(stateDir, 'orchestrator.sqlite'), { readOnly: true })
+    try {
+      expect(attemptsDb.prepare('SELECT attempt, lease_epoch, state FROM assignment WHERE ticket_id = ? ORDER BY attempt').all(initialTicketId))
+        .toEqual([{ attempt: 1, lease_epoch: 1, state: 'ended' }, { attempt: 2, lease_epoch: 2, state: 'running' }])
+    } finally { attemptsDb.close() }
+    release.resolve()
+    await expect.poll(async () => (await snapshot()).workers.running, { timeout: 8_000 }).toBe(0)
 
     // Same repo via two distinct workspace paths; a different auto source is not a new repo bucket.
     release = Promise.withResolvers<void>()
