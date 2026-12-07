@@ -66,6 +66,11 @@ const THIRD_PARTY_VOCAB = [
     tokens: /(?<![\w-])(?:Anthropic|anthropic-messages|anthropic-version|x-api-key)(?![\w-])/gu,
   },
   {
+    prefix: 'packages/agent/llm-provider-byok/',
+    rules: ['来源厂商名 anthropic'],
+    tokens: /(?<![\w-])(?:Anthropic|anthropic-messages|anthropic-version|x-api-key)(?![\w-])/gu,
+  },
+  {
     prefix: 'packages/client/ui-settings-models/',
     rules: ['来源厂商名 anthropic'],
     tokens: /Anthropic|anthropic-messages|api\.deepseek\.com\/anthropic|customAnthropicBaseUrlPlaceholder|protocolAnthropicMessages|`anthropic`/gu,

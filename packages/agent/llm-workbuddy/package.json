@@ -20,7 +20,8 @@
     "lib/types/**/*.d.ts",
     "lib/types/**/*.d.ts.map",
     "lib/**/*.js.map",
-    "src"
+    "src",
+    ".tzs-plugin/plugin.json"
   ],
   "dependencies": {
     "@tzs/cordis": "workspace:*",

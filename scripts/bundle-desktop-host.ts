@@ -9,6 +9,7 @@ import { dirname, basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { DSH_TO_TZS_PACKAGE_ALIASES } from '@tzs/compat'
 import { build } from 'esbuild'
+import { SHIPPED_MODEL_PLUGINS, stageModelPluginPayload } from './model-plugin-payload.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 const ENTRY = resolve(REPO_ROOT, 'apps/desktop-host/src/index.ts')
@@ -182,6 +183,24 @@ export async function bundleDesktopHost(): Promise<string> {
   for (const name of [...new Set(Object.values(DSH_TO_TZS_PACKAGE_ALIASES))].sort()) {
     if (name.startsWith('@tzs/client-')) continue
     copyRuntimePackage(name, pluginImporters, runtimeModules, true)
+  }
+  // These entries execute from the read-only runtime, not from a user's plug-in/profile folder.
+  // Keep their compiled chunks and separate manifests distributable beside the Host bundle.
+  const modelPluginSource = join(REPO_ROOT, 'packages/agent')
+  stageModelPluginPayload(modelPluginSource, OUT_DIR)
+  for (const id of SHIPPED_MODEL_PLUGINS) {
+    const manifest = join(modelPluginSource, id, 'package.json')
+    const data = JSON.parse(readFileSync(manifest, 'utf8')) as {
+      readonly dependencies?: Readonly<Record<string, string>>
+      readonly optionalDependencies?: Readonly<Record<string, string>>
+    }
+    // Browser halves and their UI dependencies resolve from the packaged Web module table.
+    for (const dependency of Object.keys(data.dependencies ?? {})) {
+      if (!dependency.startsWith('@tzs/client-')) copyRuntimePackage(dependency, manifest, runtimeModules)
+    }
+    for (const dependency of Object.keys(data.optionalDependencies ?? {})) {
+      if (!dependency.startsWith('@tzs/client-')) copyRuntimePackage(dependency, manifest, runtimeModules, true)
+    }
   }
   const sizeKb = Math.round(statSync(OUT_FILE).size / 1024)
   console.log(`bundle-desktop-host: wrote ${OUT_FILE} (${String(sizeKb)} KiB)`)

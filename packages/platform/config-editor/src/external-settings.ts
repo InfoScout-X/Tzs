@@ -78,18 +78,29 @@ export class ExternalPluginSettings {
    * so two saves of the same plugin never interleave their reads.
    * @param id - plugin id.
    * @param change - Derive the next config from the stored one.
+   * @param apply - Optional live activation, with persisted rollback if it rejects. It must not re-enter this store.
    * @returns the config that was written.
    */
   async update(
     id: string,
     change: (current: Record<string, unknown>) => Record<string, unknown>,
+    apply?: (next: Record<string, unknown>) => Promise<void>,
   ): Promise<Record<string, unknown>> {
     let written: Record<string, unknown> | undefined
     await withFileLock(this.path, async () => {
       const document = await this.readDocument()
-      written = change(structuredClone(document.plugins[id] ?? {}))
-      const next: StoreDocument = { version: 1, plugins: { ...document.plugins, [id]: written } }
+      const value = change(structuredClone(document.plugins[id] ?? {}))
+      const next: StoreDocument = { version: 1, plugins: { ...document.plugins, [id]: value } }
       await writeFileAtomic(this.path, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 })
+      if (apply !== undefined) {
+        try {
+          await apply(value)
+        } catch (error: unknown) {
+          await writeFileAtomic(this.path, `${JSON.stringify(document, null, 2)}\n`, { mode: 0o600 })
+          throw error
+        }
+      }
+      written = value
     })
     return written ?? {}
   }

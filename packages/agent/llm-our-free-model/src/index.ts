@@ -169,3 +169,5 @@ export {
 } from './http-transport.ts'
 
 export { ourFreeModelPlugin as default } from './adapter.ts'
+
+export { createDesktopOurFreeModelPlugin, providerPlugin } from './desktop-plugin.ts'

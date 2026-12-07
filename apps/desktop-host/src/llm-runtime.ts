@@ -1,17 +1,4 @@
-/**
- * Standalone LLM runtime composition for `@tzs/desktop-host`.
- *
- * Boots a Cordis `Context` with `LlmService` (`ctx.llm`) and mounts BOTH upstream-ported
- * LLM provider plugins together with their persistent account pools:
- * 1. `@tzs/llm-workbuddy`: WorkBuddy CN (`workbuddy`) + Global (`workbuddy-global`)
- *    backed by `WorkBuddyAccountPool` under `<stateDir>/llm/workbuddy`.
- * 2. `@tzs/llm-our-free-model`: 7-lane Our Free Model (`our-free-model`,
- *    `our-free-model-region`, `qoder`, `qodercn`, `trae`, `zcode`) backed by
- *    `ChannelPackAccountPool` + `CredentialVault` under `<stateDir>/llm/our-free-model`.
- *
- * @module @tzs/desktop-host/llm-runtime
- */
-
+/** Standalone desktop LLM registry, credential sealing, and route management. */
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { delimiter, join, resolve } from 'node:path'
 import { Context } from '@tzs/cordis'
@@ -27,24 +14,14 @@ import { planModelContextBudget } from '@tzs/context-forge'
 import { ApiError, type OsSealBackend, type OsSealPolicyMode } from '@tzs/contracts'
 import LocalCredentialProvider from '@tzs/credentials-local'
 import { resolveOsSealBackend } from '@tzs/credentials-os-seal'
-import { CredentialVault, LlmService, type CanonicalEffort } from '@tzs/llm'
+import { LlmService, type CanonicalEffort } from '@tzs/llm'
 import type { ByokProviderAdapter } from '@tzs/llm-providers'
-import {
-  CHANNEL_PACK_PROVIDERS,
-  ChannelPackAccountPool,
-  createDefaultOurFreeModelTransports,
-  createOurFreeModelPlugin,
-  type ChannelPackProviderId,
-} from '@tzs/llm-our-free-model'
-import {
-  TokenRefresher,
-  WorkBuddyAccountPool,
-  WorkBuddyOAuthFlow,
-  createWorkBuddyPlugin,
-} from '@tzs/llm-workbuddy'
+import { CHANNEL_PACK_PROVIDERS, type ChannelPackAccountPool, type ChannelPackProviderId } from '@tzs/llm-our-free-model'
+import type { WorkBuddyAccountPool } from '@tzs/llm-workbuddy'
 import { resolvePreferredModel, type AgentRunStore } from '@tzs/worker-runtime'
 import { ATTACHMENT_PATH_PREFIX } from './attachment-read.ts'
-import { defaultByokAdapters, mountByokRuntime, type ByokRuntime } from './byok-runtime.ts'
+import { mountByokRuntime, type ByokRuntime } from './byok-runtime.ts'
+import { createOfficialModelPlugins } from './official-model-plugins.ts'
 
 /** Options for booting {@link startDesktopLlmRuntime}. */
 export interface DesktopLlmRuntimeOptions {
@@ -68,6 +45,7 @@ export interface DesktopLlmRuntimeOptions {
   readonly sealer?: OsSealBackend
   readonly sealPolicyMode?: OsSealPolicyMode
   readonly byokAdapters?: readonly ByokProviderAdapter[]
+  readonly readModelPluginSettings?: (ns: string) => Promise<unknown>
   readonly onSealWarning?: (message: string) => void
 }
 
@@ -100,13 +78,14 @@ export interface DesktopLlmRuntime {
   readonly workbuddyGlobalPool: WorkBuddyAccountPool
   readonly channelPackPool: ChannelPackAccountPool
   readonly byok: ByokRuntime
+  readonly modelPlugins: Pick<Awaited<ReturnType<typeof createOfficialModelPlugins>>,
+    'list' | 'setEnabled' | 'remove' | 'setExternalWorkBuddyActive' | 'reconfigure'>
   /** Dispose the Cordis tree and every provider adapter cleanly (idempotent). */
   dispose(): Promise<void>
 }
 
 /**
- * Boot the Cordis LLM service and mount WorkBuddy + Our-Free-Model plugins with
- * their persisted multi-account pools.
+ * Boot the registry, credentials and independent bundled model plugin catalog.
  *
  * @param options - Runtime configuration specifying the host state directory.
  * @returns Active {@link DesktopLlmRuntime} handle.
@@ -115,9 +94,7 @@ export async function startDesktopLlmRuntime(
   options: DesktopLlmRuntimeOptions,
 ): Promise<DesktopLlmRuntime> {
   const llmRootDir = join(resolve(options.stateDir), 'llm')
-  const workbuddyDir = join(llmRootDir, 'workbuddy')
-  const ofmDir = join(llmRootDir, 'our-free-model')
-  const ofmVaultDir = join(ofmDir, 'vault')
+
   const sealer = options.sealer ?? await resolveOsSealBackend()
   let available = false
   try {
@@ -131,25 +108,7 @@ export async function startDesktopLlmRuntime(
   const warn = options.onSealWarning ?? (message => { process.emitWarning(message, { code: 'OS_SEAL_UNAVAILABLE' }) })
   if (degraded) warn('Desktop credential sealing is unavailable; plaintext fallback is active')
 
-  const workbuddyCnPool = new WorkBuddyAccountPool({
-    region: 'cn',
-    stateDir: workbuddyDir,
-  })
-  const workbuddyGlobalPool = new WorkBuddyAccountPool({
-    region: 'global',
-    stateDir: workbuddyDir,
-  })
-
   const sealing = { sealer, sealPolicyMode }
-  const channelPackVault = new CredentialVault({ baseDir: ofmVaultDir, ...sealing })
-  const channelPackPool = new ChannelPackAccountPool({
-    stateDir: ofmDir,
-    vault: channelPackVault,
-  })
-  // Recover existing vault credentials if `state.json` has not been created yet,
-  // or load persisted accounts/locks/dead-models when present.
-  await channelPackPool.bootstrapFromVault()
-
   const ctx = new Context()
   try {
     await ctx.plugin(LlmService)
@@ -162,21 +121,6 @@ export async function startDesktopLlmRuntime(
       await ctx.plugin(LocalAttachmentStore, { dshHome: resolve(options.spillDir) })
       ctx.provide('attachmentReadPath', ref => ATTACHMENT_PATH_PREFIX + ref.attachmentId)
     }
-    await ctx.plugin(
-      createWorkBuddyPlugin({
-        stateDir: workbuddyDir,
-        cnPool: workbuddyCnPool,
-        globalPool: workbuddyGlobalPool,
-        tokenRefresher: new TokenRefresher(),
-      }),
-      {},
-    )
-    await ctx.plugin(
-      createOurFreeModelPlugin({
-        pool: channelPackPool,
-        transports: createDefaultOurFreeModelTransports(),
-      }),
-    )
   } catch (error) {
     await ctx.fiber.dispose()
     throw error
@@ -188,20 +132,26 @@ export async function startDesktopLlmRuntime(
     throw new Error('Failed to activate Cordis LlmService in desktop-host runtime')
   }
   let byok: ByokRuntime
+  let modelPlugins: Awaited<ReturnType<typeof createOfficialModelPlugins>>
   try {
-    byok = mountByokRuntime(llm, options.byokAdapters ?? await defaultByokAdapters(ctx.credentials), options.runStore)
+    byok = mountByokRuntime(llm, options.byokAdapters ?? [], options.runStore)
+    modelPlugins = await createOfficialModelPlugins({
+      ctx, byok, stateDir: options.stateDir, llmRootDir, ...sealing,
+      ...(options.runStore === undefined ? {} : { store: options.runStore }),
+      ...(options.readModelPluginSettings === undefined ? {} : { readSettings: options.readModelPluginSettings }),
+      skipProtocolPlugins: options.byokAdapters !== undefined,
+    })
   } catch (error) {
     await ctx.fiber.dispose()
     throw error
   }
 
-  const oauthFlow = new WorkBuddyOAuthFlow({
-    pools: {
-      cn: workbuddyCnPool,
-      global: workbuddyGlobalPool,
-    },
-  })
+  const { cnPool: workbuddyCnPool, globalPool: workbuddyGlobalPool, oauthFlow } = modelPlugins.workbuddy
+  const channelPackPool = modelPlugins.freeModel.pool
   const channelPackProviderSet = new Set<string>(CHANNEL_PACK_PROVIDERS)
+  const requireModelPlugin = (id: string) => {
+    if (!modelPlugins.isActive(id)) throw new ApiError('provider-unavailable', 'Model plugin is not enabled')
+  }
 
   const resolveEffectiveDefault = (): LlmDefaultSelection | undefined => {
     const saved = options.runStore?.getDefaultLlmConfig()
@@ -225,12 +175,15 @@ export async function startDesktopLlmRuntime(
     ctx,
     llm,
     byok: { ...byok, sealing: () => ({ ...sealHealth }) },
+    modelPlugins,
     port: createLlmManagementPort(llm, {
       computeContextProfile: (model) => planModelContextBudget(model),
       startWorkBuddyOAuth: async (region) => {
+        requireModelPlugin('llm-workbuddy')
         return await oauthFlow.startLogin(region)
       },
       pollWorkBuddyOAuth: async (state) => {
+        requireModelPlugin('llm-workbuddy')
         const res = await oauthFlow.pollLogin(state)
         if (!res.done) {
           return { done: false, status: 'pending' }
@@ -253,6 +206,7 @@ export async function startDesktopLlmRuntime(
         }
       },
       addChannelPackAccount: async (input) => {
+        requireModelPlugin('llm-our-free-model')
         if (!channelPackProviderSet.has(input.provider)) {
           throw new ApiError(
             'invalid-params',
@@ -274,6 +228,7 @@ export async function startDesktopLlmRuntime(
         }
       },
       removeChannelPackAccount: async (provider, accountId) => {
+        requireModelPlugin('llm-our-free-model')
         if (!channelPackProviderSet.has(provider)) {
           throw new ApiError(
             'invalid-params',
@@ -493,6 +448,7 @@ export async function startDesktopLlmRuntime(
     async dispose(): Promise<void> {
       if (disposed) return
       disposed = true
+      await modelPlugins.dispose()
       byok.dispose()
       await ctx.fiber.dispose()
     },

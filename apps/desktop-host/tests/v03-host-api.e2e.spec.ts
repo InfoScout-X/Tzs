@@ -565,3 +565,67 @@ it('reads and hot-reloads managed Autoloop settings over the actual Desktop Host
     schedules: { 'local schedule': schedule },
   })
 })
+
+it.each([
+  ['workspace Host', hostEntry],
+  ['bundled Host', join(root, 'apps/desktop/dist-runtime/primary-runtime/index.mjs')],
+])('toggles installed model packages through the %s and preserves explicit selections', async (_name, entry) => {
+  const { state, workspace } = await scratch()
+  const env = {
+    ANTHROPIC_API_KEY: 'a07-synthetic-local-fixture',
+    TZS_MESSAGES_BASE_URL: 'http://127.0.0.1:1',
+    TZS_MESSAGES_MODEL: 'model-plugin-fixture',
+  }
+  const host = await startHost(state, { env, entry })
+  const catalog = async () => await json(await host.call('/plugins'))
+  const initialModels = (await json(await host.call('/llm/models')))['items'] as Array<{ id: string; provider: string }>
+  const fixture = initialModels.find(model => model.id === 'model-plugin-fixture')
+  if (fixture === undefined) throw new Error('BYOK fixture model not registered')
+  const modelPath = '/llm/models?provider=' + encodeURIComponent(fixture.provider)
+  const models = async () => await json(await host.call(modelPath))
+  expect((await catalog())['items']).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: 'llm-provider-byok', kind: 'bundled', installed: true, enabled: true }),
+  ]))
+  expect((await models())['items']).toEqual(expect.arrayContaining([
+    expect.objectContaining({ provider: fixture.provider, id: 'model-plugin-fixture' }),
+  ]))
+  const id = 'llm-provider-byok'
+  const selection = { provider: fixture.provider, modelId: 'model-plugin-fixture' }
+  await json(await host.call('/llm/defaults', 'PUT', selection))
+  const session = await json(await host.call('/sessions', 'POST', { workspaceDir: workspace, ...selection }), 201)
+  expect(session).toMatchObject(selection)
+  expect(await json(await host.call('/plugins/toggle', 'POST', { id, enabled: false })))
+    .toMatchObject({ enabled: false, hostLoaded: false })
+  expect((await models())['items']).toEqual([])
+  expect(await json(await host.call('/llm/defaults'))).toMatchObject({ defaults: selection })
+  const method = 'session/prompt'
+  const post = await fetch(host.url + '/api/' + method, {
+    method: 'POST', headers: {
+      'x-tzs-request': '1', authorization: 'Bearer ' + host.token, 'content-type': 'application/json',
+    },
+    body: JSON.stringify({ type: 'client-request', rpcId: method, method, payload: { args: { request: {
+      sessionId: session['sessionId'], requestId: 'disabled-model-fixture', mode: 'queue',
+      content: [{ type: 'text', text: 'Do not route this request to a different model.' }],
+    } } } }),
+    signal: AbortSignal.timeout(8_000),
+  })
+  expect(await post.json()).toMatchObject({ result: { ok: false, error: { code: 'session/model-unavailable' } } })
+  expect(await json(await host.call('/plugins/bundled/' + id, 'DELETE')))
+    .toMatchObject({ installed: false, enabled: false })
+  await host.stop()
+
+  const restarted = await startHost(state, { env, entry })
+  expect((await json(await restarted.call('/plugins')))['items']).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id, installed: false, enabled: false }),
+  ]))
+  expect((await json(await restarted.call(modelPath)))['items']).toEqual([])
+  const installed = (await json(await restarted.call('/plugins')))['items'] as Array<{ id: string; kind: string; enabled: boolean }>
+  for (const bundled of installed.filter(plugin => plugin.kind === 'bundled' && plugin.enabled)) {
+    await json(await restarted.call('/plugins/toggle', 'POST', { id: bundled.id, enabled: false }))
+  }
+  expect((await json(await restarted.call('/llm/models')))['items']).toEqual([])
+  expect(await json(await restarted.call('/plugins/toggle', 'POST', { id, enabled: true })))
+    .toMatchObject({ installed: true, enabled: true })
+  expect((await json(await restarted.call(modelPath)))['items'])
+    .toEqual(expect.arrayContaining([expect.objectContaining({ id: 'model-plugin-fixture' })]))
+}, 60_000)

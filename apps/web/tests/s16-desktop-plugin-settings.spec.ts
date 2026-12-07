@@ -130,3 +130,57 @@ it('selects a folder without installing, retries a rejected installation, and al
     vi.unstubAllGlobals()
   }
 })
+
+it('toggles, uninstalls and restores bundled models through the authenticated desktop owner', async () => {
+  const ctx = new Context()
+  const target = 'llm-workbuddy'
+  const origin = 'http://127.0.0.1:39204'
+  const token = 'synthetic-owner'
+  const fetchHost = vi.fn<typeof fetch>()
+  vi.stubGlobal('fetch', fetchHost)
+  installDesktopPluginCatalog(ctx, { origin, token })
+  const controller = new PluginManagerController(ctx)
+  const empty = { getSnapshot: () => [], subscribe: () => () => {} }
+  ctx.provide('configForms', { describe: () => empty } as unknown as typeof ctx.configForms)
+  const face = controller.inject(empty as unknown as Parameters<typeof controller.inject>[0], empty, () => '')
+  const catalog = ctx.desktopExternalPluginCatalog
+  const onChange = vi.fn()
+  const unsubscribe = catalog?.subscribe?.(onChange)
+  const active = { id: target, name: 'Bundled model', version: '1.0.0', description: 'Fixture',
+    kind: 'bundled', enabled: true, installed: true, state: 'active' }
+  const stopped = { ...active, enabled: false, state: 'disabled' }
+  const removed = { ...stopped, installed: false, state: 'uninstalled' }
+  const row = () => controller.getSnapshot().packages.find(pkg => pkg.name === target)
+  try {
+    fetchHost.mockResolvedValueOnce(Response.json({ items: [active] }))
+    await controller.load()
+    expect(row()).toMatchObject({ installed: true, enabled: true, removable: true, availability: 'installation' })
+    fetchHost.mockResolvedValueOnce(Response.json(stopped)).mockResolvedValueOnce(Response.json({ items: [stopped] }))
+    face.setEnabled(target, false)
+    await vi.waitFor(() => expect(row()).toMatchObject({ installed: true, enabled: false }))
+
+    fetchHost.mockResolvedValueOnce(Response.json(removed)).mockResolvedValueOnce(Response.json({ items: [removed] }))
+    face.uninstall(target)
+    expect(controller.getSnapshot().confirm).toMatchObject({ action: 'uninstall', packageName: target })
+    face.confirm()
+    await vi.waitFor(() => expect(row()).toMatchObject({ installed: false, enabled: false, removable: false, availability: 'missing' }))
+
+    fetchHost.mockResolvedValueOnce(Response.json(active)).mockResolvedValueOnce(Response.json({ items: [active] }))
+    face.setEnabled(target, true)
+    await vi.waitFor(() => expect(row()).toMatchObject({ installed: true, enabled: true, removable: true }))
+    expect(onChange).toHaveBeenCalledTimes(3)
+    const [off, remove, restore] = [fetchHost.mock.calls[1], fetchHost.mock.calls[3], fetchHost.mock.calls[5]]
+    expect(off?.[0]).toBe(origin + '/api/v1/plugins/toggle')
+    expect(remove?.[0]).toBe(origin + '/api/v1/plugins/bundled/' + target)
+    expect(remove?.[1]?.method).toBe('DELETE')
+    expect(restore?.[0]).toBe(origin + '/api/v1/plugins/toggle')
+    for (const request of [off, remove, restore]) {
+      expect(new Headers(request?.[1]?.headers).get('authorization')).toBe('Bearer ' + token)
+    }
+  } finally {
+    unsubscribe?.()
+    controller.dispose()
+    await ctx.fiber.dispose()
+    vi.unstubAllGlobals()
+  }
+})

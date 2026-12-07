@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { AmeMemoryStore } from '@tzs/ame-memory'
+import { V03_ERROR_CODES } from '@tzs/contracts'
 import { credentialRef } from '@tzs/credentials'
 import { ElectronSafeStorageBackend, UnavailableSealBackend } from '@tzs/credentials-os-seal'
 import { MockDesktopUiaDriver } from '@tzs/desktop-cua'
@@ -85,6 +86,43 @@ it('persists BYOK routing, keeps disabled failover on the selected channel, and 
   const restarted = await startDesktopLlmRuntime(options)
   dispose.push(() => restarted.dispose())
   expect(restarted.byok.settings()).toEqual({ autoFailoverEnabled: true, failoverChain })
+})
+
+it('does not start a failover request through a provider removed mid-turn', async () => {
+  const started = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const primary = adapter('primary-live', async function* () {
+    started.resolve()
+    await release.promise
+    yield { type: 'error', error: ProviderError.normalize(undefined, 'RATE_LIMIT') }
+  })
+  const fallback = vi.fn(async function* (request: LlmRequest) {
+    yield { type: 'text-delta' as const, text: request.model }
+    yield { type: 'finish' as const, finishReason: 'stop' as const }
+  })
+  const runtime = await startDesktopLlmRuntime({
+    stateDir: root, byokAdapters: [primary],
+    sealer: new UnavailableSealBackend(), onSealWarning: vi.fn(),
+  })
+  dispose.push(() => runtime.dispose())
+  const remove = runtime.byok.register(adapter('removed-fallback', fallback))
+  await runtime.byok.configure({
+    autoFailoverEnabled: true,
+    failoverChain: [
+      { provider: primary.id, modelId: 'fake' },
+      { provider: 'removed-fallback', modelId: 'fake' },
+    ],
+  })
+  const routed = runtime.llm.getProvider(primary.id)
+  if (routed?.stream === undefined) throw new Error('Missing BYOK provider')
+  const attempts = collect(routed.stream({ model: 'fake', messages: [] }))
+  const assertion = expect(attempts).rejects.toMatchObject({ code: V03_ERROR_CODES.E20 })
+  await started.promise
+  remove()
+  release.resolve()
+  await assertion
+  expect(fallback).not.toHaveBeenCalled()
+  expect(runtime.llm.getProvider('removed-fallback')).toBeUndefined()
 })
 
 it('uses strict OS sealing for the managed credential provider and observes unavailable fallback', async () => {

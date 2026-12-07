@@ -19,6 +19,9 @@
 
 import type {} from '@tzs/client-ui-slots'
 import type { ProviderDirectoryEntry } from './store.ts'
+import type { SettingsNamespaceView } from '@tzs/api-remotes/client'
+import type { ModelsOperations } from './operations.ts'
+import type { ModelsKey } from './locales.ts'
 
 declare module '@tzs/client-ui-slots' {
   interface SlotMap {
@@ -31,6 +34,8 @@ declare module '@tzs/client-ui-slots' {
      * area renders nothing.
      */
     'settings.models.provider-card': { kind: 'keyed'; scope: 'root'; owner: ProviderCardExtrasOwnerProps }
+    /** Plugin configuration, keyed by the plugin-owned settings namespace. */
+    'settings.models.plugin-config': { kind: 'keyed'; scope: 'root'; owner: ModelPluginCardOwnerProps }
     /** Optional account login choice before the credential editor. */
     'settings.models.sign-in': { kind: 'single'; scope: 'root'; owner: { complete: () => void; useApiKey: () => void } }
     /**
@@ -55,4 +60,13 @@ export interface ProviderCardExtrasOwnerProps {
 export interface ModelsFooterOwnerProps {
   /** Marker field: footer owner props are intentionally empty. */
   children?: never
+}
+
+/** Data and actions for a card contributed by a model-provider plugin. */
+export interface ModelPluginCardOwnerProps {
+  readonly namespace: SettingsNamespaceView
+  readonly operations: ModelsOperations
+  readonly reload: () => Promise<void>
+  readonly writable: boolean
+  readonly t: (key: ModelsKey) => string
 }

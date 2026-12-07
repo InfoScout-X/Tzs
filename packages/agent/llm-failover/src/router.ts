@@ -26,6 +26,8 @@ export interface ByokFailoverOptions {
   readonly chain: FailoverChain
   readonly autoFailoverEnabled?: boolean
   readonly now?: () => number
+  /** Route ownership can change while an earlier attempt is awaiting the provider. */
+  readonly isActive?: (adapter: ByokProviderAdapter) => boolean
 }
 
 export interface FailoverStreamOptions {
@@ -90,10 +92,12 @@ export class ByokFailoverRouter {
   autoFailoverEnabled: boolean
   readonly #chain: readonly Candidate[]
   readonly #now: () => number
+  readonly #isActive: (adapter: ByokProviderAdapter) => boolean
 
   constructor(options: ByokFailoverOptions) {
     this.autoFailoverEnabled = options.autoFailoverEnabled ?? false
     this.#now = options.now ?? Date.now
+    this.#isActive = options.isActive ?? (() => true)
     const chain: Candidate[] = []
     for (const { adapter, modelId } of options.chain) {
       const route = Object.freeze({ providerId: adapter.id, modelId })
@@ -118,6 +122,7 @@ export class ByokFailoverRouter {
   }
 
   private available(candidate: Candidate): boolean {
+    if (!this.#isActive(candidate.adapter)) return false
     return candidate.health.status === 'healthy'
       || (candidate.health.status === 'cooldown' && !candidate.probing
         && Date.parse(candidate.health.cooldownUntil ?? '') <= this.#now())
@@ -125,7 +130,8 @@ export class ByokFailoverRouter {
 
   private manualCandidates(candidate: Candidate, requirements: ProviderCapabilityRequirements): readonly ProviderRoute[] {
     return this.#chain
-      .filter(other => other !== candidate && other.health.status === 'healthy' && compatible(other, requirements))
+      .filter(other => other !== candidate && this.#isActive(other.adapter)
+        && other.health.status === 'healthy' && compatible(other, requirements))
       .map(other => other.route)
   }
 

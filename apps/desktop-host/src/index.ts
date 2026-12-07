@@ -62,6 +62,8 @@ import {
   type BackgroundResourcePort,
 } from '@tzs/worker-runtime'
 import { startDesktopLlmRuntime, type DesktopLlmRuntime } from './llm-runtime.ts'
+import { officialModelSettings } from './official-model-plugins.ts'
+import { createModelPluginSettings } from './model-plugin-settings.ts'
 import { ContextRuntime } from './context-runtime.ts'
 import {
   DirectChatService,
@@ -454,6 +456,7 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
   let llmRuntime: DesktopLlmRuntime | undefined
   let contextRuntime: ContextRuntime | undefined
   let pluginHost: DesktopPluginHost | undefined
+  let activeWorkbench: ReturnType<typeof createDesktopWorkbench> | undefined
   let autoloop: Awaited<ReturnType<typeof createAutoloopSettings>> | undefined
   let cua: CuaRuntime | undefined
   let llmStartupError: string | undefined
@@ -485,7 +488,8 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
         } finally {
           contextRuntime?.close()
           try {
-            await pluginHost?.dispose()
+            try { await pluginHost?.dispose() }
+            finally { activeWorkbench?.closePluginLifecycle() }
           } finally {
             try {
               await llmRuntime?.dispose()
@@ -509,9 +513,11 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
     const memoryPath = join(args.memoryDir, 'ame.sqlite')
     memory = new AmeMemoryStore(memoryPath)
     runStore = new AgentRunStore(join(args.stateDir, 'agent-runs.sqlite'))
+    const modelSettings = createModelPluginSettings(args.stateDir)
     try {
       llmRuntime = await startDesktopLlmRuntime({
         stateDir: args.stateDir, spillDir: args.spillDir, runStore,
+        readModelPluginSettings: modelSettings.read,
         ...(wiring.sealer === undefined ? {} : { sealer: wiring.sealer }),
         ...(args.sealPolicyMode === undefined ? {} : { sealPolicyMode: args.sealPolicyMode }),
       })
@@ -528,6 +534,7 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
     const activeMemory = memory
     const activeRunStore = runStore
     const activeLlm = llmRuntime
+    if (activeLlm !== undefined) modelSettings.watchCredentials(activeLlm.ctx, activeLlm.modelPlugins.reconfigure)
     contextRuntime = new ContextRuntime({ stateDir: args.stateDir, spillDir: args.spillDir })
     const activeContextRuntime = contextRuntime
     const noOpBackgroundPort: BackgroundResourcePort = {
@@ -758,6 +765,9 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
       args.stateDir,
       activeLlm?.llm,
       activeLlm?.ctx.credentials,
+      activeLlm === undefined ? undefined : {
+        mount: ctx => modelSettings.mount(ctx, officialModelSettings, activeLlm.modelPlugins.reconfigure),
+      },
     )
     pluginHost = activePluginHost
 
@@ -817,8 +827,11 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
       stateDir: args.stateDir,
       runStore: activeRunStore,
       pluginHost: activePluginHost,
+      ...(activeLlm === undefined ? {} : { modelPlugins: activeLlm.modelPlugins }),
       repoRoot: projectSkillRoot,
     })
+
+    activeWorkbench = workbench
 
     const webFallback =
       args.webDistDir === undefined

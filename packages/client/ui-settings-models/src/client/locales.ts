@@ -1,13 +1,21 @@
 /** Copy dictionaries for the Models settings section. */
 
 /** English strings (the key-set source of truth for this pair). */
+const pluginCopy = {
+  pluginProbeError: 'Could not fetch the provider model list.',
+  pluginSaveError: 'Could not save the provider configuration. Refresh and try again.',
+  pluginCredentialError: 'Settings saved, but the API key could not be sealed. Try saving the key again.',
+  pluginEndpointIdInvalid: 'Enter a unique endpoint ID using lowercase letters, numbers and hyphens.',
+}
+
 export const en = {
+  ...pluginCopy,
   nav: 'Models',
   deepSeekAccount: 'DeepSeek Account',
   title: 'Models',
-  intro: 'Enter your API keys to use models from the following providers.',
-  runtimeIntro: 'Available providers registered by the host or its plugins.',
-  runtimeProvider: 'Managed by host',
+  intro: 'Configure the models and connections from enabled provider plugins.',
+  noEnabledProviders: 'No model-provider plugins are enabled. Enable one in Plugins to use its models.',
+  openPluginManager: 'Open Plugins',
   edit: 'Edit',
   editProvider: 'Edit {provider}',
   remove: 'Delete',
@@ -184,12 +192,16 @@ export type ModelsKey = keyof typeof en
 
 /** Chinese strings (same keys as {@link en}). */
 export const zh: { [Key in keyof typeof en]: string } = {
+  pluginProbeError: '无法获取供应商的模型列表。',
+  pluginSaveError: '无法保存供应商配置。请刷新后重试。',
+  pluginCredentialError: '配置已保存，但 API 密钥未能封存。请重新保存密钥。',
+  pluginEndpointIdInvalid: '请使用小写字母、数字和连字符填写唯一的端点 ID。',
   nav: '模型',
   deepSeekAccount: 'DeepSeek 账号',
   title: '模型',
-  intro: '填入各提供商的 API 密钥即可使用其模型。',
-  runtimeIntro: '以下提供商由主机或插件启用，可在会话中选择。',
-  runtimeProvider: '由主机管理',
+  intro: '配置已启用模型供应商插件的连接与模型。',
+  noEnabledProviders: '未启用任何模型供应商插件。请在插件管理中启用插件后使用模型。',
+  openPluginManager: '打开插件管理',
   edit: '编辑',
   editProvider: '编辑 {provider}',
   remove: '删除',
@@ -363,12 +375,13 @@ export const zh: { [Key in keyof typeof en]: string } = {
 
 /** Japanese copy, checked against the English keys. */
 export const ja = {
+  ...pluginCopy,
   'nav': 'モデル',
   'deepSeekAccount': 'DeepSeekアカウント',
   'title': 'モデル',
   'intro': '以下のプロバイダーのモデルを使用するには、APIキーを入力してください。',
-  runtimeIntro: 'ホストまたはプラグインに登録されているプロバイダーです。',
-  runtimeProvider: 'ホストで管理',
+  noEnabledProviders: 'モデル提供プラグインが有効になっていません。モデルを使うにはプラグインを有効にしてください。',
+  openPluginManager: 'プラグインを開く',
   'edit': '編集',
   'editProvider': '{provider}を編集',
   'remove': '削除',
@@ -542,12 +555,13 @@ export const ja = {
 
 /** Spanish dictionary, checked against the English keys. */
 export const es = {
+  ...pluginCopy,
   nav: 'Modelos',
   deepSeekAccount: 'Cuenta DeepSeek',
   title: 'Modelos',
   intro: 'Ingrese sus claves API para usar modelos de los siguientes proveedores.',
-  runtimeIntro: 'Proveedores registrados por el host o sus complementos.',
-  runtimeProvider: 'Gestionado por el host',
+  noEnabledProviders: 'No hay plugins de proveedores habilitados. Activa uno para usar sus modelos.',
+  openPluginManager: 'Abrir plugins',
   edit: 'Editar',
   editProvider: 'Editar {provider}',
   remove: 'Eliminar',
@@ -721,12 +735,13 @@ export const es = {
 
 /** French dictionary, checked against the English keys. */
 export const fr = {
+  ...pluginCopy,
   nav: 'Modèles',
   deepSeekAccount: 'Compte DeepSeek',
   title: 'Modèles',
   intro: 'Entrez vos clés API pour utiliser les modèles des fournisseurs suivants.',
-  runtimeIntro: 'Fournisseurs enregistrés par l’hôte ou ses extensions.',
-  runtimeProvider: 'Géré par l’hôte',
+  noEnabledProviders: 'Aucun plugin fournisseur de modèles n’est activé. Activez-en un pour utiliser ses modèles.',
+  openPluginManager: 'Ouvrir les plugins',
   edit: 'Modifier',
   editProvider: 'Modifier {provider}',
   remove: 'Supprimer',
@@ -900,12 +915,13 @@ export const fr = {
 
 /** German dictionary, checked against the English keys. */
 export const de = {
+  ...pluginCopy,
   nav: 'Modelle',
   deepSeekAccount: 'DeepSeek-Konto',
   title: 'Modelle',
   intro: 'Geben Sie Ihre API-Schlüssel ein, um Modelle der folgenden Anbieter zu verwenden.',
-  runtimeIntro: 'Vom Host oder seinen Plugins registrierte Anbieter.',
-  runtimeProvider: 'Vom Host verwaltet',
+  noEnabledProviders: 'Keine Modellanbieter-Plugins aktiviert. Aktiviere ein Plugin, um dessen Modelle zu nutzen.',
+  openPluginManager: 'Plugins öffnen',
   edit: 'Bearbeiten',
   editProvider: 'Bearbeiten Sie {provider}',
   remove: 'Löschen',
@@ -1079,12 +1095,13 @@ export const de = {
 
 /** Russian dictionary, checked against the English keys. */
 export const ru = {
+  ...pluginCopy,
   nav: 'Модели',
   deepSeekAccount: 'DeepSeek Аккаунт',
   title: 'Модели',
   intro: 'Введите ключи API, чтобы использовать модели следующих поставщиков.',
-  runtimeIntro: 'Поставщики, зарегистрированные хостом или его расширениями.',
-  runtimeProvider: 'Управляется хостом',
+  noEnabledProviders: 'Нет включённых плагинов поставщиков моделей. Включите плагин, чтобы использовать его модели.',
+  openPluginManager: 'Открыть плагины',
   edit: 'Редактировать',
   editProvider: 'Редактировать {provider}',
   remove: 'Удалить',
@@ -1258,12 +1275,13 @@ export const ru = {
 
 /** Portuguese dictionary, checked against the English keys. */
 export const pt = {
+  ...pluginCopy,
   nav: 'Modelos',
   deepSeekAccount: 'DeepSeek Conta',
   title: 'Modelos',
   intro: 'Insira suas chaves API para usar modelos dos seguintes fornecedores.',
-  runtimeIntro: 'Provedores registrados pelo host ou por seus complementos.',
-  runtimeProvider: 'Gerenciado pelo host',
+  noEnabledProviders: 'Nenhum plugin de fornecedor de modelos está ativado. Ative um para usar os seus modelos.',
+  openPluginManager: 'Abrir plugins',
   edit: 'Editar',
   editProvider: 'Editar {provider}',
   remove: 'Excluir',

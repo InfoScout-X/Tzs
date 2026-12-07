@@ -1,0 +1,8 @@
+{
+  "name": "@tzs/llm-our-free-model",
+  "version": "0.0.0",
+  "description": "Our Free Model and Channel-Pack model provider.",
+  "author": {
+    "name": "Tzs"
+  }
+}

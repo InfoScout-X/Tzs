@@ -248,8 +248,10 @@ export interface PluginSummaryView {
   readonly name: string
   readonly version: string
   readonly description: string
-  readonly kind: 'builtin' | 'external'
+  readonly kind: 'builtin' | 'bundled' | 'external'
   readonly enabled: boolean
+  readonly installed?: boolean
+  readonly settingsNamespace?: string
   readonly hasClientUi: boolean
   readonly clientUrl?: string
   readonly sourcePath?: string
@@ -387,6 +389,7 @@ export interface SkillCatalogQueryView {
 export interface WorkbenchManagementPort {
   listPlugins(): Promise<readonly PluginSummaryView[]> | readonly PluginSummaryView[]
   togglePlugin(id: string, enabled: boolean): Promise<PluginSummaryView> | PluginSummaryView
+  removeBundledPlugin?(id: string): Promise<PluginSummaryView> | PluginSummaryView
   registerLocalPlugin?(dirPath: string): Promise<PluginSummaryView> | PluginSummaryView
   reportClientPluginStatus?(
     id: string,
@@ -1334,6 +1337,9 @@ export class Api {
         if (third !== undefined && fourth === undefined && call.method === 'DELETE') {
           return this.removeBundle(call, safeDecodeSegment(third, 'name'))
         }
+      }
+      if (second === 'bundled' && third !== undefined && fourth === undefined && call.method === 'DELETE') {
+        return this.removeBundledPlugin(call, safeDecodeSegment(third, 'id'))
       }
       if (second === 'toggle' && third === undefined && call.method === 'POST') {
         return this.togglePlugin(call)
@@ -2450,6 +2456,14 @@ export class Api {
     }
     const updated = await this.deps.workbench.togglePlugin(id, enabled)
     return { status: 200, body: updated }
+  }
+
+  /** Remove the current profile's activation of an installation-owned optional plugin. */
+  private async removeBundledPlugin(call: Call, id: string): Promise<Reply> {
+    requirePrincipal(call, HUMAN_PRINCIPALS)
+    const workbench = this.deps.workbench
+    if (workbench?.removeBundledPlugin === undefined) throw new ApiError('not-found')
+    return { status: 200, body: await workbench.removeBundledPlugin(id) }
   }
 
   /** `POST /plugins/register-local`. */

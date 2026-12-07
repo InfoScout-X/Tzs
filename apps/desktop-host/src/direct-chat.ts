@@ -1690,9 +1690,8 @@ export class DirectChatService {
     llm: CodingAgentLlmPort, provider: string, modelId: string,
   ): Promise<ReturnType<typeof resolvePreferredModel>> {
     const binding = { provider, modelId }
-    if (provider !== 'ollama' && provider !== 'lm-studio') return resolvePreferredModel(llm, binding)
     const exact = resolveExactModel(llm, binding)
-    if (exact !== undefined) return exact
+    if (exact !== undefined || (provider !== 'ollama' && provider !== 'lm-studio')) return exact
     // Local adapter model lists start empty on Host restart. Discover only the
     // bound local provider, and do not silently turn a local session into a cloud session.
     await this.options.byok?.probe?.(provider).catch(() => undefined)
@@ -1717,8 +1716,8 @@ export class DirectChatService {
     const llm = this.options.llm
     const selected = llm === undefined ? undefined : await this.resolveBoundModel(llm, provider, modelId)
     scopedSignal.throwIfAborted()
-    if (llm !== undefined && selected === undefined && (provider === 'ollama' || provider === 'lm-studio')) {
-      throw new RemoteError('session/model-unavailable', 'The bound local model is unavailable', { provider, model: modelId })
+    if (llm !== undefined && selected === undefined) {
+      throw new RemoteError('session/model-unavailable', 'The bound model is unavailable. Select an enabled model provider.', { provider, model: modelId })
     }
     const agent = await this.resolveOwnedRpcAgent(scope)
     scopedSignal.throwIfAborted()
@@ -1891,7 +1890,7 @@ export class DirectChatService {
   async rpcModelCatalog(): Promise<ModelCatalog> {
     const source = this.options.llm
     const saved = this.options.runStore.getDefaultLlmConfig()
-    const preferred = source === undefined ? undefined : resolvePreferredModel(source, saved)
+    const preferred = source === undefined || saved !== undefined ? undefined : resolvePreferredModel(source)
     const defaults = {
       provider: preferred?.provider ?? saved?.provider ?? 'workbuddy',
       model: preferred?.model.id ?? saved?.modelId ?? 'hy4-preview',
@@ -2260,17 +2259,10 @@ export class DirectChatService {
     this.assertRunning()
     this.assertCurrentWorkspace(workspaceId, canonicalRoot)
     const defaultConfig = this.options.runStore.getDefaultLlmConfig()
-    const resolvedSelection =
-      this.options.llm === undefined
-        ? undefined
-        : resolvePreferredModel(
-            this.options.llm,
-            input.provider !== undefined && input.modelId !== undefined
-              ? { provider: input.provider, modelId: input.modelId }
-              : defaultConfig !== undefined
-                ? { provider: defaultConfig.provider, modelId: defaultConfig.modelId }
-                : undefined,
-          )
+    // Choose a preferred route only on first use, never in place of a saved or
+    // explicit model whose plugin is currently absent.
+    const resolvedSelection = this.options.llm === undefined || input.provider !== undefined || defaultConfig !== undefined
+      ? undefined : resolvePreferredModel(this.options.llm)
 
     const provider = input.provider ?? resolvedSelection?.provider ?? defaultConfig?.provider ?? 'workbuddy'
     const modelId = input.modelId ?? resolvedSelection?.model.id ?? defaultConfig?.modelId ?? 'hy4-preview'
@@ -3275,7 +3267,7 @@ export class DirectChatService {
       const selection = await this.resolveBoundModel(this.options.llm, rec.provider, rec.modelId)
       abortController.signal.throwIfAborted()
       if (selection === undefined) {
-        throw new Error(`No LLM model registered for ${rec.provider}::${rec.modelId}`)
+        throw new ApiError('MODEL_ROUTE_INVALID', 'The bound model is unavailable. Select an enabled model provider.')
       }
       this.ensureProviderRegistered(runtimeCtx, selection.provider)
 
