@@ -470,7 +470,7 @@ function MetricsPanel({ client, locale }: AutomationsViewProps): React.ReactElem
         <div style={{ fontSize: 22, fontWeight: 600 }}>{snapshot.queueDepth}</div>
       </div>
       <div className="tzs-settings-card">
-        <div style={{ fontSize: 12.5, color: 'var(--dsw-alias-label-tertiary)' }}>{panelLabel('effects', locale)}</div>
+        <div style={{ fontSize: 12.5, color: 'var(--dsw-alias-label-tertiary)' }}>{panelLabel('effectsLabel', locale)}</div>
         <div style={{ fontSize: 14, fontWeight: 500 }}>
           {`${panelLabel('effectPending', locale)} ${snapshot.effects.pending} / ${panelLabel('effectRunning', locale)} ${snapshot.effects.running} / ${panelLabel('effectFailed', locale)} ${snapshot.effects.failed}`}
         </div>
@@ -520,7 +520,7 @@ function WatchdogPanel({ client, locale }: AutomationsViewProps): React.ReactEle
 
   return (
     <div className="tzs-settings-card" data-panel="watchdog">
-      <div style={{ fontWeight: 600, fontSize: 14 }}>{panelLabel('watchdogHeading', locale)}</div>
+      <div style={{ fontWeight: 600, fontSize: 14 }}>{panelLabel('navFindings', locale)}</div>
       {error !== null && (
         <div role="alert" data-panel-error="watchdog" style={{ fontSize: 13, color: 'var(--dsw-alias-state-error-primary)' }}>{error}</div>
       )}

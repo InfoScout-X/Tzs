@@ -108,6 +108,18 @@ function fakeClient(options: FakeOptions = {}): TzsHostClient {
 }
 
 describe('Automations view panels', () => {
+  it.each([
+    ['zh-Hans', '后台任务', '等待 1 / 运行中 0 / 失败 0', '巡检发现'],
+    ['en', 'Background work', 'Pending 1 / Running 0 / Failed 0', 'Findings'],
+  ] as const)('localises installed-view counters and findings (%s)', async (locale, work, counts, heading) => {
+    await act(async () => root.render(<AutomationsView client={fakeClient()} locale={locale} />))
+    await settle()
+
+    expect(element.textContent).toContain(work)
+    expect(element.textContent).toContain(counts)
+    expect(element.querySelector('[data-panel="watchdog"]')?.textContent).toContain(heading)
+    expect(element.textContent).not.toMatch(/watchdogHeading|effectPending|effectRunning|effectFailed/u)
+  })
   it('reports a missing schedule API inside its own panel and still renders watchdog findings', async () => {
     const client = fakeClient({
       schedules: () => { throw new HostHttpError(503, { error: { code: 'RPC_METHOD_MISSING', message: 'no handler' } }, 'missing') },
