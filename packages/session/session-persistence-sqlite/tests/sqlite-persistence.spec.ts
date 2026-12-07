@@ -1,5 +1,6 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@tzs/cordis'
@@ -129,6 +130,18 @@ describe('bounded SQLite paging view', () => {
         await writer.append(events)
         await writer.flush()
       }
+      {
+        using db = new DatabaseSync(join(root, '.segments', 'sessions.sqlite'), { readOnly: true })
+        const frames = db.prepare('SELECT start_seq, end_seq, length(payload) AS bytes FROM frames ORDER BY start_seq').all()
+        expect(frames).toHaveLength(compression === 'zstd' ? 1 : 3)
+        let next = 0
+        for (const frame of frames) {
+          expect(frame['start_seq']).toBe(next)
+          next = Number(frame['end_seq'])
+          if (compression === 'none') expect(Number(frame['bytes'])).toBeLessThanOrEqual(8 * 1024 * 1024)
+        }
+        expect(next).toBe(count)
+      }
       await using reader = await ctx.sessionPersistence.open(id, 'read')
       expect(reader.readProjected).toBeTypeOf('function')
       if (reader.readProjected === undefined) throw new Error('SQLite view missing')
@@ -149,7 +162,7 @@ describe('bounded SQLite paging view', () => {
           data: { content: [{ text: (String(offset) + ':content-xxxxxx').slice(0, 16) }], source: { kind: 'user' } },
         }])
       }
-      expect((await reader.read(0, 1)).events).toEqual(events.slice(0, 1))
+      expect((await reader.read()).events).toEqual(events)
       expect((await reader.readProjected(count, 1, projection)).events).toHaveLength(0)
       const limited = { ...projection, maxLineBytes: 128 }
       await expect(reader.readProjected(0, 1, limited)).rejects.toMatchObject({ cause: { message: 'test-line-limit' } })

@@ -74,6 +74,8 @@ const VIEW_CACHE_LIMIT = 8 * MiB
 // native SQLite reconstruction of the same BLOB: one owned snapshot is detached.
 const VIEW_FULL_FRAME_LIMIT = 20 * MiB
 const VIEW_SLICE = 4 * MiB
+// Cap fresh raw batches by bytes as well as event count; existing frames are immutable.
+const RAW_BATCH_FRAME_TARGET = 8 * MiB
 const TRACE_METADATA_SQL = `SELECT t.trace_uuid, header, tail_segment_uuid, inherited_count, base_seq,
   base_seq + COALESCE((SELECT end_seq FROM frames WHERE segment_uuid = s.segment_uuid ORDER BY start_seq DESC LIMIT 1), 0) AS event_count
   FROM traces t LEFT JOIN segments s ON s.segment_uuid = t.tail_segment_uuid`
@@ -438,10 +440,23 @@ export class SqliteStore {
   /** Serialize and compress a batch before its transaction: one frame per chunk, yielding between chunks of a long batch. */
   private async encodeBatch(batch: readonly SessionEvent[]): Promise<EncodedFrame[]> {
     const frames: EncodedFrame[] = []
-    for (let start = 0; start < batch.length; start += this.frameEvents) {
-      if (start > 0) await setImmediate()
-      frames.push(encodeFrame(batch.slice(start, start + this.frameEvents).map(event => JSON.stringify(event)), this.compression))
+    let lines: string[] = []
+    let payloadBytes = 0
+    for (const event of batch) {
+      const line = JSON.stringify(event)
+      const bytes = this.compression === 'none' ? Buffer.byteLength(line) : 0
+      if (lines.length !== 0 &&
+        (lines.length === this.frameEvents || (this.compression === 'none' && payloadBytes + 1 + bytes > RAW_BATCH_FRAME_TARGET))) {
+        frames.push(encodeFrame(lines, this.compression))
+        lines = []
+        payloadBytes = 0
+        await setImmediate()
+      }
+      // One larger valid event is stored whole, never clipped or split.
+      payloadBytes += bytes + Number(lines.length !== 0)
+      lines.push(line)
     }
+    if (lines.length !== 0) frames.push(encodeFrame(lines, this.compression))
     return frames
   }
 
