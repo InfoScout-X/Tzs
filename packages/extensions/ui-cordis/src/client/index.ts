@@ -13,7 +13,6 @@ import { CordisActionRow } from './CordisActionRow.tsx'
 import { CordisDefineRow } from './CordisDefineRow.tsx'
 import { CordisRunRow } from './CordisRunRow.tsx'
 import { CordisPanel } from './CordisPanel.tsx'
-import { CordisUnavailableEntry } from './CordisUnavailableEntry.tsx'
 import { CordisInventoryUnavailable, createCordisInventory } from './inventory.ts'
 import { CordisRunCardRegistry } from './run-card-index.ts'
 import type { CordisDynamicPort } from './dynamic-port.ts'
@@ -65,13 +64,9 @@ export async function apply(ctx: ClientContext): Promise<void> {
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'ui-cordis: dictionaries')
   const refresh = ctx.remote.$capabilitiesRefresh
   const report = refresh === undefined ? ctx.remote.$capabilities : await refresh.call(ctx.remote)
-  if (declaresCapabilityUnavailable(report, CORDIS_CAPABILITY_ENDPOINTS)) {
-    // No inventory, no runner subscription, no read: one disabled badge explains the absence.
-    ctx.effect(() => ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
-      name: 'sidebar.footer.action', id: 'cordis-panel', locale: NS,
-    }, CordisUnavailableEntry)), 'ui-cordis: disabled entry')
-    return
-  }
+  // System & Diagnostics explains unavailable capabilities from the same report.
+  // Never mount a disabled launcher or read the runner on this path.
+  if (declaresCapabilityUnavailable(report, CORDIS_CAPABILITY_ENDPOINTS)) return
   ctx.inject(['remote.dynamicCordisRunner', 'dynamicCordisRunner'], (scope: ClientContext) => {
     mountSurfaces(scope)
   })

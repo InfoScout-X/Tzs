@@ -24,6 +24,24 @@ it('writes only sterile monotonic events and stops at an explicit overflow marke
   } finally { await rm(dir, { recursive: true, force: true }) }
 })
 
+it('records the Settings Esc sequence with monotonic timestamps and no payload', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'tzs-cua-trace-'))
+  try {
+    const trace = createCuaTrace(dir, 'shell')!
+    const sequence = ['armed', 'esc-callback', 'kill-request', 'kill-ack', 'disarmed'] as const
+    for (const event of sequence) trace(event)
+    const capture = () => readFile(join(dir, 'shell.jsonl'), 'utf8').catch(() => '')
+    await expect.poll(capture).toContain('\"event\":\"disarmed\"')
+    const entries = (await capture()).trimEnd().split('\n').map(line => JSON.parse(line) as {
+      event: string; monotonicNs: string
+    })
+    expect(entries.map(entry => entry.event)).toEqual(sequence)
+    expect(entries.every((entry, index) => index === 0
+      || BigInt(entry.monotonicNs) >= BigInt(entries[index - 1]!.monotonicNs))).toBe(true)
+    expect(Object.keys(entries[0]!).sort()).toEqual(['event', 'monotonicNs', 'role', 'sequence', 'utcMs', 'version'])
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
 it('does not overwrite an existing trace path', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'tzs-cua-trace-'))
   try {

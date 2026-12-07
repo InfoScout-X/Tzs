@@ -2,12 +2,14 @@
 // @vitest-environment jsdom
 import { act, createElement, type ComponentType } from 'react'
 import { createRoot } from 'react-dom/client'
+import { renderToStaticMarkup } from 'react-dom/server'
 import type { Context } from '@tzs/cordis'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { CuaSettings } from '../src/views/CuaSettings.tsx'
 import { FeishuAutoloopSettings } from '../src/views/FeishuAutoloopSettings.tsx'
 import { TzsHostClient } from '../src/api/host-client.ts'
 import { mountDesktopSettingsSeats } from '../src/plugins/desktop-settings-seats.tsx'
+import { mountWave2Seats } from '../src/plugins/wave2-seats.tsx'
 
 const connection = { origin: 'http://127.0.0.1:46000', token: 'local-admin-fixture' }
 beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true) })
@@ -88,4 +90,29 @@ it('renders CUA as off; delegates arm and emergency stop only to the Shell bridg
     expect(kill).toHaveBeenCalledOnce()
     expect(fetchMock).not.toHaveBeenCalled()
   } finally { await act(async () => { root.unmount() }) }
+})
+
+it('moves the kernel memory inspector into settings, with no footer launcher', () => {
+  const registered = new Map<string, { name: string; label?: () => string; view: ComponentType }>()
+  mountWave2Seats({
+    effect: () => {},
+    slots: {
+      inject: (_name: string, register: () => void) => register(),
+      register(spec: { id: string; name: string; label?: () => string }, view: ComponentType) {
+        registered.set(spec.id, { ...spec, view })
+      },
+    },
+  } as unknown as Context, connection)
+  expect([...registered.values()].some(seat => seat.name === 'sidebar.footer.action')).toBe(false)
+  const memory = registered.get('tzs.wave2.memory')!
+  const previousLang = document.documentElement.lang
+  try {
+    expect(memory.name).toBe('settings.section')
+    document.documentElement.lang = 'en'
+    expect(memory.label?.()).toBe('Memory')
+    expect(renderToStaticMarkup(createElement(memory.view))).toContain('aria-label="Memory inspector"')
+    document.documentElement.lang = 'zh-Hans'
+    expect(memory.label?.()).toBe('记忆')
+    expect(renderToStaticMarkup(createElement(memory.view))).toContain('aria-label="记忆检查器"')
+  } finally { document.documentElement.lang = previousLang }
 })

@@ -89,6 +89,10 @@ export class AgentDesktopCliDriver implements DesktopUiaDriver {
     this.#available = true
   }
 
+  listWindows(signal: AbortSignal): Promise<readonly DesktopWindow[]> {
+    return this.#guard.listWindows?.(signal) ?? Promise.reject(new DesktopCuaError('driver-unavailable'))
+  }
+
   async observe(target: DesktopCuaTarget, signal: AbortSignal, point?: Point): Promise<DesktopObservation> {
     if (!this.#available) await this.probe(signal)
     return this.#guard.observe(target, signal, point)

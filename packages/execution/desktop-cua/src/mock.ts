@@ -64,6 +64,12 @@ export class MockDesktopUiaDriver implements DesktopUiaDriver {
     this.actionDelayMs = options.actionDelayMs ?? 0
   }
 
+  listWindows(signal: AbortSignal): Promise<readonly DesktopWindow[]> {
+    if (signal.aborted) return Promise.reject(new DesktopCuaError('killed'))
+    if (this.secureDesktop) return Promise.reject(new DesktopCuaError('secure-desktop'))
+    return Promise.resolve(this.windows.map(({ window }) => window))
+  }
+
   async observe(target: DesktopCuaTarget, signal: AbortSignal, point?: Point): Promise<DesktopObservation> {
     if (signal.aborted) throw new DesktopCuaError('killed')
     if (this.secureDesktop) throw new DesktopCuaError('secure-desktop')

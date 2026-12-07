@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { invalidParams, type DesktopCuaTarget } from '@tzs/contracts'
 import {
-  CUA_TRACE_DIR_ENV, createCuaTrace, DesktopCuaController, parseDesktopAllowlist, selectDesktopUiaDriver,
+  CUA_TRACE_DIR_ENV, createCuaTrace, DesktopCuaController, DesktopCuaError, parseDesktopAllowlist, selectDesktopUiaDriver,
   type DesktopAllowRule, type DesktopCuaCommand, type DesktopUiaDriver,
 } from '@tzs/desktop-cua'
 import type { ToolDefinition } from '@tzs/tools'
@@ -98,9 +98,9 @@ export async function startCua(
     tool(tainted, approve) {
       return {
         name: 'desktop_cua',
-        description: 'Inspect or act on an explicitly allowed desktop window.',
+        description: 'Use listAllowedWindows without a target to obtain authorized window handles; other actions require a specific allowed target.',
         parameters: {
-          type: 'object', required: ['target', 'action'], additionalProperties: false,
+          type: 'object', required: ['action'], additionalProperties: false,
           properties: {
             target: {
               type: 'object', required: ['windowHandle', 'processName', 'windowTitle'], additionalProperties: false,
@@ -109,7 +109,7 @@ export async function startCua(
             },
             action: {
               type: 'object', required: ['kind'], additionalProperties: false,
-              properties: { kind: { type: 'string', enum: ['inspect', 'screenshot', 'click', 'typeText', 'pressKey'] },
+              properties: { kind: { type: 'string', enum: ['listAllowedWindows', 'inspect', 'screenshot', 'click', 'typeText', 'pressKey'] },
                 text: { type: 'string' }, key: { type: 'string' }, ref: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' } },
             },
           },
@@ -117,6 +117,16 @@ export async function startCua(
         output: { schema: { type: 'object' }, render: (_args, output) => [{ type: 'text', text: JSON.stringify(output) }] },
         async execute(value, exec) {
           const args = field(value, 'arguments')
+          const actionFields = field(args['action'], 'action')
+          if (actionFields['kind'] === 'listAllowedWindows') {
+            if (Object.keys(args).length !== 1 || Object.keys(actionFields).length !== 1) {
+              return invalidParams('action', 'Window discovery does not accept a target or action arguments')
+            }
+            if (tainted()) throw new DesktopCuaError('target-denied')
+            const windows = await controller.listAllowedWindows(exec.signal)
+            if (tainted()) throw new DesktopCuaError('target-denied')
+            return { kind: 'listAllowedWindows', windows }
+          }
           const targetFields = field(args['target'], 'target')
           const automationId = targetFields['automationId']
           const target: DesktopCuaTarget = {
@@ -125,7 +135,7 @@ export async function startCua(
             windowTitle: text(targetFields['windowTitle'], 'windowTitle'),
             ...(automationId === undefined ? {} : { automationId: text(automationId, 'automationId') }),
           }
-          const action = command(field(args['action'], 'action'))
+          const action = command(actionFields)
           const isTainted = tainted()
           const guard = await controller.guard(target, action, { tainted: isTainted })
           const approvalToken = guard.decision === 'require-approval' && await approve({ target, action })

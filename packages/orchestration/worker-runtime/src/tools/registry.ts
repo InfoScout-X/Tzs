@@ -113,6 +113,40 @@ export class CodingToolExecutor {
   }
 
   /**
+   * Reject out-of-scope filesystem arguments before any approval can be requested.
+   * The actual tool still rechecks the path at execution time.
+   */
+  async preflightWorkspacePath(toolName: string, args: Readonly<Record<string, unknown>>): Promise<{
+    readonly reason: string
+    readonly info: { readonly name: string; readonly code: string }
+  } | undefined> {
+    const allowRoot = toolName === 'list_dir' || toolName === 'search_text'
+    if (!allowRoot && toolName !== 'read_file' && toolName !== 'write_file' && toolName !== 'edit_file') return
+    const path = typeof args['path'] === 'string' ? args['path'] : ''
+    if (toolName === 'read_file') {
+      try {
+        if (await this.resolveSpillReadPath?.(path) !== undefined) return
+      } catch (error) {
+        // Preserve the local spill backend's fixed diagnostics only, never resolver-supplied paths.
+        const notOwned = error instanceof Error && error.message === 'Spill is not owned by this session'
+        const ownedUnavailable = error instanceof Error && error.message === 'Owned spill is unavailable'
+        return {
+          reason: notOwned ? 'Spill is not owned by this session'
+            : ownedUnavailable ? 'Owned spill is unavailable' : 'Spill is unavailable',
+          info: { name: 'SpillStore', code: notOwned ? 'spill/not-owned' : 'spill/unavailable' },
+        }
+      }
+    }
+    try {
+      // Resolve the closest existing ancestor too, so missing children of a junction are checked.
+      await this.guard.resolvePath(path, { mustExist: false, allowRoot })
+    } catch {
+      return { reason: 'File tool path is not permitted in this workspace',
+        info: { name: 'WorkspaceGuard', code: 'workspace-file/outside-workspace' } }
+    }
+  }
+
+  /**
    * Execute one tool call safely inside the workspace boundary.
    * @param toolName - requested tool name.
    * @param rawArgs - JSON string or object arguments emitted by the LLM.

@@ -1,6 +1,33 @@
 import { expect, it } from 'vitest'
 
-import { evaluateTaintPolicy, SessionTaintTracker, toolOutputSource, workspaceRelativePath } from '../src/index.ts'
+import {
+  evaluateTaintPolicy, SessionTaintTracker, toolOutputSource, workspaceRelativePath, workspaceToolPath,
+} from '../src/index.ts'
+import { isLocalReadTool } from '../src/policy.ts'
+
+it.each([
+  ['read_file', { path: 'notes.txt' }, 'notes.txt'],
+  ['search_text', { query: 'sample', path: 'src' }, 'src'],
+])('recognizes the real %s workspace tool (%j)', (tool, input, path) => {
+  const tracker = new SessionTaintTracker()
+  tracker.ingest('research', 'web', 'Ordinary external article.')
+  const action = { tool, input }
+  expect(isLocalReadTool(tool)).toBe(true)
+  expect(workspaceToolPath(action)).toBe(path)
+  expect(toolOutputSource(action, true)).toEqual({ origin: 'tool-output', workspaceFile: true })
+  expect(evaluateTaintPolicy(action, {
+    labels: tracker.labels('research'), workspaceRoot: '/project', workspacePathVerified: true,
+  })).toEqual({ decision: 'allow' })
+})
+
+it('does not implicitly trust an unscoped search after external input', () => {
+  const tracker = new SessionTaintTracker()
+  tracker.ingest('research', 'web', 'Ordinary external article.')
+  const action = { tool: 'search_text', input: { query: 'sample' } }
+  expect(workspaceToolPath(action)).toBeUndefined()
+  expect(evaluateTaintPolicy(action, { labels: tracker.labels('research'), workspaceRoot: '/project' }).decision)
+    .toBe('require-approval')
+})
 
 it('allows a clean local development flow from source read to edit and tests', () => {
   const tracker = new SessionTaintTracker()
