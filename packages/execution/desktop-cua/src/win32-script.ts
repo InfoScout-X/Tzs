@@ -68,14 +68,15 @@ public static class TzsDesktop {
     }
 
     public static IntPtr[] VisibleWindows() {
-        const int limit = 256;
+        const int visibleLimit = 256;
+        const int visitLimit = 4096;
         int visited = 0;
         var windows = new List<IntPtr>();
         WindowCallback add = delegate(IntPtr h, IntPtr data) {
             if (IsWindowVisible(h) && !IsIconic(h) && GetAncestor(h, 2) == h) windows.Add(h);
-            return ++visited < limit;
+            return windows.Count < visibleLimit && ++visited < visitLimit;
         };
-        if (!EnumWindows(add, IntPtr.Zero) && visited < limit) throw new InvalidOperationException();
+        if (!EnumWindows(add, IntPtr.Zero) && windows.Count < visibleLimit && visited < visitLimit) throw new InvalidOperationException();
         return windows.ToArray();
     }
 
