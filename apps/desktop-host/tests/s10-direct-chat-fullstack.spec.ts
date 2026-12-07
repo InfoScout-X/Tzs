@@ -1619,8 +1619,12 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
         const restarted = await direct.rpcEvents({ address }, signal)
         expect(probes).toBeGreaterThan(0)
         // A matching recorded selection may be deduplicated; what must never appear is a cloud route.
-        expect(restarted.records.some(row => row.event.seq > cut && row.event.type === 'model/selection' &&
-          (row.event.data.provider !== 'ollama' || row.event.data.model !== local.id))).toBe(false)
+        expect(restarted.records.some(row => {
+          if (row.event.seq <= cut || row.event.type !== 'model/selection') return false
+          const data = row.event.data
+          return typeof data !== 'object' || data === null || Array.isArray(data) ||
+            data['provider'] !== 'ollama' || data['model'] !== local.id
+        })).toBe(false)
         await submit(direct, child.sessionId, 'local-child-after-restart')
         await direct.waitRpcSession({ sessionId: child.sessionId }, signal)
         expect(routes).toEqual(['ollama:' + local.id, 'ollama:' + local.id])
