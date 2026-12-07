@@ -4009,6 +4009,9 @@ export class DirectChatService {
   }
 
   private syncProviders(ctx: Context): void {
+    // The shared service already owns its routes, including adapter-only plugin
+    // routes. Bridging it to itself would recurse during catalog lookup.
+    if (this.options.llmService !== undefined) return
     const port = this.options.llm
     if (port === undefined) return
     const providersFn = (port as { listProviders?: () => readonly unknown[] }).listProviders
@@ -4028,6 +4031,7 @@ export class DirectChatService {
   }
 
   private ensureProviderRegistered(ctx: Context, providerId: string): void {
+    if (this.options.llmService !== undefined) return
     if (ctx.llm.getProvider(providerId) !== undefined || this.options.llm === undefined) return
     const port = this.options.llm
     const providersFn = (port as { listProviders?: () => readonly unknown[] }).listProviders

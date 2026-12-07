@@ -882,6 +882,9 @@ export class ReactLoopWorkerAdapter implements WorkerSessionAdapter {
   }
 
   private syncProvidersToContext(ctx: Context): void {
+    // The shared service already owns its routes, including adapter-only plugin
+    // routes. Bridging it to itself would recurse during catalog lookup.
+    if (this.options.llmService !== undefined) return
     const port = this.options.llm
     const providersFn = (port as { listProviders?: () => readonly unknown[] }).listProviders
     if (typeof providersFn === 'function') {
@@ -901,6 +904,7 @@ export class ReactLoopWorkerAdapter implements WorkerSessionAdapter {
   }
 
   private ensureProviderRegistered(ctx: Context, providerId: string): void {
+    if (this.options.llmService !== undefined) return
     if (ctx.llm.getProvider(providerId) !== undefined) return
     const port = this.options.llm
     const providersFn = (port as { listProviders?: () => readonly unknown[] }).listProviders
