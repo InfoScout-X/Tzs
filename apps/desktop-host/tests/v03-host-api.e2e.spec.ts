@@ -528,3 +528,40 @@ it('V: serves a 50 MiB SQLite history across authenticated Host cursors', async 
     console.info('S34 Electron model calls during history/map/fork: ' + (modelCalls - baselineCalls))
   }
 }, 240_000)
+
+it('reads and hot-reloads managed Autoloop settings over the actual Desktop Host API', async () => {
+  const { state, workspace } = await scratch()
+  const host = await startHost(state)
+  const get = () => host.call('/autoloop/config')
+  expect(await json(await get())).toMatchObject({ config: { enabled: false }, feishu: 'off', probe: null, readOnly: false })
+  const forbidden = await fetch(host.url + '/api/v1/autoloop/config', { headers: { 'x-tzs-request': '1' } })
+  expect([401, 403]).toContain(forbidden.status)
+  const later = new Date(Date.now() + 30 * 60_000)
+  const schedule = { cron: `${later.getUTCMinutes()} ${later.getUTCHours()} * * *`, timeZone: 'UTC' }
+  const input = {
+    enabled: true, workspaceDir: workspace, feishu: { enabled: false, userId: '', answerers: [] },
+    rules: [
+      { enabled: true, name: 'read events', prompt: 'Summarize a local event.', when: { source: 'test', type: 'fixture.ready' } },
+      { enabled: true, name: 'local schedule', prompt: 'Summarize a local workspace.', when: schedule },
+    ],
+  }
+  const put = (value: unknown) => host.call('/autoloop/config', 'PUT', value)
+  expect(await json(await put(input))).toMatchObject({ config: input, feishu: 'off' })
+  expect(await json(await host.call('/autoloop/status'))).toMatchObject({
+    schedules: { 'local schedule': schedule },
+  })
+  const persisted = await readFile(join(state, 'autoloop-config.json'), 'utf8')
+  const rejected = await put({ ...input, feishu: { ...input.feishu, secret: 'test-secret-never-returned' } })
+  expect(rejected.ok).toBe(false)
+  expect(await rejected.text()).not.toContain('test-secret-never-returned')
+  expect(await readFile(join(state, 'autoloop-config.json'), 'utf8')).toBe(persisted)
+  const result = await json(await host.call('/autoloop/feishu/probe', 'POST', { larkCliPath: join(workspace, 'not-approved.exe') }))
+  expect(result).toMatchObject({ available: false, eventConsume: false, authenticated: false, reason: 'unapproved' })
+  await host.stop()
+
+  const restarted = await startHost(state)
+  expect(await json(await restarted.call('/autoloop/config'))).toMatchObject({ config: input, feishu: 'off' })
+  expect(await json(await restarted.call('/autoloop/status'))).toMatchObject({
+    schedules: { 'local schedule': schedule },
+  })
+})

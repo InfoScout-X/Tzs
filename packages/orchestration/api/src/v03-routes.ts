@@ -59,6 +59,11 @@ export interface V03ManagementPort {
     why(runId: string): unknown
     wakeups(rule?: string): unknown
     mutate(input: AutoloopMutation, actor: Principal): unknown
+    readonly settings?: {
+      get(): Promise<unknown>
+      put(input: unknown): Promise<unknown>
+      probe(input: unknown): Promise<unknown>
+    }
   }
   readonly memory: {
     entries(scope: string, limit: number, cursor?: string, memoryId?: string, query?: string): unknown
@@ -194,6 +199,7 @@ const PATHS = new Set([
   'GET sessions/*/index', 'GET sessions/*/pages', 'GET sessions/*/full', 'GET sessions/*/checkpoints',
   'POST sessions/*/checkpoints/rollback', 'POST sessions/*/checkpoints/redo',
   'GET llm/failover', 'PUT llm/failover', 'GET llm/health', 'POST llm/local/probe',
+  'GET autoloop/config', 'PUT autoloop/config', 'POST autoloop/feishu/probe',
   'GET autoloop/status', 'GET autoloop/why', 'GET autoloop/wakeups',
   'POST autoloop/pause', 'POST autoloop/resume', 'POST autoloop/replay', 'POST autoloop/answer',
   'GET memory/entries', 'GET memory/stats', 'POST memory/consolidate', 'POST memory/pin',
@@ -254,6 +260,11 @@ export async function routeV03(
     }
     if (group === 'autoloop') {
       const loop = required(host.autoloop)
+      if (name === 'config') {
+        const settings = required(loop.settings)
+        return reply(await (method === 'GET' ? settings.get() : settings.put(await readBody())))
+      }
+      if (name === 'feishu' && third === 'probe') return reply(await required(loop.settings).probe(await readBody()))
       if (name === 'status') return reply(loop.status())
       if (name === 'why') return reply(loop.why(string('runId', query.get('runId'))))
       if (name === 'wakeups') return reply(loop.wakeups(query.get('rule') ?? undefined))

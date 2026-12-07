@@ -13,7 +13,7 @@
  * @module @tzs/desktop/electron/main
  */
 
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import {
   appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync,
@@ -59,6 +59,8 @@ import {
   type RecoveryPageKind,
 } from '../src/crash-recovery.ts'
 import { createHostStderrCapture, type HostStderrCapture } from '../src/host-stderr.ts'
+import { fingerprintLarkCli, readLarkCliApproval, writeLarkCliApproval, type LarkCliApproval } from '../src/autoloop-cli-approval.ts'
+import { PICK_LARK_CLI } from '../src/desktop-settings-channels.ts'
 import {
   createSealedCredentialChannels,
   SEALED_CREDENTIAL_CHANNELS,
@@ -78,6 +80,7 @@ import {
   requestHostCuaKill,
   type CuaKillSwitch,
 } from '../src/cua-kill-switch.ts'
+import { CUA_SETTINGS_CHANNELS, createCuaSettingsActions, requireCuaSettingsSender, type CuaSettingsRule } from '../src/cua-settings.ts'
 import { checkTitlebarLayout, WINDOWS_TITLEBAR_HEIGHT } from '../src/titlebar-layout.ts'
 import { createUpdateBootGuard } from '@tzs/updater/src/boot-guard.ts'
 import { CUA_TRACE_DIR_ENV, createCuaTrace, type CuaTraceSink } from '@tzs/desktop-cua/src/trace.ts'
@@ -141,6 +144,35 @@ const rendererBudget = new CrashBudgetTracker()
 const hostTimers = createHostTimers()
 let supervisor: HostSupervisor | undefined
 let hostPid: number | undefined
+let autoloopHostChild: ChildProcess | undefined
+let larkCliApproval: LarkCliApproval | undefined
+let pickingLarkCli = false
+
+function larkApprovalFile(): string {
+  return join(app.getPath('userData'), 'autoloop-lark-cli-approval.bin')
+}
+
+function sendLarkCliApproval(child: ChildProcess, pin: LarkCliApproval): Promise<void> {
+  return new Promise<void>((resolveApproval, rejectApproval) => {
+    const fail = () => finish(new Error('The local Host did not acknowledge the approved lark-cli'))
+    const timer = setTimeout(fail, 5_000)
+    function finish(error?: Error): void {
+      clearTimeout(timer)
+      child.off('message', receive)
+      child.off('close', fail)
+      if (error === undefined) resolveApproval()
+      else rejectApproval(error)
+    }
+    function receive(raw: unknown): void {
+      if (typeof raw !== 'object' || raw === null || !('type' in raw) || raw.type !== 'autoloop-cli-approved') return
+      if ('path' in raw && raw.path === pin.path && 'sha256' in raw && raw.sha256 === pin.sha256) finish()
+    }
+    child.on('message', receive)
+    child.once('close', fail)
+    if (!child.connected) { fail(); return }
+    child.send({ type: 'autoloop-cli-approval', ...pin }, error => { if (error !== null) fail() })
+  })
+}
 let lastHostExit: number | null = null
 /** Every Host launch writes stderr to this one capped diagnostics file. */
 let hostStderr: HostStderrCapture | undefined
@@ -160,6 +192,11 @@ let cuaTrace: CuaTraceSink | undefined
 let cuaTraceDir: string | undefined
 let killSwitch: CuaKillSwitch | undefined
 let cuaHostLaunch: ReturnType<typeof createCuaHostLaunchGate> | undefined
+let cuaSettings: ReturnType<typeof createCuaSettingsActions> | undefined
+let cuaPolicySha: string | undefined
+let cuaLatestKill: string | null = null
+let cuaHotkeyConflict = false
+let cuaLaunchEpoch = 0
 let rollbackRelaunched = false
 /** Renderers that declared an active CUA session; the `Esc` accelerator lives only while this is non-empty. */
 const cuaActiveWindows = new Set<number>()
@@ -374,6 +411,8 @@ function syncCuaKillSwitch(): void {
 
 /** Fire the Host kill; the token stays in this closure and out of the log. */
 async function triggerCuaKill(): Promise<void> {
+  cuaLaunchEpoch += 1
+  cuaSettings?.invalidate()
   const launch = cuaHostLaunch
   const trustedHost = launch?.active === true
   if (trustedHost && !launch.beginStop()) return
@@ -386,6 +425,7 @@ async function triggerCuaKill(): Promise<void> {
   try {
     await requestHostCuaKill(connection)
     if (trustedHost) {
+      cuaLatestKill = new Date().toISOString()
       launch.retire()
       killSwitch?.disarm()
     }
@@ -458,6 +498,32 @@ function resolveAppIcon(): Electron.NativeImage {
   return nativeImage.createFromDataURL(FALLBACK_TRAY_ICON_DATA_URL)
 }
 
+async function enableConfiguredCua(path: string, policySha: string): Promise<void> {
+  const host = supervisor
+  const board = killSwitch
+  if (quitting || host?.state !== 'ready' || board === undefined || (cuaHostLaunch?.active === true && cuaHostLaunch.stopping)) {
+    throw new Error('Host 尚未就绪 / Host is not ready')
+  }
+  const launchEpoch = cuaLaunchEpoch
+  cuaHotkeyConflict = !board.arm()
+  if (cuaHotkeyConflict) return
+  // Stop the old child before creating a gate for the one allowed armed launch.
+  await host.stop()
+  if (quitting || host !== supervisor) {
+    board.disarm()
+    throw new Error('Host is shutting down')
+  }
+  if (launchEpoch !== cuaLaunchEpoch || !board.armed) {
+    board.disarm()
+    host.start()
+    throw new Error('急停已取消启用 / Emergency stop cancelled activation')
+  }
+  cuaPolicySha = policySha
+  cuaHostLaunch = createCuaHostLaunchGate(path, board)
+  host.start()
+  if (!cuaHostLaunch.active) board.disarm()
+}
+
 function createSupervisor(): HostSupervisor {
   const stateDir = resolveStateDir()
   const secret = randomBytes(32).toString('hex')
@@ -467,6 +533,8 @@ function createSupervisor(): HostSupervisor {
     spawn: () => {
       const webDistDir = resolveWebDistDir()
       const cuaArgs = cuaHostLaunch?.takeArgs() ?? []
+      const cuaSha = cuaPolicySha
+      cuaPolicySha = undefined
       const child = spawn(process.execPath, [
         resolveHostEntryPath(),
         '--state-dir', stateDir,
@@ -477,7 +545,8 @@ function createSupervisor(): HostSupervisor {
         `--tzs-secret=${secret}`,
         ...(webDistDir === undefined ? [] : ['--web-dist', webDistDir]),
       ], {
-        env: { ...process.env, [CUA_TRACE_DIR_ENV]: cuaArgs.length === 0 ? undefined : cuaTraceDir, ELECTRON_RUN_AS_NODE: '1' },
+        env: { ...process.env, [CUA_TRACE_DIR_ENV]: cuaArgs.length === 0 ? undefined : cuaTraceDir,
+          TZS_CUA_SHELL_POLICY_SHA256: cuaArgs.length === 0 ? undefined : cuaSha, ELECTRON_RUN_AS_NODE: '1' },
         stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
         windowsHide: true,
       })
@@ -486,6 +555,18 @@ function createSupervisor(): HostSupervisor {
       child.stderr?.setEncoding('utf8')
       child.stderr?.on('data', (chunk: string) => { hostStderrCapture().push(chunk) })
       hostPid = child.pid
+      autoloopHostChild = child
+      child.once('close', () => { if (autoloopHostChild === child) autoloopHostChild = undefined })
+      child.on('message', (raw: unknown) => {
+        if (typeof raw === 'object' && raw !== null && 'type' in raw && raw.type === 'starting') {
+          void (async () => {
+            const pin = larkCliApproval ?? await readLarkCliApproval(larkApprovalFile(), safeStorage)
+            if (pin !== undefined && child === autoloopHostChild && (larkCliApproval === undefined || pin === larkCliApproval)) {
+              await sendLarkCliApproval(child, pin)
+            }
+          })().catch(() => {})
+        }
+      })
       return createHostChannel(child, SHUTDOWN_TIMEOUT_MS)
     },
     hooks: {
@@ -526,7 +607,13 @@ function createSupervisor(): HostSupervisor {
       onProtocolError: () => {
         recordCrash({ kind: 'host', processType: 'Host', pid: hostPid, reason: 'protocol-error' })
       },
-      onGaveUp: () => { if (!quitting) showHostFailure() },
+      onGaveUp: () => {
+        if (cuaHostLaunch?.active === true) {
+          cuaHostLaunch.retire()
+          killSwitch?.disarm()
+        }
+        if (!quitting) showHostFailure()
+      },
     },
   })
 }
@@ -1122,9 +1209,72 @@ function registerIpcHandlers(): void {
     isMainFrame: event.senderFrame === event.sender.mainFrame,
   })
 
+  ipcMain.handle(PICK_LARK_CLI, async (event) => {
+    const sender = sealedSender(event)
+    if (!isTrustedSender(sender) || pickingLarkCli) return null
+    const owner = BrowserWindow.fromWebContents(event.sender)
+    if (owner === null || owner.isDestroyed() || !owner.isFocused()) return null
+    const child = autoloopHostChild
+    if (child === undefined || !child.connected) throw new Error('Local Host is unavailable')
+    pickingLarkCli = true
+    const zh = app.getLocale().startsWith('zh')
+    try {
+      const selection = await dialog.showOpenDialog(owner, {
+        title: zh ? '选择受信任的 lark-cli' : 'Choose a trusted lark-cli',
+        properties: ['openFile'],
+        ...(process.platform === 'win32' ? { filters: [{ name: 'lark-cli', extensions: ['exe'] }] } : {}),
+      })
+      const path = selection.filePaths[0]
+      if (selection.canceled || path === undefined || !isTrustedSender(sealedSender(event))) return null
+      const pin = await fingerprintLarkCli(path)
+      if (!isTrustedSender(sealedSender(event)) || owner.isDestroyed() || child !== autoloopHostChild) return null
+      const choice = await dialog.showMessageBox(owner, {
+        type: 'warning', noLink: true, cancelId: 0, defaultId: 0,
+        buttons: zh ? ['取消', '确认信任'] : ['Cancel', 'Trust executable'],
+        message: zh ? '允许 Tzs 运行这个本机可执行文件？' : 'Allow Tzs to run this local executable?',
+        detail: pin.path + '\nSHA-256: ' + pin.sha256 +
+          (zh ? '\n请仅确认来自你信任来源的官方 lark-cli。' : '\nApprove only an official lark-cli from a source you trust.'),
+      })
+      if (choice.response !== 1 || !isTrustedSender(sealedSender(event)) || child !== autoloopHostChild) return null
+      await sendLarkCliApproval(child, pin)
+      larkCliApproval = pin
+      await writeLarkCliApproval(larkApprovalFile(), safeStorage, pin)
+      return pin.path
+    } finally { pickingLarkCli = false }
+  })
+
   ipcMain.handle(SEALED_CREDENTIAL_CHANNELS.status, (event) => sealed.status(sealedSender(event)))
   ipcMain.handle(SEALED_CREDENTIAL_CHANNELS.seal, (event, request: unknown) => sealed.seal(sealedSender(event), request))
   ipcMain.handle(SEALED_CREDENTIAL_CHANNELS.unseal, (event, request: unknown) => sealed.unseal(sealedSender(event), request))
+
+  const settings = (event: Electron.IpcMainInvokeEvent) => {
+    requireCuaSettingsSender(isTrustedSender(sealedSender(event)))
+    if (cuaSettings === undefined) throw new Error('CUA settings are not ready')
+    return cuaSettings
+  }
+  const confirmCua = (event: Electron.IpcMainInvokeEvent) =>
+    async (kind: 'save' | 'enable', rules: readonly CuaSettingsRule[]): Promise<boolean> => {
+      const win = BrowserWindow.fromWebContents(event.sender)
+      if (win === null || win.isDestroyed() || !win.isFocused()) return false
+      const frame = event.senderFrame
+      const detail = rules.map(rule => [rule.windowTitle, rule.processName, rule.executablePath].filter(Boolean).join(' | ')).join('\n')
+      const { response } = await dialog.showMessageBox(win, {
+        type: 'warning',
+        title: '桌面控制 / Desktop Control',
+        message: kind === 'save' ? '保存下列精确白名单？ / Save these exact window rules?'
+          : '启用桌面控制？ / Enable desktop control?',
+        detail: (kind === 'enable' ? '按 Esc 立即停发。 / Press Esc to stop immediately.\n\n' : '') + detail,
+        buttons: ['取消 / Cancel', '确认 / Confirm'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      })
+      return response === 1 && !quitting && event.senderFrame === frame && isTrustedSender(sealedSender(event))
+    }
+  ipcMain.handle(CUA_SETTINGS_CHANNELS.state, event => settings(event).state())
+  ipcMain.handle(CUA_SETTINGS_CHANNELS.save, (event, rules: unknown) => settings(event).save(rules, confirmCua(event)))
+  ipcMain.handle(CUA_SETTINGS_CHANNELS.enabled, (event, enabled: unknown) => settings(event).setEnabled(enabled, confirmCua(event)))
+  ipcMain.handle(CUA_SETTINGS_CHANNELS.kill, event => settings(event).kill())
 
   ipcMain.handle(CUA_ACTIVITY_CHANNEL, (event, active: unknown) => {
     if (!isTrustedSender(sealedSender(event)) || typeof active !== 'boolean') return
@@ -1202,6 +1352,24 @@ if (!gotSingleInstanceLock) {
         return triggerCuaKill()
       },
       onError: () => { recordCrash({ kind: 'main', processType: 'Main', reason: 'cua-kill-failed' }) },
+    })
+    cuaSettings = createCuaSettingsActions({
+      supported: process.platform === 'win32',
+      path: join(app.getPath('userData'), 'cua-allowlist.json'),
+      enable: enableConfiguredCua,
+      kill: async () => {
+        cuaHotkeyConflict = false
+        if (cuaHostLaunch?.active === true) await triggerCuaKill()
+        else {
+          cuaLaunchEpoch += 1
+          killSwitch?.disarm()
+        }
+      },
+      snapshot: () => {
+        const enabled = cuaHostLaunch?.active === true && !cuaHostLaunch.stopping && managedHost !== undefined
+        return { enabled, hotkeyRegistered: killSwitch?.armed === true, lastKillAt: cuaLatestKill,
+          status: enabled ? 'armed' : cuaHotkeyConflict ? 'hotkey-conflict' : 'off' }
+      },
     })
     bootProbe = createBootProbe({
       guard: createUpdateBootGuard({

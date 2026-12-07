@@ -19,6 +19,7 @@ import { mountDirectInteractions } from './plugins/direct-interactions.tsx'
 import { mountGoalPlanTodo } from './plugins/goal-plan-todo-seat.tsx'
 import { mountSuperAgentSeat } from './plugins/superagent-seat.tsx'
 import { mountAutomationsSeat } from './plugins/automations-seat.tsx'
+import { mountDesktopSettingsSeats } from './plugins/desktop-settings-seats.tsx'
 import { mountMcpSettingsSeat } from './plugins/mcp-settings-seat.tsx'
 import { installDesktopPluginCatalog, mountHostClientPlugins } from './plugins/kernel-plugins.ts'
 import { mountIconSprite } from './brand/icon-sprite.ts'
@@ -101,6 +102,7 @@ async function boot(container: HTMLElement): Promise<void> {
       mountSuperAgentSeat(ctx, connection)
       mountMcpSettingsSeat(ctx, connection)
       mountAutomationsSeat(ctx, connection)
+      mountDesktopSettingsSeats(ctx, connection)
       await mountClient(ctx, container)
       // The Host leaves every row outside the first screen's closure out of the initial
       // batches; releasing them here (and again on the first gesture, so a slow import

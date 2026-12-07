@@ -17,6 +17,8 @@ import type { DesktopShortcutsApi, ShortcutRevision } from '@tzs/client-shortcut
 import type { CloseActionDecision, HostConnection, ShellIpcBridge } from '../src/windows.ts'
 import { SEALED_CREDENTIAL_CHANNELS } from '../src/credential-channels.ts'
 import { CUA_ACTIVITY_CHANNEL } from '../src/cua-kill-switch.ts'
+import type { CuaSettingsApi, CuaSettingsState } from '../src/cua-settings.ts'
+import { CUA_SETTINGS_CHANNELS, PICK_LARK_CLI } from '../src/desktop-settings-channels.ts'
 
 /**
  * `data-platform` value the Client reads to select the Desktop runtime.
@@ -58,6 +60,7 @@ const bridge: ShellIpcBridge = {
   requestClose: (windowId: string) =>
     ipcRenderer.invoke('tzs:request-close', windowId) as Promise<CloseActionDecision>,
   pickDirectory: () => ipcRenderer.invoke('tzs:pick-directory') as Promise<string | null>,
+  pickLarkCli: () => ipcRenderer.invoke(PICK_LARK_CLI) as Promise<string | null>,
   openExternal: (url: string) => ipcRenderer.invoke('tzs:open-external', url) as Promise<void>,
   setTitleBarTheme: (dark: boolean) => ipcRenderer.invoke('tzs:set-titlebar-theme', dark) as Promise<void>,
 }
@@ -139,8 +142,12 @@ const credentials = {
  * The process-wide `Esc` accelerator is registered only while a Renderer says
  * CUA is active, so ordinary typing is never intercepted between sessions.
  */
-const cua = {
+const cua: CuaSettingsApi & { setActive(active: boolean): Promise<void> } = {
   setActive: (active: boolean) => ipcRenderer.invoke(CUA_ACTIVITY_CHANNEL, active) as Promise<void>,
+  getState: () => ipcRenderer.invoke(CUA_SETTINGS_CHANNELS.state) as Promise<CuaSettingsState>,
+  saveAllowlist: (rules) => ipcRenderer.invoke(CUA_SETTINGS_CHANNELS.save, rules) as Promise<CuaSettingsState>,
+  setEnabled: (enabled) => ipcRenderer.invoke(CUA_SETTINGS_CHANNELS.enabled, enabled) as Promise<CuaSettingsState>,
+  kill: () => ipcRenderer.invoke(CUA_SETTINGS_CHANNELS.kill) as Promise<CuaSettingsState>,
 }
 
 if (window.location.protocol === 'data:') {

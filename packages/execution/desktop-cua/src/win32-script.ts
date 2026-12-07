@@ -141,12 +141,19 @@ public static class TzsDesktop {
     $null = [TzsDesktop]::GetWindowThreadProcessId($hwnd, [ref]$ownerPid)
     if ($ownerPid -eq 0 -or ($request.target.processId -and $ownerPid -ne $request.target.processId)) { throw 'target-denied' }
     $process = [Diagnostics.Process]::GetProcessById([int]$ownerPid)
-    try { $name = $process.ProcessName } finally { $process.Dispose() }
+    $imagePath = $null
+    try {
+      $name = $process.ProcessName
+      try { $imagePath = $process.MainModule.FileName } catch { }
+    } finally { $process.Dispose() }
+    if ($request.target.executablePath -and $imagePath -ine ([string]$request.target.executablePath)) { throw 'target-denied' }
     $title = [TzsDesktop]::Title($hwnd)
     if ($name -ine ([string]$request.target.processName).Trim() -or $title.Trim() -ine ([string]$request.target.windowTitle).Trim()) { throw 'target-denied' }
     $rect = New-Object TzsDesktop+Rect
     if (-not [TzsDesktop]::GetWindowRect($hwnd,[ref]$rect)) { throw 'target-denied' }
-    return @{ windowHandle = $hwnd.ToInt64().ToString(); processId = $ownerPid; processName = $name; windowTitle = $title; windowBounds = (Bounds $rect) }
+    $windowInfo = @{ windowHandle = $hwnd.ToInt64().ToString(); processId = $ownerPid; processName = $name; windowTitle = $title; windowBounds = (Bounds $rect) }
+    if ($imagePath) { $windowInfo.executablePath = $imagePath }
+    return $windowInfo
   }
 
   $walker = [Windows.Automation.TreeWalker]::RawViewWalker

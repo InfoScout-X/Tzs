@@ -589,6 +589,29 @@ body[data-ds-dark-theme] .tzs-composer-card {
   gap: 12px;
 }
 
+.tzs-desktop-feature-settings fieldset {
+  border: 1px solid var(--dsw-alias-settings-card-stroke);
+  border-radius: var(--dsw-radius-lg);
+  display: grid;
+  gap: 10px;
+  min-inline-size: 0;
+  padding: 12px;
+}
+.tzs-desktop-feature-settings label { display: block; overflow-wrap: anywhere; }
+.tzs-desktop-feature-settings input:not([type="checkbox"]),
+.tzs-desktop-feature-settings textarea,
+.tzs-desktop-feature-settings select {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  color: inherit;
+  background: var(--dsw-alias-settings-card-fill);
+  border: 1px solid var(--dsw-alias-settings-card-stroke);
+  border-radius: var(--dsw-radius-lg);
+  padding: 6px 8px;
+}
+.tzs-desktop-feature-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
 .tzs-settings-row {
   display: flex;
   align-items: center;

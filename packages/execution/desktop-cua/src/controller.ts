@@ -284,7 +284,7 @@ export class DesktopCuaController {
     const state = await this.#driver.observe(target, signal, point)
     if (signal.aborted) throw new DesktopCuaError('killed')
     if (state.secureDesktop) throw new DesktopCuaError('secure-desktop')
-    checkTarget(state.window, this.#allow)
+    checkTarget(state.window, this.#allow, state.window)
     if (!sameTarget(target, state.window) || !sameWindow(state.window, state.window)) throw new DesktopCuaError('target-denied')
     return state
   }

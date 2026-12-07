@@ -44,6 +44,8 @@ import type {
   UserPreferences,
 } from '../api/host-client.ts'
 import { FailoverSettings } from './FailoverSettings.tsx'
+import { FeishuAutoloopSettings } from './FeishuAutoloopSettings.tsx'
+import { CuaSettings } from './CuaSettings.tsx'
 import type { Locale } from '../shell/AppShell.tsx'
 import { PERMISSION_PRESET_OPTIONS } from './DirectChatView.tsx'
 
@@ -66,7 +68,7 @@ export interface SettingsModalProps {
   readonly initialTab?: string | undefined
 }
 
-type BuiltinTabId = 'general' | 'models' | 'pools' | 'mcp' | 'schedules' | 'diagnostics'
+type BuiltinTabId = 'general' | 'models' | 'pools' | 'mcp' | 'schedules' | 'diagnostics' | 'feishu-autoloop' | 'cua'
 
 interface HealthCheckRow {
   readonly name: string
@@ -599,6 +601,8 @@ export function SettingsModal({
     { id: 'models', label: zh ? '模型与上下文' : 'Models & Context', icon: <IconPersonalizationOutlineRegular size={15} /> },
     { id: 'pools', label: zh ? '账号池与登录' : 'Pools & Sign-In', icon: <IconUserOutlineRegular size={15} /> },
     { id: 'mcp', label: zh ? 'MCP 服务配置' : 'MCP Servers', icon: <IconApiOutlineRegular size={15} /> },
+    { id: 'feishu-autoloop', label: zh ? '飞书与自动循环' : 'Feishu & Autoloop', icon: <IconClockOutlineRegular size={15} /> },
+    { id: 'cua', label: zh ? '桌面控制（CUA）' : 'Desktop control (CUA)', icon: <IconShieldOutlineRegular size={15} /> },
     { id: 'schedules', label: zh ? '定时任务' : 'Schedules', icon: <IconClockOutlineRegular size={15} /> },
     { id: 'diagnostics', label: zh ? '系统与诊断' : 'Diagnostics', icon: <IconShieldOutlineRegular size={15} /> },
   ]
@@ -1204,6 +1208,9 @@ export function SettingsModal({
                 </div>
               </>
             )}
+
+            {activeTab === 'feishu-autoloop' && <FeishuAutoloopSettings client={client} zh={zh} />}
+            {activeTab === 'cua' && <CuaSettings zh={zh} />}
 
             {activeTab === 'diagnostics' && (
               <>

@@ -9,10 +9,12 @@
  */
 
 import { execFile, spawn } from 'node:child_process'
+import { dirname } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { ApiError, newId, V03_ERROR_CODES, type ChannelRef } from '@tzs/contracts'
+import { feishuCallbackCardId } from './feishu-card.ts'
 import type {
   CommandContext,
   Disposition,
@@ -104,6 +106,10 @@ export interface NodeLarkCliPortOptions {
   readonly cardBinary?: string
   /** Fixed arguments for an executable wrapper, such as a local Node adapter. */
   readonly cardArgs?: readonly string[]
+  /** Resolve a Shell-approved executable immediately before each card subprocess. */
+  readonly resolveCardBinary?: () => Promise<string>
+  /** Real connector readiness, not merely lock ownership or process creation. */
+  readonly onCardListenerState?: (ready: boolean) => void
 }
 
 export class FeishuAuthorizationError extends TzsError {
@@ -251,6 +257,8 @@ export class NodeLarkCliPort implements LarkCliPort, FeishuCardCliPort {
   private readonly cardBinary: string
   private readonly cardArgs: readonly string[]
   private readonly timeoutMs: number
+  private readonly resolveCardBinary: (() => Promise<string>) | undefined
+  private readonly onCardListenerState: ((ready: boolean) => void) | undefined
   private readonly cwd?: string
 
   /**
@@ -260,6 +268,8 @@ export class NodeLarkCliPort implements LarkCliPort, FeishuCardCliPort {
     this.binary = options.binary ?? 'lark'
     this.cardBinary = options.cardBinary ?? options.binary ?? 'lark-cli'
     this.cardArgs = [...options.cardArgs ?? []]
+    this.resolveCardBinary = options.resolveCardBinary
+    this.onCardListenerState = options.onCardListenerState
     this.timeoutMs = options.timeoutMs ?? DEFAULT_CLI_TIMEOUT_MS
     if (options.cwd !== undefined) this.cwd = options.cwd
   }
@@ -399,13 +409,26 @@ export class NodeLarkCliPort implements LarkCliPort, FeishuCardCliPort {
   async *watchCardActions(signal: AbortSignal): AsyncGenerator<unknown> {
     let reconnectMs = 1_000
     while (!signal.aborted) {
-      const child = spawn(this.cardBinary, [...this.cardArgs, 'event', 'consume', 'card.action.trigger', '--as', 'bot'], {
-        stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, signal, cwd: this.cwd,
+      const binary = await this.resolveCardBinary?.() ?? this.cardBinary
+      if (signal.aborted) return
+      const child = spawn(binary, [...this.cardArgs, 'event', 'consume', 'card.action.trigger', '--as', 'bot'], {
+        stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, signal,
+        cwd: this.resolveCardBinary === undefined ? this.cwd : dirname(binary),
       })
       let failure: Error | undefined
       let stderr = ''
       child.on('error', error => { failure = error })
-      child.stderr.setEncoding('utf8').on('data', (chunk: string) => { stderr = (stderr + chunk).slice(-8_192) })
+      let ready = false
+      const markReady = (): void => {
+        if (!ready && !signal.aborted) {
+          ready = true
+          this.onCardListenerState?.(true)
+        }
+      }
+      child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+        stderr = (stderr + chunk).slice(-8_192)
+        if (/(?:^|\n)\[event\] ready event_key=card\.action\.trigger\r?\n/u.test(stderr)) markReady()
+      })
       const closed = new Promise<void>(resolve => { child.once('close', () => { resolve() }) })
       const lines = createInterface({ input: child.stdout, crlfDelay: Infinity })
       // Keep stdin open until the listener is closed. The CLI treats EOF as a subscription stop.
@@ -417,10 +440,12 @@ export class NodeLarkCliPort implements LarkCliPort, FeishuCardCliPort {
           if (event === undefined) continue
           if (hasFeishuAuthorizationError(event)) throw new FeishuAuthorizationError()
           reconnectMs = 1_000
+          if (feishuCallbackCardId(event) !== undefined) markReady()
           yield event
         }
         await closed
       } finally {
+        this.onCardListenerState?.(false)
         lines.close()
         if (child.exitCode === null && child.signalCode === null && !child.killed) child.kill()
         await closed
@@ -438,8 +463,10 @@ export class NodeLarkCliPort implements LarkCliPort, FeishuCardCliPort {
   private async cardCommand(args: readonly string[], input?: string): Promise<Record<string, unknown>> {
     let printed: string
     try {
-      const execution = execFileAsync(this.cardBinary, [...this.cardArgs, ...args], {
-        encoding: 'utf8', timeout: this.timeoutMs, windowsHide: true, cwd: this.cwd,
+      const binary = await this.resolveCardBinary?.() ?? this.cardBinary
+      const execution = execFileAsync(binary, [...this.cardArgs, ...args], {
+        encoding: 'utf8', timeout: this.timeoutMs, windowsHide: true,
+        cwd: this.resolveCardBinary === undefined ? this.cwd : dirname(binary),
       })
       const { stdin } = execution.child
       let stdinError: Error | undefined

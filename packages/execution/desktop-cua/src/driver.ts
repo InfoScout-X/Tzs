@@ -4,6 +4,8 @@ import type { Bounds, Display, Point } from './dpi.ts'
 
 export interface DesktopWindow extends DesktopCuaTarget {
   readonly processId: number
+  /** Trusted observation from the native driver, never supplied by a tool caller. */
+  readonly executablePath?: string
   readonly windowBounds: Bounds
 }
 

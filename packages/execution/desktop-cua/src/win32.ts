@@ -40,6 +40,7 @@ export class Win32UiaDriver implements DesktopUiaDriver {
     if (this.#platform !== 'win32') throw new DesktopCuaError('driver-unavailable')
     const rawHandle = handle(target.windowHandle).replace(/^w-(?=\d+$)/, '')
     const processId = 'processId' in target ? target.processId : undefined
+    const executablePath = 'executablePath' in target ? target.executablePath : undefined
     if (!/^[1-9]\d{0,18}$/.test(rawHandle) || BigInt(rawHandle) > 0x7fff_ffff_ffff_ffffn) {
       throw new DesktopCuaError('target-denied')
     }
@@ -47,7 +48,7 @@ export class Win32UiaDriver implements DesktopUiaDriver {
       const executable = win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
       const request = {
         operation, ...extra,
-        target: { windowHandle: rawHandle, processName: processName(target.processName), windowTitle: target.windowTitle, processId },
+        target: { windowHandle: rawHandle, processName: processName(target.processName), windowTitle: target.windowTitle, processId, executablePath },
       }
       const response = await this.#run({
         executable, args: ['-NoLogo', '-NoProfile', '-NonInteractive', '-Mta', '-Command', win32Script],

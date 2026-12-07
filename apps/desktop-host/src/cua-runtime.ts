@@ -1,8 +1,9 @@
 // reuse-exempt: The Host binds a trusted arm/kill control and the existing approval UI to the S33 controller.
+import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { invalidParams, type DesktopCuaTarget } from '@tzs/contracts'
 import {
-  CUA_TRACE_DIR_ENV, createCuaTrace, DesktopCuaController, selectDesktopUiaDriver,
+  CUA_TRACE_DIR_ENV, createCuaTrace, DesktopCuaController, parseDesktopAllowlist, selectDesktopUiaDriver,
   type DesktopAllowRule, type DesktopCuaCommand, type DesktopUiaDriver,
 } from '@tzs/desktop-cua'
 import type { ToolDefinition } from '@tzs/tools'
@@ -24,16 +25,34 @@ function text(input: unknown, key: string, max = 1024): string {
 }
 
 export async function readCuaAllowlist(path: string): Promise<readonly DesktopAllowRule[]> {
-  const data: unknown = JSON.parse(await readFile(path, 'utf8'))
-  if (!Array.isArray(data) || data.length === 0 || data.length > 64) invalidParams('allow', 'Expected one to 64 window targets')
-  return data.map(value => {
-    const target = field(value, 'target')
-    return {
-      windowHandle: text(target['windowHandle'], 'windowHandle'),
-      processName: text(target['processName'], 'processName'),
-      windowTitle: text(target['windowTitle'], 'windowTitle'),
+  try {
+    const source = await readFile(path)
+    const sha256 = process.env['TZS_CUA_SHELL_POLICY_SHA256']
+    if (source.length > 512 * 1024 || (sha256 !== undefined && createHash('sha256').update(source).digest('hex') !== sha256)) {
+      throw new Error('Invalid policy source')
     }
-  })
+    const decoded: unknown = JSON.parse(source.toString('utf8'))
+    // Local legacy launches accepted snapshots of observed windows. Ignore their
+    // unrelated metadata without letting it participate in the Shell policy.
+    const selected = sha256 === undefined && Array.isArray(decoded) && decoded.length <= 64
+      ? decoded.map((value: unknown) => {
+        const rule = field(value, 'target')
+        return {
+          windowHandle: rule['windowHandle'], processName: rule['processName'],
+          windowTitle: rule['windowTitle'], executablePath: rule['executablePath'],
+        }
+      })
+      : decoded
+    const rules = parseDesktopAllowlist(selected)
+    if (sha256 === undefined && rules.some(rule => rule.windowHandle === undefined)) {
+      // Keep the existing local CLI contract pinned to a particular HWND. Only a
+      // native-confirmed Shell policy may bind future windows by exact identity.
+      throw new Error('A legacy launch requires an explicit window handle')
+    }
+    return rules
+  } catch {
+    return invalidParams('allow', 'Invalid desktop window allowlist')
+  }
 }
 
 function command(args: Record<string, unknown>): DesktopCuaCommand {

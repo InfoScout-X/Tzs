@@ -213,6 +213,8 @@ export function createHostChannel(child: HostChild, shutdownTimeoutMs: number) {
             secret = undefined
             if (shuttingDown) requestShutdown()
           }
+          // Shell-owned CLI acknowledgements use the same private pipe but not the lifecycle protocol.
+          if (message.type === 'autoloop-cli-approved') return
           // A late URL must not move the supervisor out of its stopping state.
           if (shuttingDown && message.type === 'url') return
         }
