@@ -7,9 +7,10 @@
  * The image check supplies only the packaged native dependencies after the zero-module smoke.
  */
 
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -294,3 +295,116 @@ describe('Packaged Electron Host standalone smoke', () => {
     // the packaged host serves its module graph, not that it does so inside 30 s.
   }, 180_000)
 })
+
+/**
+ * The case above runs the Host as a bare Node process, so nothing in CI proves the *shipped*
+ * window works: the shell could fail to open a BrowserWindow, spawn with a broken user-data-dir,
+ * or hang on close while the smoke test stayed green. Point `TZS_INSTALLED_EXE` at an installed
+ * `Tzs.exe` to cover that seam. Opt-in because it needs the installer, not just a build.
+ */
+const INSTALLED_EXE = process.env['TZS_INSTALLED_EXE'] ?? ''
+const installedCase = existsSync(INSTALLED_EXE) ? it : it.skip
+
+describe('Installed shell opens a real window', () => {
+  installedCase('renders the boot graph served by its own Host and closes on WM_CLOSE', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'tzs-installed-shell-'))
+    tempDirs.push(root)
+    const home = join(root, 'home')
+    mkdirSync(join(home, 'Documents'), { recursive: true })
+    const port = await freePort()
+    const child = spawn(
+      INSTALLED_EXE,
+      [`--user-data-dir=${join(root, 'userdata')}`, `--remote-debugging-port=${String(port)}`],
+      {
+        cwd: root,
+        env: {
+          ...shellEnv(),
+          TZS_HOME: join(root, 'state'),
+          TZS_AGENTS_HOME: join(root, 'agents'),
+          TZS_STATE_DIR: join(root, 'state'),
+          TZS_DISABLE_GPU: '1',
+          USERPROFILE: home,
+          HOME: home,
+        },
+        stdio: 'ignore',
+        windowsHide: true,
+      },
+    )
+
+    const exited = new Promise<number | null>(res => child.once('exit', res))
+    let target: { readonly webSocketDebuggerUrl: string } | undefined
+    for (let waited = 0; waited < 90_000 && target === undefined; waited += 250) {
+      target = await pageTarget(port)
+      if (target === undefined) await new Promise(r => setTimeout(r, 250))
+    }
+    expect(target, `no CDP page target on port ${String(port)}`).toBeDefined()
+
+    const client = await connect(target!.webSocketDebuggerUrl)
+    let boot: { readonly rev?: string; readonly release?: { readonly version?: string }; readonly entries?: readonly unknown[] } | undefined
+    for (let waited = 0; waited < 60_000 && boot === undefined; waited += 250) {
+      boot = await client.evaluate<typeof boot>('globalThis.__TZS_BOOT__')
+      if (boot === undefined) await new Promise(r => setTimeout(r, 250))
+    }
+    // The window asked its own Host for a module graph. An empty or missing graph means the shell
+    // rendered before the Host was reachable, which no other lane can see.
+    expect(boot?.rev).toBeTruthy()
+    expect(boot?.release?.version).toBeTruthy()
+    expect(boot?.entries?.length).toBeGreaterThan(0)
+    client.close()
+
+    // Bare taskkill posts WM_CLOSE, the same path as clicking the title bar's X.
+    execFileSync('taskkill', ['/PID', String(child.pid)], { stdio: 'ignore' })
+    expect(await exited).toBe(0)
+  }, 180_000)
+})
+
+/** The first case sets ELECTRON_RUN_AS_NODE; leaking it here makes the app refuse its own GUI flags. */
+function shellEnv(): NodeJS.ProcessEnv {
+  const env = { ...process.env }
+  delete env['ELECTRON_RUN_AS_NODE']
+  return env
+}
+
+async function freePort(): Promise<number> {
+  const server = createServer()
+  await new Promise<void>(res => server.listen(0, '127.0.0.1', res))
+  const { port } = server.address() as { readonly port: number }
+  await new Promise<void>(res => server.close(() => res()))
+  return port
+}
+
+async function pageTarget(port: number): Promise<{ readonly webSocketDebuggerUrl: string } | undefined> {
+  try {
+    const list = await (await fetch(`http://127.0.0.1:${String(port)}/json/list`)).json() as ReadonlyArray<{
+      readonly type: string
+      readonly webSocketDebuggerUrl: string
+    }>
+    return list.find(row => row.type === 'page' && row.webSocketDebuggerUrl !== '')
+  } catch {
+    return undefined
+  }
+}
+
+async function connect(url: string): Promise<{ evaluate: <T>(expression: string) => Promise<T | undefined>; close: () => void }> {
+  const socket = new WebSocket(url)
+  await new Promise<void>((res, rej) => {
+    socket.addEventListener('open', () => res(), { once: true })
+    socket.addEventListener('error', () => rej(new Error(`CDP socket refused ${url}`)), { once: true })
+  })
+  let seq = 0
+  const pending = new Map<number, (value: unknown) => void>()
+  socket.addEventListener('message', event => {
+    const frame = JSON.parse(String(event.data)) as { readonly id?: number; readonly result?: unknown }
+    if (frame.id !== undefined) pending.get(frame.id)?.(frame.result)
+  })
+  return {
+    evaluate: async <T>(expression: string) => {
+      const id = ++seq
+      const answer = new Promise<unknown>(res => pending.set(id, res))
+      socket.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, returnByValue: true } }))
+      const result = await answer as { readonly result?: { readonly value?: T } } | undefined
+      return result?.result?.value
+    },
+    close: () => { socket.close() },
+  }
+}
