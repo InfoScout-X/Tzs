@@ -588,7 +588,11 @@ describe('@tzs/desktop-host child-process E2E', () => {
     }
     expect(await rpc('session/events', { address, throughSeq: 1 }))
       .toMatchObject({ result: { ok: false, error: { code: 'gateway/bad-request' } } })
-    expect(await rpc('session/projections', { sessionId })).toMatchObject({ result: { ok: true, value: null } })
+    expect(await rpc('session/projections', { sessionId })).toMatchObject({
+      result: { ok: true, value: {
+        kind: 'sequenced', asOfSeq: -1, values: { permissions: { currentValue: 'workspace-write' } },
+      } },
+    })
     expect(await rpc('session/state', { sessionId })).toMatchObject({
       result: { ok: true, value: { cursor: -1, active: false, running: false, queue: null, pendingInput: [] } },
     })
@@ -625,7 +629,7 @@ describe('@tzs/desktop-host child-process E2E', () => {
       expect(JSON.parse(String((await frame)[0]))).toMatchObject({
         type: 'item', streamId: 'created-session-follow', value: {
           type: 'snapshot', header: { id: sessionId }, cursor: -1, records: [],
-          projections: { asOfSeq: -1 }, assistantStream: { revision: 0 },
+          projections: { asOfSeq: -1, values: { permissions: { currentValue: 'workspace-write' } } }, assistantStream: { revision: 0 },
         },
       })
       const control = once(stream, 'message', { signal: AbortSignal.timeout(5_000) })
