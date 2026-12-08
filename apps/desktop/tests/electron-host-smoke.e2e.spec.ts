@@ -305,7 +305,7 @@ describe('Packaged Electron Host standalone smoke', () => {
     expect(createHash('sha256').update(Buffer.from(encoded, 'base64')).digest('hex')).toBe(digest)
     expect(created.status).toBe(201)
     expect(upload.status).toBe(200)
-    expect(uploadResult).toMatchObject({ ok: true, value: {
+    expect(uploadResult, JSON.stringify(uploadResult)).toMatchObject({ ok: true, value: {
       receiptId: expect.stringMatching(/^[0-9a-f-]{36}$/u), image: { name: 'packaged.png', width: 128, height: 128 },
     } })
     // Booting a 6 MiB bundle, then fetching the full client graph plus every batch, takes ~24 s on a
