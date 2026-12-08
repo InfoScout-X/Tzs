@@ -646,15 +646,30 @@ describe('decisions', () => {
     engine.assignmentStarted(assignmentId, command())
     engine.turnEnded(assignmentId, 'ready', 'done', command())
 
-    const settled = engine.decide(String(ticketId), { action: 'rework', text: 'also cover the error path' }, command())
+    const seen = engine.ticket(String(ticketId)).revision
+    const input = { action: 'rework' as const, text: 'also cover the error path', expectedRevision: seen }
+    const review = command({ idempotencyKey: 'test:reviewed-rework' })
+    const settled = engine.decide(String(ticketId), input, review)
 
     expect(settled.decision).toBe('reopen')
     expect(settled.ticket.ended).toBeUndefined()
+    expect(settled.ticket.revision).toBe(seen + 1)
+    expect(settled.ticket.assignments).toMatchObject([
+      { id: assignmentId, attempt: 1, leaseEpoch: 1, state: 'ended' },
+      { attempt: 2, leaseEpoch: 2, state: 'pending' },
+    ])
+    const next = settled.ticket.assignments[1]!
+    expect(opened.store.one<{ state: string }>('SELECT state FROM effect WHERE kind = ? AND key = ?', 'launch', launchEffectKey(next.id))?.state)
+      .toBe('pending')
+    expect(engine.decide(String(ticketId), input, review)).toStrictEqual(settled)
+    expect(() => engine.decide(String(ticketId), input, command())).toThrow(/newer decision/u)
+    expect(engine.ticket(String(ticketId)).assignments).toHaveLength(2)
+    expect(effectKinds(opened.store).filter(kind => kind === 'launch')).toHaveLength(2)
     const delivery = opened.store.one<{ state: string; attempt: number }>(
       'SELECT state, attempt FROM delivery ORDER BY seq DESC LIMIT 1',
     )
     expect(delivery?.state).toBe('queued')
-    // The attempt that would read it does not exist yet, so the note lands on the next one.
+    // The reviewed input is queued against the same transactionally reserved next attempt.
     expect(delivery?.attempt).toBe(2)
   })
 
@@ -1356,6 +1371,33 @@ describe('decideIntervention — Router control transaction (§8.8, §10.8, §10
     )
     return { ticketId: String(ticketId), assignmentId, findingId, requestId }
   }
+
+
+  it('refuses an old status approval after authorized settled rework advanced the lease', () => {
+    const opened = { store: openStore() }
+    const engine = engineWith(opened)
+    const old = seedIntervention(opened.store, engine, { action: 'request_status', expectedLeaseEpoch: 1 })
+    engine.turnEnded(old.assignmentId, 'ready', 'done', command())
+    const reviewed = engine.decide(old.ticketId, { action: 'rework', text: 'try a different result' }, command())
+    expect(reviewed.ticket.assignments.at(-1)).toMatchObject({ state: 'pending', attempt: 2, leaseEpoch: 2 })
+    const callbacks: string[] = []
+    expect(() => engine.decideIntervention(old.requestId, true, command(), {
+      execute: row => { callbacks.push(row.requestId) },
+    })).toThrow(expect.objectContaining({ status: 409, code: 'lease-epoch-mismatch' }))
+    expect(callbacks).toEqual([])
+    expect(opened.store.one<{ state: string }>('SELECT state FROM intervention WHERE request_id = ?', old.requestId)?.state).toBe('requested')
+  })
+
+  it.each([false, true])('does not re-launch a reviewed assignment with a pending or approved pause (approved=%s)', approved => {
+    const opened = { store: openStore() }
+    const engine = engineWith(opened)
+    const old = seedIntervention(opened.store, engine, { action: 'pause', expectedLeaseEpoch: 1 })
+    if (approved) expect(engine.decideIntervention(old.requestId, true, command()).executed).toBe(true)
+    engine.turnEnded(old.assignmentId, 'ready', 'finished during the stop window', command())
+    const reviewed = engine.decide(old.ticketId, { action: 'rework', text: 'respect the pause' }, command())
+    expect(reviewed.ticket.assignments).toHaveLength(1)
+    expect(effectKinds(opened.store).filter(kind => kind === 'launch')).toHaveLength(1)
+  })
 
   it('throws 404 not-found for an unknown requestId', () => {
     const opened = { store: openStore() }

@@ -195,6 +195,32 @@ describe('McpLifecycle over a controlled stdio server', () => {
     expect(h.ledgerLines()).toBe(1)
   })
 
+  it('coalesces concurrent approved requests by idempotency key before dispatching', async () => {
+    const h = harness()
+    h.put(stdioConfig('fixture', h.ledger))
+    const connected = await h.lifecycle.connect('fixture', { clientRequestId: 'req-1' })
+    const args = { value: 'only-once', delayMs: 80 }
+    const opts = { clientRequestId: 'pending-key', generation: connected.generation, confirmed: true }
+    const first = h.lifecycle.callTool('fixture', 'slow_write', args, opts)
+    const duplicates = Array.from({ length: 7 }, () => h.lifecycle.callTool('fixture', 'slow_write', args, opts))
+    const results = await Promise.all([
+      first,
+      ...duplicates,
+      expect(h.lifecycle.callTool('fixture', 'slow_write', { ...args, value: 'different' }, opts))
+        .rejects.toMatchObject({ code: 'MCP_IDEMPOTENCY_CONFLICT' }).then(() => undefined),
+      expect(h.lifecycle.callTool('fixture', 'slow_write', args, { ...opts, confirmed: false }))
+        .rejects.toMatchObject({ code: 'MCP_APPROVAL_REQUIRED' }).then(() => undefined),
+    ])
+    const original = results[0]
+    expect(original).toMatchObject({ status: 'succeeded', idempotentReplay: false })
+    for (const duplicate of results.slice(1, 8)) {
+      expect(duplicate).toMatchObject({ callId: original?.callId, idempotentReplay: true })
+    }
+    const replay = await h.lifecycle.callTool('fixture', 'slow_write', args, opts)
+    expect(replay).toMatchObject({ callId: original?.callId, idempotentReplay: true })
+    expect(h.ledgerLines()).toBe(1)
+  })
+
   it('reports a timed-out side effect as unknown, without retrying it', async () => {
     const h = harness()
     h.put(stdioConfig('fixture', h.ledger))

@@ -84,6 +84,20 @@ const runPowerShell: DpapiRunner = (executable, args, options, stdin) => new Pro
   child.stdin?.end(stdin)
 })
 
+let nativeRunner: Promise<DpapiRunner | undefined> | undefined
+
+const runPreferred: DpapiRunner = async (executable, args, options, stdin) => {
+  if (process.platform !== 'win32' || process.versions.electron === undefined) {
+    return runPowerShell(executable, args, options, stdin)
+  }
+  nativeRunner ??= import('./dpapi-native.ts')
+    .then(({ createNativeDpapiRunner }) => createNativeDpapiRunner())
+    .catch(() => undefined)
+  const runner = await nativeRunner
+  // Fall back only if the loader is unavailable. Native probe or auth failure
+  // stays a failure and never retries the operation via another transport.
+  return (runner ?? runPowerShell)(executable, args, options, stdin)
+}
 export interface Win32DpapiOptions {
   readonly keyScope?: string
   readonly platform?: NodeJS.Platform
@@ -100,7 +114,7 @@ export class Win32DpapiBackend implements OsSealBackend {
   constructor(options: Win32DpapiOptions = {}) {
     this.keyScope = options.keyScope ?? 'current-user'
     this.platform = options.platform ?? process.platform
-    this.runner = options.runner ?? runPowerShell
+    this.runner = options.runner ?? runPreferred
   }
 
   async isAvailable(): Promise<boolean> {

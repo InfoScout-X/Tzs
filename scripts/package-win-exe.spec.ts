@@ -6,7 +6,8 @@
  * missing or wrong location fails with a message that names the variable to set.
  */
 import { execFileSync, spawnSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -14,6 +15,7 @@ import {
   assembleWinUnpacked,
   ensureLocalToolchain,
   exceedsMaxPayloadPath,
+  planStaleWebAssets,
   renderNsisScript,
   requireReleaseSigner,
   resolveAppVersion,
@@ -288,6 +290,126 @@ it('rejects release packaging without a signer, publisher thumbprint or RFC 3161
   expect(() => requireReleaseSigner({ ...env, TZS_SIGN_CERT_SHA1: 'invalid' })).toThrow('TZS_SIGN_CERT_SHA1')
   expect(() => requireReleaseSigner({ ...env, TZS_SIGN_TIMESTAMP_URL: 'file:///tmp' })).toThrow('TZS_SIGN_TIMESTAMP_URL')
   expect(requireReleaseSigner({ ...env, TZS_SIGN_TIMESTAMP_URL: 'https://timestamp.example.com' })).toBeTypeOf('function')
+})
+
+
+describe('verified prior web assets', () => {
+  const digest = (bytes: string): string => createHash('sha256').update(bytes).digest('hex')
+  const prefix = 'resources/web-dist/assets/'
+  const renderer = 'resources/app/dist-renderer/assets/'
+  const rendererOld = 'index-CLeHPkvT.js'
+  const rendererCurrent = 'index-BBT6ucmG.js'
+  const rendererUnlisted = 'index-AbCd0123.js'
+  const rendererModified = 'index-ZyXw9876.js'
+  const removed = 'main-0Ld0Hash.js'
+  const modified = 'worker-0Ld0Hash.js'
+  const unknown = 'other-0Ld0Hash.js'
+  const current = 'main-N3w0Hash.js'
+  const rows = [
+    { path: prefix + removed, sha256: digest('known release bytes') },
+    { path: prefix + modified, sha256: digest('known library bytes') },
+    { path: prefix + current.toUpperCase(), sha256: digest('old bytes at current name') },
+    { path: renderer + rendererOld, sha256: digest('known old renderer entry') },
+    { path: renderer + rendererModified, sha256: digest('known modified renderer entry') },
+    { path: renderer + rendererCurrent.toUpperCase(), sha256: digest('prior current renderer entry') },
+    { path: prefix + '../outside-0Ld0Hash.js', sha256: digest('outside') },
+    { path: 'resources/model-plugins/' + unknown, sha256: digest('not web output') },
+  ]
+  const inventory = JSON.stringify(rows)
+  const currentPaths = [prefix + current, renderer + rendererCurrent]
+  const plan = planStaleWebAssets(inventory, digest(inventory), currentPaths)
+
+  it('pins the prior inventory and excludes current, ambiguous and non-owned paths', () => {
+    expect(plan.map(row => row.path)).toEqual([renderer + rendererOld, renderer + rendererModified, prefix + removed, prefix + modified])
+    expect(() => planStaleWebAssets(inventory, '0'.repeat(64), currentPaths)).toThrow('SHA-256')
+    expect(() => {
+      const duplicated = JSON.stringify([...rows, { ...rows[0], path: prefix + removed.toUpperCase() }])
+      return planStaleWebAssets(duplicated, digest(duplicated), currentPaths)
+    }).toThrow('Duplicate generated file')
+    expect(() => renderNsisScript('0.2.0', tempDir(), [{ path: '../outside.js', sha256: '0'.repeat(64) }]))
+      .toThrow('Invalid prior web asset')
+  })
+
+  it('plans the exact obsolete Electron renderer entry independently of web-dist', () => {
+    const input = JSON.stringify([
+      { path: renderer + rendererOld, sha256: digest('old renderer') },
+      { path: renderer + 'index-BBT6ucmG.js', sha256: digest('current renderer') },
+      { path: renderer + 'index-CgU9RtRD.css', sha256: digest('outside JS scope') },
+      { path: renderer + 'worker-CLeHPkvT.js', sha256: digest('outside entry scope') },
+      { path: renderer + 'nested/' + rendererOld, sha256: digest('outside flat directory') },
+      { path: 'resources/app/user/' + rendererOld, sha256: digest('outside owned directory') },
+    ])
+    expect(planStaleWebAssets(input, digest(input), [prefix + rendererOld, renderer + 'INDEX-BBT6UCMG.js']))
+      .toEqual([{ path: renderer + rendererOld, sha256: digest('old renderer') }])
+  })
+
+  it.skipIf(process.platform !== 'win32' || process.env['TZS_MAKENSIS_PATH'] === undefined)(
+    'removes exactly verified obsolete bytes on overlay and refuses a linked prior root',
+    () => {
+      const root = tempDir()
+      const payload = join(root, 'payload')
+      const app = join(root, 'app')
+      const foreign = join(root, 'foreign')
+      const linked = join(root, 'linked')
+      const linkedRenderer = join(root, 'linked-renderer')
+      const installer = join(root, 'fixture.exe')
+      const nsi = join(root, 'fixture.nsi')
+      const assets = (dir: string, filename: string): string => join(dir, prefix, filename)
+      mkdirSync(join(payload, prefix), { recursive: true })
+      writeFileSync(assets(payload, current), 'new generated asset')
+      mkdirSync(join(payload, renderer), { recursive: true })
+      writeFileSync(join(payload, renderer, rendererCurrent), 'new renderer')
+      writeFileSync(join(payload, 'Tzs.exe'), 'new program fixture')
+      const seed = (dir: string, owned: boolean, rendererFixture = true): void => {
+        mkdirSync(join(dir, prefix), { recursive: true })
+        if (owned) writeFileSync(join(dir, '.tzs-install.ini'), '[Tzs]\r\nInstallLocation=' + dir + '\r\n')
+        writeFileSync(join(dir, 'Tzs.exe'), 'old program fixture')
+        writeFileSync(assets(dir, removed), 'known release bytes')
+        writeFileSync(assets(dir, modified), 'user changed bytes')
+        writeFileSync(assets(dir, unknown), 'not listed in prior inventory')
+        if (!rendererFixture) return
+        mkdirSync(join(dir, renderer), { recursive: true })
+        writeFileSync(join(dir, renderer, rendererOld), 'known old renderer entry')
+        writeFileSync(join(dir, renderer, rendererModified), 'user changed renderer bytes')
+        writeFileSync(join(dir, renderer, rendererUnlisted), 'unlisted renderer bytes')
+      }
+      seed(app, true)
+      seed(foreign, false)
+      seed(linkedRenderer, true, false)
+      const rendererJunction = join(linkedRenderer, renderer)
+      mkdirSync(dirname(rendererJunction), { recursive: true })
+      symlinkSync(join(foreign, renderer), rendererJunction, 'junction')
+      symlinkSync(app, linked, 'junction')
+      const fixture = renderNsisScript('0.2.0', payload, plan)
+        .replace(/^OutFile ".*"$/mu, 'OutFile "' + installer + '"')
+        // Keep the complete copy+prune pipeline; skip registration in this fixture.
+        .replace('  ReadRegStr $R1 HKCU', '  Goto install_files_only\r\n  ReadRegStr $R1 HKCU')
+      writeFileSync(nsi, fixture)
+      const makensis = process.env['TZS_MAKENSIS_PATH']
+      if (makensis === undefined) throw new Error('Set TZS_MAKENSIS_PATH')
+      execFileSync(makensis, ['/V2', nsi], { stdio: 'pipe', windowsHide: true })
+      const install = (dir: string): number | null =>
+        spawnSync(installer, ['/S', '/D=' + dir], { stdio: 'ignore', windowsHide: true }).status
+      expect(install(linked)).toBe(2)
+      expect(install(linkedRenderer)).toBe(2)
+      expect(readFileSync(join(linkedRenderer, 'Tzs.exe'), 'utf8')).toBe('old program fixture')
+      expect(readFileSync(join(foreign, renderer, rendererOld), 'utf8')).toBe('known old renderer entry')
+      expect(readFileSync(join(app, 'Tzs.exe'), 'utf8')).toBe('old program fixture')
+      expect(readFileSync(assets(app, removed), 'utf8')).toBe('known release bytes')
+      expect(install(app)).toBe(0)
+      expect(existsSync(assets(app, removed))).toBe(false)
+      expect(readFileSync(assets(app, modified), 'utf8')).toBe('user changed bytes')
+      expect(readFileSync(assets(app, unknown), 'utf8')).toBe('not listed in prior inventory')
+      expect(readFileSync(assets(app, current), 'utf8')).toBe('new generated asset')
+      expect(existsSync(join(app, renderer, rendererOld))).toBe(false)
+      expect(readFileSync(join(app, renderer, rendererModified), 'utf8')).toBe('user changed renderer bytes')
+      expect(readFileSync(join(app, renderer, rendererUnlisted), 'utf8')).toBe('unlisted renderer bytes')
+      expect(readFileSync(join(app, renderer, rendererCurrent), 'utf8')).toBe('new renderer')
+      expect(install(foreign)).toBe(0)
+      expect(readFileSync(assets(foreign, removed), 'utf8')).toBe('known release bytes')
+      expect(readFileSync(join(foreign, renderer, rendererOld), 'utf8')).toBe('known old renderer entry')
+    },
+  )
 })
 
 describe('resolveLocalToolchain', () => {

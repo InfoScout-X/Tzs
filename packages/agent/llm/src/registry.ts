@@ -615,9 +615,10 @@ export class LlmService extends TypertRemoteService {
     return this.registry.getContextProfile(provider, modelId, options)
   }
 
-  /** Resolve one canonical model descriptor synchronously. */
+  /** Resolve an exact model from the canonical registry or the live adapter's cached catalog. */
   resolveModel(provider: string, modelId: string): ModelDescriptor | undefined {
     return this.registry.resolveModel(provider, modelId)
+      ?? this.dispatchOwner(provider)?.models.current.find(model => model.provider === provider && model.id === modelId)
   }
 
   /**

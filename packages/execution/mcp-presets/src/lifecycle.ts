@@ -241,6 +241,7 @@ interface ServerRuntime {
   closeResult?: McpTransportCloseResult | undefined
   secrets: string[]
   readonly inFlight: Map<string, InFlightCall>
+  readonly pendingCalls: Map<string, { readonly fingerprint: string; readonly promise: Promise<McpCallResult> }>
   readonly outcomes: Map<string, CallOutcomeRecord>
   connecting?: { readonly key: string; readonly promise: Promise<McpConnectResult> }
   operations: Promise<unknown>
@@ -475,6 +476,41 @@ export class McpLifecycle {
 
     const transport = runtime.transport
     if (transport === undefined) throw new McpLifecycleError('MCP_NOT_CONNECTED', `MCP server "${serverId}" has no live transport`)
+    const key = `${String(runtime.generation)}:${options.clientRequestId}`
+    const pending = runtime.pendingCalls.get(key)
+    if (pending !== undefined) {
+      if (pending.fingerprint !== fingerprint) {
+        throw new McpLifecycleError(
+          'MCP_IDEMPOTENCY_CONFLICT',
+          `clientRequestId "${options.clientRequestId}" was already used for a different MCP call`,
+        )
+      }
+      return { ...await pending.promise, idempotentReplay: true }
+    }
+
+    // Reserve before dispatch so overlapping attempts cannot both perform the side effect.
+    const completion = Promise.withResolvers<McpCallResult>()
+    runtime.pendingCalls.set(key, { fingerprint, promise: completion.promise })
+    void this.dispatchCall(runtime, transport, serverId, tool, args, fingerprint, options)
+      .then(completion.resolve, completion.reject)
+    try {
+      return await completion.promise
+    } finally {
+      runtime.pendingCalls.delete(key)
+    }
+  }
+
+  private async dispatchCall(
+    runtime: ServerRuntime,
+    transport: McpTransport,
+    serverId: string,
+    tool: McpToolDescriptor,
+    args: Readonly<Record<string, unknown>>,
+    fingerprint: string,
+    options: { readonly clientRequestId: string; readonly timeoutMs?: number },
+  ): Promise<McpCallResult> {
+    const toolName = tool.name
+    const qualifiedName = `${serverId}/${toolName}`
     const callId = randomUUID()
     const startedAt = Date.now()
     const timeoutMs = options.timeoutMs ?? this.callTimeoutMs
@@ -872,6 +908,7 @@ export class McpLifecycle {
         tools: new Map(),
         secrets: [],
         inFlight: new Map(),
+        pendingCalls: new Map(),
         outcomes: new Map(),
         operations: Promise.resolve(),
       }

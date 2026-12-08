@@ -488,34 +488,7 @@ export class Engine implements EngineForSources, EngineForExecutor, EngineForPeo
             },
           )
         }
-        // `§9.4`: the queue of assignments waiting to run has a ceiling, and this is the only
-        // place that grows it. Refused here rather than at launch, because a ticket that has an
-        // attempt nobody will ever start is a ticket stuck in `queued` for no reason.
-        this.assertQueueCapacity()
-        const id = randomUUID()
-        const attempt = last === undefined ? 1 : last.attempt + 1
-        const created = {
-          id,
-          state: 'pending' as const,
-          attempt,
-          // Monotonic across attempts so a stale lease can never be mistaken for the current
-          // one (`§7.6`); the Watchdog compares epochs, not timestamps.
-          leaseEpoch: (last?.leaseEpoch ?? 0) + 1,
-          createdAt: at,
-        }
-        this.writeAssignment(ticket, id, attempt, created, at)
-        this.appendEvent({
-          aggregateId: ticketId,
-          aggregate: 'ticket',
-          from: 'open',
-          to: 'open',
-          reason: `attempt:${String(attempt)}`,
-          revision: ticket.revision + 1,
-          at,
-          command,
-        })
-        this.enqueueEffect('launch', launchEffectKey(id), { ticketId, assignmentId: id, attempt })
-        return id
+        return this.queueAttempt(ticket, at, command)
       }),
     )
   }
@@ -574,6 +547,36 @@ export class Engine implements EngineForSources, EngineForExecutor, EngineForPeo
         this.wake('launch')
       }),
     )
+  }
+
+  /** Queue one fresh attempt and its launch effect inside the caller's transaction. */
+  private queueAttempt(ticket: TicketRecordValue, at: string, command: CommandContext): string {
+    // Do not leave a ticket queued behind an attempt that cannot enter the scheduler.
+    this.assertQueueCapacity()
+    const last = latestAssignment(ticket)
+    const id = randomUUID()
+    const attempt = (last?.attempt ?? 0) + 1
+    const created = {
+      id,
+      state: 'pending' as const,
+      attempt,
+      // The Watchdog compares strictly increasing leases, not timestamps.
+      leaseEpoch: (last?.leaseEpoch ?? 0) + 1,
+      createdAt: at,
+    }
+    this.writeAssignment(ticket, id, attempt, created, at)
+    this.appendEvent({
+      aggregateId: ticket.id,
+      aggregate: 'ticket',
+      from: 'open',
+      to: 'open',
+      reason: `attempt:${String(attempt)}`,
+      revision: ticket.revision + 1,
+      at,
+      command,
+    })
+    this.enqueueEffect('launch', launchEffectKey(id), { ticketId: ticket.id, assignmentId: id, attempt })
+    return id
   }
 
   /**
@@ -1943,9 +1946,8 @@ export class Engine implements EngineForSources, EngineForExecutor, EngineForPeo
    * Send a ticket back to work after a person looked at it.
    *
    * Answering clears the attention mark and queues the text for the next attempt. Rework does
-   * the same without touching attention, and leaves the completed attempt in place: the next
-   * attempt is created when the scheduler picks the ticket up, so the ticket is not stuck
-   * `queued` behind an attempt nobody launched.
+   * the same without touching attention. An explicit review of a settled result reserves
+   * the next attempt and queues its launch in this same transaction.
    */
   private reopenTicket(
     ticket: TicketRecordValue,
@@ -1970,7 +1972,18 @@ export class Engine implements EngineForSources, EngineForExecutor, EngineForPeo
     }
     // `exactOptionalPropertyTypes` will not let `attention: undefined` stand in for "absent".
     if (!keepsAttention && 'attention' in next) delete next.attention
-    this.writeTicket(next)
+    // Explicit review of a settled ready result is the only decision that creates
+    // a fresh attempt here. A pending stop must not be turned back into work.
+    const last = latestAssignment(ticket)
+    const startsAttempt = input.action === 'rework' && stage.stage === 'person' && stage.action === 'review'
+      && last?.state === 'ended' && last.report?.state === 'ready'
+      && this.store.one<{ n: number }>(
+        `SELECT count(*) AS n FROM intervention i JOIN finding f ON i.finding_id = f.id
+          WHERE f.assignment_id = ? AND i.action IN ('pause', 'interrupt', 'quarantine')
+            AND i.state IN ('requested', 'executed')`,
+        last.id,
+      )?.n === 0
+    if (!startsAttempt) this.writeTicket(next)
     this.appendEvent({
       aggregateId: ticket.id,
       aggregate: 'ticket',
@@ -1981,7 +1994,9 @@ export class Engine implements EngineForSources, EngineForExecutor, EngineForPeo
       at,
       command,
     })
-    return next
+    if (!startsAttempt) return next
+    this.queueAttempt(ticket, at, command)
+    return this.ticketRow(ticket.id)
   }
 
   private openTicket(
