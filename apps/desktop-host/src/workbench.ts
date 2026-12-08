@@ -51,7 +51,6 @@ import type { DesktopPluginHost } from './plugin-host.ts'
 import type { ClientModuleRegistration } from './web-frontend.ts'
 
 const SETTING_PLUGIN_ENABLED = 'plugin_enabled_map'
-const EXTERNAL_WORKBUDDY_ID = 'dsh-connect-workbuddy'
 const SETTING_LOCAL_PLUGINS = 'registered_local_plugins'
 const SETTING_USER_PREFERENCES = 'tzs_user_preferences'
 const SETTING_MCP_SERVERS = 'tzs_mcp_servers'
@@ -216,11 +215,12 @@ export interface DesktopModelPluginsPort {
   list(): readonly PluginSummaryView[]
   setEnabled(id: string, enabled: boolean): Promise<PluginSummaryView>
   remove?(id: string): Promise<PluginSummaryView>
-  setExternalWorkBuddyActive?(active: boolean): Promise<void>
+  reconcileExternalProviders?(): Promise<void>
+  onCatalogChanged?(callback: () => void): () => void
 }
 
 export interface DesktopWorkbench extends WorkbenchManagementPort {
-  /** Stop reconciling the external WorkBuddy client-mount deadline on Host shutdown. */
+  /** Stop reconciling bundled/external provider ownership on Host shutdown. */
   closePluginLifecycle(): void
   listPlugins(): readonly PluginSummaryView[]
   listSkillCatalog(query?: SkillCatalogQuery): SkillCatalogPage
@@ -265,7 +265,7 @@ export function createDesktopWorkbench(options: {
       : []
   }
 
-  // WorkBuddy handoff and bundled provider toggles must not interleave. Plugin
+  // Provider handoff and bundled provider toggles must not interleave. Plugin
   // mutations also share the persisted enabled map, so queue writes together.
   let changes: Promise<unknown> = Promise.resolve()
   const changePlugin = <T>(operation: () => Promise<T>): Promise<T> => {
@@ -283,68 +283,40 @@ export function createDesktopWorkbench(options: {
         || 'tzs__' + plugin.id.toLowerCase() === normalized) === true
   }
 
-  let workBuddyDeadline: ReturnType<typeof setTimeout> | undefined
   let pluginLifecycleClosed = false
-  const stopWorkBuddyDeadline = (): void => {
-    clearTimeout(workBuddyDeadline)
-    workBuddyDeadline = undefined
+  let reconcileQueued = false
+  const reconcileExternalProviders = async (): Promise<void> => {
+    if (!pluginLifecycleClosed) await options.modelPlugins?.reconcileExternalProviders?.()
   }
-  const setExternalWorkBuddyActive = async (active: boolean): Promise<void> => {
-    await options.modelPlugins?.setExternalWorkBuddyActive?.(active)
-  }
-
-  const checkExternalWorkBuddy = (delay: number, remaining = 20): void => {
-    if (pluginLifecycleClosed) return
-    // Compat owns the 30 s mount deadline. Reconcile after its disposal if
-    // the Renderer never calls the client-status rollback route.
-    const deadline = setTimeout(() => {
-      void changePlugin(async () => {
-        if (pluginLifecycleClosed || workBuddyDeadline !== deadline) return
-        const status = options.pluginHost?.getStatus(EXTERNAL_WORKBUDDY_ID)
-        if (status?.state === 'client_mounting') {
-          if (remaining > 0) checkExternalWorkBuddy(250, remaining - 1)
-          else stopWorkBuddyDeadline()
-        } else {
-          stopWorkBuddyDeadline()
-          if (status?.hostLoaded !== true) await setExternalWorkBuddyActive(false)
-        }
-      }).catch(() => {
-        process.stderr.write('tzs-desktop-host: could not restore bundled WorkBuddy after external mount failure\n')
-      })
-    }, delay)
-    workBuddyDeadline = deadline
-    deadline.unref()
-  }
+  const stopCatalogSubscription = options.modelPlugins?.onCatalogChanged?.(() => {
+    if (pluginLifecycleClosed || reconcileQueued) return
+    reconcileQueued = true
+    // Run after the loader transaction so a failed mount has already released its
+    // Cordis scope; it must never displace a functioning bundled provider.
+    void changePlugin(async () => {
+      reconcileQueued = false
+      await reconcileExternalProviders()
+    }).catch(() => {
+      process.stderr.write('tzs-desktop-host: could not reconcile model plugin provider ownership\n')
+    })
+  })
 
   const loadExternalPlugin = async (entry: ResolvedPluginEntrypoints): Promise<void> => {
     const host = options.pluginHost
     if (host === undefined) return
-    const takesWorkBuddyRoute = entry.id === EXTERNAL_WORKBUDDY_ID && entry.hostEntryPath !== undefined
-      && options.modelPlugins?.setExternalWorkBuddyActive !== undefined
-    if (!takesWorkBuddyRoute) {
-      await host.load(entry.rootDir, { approved: true })
-      return
-    }
-    stopWorkBuddyDeadline()
-    await setExternalWorkBuddyActive(true)
     try {
-      const result = await host.load(entry.rootDir, { approved: true })
-      if (!result.hostLoaded) await setExternalWorkBuddyActive(false)
-      else if (result.state === 'client_mounting') checkExternalWorkBuddy(30_100)
-    } catch (error) {
-      // A failure may occur before an already-mounted plugin was replaced.
-      const current = host.getStatus(entry.id)
-      if (current?.hostLoaded !== true) await setExternalWorkBuddyActive(false)
-      else if (current.state === 'client_mounting') checkExternalWorkBuddy(30_100)
-      throw error
+      await host.load(entry.rootDir, { approved: true })
+    } finally {
+      await reconcileExternalProviders()
     }
   }
 
   const unloadExternalPlugin = async (id: string): Promise<void> => {
-    await options.pluginHost?.unload(id)
-    if (id !== EXTERNAL_WORKBUDDY_ID) return
-    stopWorkBuddyDeadline()
-    await setExternalWorkBuddyActive(false)
+    try {
+      await options.pluginHost?.unload(id)
+    } finally {
+      await reconcileExternalProviders()
+    }
   }
 
   const discoverExternalPlugins = (): ResolvedPluginEntrypoints[] => {
@@ -555,6 +527,7 @@ export function createDesktopWorkbench(options: {
             process.stderr.write(`tzs-desktop-host: plugin "${ext.id}" failed on startup: ${message}\n`)
           }
         }
+        await reconcileExternalProviders()
       })
     },
     async togglePlugin(id: string, enabled: boolean): Promise<PluginSummaryView> {
@@ -650,10 +623,10 @@ export function createDesktopWorkbench(options: {
           throw new ApiError('not-found', `External plugin "${id}" was not found`)
         }
         if (options.pluginHost !== undefined) {
-          const live = await options.pluginHost.reportClientMount(id, ok, error, generation)
-          if (id === EXTERNAL_WORKBUDDY_ID) {
-            stopWorkBuddyDeadline()
-            if (!live.hostLoaded) await setExternalWorkBuddyActive(false)
+          try {
+            await options.pluginHost.reportClientMount(id, ok, error, generation)
+          } finally {
+            await reconcileExternalProviders()
           }
         }
         if (!ok) {
@@ -666,7 +639,7 @@ export function createDesktopWorkbench(options: {
     },
     closePluginLifecycle(): void {
       pluginLifecycleClosed = true
-      stopWorkBuddyDeadline()
+      stopCatalogSubscription?.()
       disposePluginGuard?.()
       disposePluginGuard = undefined
     },

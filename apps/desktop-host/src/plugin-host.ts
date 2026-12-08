@@ -483,6 +483,9 @@ export class DesktopPluginHost {
         // node_modules until something is installed into it.
         pathToFileURL(installAnchor).href)
       this.ctx = hostCtx
+      if (sharedLlm !== undefined) {
+        hostCtx.effect(() => unwrapTraceable(sharedLlm).forwardCatalogEvents(hostCtx), 'Desktop shared LLM catalog events')
+      }
       let capturedWebServer: PluginWebServerService | undefined
 
       if (!bundleOwnsDesktop) {
