@@ -34,6 +34,22 @@ describe('borrowed projected frame chunks', () => {
     await expect(decodeProjectedFrame(codec, chunks, frame.bytes.length, lines.length, projection, undefined, true)).resolves.toEqual(lines)
   })
 
+  it('does not overwrite an outer carry during nested raw projection', async () => {
+    const outer = Buffer.from(JSON.stringify('outer-🔬'))
+    const inner = Buffer.from(JSON.stringify('inner-の'))
+    let nested: Promise<readonly string[]> | undefined
+    const reentrant = {
+      ...projection,
+      projectUtf8: (line: Uint8Array) => {
+        nested = decodeProjectedFrame(FRAME_CODEC_UTF8, chunked(inner, 3), inner.length, 1, projection, undefined, true)
+        return projection.projectUtf8(line)
+      },
+    }
+    const result = await decodeProjectedFrame(FRAME_CODEC_UTF8, chunked(outer, 4), outer.length, 1, reentrant, undefined, true)
+    expect(result).toEqual([outer.toString('utf8')])
+    await expect(nested).resolves.toEqual([inner.toString('utf8')])
+  })
+
   it('rejects invalid compressed input and shuts down consumption after a line budget failure', async () => {
     const invalid = Buffer.alloc(65, 99)
     await expect(decodeProjectedFrame(FRAME_CODEC_ZSTD, chunked(invalid, 7), invalid.length, 1, moderate,

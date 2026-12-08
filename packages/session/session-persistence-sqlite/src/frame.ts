@@ -76,6 +76,18 @@ function releaseOwnedBlob(bytes: Uint8Array): void {
   transferable.transfer?.(0)
 }
 
+const MAX_RAW_CARRY_BYTES = 2 * 1024 * 1024
+let idleRawCarry: Buffer | undefined
+
+function takeRawCarry(size: number): Buffer {
+  if (idleRawCarry !== undefined && idleRawCarry.length >= size) {
+    const carry = idleRawCarry
+    idleRawCarry = undefined
+    return carry
+  }
+  return Buffer.allocUnsafe(size)
+}
+
 /** Read one projected frame without allocating its full raw/decoded payload in JS. */
 export async function decodeProjectedFrame(codec: number, chunks: Iterable<Uint8Array>,
   physicalBytes: number, count: number, projection: SessionReadProjection, signal?: AbortSignal, borrowedChunks = false): Promise<readonly string[]> {
@@ -84,6 +96,7 @@ export async function decodeProjectedFrame(codec: number, chunks: Iterable<Uint8
   const maxDecoded = count * (maxLine + 1)
   let decoded = 0
   let carry: Buffer | undefined
+  const reuseCarry = codec === FRAME_CODEC_UTF8 && maxLine <= MAX_RAW_CARRY_BYTES
   let pending = 0
   const push = (line: Buffer) => {
     if (lines.length >= count) throw new RangeError('SQLite frame contains too many physical lines')
@@ -101,7 +114,7 @@ export async function decodeProjectedFrame(codec: number, chunks: Iterable<Uint8
       if (pending + length > maxLine) throw projection.lineLimitError()
       if (pending === 0 && (newline !== -1 || final)) push(chunk.subarray(start, end))
       else {
-        carry ??= Buffer.allocUnsafe(maxLine)
+        carry ??= reuseCarry ? takeRawCarry(maxLine) : Buffer.allocUnsafe(maxLine)
         chunk.copy(carry, pending, start, end)
         pending += length
         if (newline !== -1 || final) { push(carry.subarray(0, pending)); pending = 0 }
@@ -109,14 +122,29 @@ export async function decodeProjectedFrame(codec: number, chunks: Iterable<Uint8
       start = end + 1
     }
   }
+  const finish = () => {
+    if (pending > 0 && carry !== undefined) push(carry.subarray(0, pending))
+    if (lines.length !== count) throw new RangeError('SQLite frame does not match its physical line count')
+    return lines
+  }
   if (codec === FRAME_CODEC_UTF8) {
-    for (const chunk of chunks) {
-      try { consume(chunk, decoded + chunk.byteLength === physicalBytes) } finally {
-        if (!borrowedChunks) releaseOwnedBlob(chunk)
+    try {
+      for (const chunk of chunks) {
+        try { consume(chunk, decoded + chunk.byteLength === physicalBytes) } finally {
+          if (!borrowedChunks) releaseOwnedBlob(chunk)
+        }
+      }
+      if (decoded !== physicalBytes) throw new RangeError('SQLite frame payload length changed')
+      return finish()
+    } finally {
+      // Raw decode completes synchronously. A nested projection takes a distinct
+      // buffer while this one is checked out; asynchronous Zstd never borrows it.
+      if (reuseCarry && carry !== undefined && (idleRawCarry === undefined || idleRawCarry.length < carry.length)) {
+        idleRawCarry = carry
       }
     }
-    if (decoded !== physicalBytes) throw new RangeError('SQLite frame payload length changed')
-  } else if (codec === FRAME_CODEC_ZSTD) {
+  }
+  if (codec === FRAME_CODEC_ZSTD) {
     const decoder = createZstdDecompress({ chunkSize: 64 * 1024 })
     const input = borrowedChunks ? undefined : Readable.from(chunks, { objectMode: false })
     let feeding: Promise<void> | undefined
@@ -137,9 +165,7 @@ export async function decodeProjectedFrame(codec: number, chunks: Iterable<Uint8
   } else {
     throw new RangeError('unknown SQLite frame codec ' + String(codec))
   }
-  if (pending > 0 && carry !== undefined) push(carry.subarray(0, pending))
-  if (lines.length !== count) throw new RangeError('SQLite frame does not match its physical line count')
-  return lines
+  return finish()
 }
 
 /** Feed borrowed Zstd input only after the transform no longer references it. */
