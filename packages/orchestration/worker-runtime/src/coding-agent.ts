@@ -3,9 +3,8 @@
  * Coding Agent loop (`ctx.llm` + `@tzs/context-forge` + `@tzs/ame-memory` +
  * workspace-confined engineering tools).
  *
- * Supports switching freely across every registered LLM source (WorkBuddy CN/Global
- * and Our-Free-Model / Channel-Pack) while prioritizing WorkBuddy's `hy4flash` /
- * `hy4-flash` / `hy4-preview` models by default when no explicit override is set.
+ * An unset default is chosen only from the live registry; a bound ticket
+ * always uses its own exact saved route.
  * @module @tzs/worker-runtime/coding-agent
  */
 
@@ -136,13 +135,8 @@ export function resolveExactModel(
 /**
  * Resolve the preferred LLM `(provider, model)` selection across all registered sources.
  *
- * Resolution priority:
- * 1. Explicit `override` (ticket binding or user default) when resolvable.
- * 2. WorkBuddy CN (`workbuddy`) `hy4flash` / `hy4-flash` (when present in live/static catalog).
- * 3. WorkBuddy Global (`workbuddy-global`) `hy4flash` / `hy4-flash` / `hy4-preview`.
- * 4. WorkBuddy CN (`workbuddy`) `deepseek-v4-flash` / `hy3` / first available CN model.
- * 5. First available non-hidden model from any registered provider (`our-free-model`, `qoder`,
- *    `qodercn`, `trae`, `zcode`, etc.).
+ * With an explicit preference, do not silently select an unrelated model.
+ * Without a preference, use the first non-hidden entry in the live registry.
  *
  * @param llm - LLM registry/service surface.
  * @param override - Optional explicit `{ provider, modelId }` preference.
@@ -152,41 +146,9 @@ export function resolvePreferredModel(
   llm: Pick<CodingAgentLlmPort, 'listModels' | 'resolveModel'>,
   override?: Pick<DefaultLlmConfig, 'provider' | 'modelId'>,
 ): ResolvedLlmSelection | undefined {
-  if (override !== undefined) {
-    const exact = resolveExactModel(llm, override)
-    if (exact !== undefined) return exact
-  }
-
-  const wbCnModels = llm.listModels({ provider: 'workbuddy', includeHidden: false })
-  const cnHy4Flash = findMatchingModel(wbCnModels, WORKBUDDY_HY4_FLASH_PATTERNS)
-  if (cnHy4Flash !== undefined) {
-    return { provider: 'workbuddy', model: cnHy4Flash }
-  }
-
-  const wbGlobalModels = llm.listModels({ provider: 'workbuddy-global', includeHidden: false })
-  const globalHy4Flash = findMatchingModel(wbGlobalModels, WORKBUDDY_HY4_FLASH_PATTERNS)
-  if (globalHy4Flash !== undefined) {
-    return { provider: 'workbuddy-global', model: globalHy4Flash }
-  }
-
-  const globalHy4Preview = wbGlobalModels.find((m) => m.id === 'hy4-preview')
-  if (globalHy4Preview !== undefined) {
-    return { provider: 'workbuddy-global', model: globalHy4Preview }
-  }
-
-  const cnFallback =
-    wbCnModels.find((m) => m.id === 'deepseek-v4-flash')
-    ?? wbCnModels.find((m) => m.id === 'hy3')
-    ?? wbCnModels[0]
-  if (cnFallback !== undefined) {
-    return { provider: 'workbuddy', model: cnFallback }
-  }
-
-  const anyModel = llm.listModels({ includeHidden: false })[0]
-  if (anyModel !== undefined) {
-    return { provider: anyModel.provider, model: anyModel }
-  }
-  return undefined
+  if (override !== undefined) return resolveExactModel(llm, override)
+  const model = llm.listModels({ includeHidden: false })[0]
+  return model === undefined ? undefined : { provider: model.provider, model }
 }
 
 function buildSystemPrompt(

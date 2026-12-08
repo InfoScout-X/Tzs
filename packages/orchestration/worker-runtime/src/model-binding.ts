@@ -73,8 +73,8 @@ export interface TicketModelBindingStore {
   } | undefined
 }
 
-/** Last-resort route when nothing is configured anywhere; recorded as `system_fallback`. */
-export const SYSTEM_FALLBACK_MODEL: ModelSelection = { provider: 'workbuddy', modelId: 'hy4-preview' }
+/** Unset model on a Host with no usable provider. Empty fields preserve the snapshot wire shape. */
+export const SYSTEM_FALLBACK_MODEL: ModelSelection = { provider: '', modelId: '' }
 
 /** Input to {@link bindSuperAgentTicketModel}. */
 export interface BindSuperAgentTicketModelInput {
@@ -84,6 +84,8 @@ export interface BindSuperAgentTicketModelInput {
   readonly override?: ModelSelection
   /** Pre-35 shared default, used only for the one-time migration. */
   readonly legacyDefault?: ModelSelection
+  /** First usable model from the live shared registry, if there is one. */
+  readonly systemDefault?: ModelSelection
   readonly maxSteps?: number
   readonly boundAt?: string
   /** Exact resolver: returns the normalized selection, or `undefined` when unavailable. */
@@ -98,17 +100,12 @@ export interface BindSuperAgentTicketModelResult {
   readonly available: boolean
 }
 
-function sameSelection(left: ModelSelection, right: ModelSelection): boolean {
-  return left.provider === right.provider && left.modelId === right.modelId
-}
-
 /**
  * Bind the model for one SuperAgent ticket, in the `§8.4` order:
  * ticket override > SuperAgent default > migrated legacy default > system fallback.
  *
  * An existing snapshot is returned unchanged (retry/idempotent re-submit), so changing the
- * defaults only affects tickets created afterwards. An explicit, different override is the
- * only way to rebind an existing ticket; the caller is responsible for the new assignment.
+ * defaults or submitting another override only affects newly created tickets.
  * @param store - run store holding the SuperAgent default and ticket bindings.
  * @param input - ticket identity, override, legacy default, and exact model resolver.
  * @returns the stored ticket binding, the snapshot, and whether the model is available.
@@ -119,8 +116,7 @@ export function bindSuperAgentTicketModel(
 ): BindSuperAgentTicketModelResult {
   const existingSnapshot = store.getTicketModelSnapshot(input.ticketId)
   const existingTicket = existingSnapshot === undefined ? undefined : store.getTicketConfig(input.ticketId)
-  if (existingSnapshot !== undefined && existingTicket !== undefined
-    && (input.override === undefined || sameSelection(existingSnapshot, input.override))) {
+  if (existingSnapshot !== undefined && existingTicket !== undefined) {
     return {
       ticket: existingTicket,
       snapshot: existingSnapshot,
@@ -131,11 +127,11 @@ export function bindSuperAgentTicketModel(
   const migratedDefault = input.override === undefined
     ? store.ensureSuperAgentDefaultLlmConfig(input.legacyDefault)
     : undefined
-  const selection = input.override ?? migratedDefault?.config ?? SYSTEM_FALLBACK_MODEL
+  const selection = input.override ?? migratedDefault?.config ?? input.systemDefault ?? SYSTEM_FALLBACK_MODEL
   const source: ModelBindingSource = input.override !== undefined
     ? 'ticket_override'
     : migratedDefault?.source ?? 'system_fallback'
-  const exact = input.resolveExact(selection)
+  const exact = selection.provider === '' || selection.modelId === '' ? undefined : input.resolveExact(selection)
   const snapshot: TicketModelSnapshot = {
     provider: exact?.provider ?? selection.provider,
     modelId: exact?.modelId ?? selection.modelId,

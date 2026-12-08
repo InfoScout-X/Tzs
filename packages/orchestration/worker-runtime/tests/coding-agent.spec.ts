@@ -94,7 +94,7 @@ afterEach(() => {
 })
 
 describe('resolvePreferredModel', () => {
-  it('prefers WorkBuddy hy4flash / hy4-flash while allowing free switching to any provider', () => {
+  it('uses the live catalog order, retains exact legacy aliases and rejects missing explicit models', () => {
     const registry = new LlmRegistry()
     const wbCnModels = [makeModel('workbuddy', 'hy3'), makeModel('workbuddy', 'hy4-flash')]
     const ofmModels = [makeModel('our-free-model', 'qwen3-coder')]
@@ -110,10 +110,12 @@ describe('resolvePreferredModel', () => {
       }),
     )
 
-    // Default prefers workbuddy hy4-flash
+    // The first visible registered entry wins, regardless of its name.
     const preferred = resolvePreferredModel(registry)
     expect(preferred?.provider).toBe('workbuddy')
-    expect(preferred?.model.id).toBe('hy4-flash')
+    expect(preferred?.model.id).toBe('hy3')
+    expect(resolvePreferredModel(registry, { provider: 'missing', modelId: 'missing' })).toBeUndefined()
+    expect(resolvePreferredModel(new LlmRegistry())).toBeUndefined()
 
     // Explicit alias `hy4flash` maps to `hy4-flash`
     const aliased = resolvePreferredModel(registry, { provider: 'workbuddy', modelId: 'hy4flash' })

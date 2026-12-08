@@ -124,7 +124,7 @@ async function apiJson<T>(
 function makeHarness(
   onLlmTurn: (request: LlmRequest, turnIndex: number, signal?: AbortSignal) => AsyncIterable<LlmStreamChunk>,
   sessionRpc = false,
-  options: { readonly v03Sessions?: boolean; readonly taint?: TaintRuntime; readonly byok?: DirectChatServiceOptions['byok'] } = {},
+  options: { readonly v03Sessions?: boolean; readonly taint?: TaintRuntime; readonly byok?: DirectChatServiceOptions['byok']; readonly models?: () => readonly ModelDescriptor[] } = {},
 ): Promise<Harness> {
   return (async () => {
     const tmpDir = mkdtempSync(join(tmpdir(), 'tzs-s10-dc-'))
@@ -144,11 +144,11 @@ function makeHarness(
     const requests: LlmRequest[] = []
     let turnCounter = 0
 
+    const models = options.models ?? (() => [FAKE_MODEL])
     const fakeLlm: CodingAgentLlmPort = {
-      listProviders: () => [{ id: 'workbuddy' }],
-      listModels: (filter) => filter?.provider === undefined || filter.provider === FAKE_MODEL.provider ? [FAKE_MODEL] : [],
-      resolveModel: (provider, modelId) =>
-        provider === 'workbuddy' && modelId === 'hy4-preview' ? FAKE_MODEL : undefined,
+      listProviders: () => [...new Set(models().map(model => model.provider))].map(id => ({ id })),
+      listModels: filter => models().filter(model => filter?.provider === undefined || model.provider === filter.provider),
+      resolveModel: (provider, modelId) => models().find(model => model.provider === provider && model.id === modelId),
       stream: (_provider, request, signal) => {
         requests.push(request)
         turnCounter += 1
@@ -1734,6 +1734,35 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
     } finally {
       await selection.catch(() => {})
     }
+  })
+
+  it('keeps Direct Chat unset until a visible plugin model actually appears', async () => {
+    const liveModels: ModelDescriptor[] = []
+    const harness = await makeHarness(async function* () {
+      yield { type: 'text-delta', text: 'ready' }
+      yield { type: 'finish', finishReason: 'stop' }
+    }, true, { models: () => liveModels })
+    cleanups.push(harness.cleanup)
+    const catalog = () => apiJson(harness, 'POST', '/api/session/modelCatalog', {
+      type: 'client-request', rpcId: 'models', method: 'session/modelCatalog', payload: { args: {} },
+    })
+    expect((await catalog()).data).toMatchObject({ result: { ok: true, value: {
+      default: { provider: '', model: '' }, groups: [],
+    } } })
+    const blank = await harness.directChat.port.createSession({ workspaceDir: harness.workspaceDir })
+    expect(blank).toMatchObject({ provider: '', modelId: '' })
+    liveModels.push({ ...FAKE_MODEL, provider: 'qa-live-plugin', id: 'qa-dynamic-model', displayName: 'QA model' })
+    expect((await catalog()).data).toMatchObject({ result: { ok: true, value: {
+      default: { provider: 'qa-live-plugin', model: 'qa-dynamic-model' },
+      groups: [{ id: 'qa-live-plugin', models: [{ id: 'qa-dynamic-model' }] }],
+    } } })
+    const path = '/api/v1/sessions/' + blank.sessionId
+    expect((await apiJson(harness, 'POST', path + '/messages', { text: 'use live model' })).status).toBe(202)
+    await pollUntil(() => Promise.resolve(harness.requests.length), count => count > 0)
+    expect(harness.requests[0]).toMatchObject({ model: 'qa-dynamic-model' })
+    expect((await apiJson(harness, 'GET', path)).data).toMatchObject({
+      provider: 'qa-live-plugin', modelId: 'qa-dynamic-model',
+    })
   })
 
   it('uses the Session RPC model selection and effort in the actual Direct Chat request', async () => {
