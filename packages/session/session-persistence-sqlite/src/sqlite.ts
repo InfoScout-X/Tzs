@@ -860,27 +860,26 @@ export class SqliteStore {
         decodeProjectedFrame(frame.codec, chunks, frame.payloadSize, frame.count, projection, signal, true), signal)
       : undefined
     const lines = streamed ?? await decodeProjectedFrame(frame.codec, sqlChunks(), frame.payloadSize, frame.count, projection, signal)
-    if (frame.payloadSize > VIEW_BLOB_THRESHOLD) {
-      // Cache only bounded display encodings of wide frames, never raw payloads.
-      // Count ASCII previews/body as one byte, but charge all non-ASCII as
-      // UTF-16 and leave room for per-line object and array-slot overhead.
-      const cost = lines.reduce((total, line) =>
-        total + (Buffer.byteLength(line, 'utf8') === line.length ? line.length : 2 * line.length) + 64, 128)
-      if (cost <= cache.limit) {
-        const replaced = cache.views.get(key)
-        if (replaced !== undefined) {
-          cache.bytes -= replaced.cost
-          cache.views.delete(key)
-        }
-        while (cache.bytes + cost > cache.limit) {
-          const oldest = cache.views.entries().next().value
-          if (oldest === undefined) break
-          cache.bytes -= oldest[1].cost
-          cache.views.delete(oldest[0])
-        }
-        cache.views.set(key, { projection, lines, cost })
-        cache.bytes += cost
+    // Keep bounded display encodings, never raw payloads. A single frame can
+    // serve several adjacent batches, including ordinary (small) frames.
+    // Count ASCII previews/body as one byte, but charge all non-ASCII as
+    // UTF-16 and leave room for per-line object and array-slot overhead.
+    const cost = lines.reduce((total, line) =>
+      total + (Buffer.byteLength(line, 'utf8') === line.length ? line.length : 2 * line.length) + 64, 128)
+    if (cost <= cache.limit) {
+      const replaced = cache.views.get(key)
+      if (replaced !== undefined) {
+        cache.bytes -= replaced.cost
+        cache.views.delete(key)
       }
+      while (cache.bytes + cost > cache.limit) {
+        const oldest = cache.views.entries().next().value
+        if (oldest === undefined) break
+        cache.bytes -= oldest[1].cost
+        cache.views.delete(oldest[0])
+      }
+      cache.views.set(key, { projection, lines, cost })
+      cache.bytes += cost
     }
     return lines
   }

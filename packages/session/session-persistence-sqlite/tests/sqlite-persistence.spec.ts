@@ -162,7 +162,7 @@ describe('bounded SQLite paging view', () => {
           data: { content: [{ text: (String(offset) + ':content-xxxxxx').slice(0, 16) }], source: { kind: 'user' } },
         }])
       }
-      if (compression === 'none') {
+      {
         let previewCalls = 0
         const preview = {
           ...projection,
