@@ -17,6 +17,7 @@ it('mounts the actual kernel seat, preserves Session selection and uses Host pre
   const put = vi.spyOn(TzsHostClient.prototype, 'put').mockResolvedValue({})
   const stop: (() => void)[] = []
   const ctx = {
+    inject: vi.fn(),
     slots: {
       inject: (_name: string, register: () => void) => register(),
       register: ({ name }: { readonly name: string }, seat: () => ReactElement<{ onClick?: () => void }>) => { seats.set(name, seat) },
@@ -44,6 +45,8 @@ it('mounts the actual kernel seat, preserves Session selection and uses Host pre
     if (workbench === undefined) throw new Error('missing workbench panel')
     const html = renderToStaticMarkup(createElement(workbench))
     expect(html).toContain('Direct Chat')
+    expect(seats.has('settings.models.footer')).toBe(true)
+    expect(get).not.toHaveBeenCalledWith('/api/v1/llm/models')
     expect(html).toContain('Submit ticket')
     expect(html).toContain('Task description')
     expect(html).toContain('aria-label="Select ticket model"')
@@ -69,6 +72,7 @@ it('leaves a Direct Chat row visible when the earlier startup preference arrives
     () => true, { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} })
   const cleanups: (() => void)[] = []
   const ctx = {
+    inject: vi.fn(),
     slots: { inject: (_name: string, register: () => void) => register(), register: vi.fn() },
     effect: (start: () => () => void) => cleanups.push(start()),
     layout,

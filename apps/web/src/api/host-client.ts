@@ -128,6 +128,13 @@ export interface TicketRunLog {
 export interface LlmCatalogModel {
   readonly id: string
   readonly provider: string
+  readonly providerName?: string
+  readonly description?: string
+  readonly reasoning?: {
+    readonly supported: boolean
+    readonly efforts: readonly string[]
+    readonly defaultEffort?: string
+  }
   readonly displayName?: string | undefined
   readonly contextWindow?: number | undefined
   readonly maxOutputTokens?: number | undefined

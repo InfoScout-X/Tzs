@@ -40,6 +40,7 @@ import {
   IconDataOutlineRegular, IconWarningOutlineRegular, Input, isMobileDevice, StateDot, Tag, Toast,
 } from '@tzs/client-ui-primitives'
 import type { PropsLocale, PropsRenderSlots, PropsRuntime } from '@tzs/client-ui-slots'
+import type { ModelDirectoryState } from './directory.ts'
 import type { ModelLabelOwner, ModelMenuControls, ModelMenuPaneRef, ModelSelectInjected } from './slots.ts'
 import css from './ModelSelect.module.css'
 import { TextSearchIndex } from '@tzs/util-text-search'
@@ -72,15 +73,33 @@ interface EffortChoice {
  * store/verbs) + the standard locale seat.
  * @returns the trigger and, while open, the two-level menu.
  */
+type SessionViewSlots = Omit<PropsRenderSlots<'conversation.input.model.label' | 'conversation.input.model.options' | 'conversation.input.model.pane'>, 'SessionProvider'>
+
 export function ModelSelect(
-  { locked, available, directory, load, select, resolveText, t, renderSlot }:
-  ModelSelectInjected & Pick<PropsRuntime<'conversation.input.model'>, 'locked'> & PropsLocale<'model'>
-    & Omit<PropsRenderSlots<'conversation.input.model.label' | 'conversation.input.model.options' | 'conversation.input.model.pane'>, 'SessionProvider'>,
+  { directory, ...props }: ModelSelectInjected & Pick<PropsRuntime<'conversation.input.model'>, 'locked'> & PropsLocale<'model'>
+    & SessionViewSlots,
 ) {
   const state = useSyncExternalStore(
     fn => directory.subscribe(fn),
     () => directory.getSnapshot(),
   )
+  return <ModelSelectControl {...props} state={state} />
+}
+
+/** The shared presentation; model ownership and persistence belong to the caller. */
+export function ModelSelectControl({
+  locked, available, state, load, select, resolveText, t, renderSlot,
+  testId, ariaLabel, emptyLabel, follow, unavailableLabel, refresh,
+}: Omit<ModelSelectInjected, 'directory'> & PropsLocale<'model'> & Partial<SessionViewSlots> & {
+  locked: boolean
+  state: ModelDirectoryState
+  testId?: string
+  ariaLabel?: string
+  emptyLabel?: string
+  unavailableLabel?: string
+  refresh?: () => void
+  follow?: { readonly active: boolean; readonly label: string; readonly onSelect: () => void }
+}) {
   const [open, setOpen] = useState(false)
   const [pane, setPane] = useState<Pane>(ROOT_PANE)
   const [query, setQuery] = useState('')
@@ -250,8 +269,9 @@ export function ModelSelect(
     triggerRef.current?.focus()
     setQuery('')
     setHighlightedIndex(null)
-    if (currentChoice === undefined) paneFocus.current = 'drill'
-    setPane(currentChoice === undefined ? MODEL_PANE : ROOT_PANE)
+    const directList = currentChoice === undefined && follow === undefined
+    if (directList) paneFocus.current = 'drill'
+    setPane(directList ? MODEL_PANE : ROOT_PANE)
     setOpen(true)
     reload()
   }
@@ -314,7 +334,7 @@ export function ModelSelect(
     if (event.key === 'Escape' && open) {
       event.preventDefault()
       // Escape backs out of a drilled pane first, then closes.
-      if (pane.kind === 'detail' || (pane.kind !== 'root' && currentChoice !== undefined)) back(pane)
+      if (pane.kind === 'detail' || (pane.kind !== 'root' && (currentChoice !== undefined || follow !== undefined))) back(pane)
       else close(true)
       return
     }
@@ -347,7 +367,7 @@ export function ModelSelect(
     if (event.key === 'Tab') {
       if (event.shiftKey) {
         event.preventDefault()
-        if (pane.kind !== 'root' && currentChoice !== undefined) back(pane)
+        if (pane.kind !== 'root' && (currentChoice !== undefined || follow !== undefined)) back(pane)
         else close(true)
         return
       }
@@ -416,7 +436,7 @@ export function ModelSelect(
   }
 
   const choose = (selection: ModelSelection): void => {
-    if (state.current?.provider === selection.provider && state.current.model === selection.model) {
+    if (follow?.active !== true && state.current?.provider === selection.provider && state.current.model === selection.model) {
       closeAfterSelection()
       return
     }
@@ -441,6 +461,7 @@ export function ModelSelect(
   const modelLabel = waiting
     ? t('trigger.loading')
     : currentChoice?.model.name
+      ?? (state.routable === false ? unavailableLabel : undefined)
       ?? t('trigger.fallback')
   const triggerLabel = effortLabel === undefined ? modelLabel : `${modelLabel} · ${effortLabel}`
   const triggerAria = waiting
@@ -453,20 +474,22 @@ export function ModelSelect(
   const renderModelLabel = (
     provider: ModelLabelOwner['provider'], model: ModelLabelOwner['model'],
     placement: ModelLabelOwner['placement'], selected: boolean,
-  ) => (
-    <span data-provider-id={provider.id} data-model-id={model.id}>
-      {renderSlot('conversation.input.model.label', {
-        provider, model, placement, selected,
-      }, {
-        fallback: model.badge === undefined ? model.name : (
-          <span className={css.badgedName}>
-            {placement === 'trigger' ? <><Tag className={css.badge} tone={model.badge.tone}>{resolveText(model.badge.text)}</Tag>{' '}</> : null}
-            <span className={css.badgedNameText}>{model.name}</span>
-            {placement === 'trigger' ? null : <>{' '}<Tag className={css.badge} tone={model.badge.tone}>{resolveText(model.badge.text)}</Tag></>}
-          </span>
-        ),
-      })}
+  ) => {
+    const fallback = model.badge === undefined ? model.name : (
+      <span className={css.badgedName}>
+        {placement === 'trigger' ? <><Tag className={css.badge} tone={model.badge.tone}>{resolveText(model.badge.text)}</Tag>{' '}</> : null}
+        <span className={css.badgedNameText}>{model.name}</span>
+        {placement === 'trigger' ? null : <>{' '}<Tag className={css.badge} tone={model.badge.tone}>{resolveText(model.badge.text)}</Tag></>}
+      </span>
+    )
+    return <span data-provider-id={provider.id} data-model-id={model.id}>
+      {renderSlot === undefined ? fallback : renderSlot('conversation.input.model.label', { provider, model, placement, selected }, { fallback })}
     </span>
+  }
+  const followOption = follow === undefined ? null : (
+    <button type="button" role="menuitemradio" aria-checked={follow.active} disabled={busy}
+      className={clsx(css.option, follow.active && css.selected)}
+      onClick={() => { follow.onSelect(); closeAfterSelection() }}>{follow.label}</button>
   )
   let itemIndex = 0
   let modelIndex = 0
@@ -491,7 +514,8 @@ export function ModelSelect(
         type="button"
         className={css.trigger}
         style={anchorStyle}
-        aria-label={triggerAria}
+        aria-label={ariaLabel ?? triggerAria}
+        data-testid={testId}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? `${id}-menu` : undefined}
@@ -536,6 +560,7 @@ export function ModelSelect(
         >
           {pane.kind === 'root' && (
             <>
+              {followOption}
               <button ref={itemRef()} type="button" role="menuitem" className={css.cell} onClick={() => { drill(MODEL_PANE) }}>
                 <span className={css.cellLabel}>{t('menu.model')}</span>
                 <span className={css.cellValue}>
@@ -550,12 +575,13 @@ export function ModelSelect(
                   <IconChevronRightOutlineRegular className={css.cellChevron} />
                 </button>
               )}
-              {renderSlot('conversation.input.model.options', { ...controls, openPane: (pane) => { drill({ kind: 'detail', pane }) } })}
+              {renderSlot?.('conversation.input.model.options', { ...controls, openPane: (pane) => { drill({ kind: 'detail', pane }) } })}
             </>
           )}
 
           {pane.kind === 'model' && (
             <>
+              {followOption === null ? null : <div role="menu" aria-label={follow?.label}>{followOption}</div>}
               {showSearch && <div className={css.searchRow}>
                 <Input
                   ref={searchRef}
@@ -591,13 +617,13 @@ export function ModelSelect(
               {state.error !== null && lastActionRef.current === 'load' && (
                 <div className={css.error}>
                   <span>{t('error.action', { message: state.error })}</span>
-                  <button type="button" className={css.retry} onClick={reload}>{t('retry')}</button>
+                  <button type="button" className={css.retry} onClick={refresh ?? reload}>{t('retry')}</button>
                 </div>
               )}
               {state.failures.map(failure => (
                 <div className={css.warning} key={failure.id}>
                   <span>{t('warning.groupLoad', { name: failure.id === 'deepseek-account' ? t('provider.account') : failure.name, message: failure.message })}</span>
-                  <button type="button" className={css.retry} onClick={reload}>{t('retry')}</button>
+                  <button type="button" className={css.retry} onClick={refresh ?? reload}>{t('retry')}</button>
                 </div>
               ))}
               <div
@@ -652,7 +678,7 @@ export function ModelSelect(
                 })}
               </div>
               {state.status === 'ready' && filteredGroups.length === 0 && (
-                <div className={css.empty} role="status">{t(choices.length === 0 ? 'empty.models' : 'search.empty')}</div>
+                <div className={css.empty} role="status">{(choices.length === 0 ? emptyLabel ?? t('empty.models') : t('search.empty'))}</div>
               )}
             </>
           )}
@@ -662,7 +688,7 @@ export function ModelSelect(
               {state.error !== null && lastActionRef.current === 'load' && (
                 <div className={css.error}>
                   <span>{t('error.action', { message: state.error })}</span>
-                  <button type="button" className={css.retry} onClick={reload}>{t('action.reload')}</button>
+                  <button type="button" className={css.retry} onClick={refresh ?? reload}>{t('action.reload')}</button>
                 </div>
               )}
               <div className={clsx(css.groups, 'scrollable')}>
@@ -695,7 +721,7 @@ export function ModelSelect(
           )}
           {pane.kind === 'detail' && (
             <div className={clsx(css.groups, 'scrollable')}>
-              {renderSlot('conversation.input.model.pane', controls, { entryKey: pane.pane.key })}
+              {renderSlot?.('conversation.input.model.pane', controls, { entryKey: pane.pane.key })}
             </div>
           )}
         </MenuSurface>,

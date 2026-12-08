@@ -58,6 +58,9 @@ export class ModelDirectoryResolver extends Service {
     ctx.remote.$on('credentials/reference-updated', () => { this.catalog.refresh() })
   }
 
+  /** Return the single, live Host-generation catalog used by every selector. */
+  sharedCatalog(): ModelCatalogDirectory { return this.catalog }
+
   /**
    * Resolve the per-session shared directory (lazy; the scope disposer
    * removes and disposes it). Unknown sessions fail loud.

@@ -47,6 +47,8 @@ import { FailoverSettings } from './FailoverSettings.tsx'
 import { FeishuAutoloopSettings } from './FeishuAutoloopSettings.tsx'
 import { CuaSettings } from './CuaSettings.tsx'
 import type { Locale } from '../shell/AppShell.tsx'
+import { bindingOf, hasModel, selectionOf, staticShellModelCatalog, SuperAgentModelPicker } from './SuperAgentModelPicker.tsx'
+import type { ModelSelection } from '../../../../packages/api/session-controller/src/types.ts'
 import { PERMISSION_PRESET_OPTIONS } from './DirectChatView.tsx'
 
 export interface SettingsModalProps {
@@ -207,7 +209,8 @@ export function SettingsModal({
   const [savingModel, setSavingModel] = useState(false)
   const [modelMessage, setModelMessage] = useState<string | null>(null)
   // SuperAgent keeps its own default; the Direct Chat selector above must not move it.
-  const [superAgentModelKey, setSuperAgentModelKey] = useState('')
+  const [superAgentModel, setSuperAgentModel] = useState<ModelSelection | null>(null)
+  const superAgentCatalog = useMemo(() => staticShellModelCatalog(models), [models])
   const [superAgentModelSource, setSuperAgentModelSource] = useState<string | null>(null)
   const [savingSuperAgentModel, setSavingSuperAgentModel] = useState(false)
   const [superAgentModelMessage, setSuperAgentModelMessage] = useState<string | null>(null)
@@ -322,14 +325,12 @@ export function SettingsModal({
     if (!open || client === null || activeTab !== 'models') return
     void client
       .get<{
-        readonly model?: { readonly provider: string; readonly modelId: string } | null
+        readonly model?: LlmDefaultSelection | null
         readonly source?: string
       }>('/api/v1/settings/superagent-model')
       .then((res) => {
         setSuperAgentModelSource(res.source ?? null)
-        if (res.model !== null && res.model !== undefined) {
-          setSuperAgentModelKey(`${res.model.provider}::${res.model.modelId}`)
-        }
+        setSuperAgentModel(selectionOf(res.model ?? null))
       })
       .catch(() => {})
   }, [open, client, activeTab])
@@ -396,16 +397,14 @@ export function SettingsModal({
   }
 
   const handleSaveSuperAgentModel = async (): Promise<void> => {
-    if (client === null) return
-    const [provider, modelId] = superAgentModelKey.split('::')
-    if (!provider || !modelId) return
+    if (client === null || superAgentModel === null || !hasModel(superAgentCatalog, superAgentModel)) return
     setSavingSuperAgentModel(true)
     setSuperAgentModelMessage(null)
     try {
       const res = await client.request<{
         readonly model: { readonly provider: string; readonly modelId: string }
         readonly source: string
-      }>('PUT', '/api/v1/settings/superagent-model', { provider, modelId })
+      }>('PUT', '/api/v1/settings/superagent-model', bindingOf(superAgentModel))
       setSuperAgentModelSource(res.source)
       onRefreshCatalog()
       setSuperAgentModelMessage(
@@ -845,26 +844,14 @@ export function SettingsModal({
                       : 'Applies to new tickets only; existing tickets keep their creation snapshot. Direct Chat switching never moves it.'}
                   </div>
                   <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                    <select
-                      className="tzs-chip-select"
-                      style={{ flex: 1, minWidth: 260, height: 36 }}
-                      value={superAgentModelKey}
-                      onChange={(e) => setSuperAgentModelKey(e.target.value)}
-                    >
-                      <option value="">{zh ? '（未设置，使用系统回退）' : '(unset, system fallback)'}</option>
-                      {models.map((m) => {
-                        const key = `${m.provider}::${m.id}`
-                        return (
-                          <option key={key} value={key}>
-                            {`${m.provider} · ${m.displayName ?? m.id}`}
-                          </option>
-                        )
-                      })}
-                    </select>
+                    <SuperAgentModelPicker catalog={superAgentCatalog} current={superAgentModel} zh={zh}
+                      locked={savingSuperAgentModel} testId="superagent-default-model"
+                      ariaLabel={zh ? '选择 SuperAgent 默认模型' : 'Select SuperAgent default model'}
+                      onSelect={setSuperAgentModel} reload={onRefreshCatalog} />
                     <Button
                       variant="primary"
                       size="sm"
-                      disabled={savingSuperAgentModel || superAgentModelKey.length === 0}
+                      disabled={savingSuperAgentModel || !hasModel(superAgentCatalog, superAgentModel)}
                       onClick={() => void handleSaveSuperAgentModel()}
                     >
                       {zh ? '设为 SuperAgent 默认' : 'Save SuperAgent Default'}
