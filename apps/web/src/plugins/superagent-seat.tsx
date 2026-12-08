@@ -120,6 +120,7 @@ export function mountSuperAgentSeat(ctx: Context, connection: HostConnection): v
     const [defaultKey, setDefaultKey] = useState('')
     const [savedKey, setSavedKey] = useState('')
     const [overrideKey, setOverrideKey] = useState('')
+    const [ticketModelMenu, setTicketModelMenu] = useState(false)
     const [modelError, setModelError] = useState<string>()
     const [saving, setSaving] = useState(false)
 
@@ -267,6 +268,8 @@ export function mountSuperAgentSeat(ctx: Context, connection: HostConnection): v
 
     const workspaceLabel = zh ? '工作区' : 'Workspace'
     const currentWorkspace = workspaces.find(item => item.path === workspace)
+    const boundModel = findModel(overrideKey || savedKey)
+    const boundModelName = boundModel === undefined ? undefined : (boundModel.displayName ?? boundModel.id)
     const modelOptions = models.map(model =>
       <option key={modelKey(model.provider, model.id)} value={modelKey(model.provider, model.id)}>
         {model.provider} · {model.displayName ?? model.id}
@@ -331,18 +334,6 @@ export function mountSuperAgentSeat(ctx: Context, connection: HostConnection): v
               </Button>
             </div>
           </div>
-          <label className="tzs-superagent-field">{zh ? '本工单模型' : 'Model for this ticket'}
-            <select className="tzs-chip-select" data-testid="superagent-ticket-model" value={overrideKey}
-              disabled={busy || models.length === 0} onChange={event => setOverrideKey(event.currentTarget.value)}>
-              <option value="">{zh ? '使用 SuperAgent 默认模型' : 'Use SuperAgent default'}</option>
-              {overrideKey !== '' && findModel(overrideKey) === undefined &&
-                <option value={overrideKey} disabled>{zh ? '所选模型不可用' : 'Selected model unavailable'}</option>}
-              {modelOptions}
-            </select>
-          </label>
-          <label className="tzs-superagent-field">{zh ? '工单说明' : 'Task description'}
-            <textarea required rows={4} value={text} onChange={event => setText(event.currentTarget.value)} />
-          </label>
           <details className="tzs-superagent-field">
             <summary>{zh ? '交付文件（可选）' : 'Delivery file (optional)'}</summary>
             <label className="tzs-superagent-field">
@@ -356,9 +347,34 @@ export function mountSuperAgentSeat(ctx: Context, connection: HostConnection): v
                 onChange={event => setExpectedText(event.currentTarget.value)} />
             </label>
           </details>
-          <Button className="tzs-superagent-submit" variant="primary" type="submit" disabled={busy || picking || !workspace || !text.trim()}>
-            {busy ? (zh ? '正在提交…' : 'Submitting…') : (zh ? '提交工单' : 'Submit ticket')}
-          </Button>
+          <label className="tzs-superagent-field">{zh ? '工单说明' : 'Task description'}
+            <textarea required rows={4} value={text} onChange={event => setText(event.currentTarget.value)} />
+          </label>
+          <div className="tzs-superagent-composer-controls">
+            <Menu open={ticketModelMenu && !busy} portal side="top"
+              selectedId={overrideKey || 'default'}
+              items={[
+                { id: 'default', label: zh ? '使用 SuperAgent 默认模型' : 'Use SuperAgent default' },
+                ...models.map(model => ({
+                  id: modelKey(model.provider, model.id), label: model.provider + ' · ' + (model.displayName ?? model.id),
+                })),
+              ]}
+              onClose={() => setTicketModelMenu(false)}
+              onSelect={id => { setOverrideKey(id === 'default' ? '' : id); setTicketModelMenu(false) }}
+              anchor={<Button type="button" variant="outline" size="sm" data-testid="superagent-ticket-model"
+                aria-label={zh ? '选择本工单模型' : 'Select ticket model'} aria-haspopup="menu"
+                aria-expanded={ticketModelMenu && !busy} disabled={busy || models.length === 0}
+                onClick={() => setTicketModelMenu(open => !open)}>
+                {boundModelName ?? (overrideKey || savedKey
+                  ? (zh ? '模型不可用' : 'Model unavailable')
+                  : (zh ? '选择模型' : 'Choose model'))}
+                {boundModelName !== undefined && overrideKey === '' && (zh ? '（默认）' : ' (default)')}
+                <IconChevronDownOutlineRegular size={14} aria-hidden="true" />
+              </Button>} />
+            <Button className="tzs-superagent-submit" variant="primary" type="submit" disabled={busy || picking || !workspace || !text.trim()}>
+              {busy ? (zh ? '正在提交…' : 'Submitting…') : (zh ? '提交工单' : 'Submit ticket')}
+            </Button>
+          </div>
           {submitError !== undefined && <p className="tzs-superagent-error" role="alert">{submitError}</p>}
         </form>}
     </section>

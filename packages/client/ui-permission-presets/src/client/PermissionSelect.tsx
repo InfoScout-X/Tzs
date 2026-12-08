@@ -68,6 +68,7 @@ export interface PermissionSelectInjected {
   }
   /** Submit one current-session preset through the existing command writer. */
   select: (preset: string) => Promise<boolean>
+  loadCatalog: () => Promise<unknown>
 }
 
 /** Complete props derived from the conversation slot, injected hooks, and locale. */
@@ -77,7 +78,7 @@ export type PermissionSelectProps =
   & PropsLocale<typeof PERMISSION_ACCESS_NS>
 
 export function PermissionSelect({
-  locked, select, usePermissionCatalog, useProjection, t,
+  locked, select, loadCatalog, usePermissionCatalog, useProjection, t,
 }: PermissionSelectProps) {
   const selection = useProjection('permissions')
   const catalog = usePermissionCatalog(state => state.value)
@@ -94,7 +95,17 @@ export function PermissionSelect({
     setConfirmation(null)
   }, [catalog, confirmation, locked, selection])
 
-  if (selection === undefined || catalog === null) return null
+  if (selection === undefined) return null
+  if (catalog === null) {
+    const current = permissionLabel(selection.currentValue, selection.currentValue, t)
+    return <button type="button" className={css.trigger} disabled={locked}
+      aria-label={t('catalog.retry', { name: current })}
+      title={t('catalog.retry', { name: current })}
+      onClick={() => { void loadCatalog().then(() => setOpen(true), () => undefined) }}>
+      <span className={css.triggerLabel}>{current}</span>
+      <IconChevronDownOutlineRegular aria-hidden />
+    </button>
+  }
 
   const currentValue = pick !== null && catalog.options.some(option => option.value === pick)
     ? pick : selection.currentValue

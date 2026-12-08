@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
 import type { Context } from '@tzs/cordis'
 import { LayoutController, type PanelActions } from '../../../packages/client/ui-layout/src/client/service.ts'
+import { PermissionSelect, type PermissionSelectProps } from '../../../packages/client/ui-permission-presets/src/client/PermissionSelect.tsx'
 import { TzsHostClient } from '../src/api/host-client.ts'
 import { mountSuperAgentSeat } from '../src/plugins/superagent-seat.tsx'
 
@@ -45,6 +46,9 @@ it('mounts the actual kernel seat, preserves Session selection and uses Host pre
     expect(html).toContain('Direct Chat')
     expect(html).toContain('Submit ticket')
     expect(html).toContain('Task description')
+    expect(html).toContain('aria-label="Select ticket model"')
+    expect(html.indexOf('</textarea></label><div class="tzs-superagent-composer-controls">')).toBeGreaterThan(0)
+    expect(html.indexOf('data-testid="superagent-ticket-model"')).toBeLessThan(html.indexOf('type="submit"'))
   } finally {
     for (const cleanup of stop) cleanup()
     get.mockRestore()
@@ -83,4 +87,18 @@ it('leaves a Direct Chat row visible when the earlier startup preference arrives
     get.mockRestore()
     vi.unstubAllGlobals()
   }
+})
+
+it('keeps the current-session permission control visible while its catalog is unavailable', () => {
+  const props = {
+    locked: false,
+    useProjection: () => ({ currentValue: 'workspace-write' }),
+    usePermissionCatalog: (select: (state: { value: null }) => unknown) => select({ value: null }),
+    t: (key: string, values?: { name: string }) => values === undefined ? key : key + ': ' + values.name,
+    loadCatalog: vi.fn(),
+    select: vi.fn(),
+  } as unknown as PermissionSelectProps
+  const html = renderToStaticMarkup(createElement(PermissionSelect, props))
+  expect(html).toContain('catalog.retry: preset.workspaceWrite')
+  expect(html).not.toContain('preset.fullAccess')
 })
