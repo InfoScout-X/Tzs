@@ -1673,9 +1673,10 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
     && (pkg.listedByDefault !== false || pkg.enabled || pkg.installed || rowsRunning(pkg))
     && (pkg.installed || pkg.official || pkg.error !== undefined))
   const query = desktopQuery.trim().toLocaleLowerCase()
-  const matchesDesktopSearch = (pkg: PackageView): boolean => query === '' || [
-    pkg.name, packageText(pkg, resolveText).title, pkg.description ?? '',
-  ].some(value => value.toLocaleLowerCase().includes(query))
+  const matchesQuery = (...values: readonly string[]): boolean => query === ''
+    || values.some(value => value.toLocaleLowerCase().includes(query))
+  const matchesDesktopSearch = (pkg: PackageView): boolean =>
+    query === '' || matchesQuery(pkg.name, packageText(pkg, resolveText).title, pkg.description ?? '')
   const builtins = listed.filter(pkg => pkg.desktop?.kind === 'builtin' || pkg.desktop?.kind === 'bundled')
   const mine = listed.filter(pkg => !pkg.official && pkg.desktop?.kind !== 'builtin')
   const official = listed.filter(pkg => pkg.official && pkg.desktop?.kind !== 'bundled')
@@ -1745,7 +1746,7 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
       onSetEnabled={(enabled) => { setBundleEnabled(pkg.name, enabled) }}
     />
   )
-  const basicCards = ledger.items.map(item => (
+  const basicCards = ledger.items.filter(item => matchesQuery(item.label, item.id)).map(item => (
     <ItemCard key={`item:${item.id}`} item={item} t={t} renderSlot={renderSlot} onOpen={() => { setView({ kind: 'item', id: item.id }) }} />
   ))
   const renderGroup = (id: 'basic' | 'extensions' | 'bundles', heading: string, cards: readonly ReactNode[]): ReactNode => {
@@ -1959,10 +1960,10 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
                       <input type="search" className={css.desktopSearch} aria-label={t('desktopFind')}
                         placeholder={t('desktopFind')} value={desktopQuery} onChange={event => setDesktopQuery(event.currentTarget.value)} />
                     ) : null}
-                    {renderGroup('basic', t('basicTitle'), [...(query === '' ? basicCards : []), ...builtins.filter(matchesDesktopSearch).map(packageCard)])}
+                    {renderGroup('basic', t('basicTitle'), [...basicCards, ...builtins.filter(matchesDesktopSearch).map(packageCard)])}
                     {renderGroup('extensions', t('extensionsTitle'), extensions.map(packageCard))}
                     {renderGroup('bundles', t('bundlesTitle'), mine.filter(matchesDesktopSearch).map(packageCard))}
-                    {props.desktopExternalCatalog === true && query !== '' && ![...builtins, ...mine].some(matchesDesktopSearch)
+                    {props.desktopExternalCatalog === true && query !== '' && basicCards.length === 0 && ![...builtins, ...mine].some(matchesDesktopSearch)
                       ? <p className={css.empty} role="status">{t('desktopFindEmpty')}</p> : null}
                   </>
                 )}

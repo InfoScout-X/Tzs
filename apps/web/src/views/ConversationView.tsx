@@ -4,7 +4,7 @@
  * `ReadBlock`, `DiffBlock`, `TerminalBlock`, `SearchBlock`, `JsonTree`, `RiskConfirmation`).
  */
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Button,
   DiffBlock,
@@ -222,6 +222,16 @@ function conversationEvent(event: TicketRunEvent): TicketRunEvent {
   }
 }
 
+function mergeRunEvents(previous: readonly TicketRunEvent[], next: readonly TicketRunEvent[]): readonly TicketRunEvent[] {
+  const last = previous.at(-1)
+  const first = next[0]
+  if (first === undefined) return previous
+  if (last === undefined || last.seq < first.seq) return previous.concat(next)
+  const bySequence = new Map(previous.map(event => [event.seq, event]))
+  for (const event of next) bySequence.set(event.seq, event)
+  return [...bySequence.values()].sort((left, right) => left.seq - right.seq)
+}
+
 export function ConversationView({
   client,
   ticketId,
@@ -249,46 +259,79 @@ export function ConversationView({
   const [reasoningOpenMap, setReasoningOpenMap] = useState<Readonly<Record<string, boolean>>>({})
   const bottomRef = useRef<HTMLDivElement>(null)
 
-  const loadSnapshot = useCallback(async () => {
-    try {
-      const [d, log] = await Promise.all([
-        client.get<TicketDetail>(`/api/v1/tickets/${encodeURIComponent(ticketId)}`),
-        client.get<TicketRunLog>(`/api/v1/tickets/${encodeURIComponent(ticketId)}/run-log?limit=200`).catch(() => null),
-      ])
-      setDetail(d)
-      onArtifactsLoaded?.(d.artifacts ?? [])
-      if (log !== null) {
-        setRunLog(log)
-        setEvents(log.events.map(conversationEvent))
-        onRunLogLoaded?.(log)
-      }
-    } catch (error) {
-      setActionError(error instanceof Error ? error.message : String(error))
-    }
-  }, [client, ticketId, onRunLogLoaded, onArtifactsLoaded])
+  const refreshSnapshot = useRef<(() => Promise<void>) | null>(null)
 
   useEffect(() => {
+    const detailPath = `/api/v1/tickets/${encodeURIComponent(ticketId)}`
+    const pageSize = 200
+    let active = true
+    let afterSeq = 0
+    let persisted: readonly TicketRunEvent[] = []
+    let inFlight: Promise<void> | undefined
+
+    async function loadRunLog(): Promise<void> {
+      let latest: TicketRunLog | null = null
+      // Bound each refresh; a long history continues from this cursor on the next poll.
+      for (let page = 0; page < 5 && active; page++) {
+        const cursor = afterSeq === 0 ? '' : `&afterSeq=${afterSeq}`
+        const log = await client.get<TicketRunLog>(`${detailPath}/run-log?limit=${pageSize}${cursor}`).catch(() => null)
+        if (!active) return
+        if (log === null) break
+        latest = log
+        if (log.events.length > 0) {
+          // Only persisted pages advance this cursor. A live event may jump ahead of it.
+          afterSeq = log.events.at(-1)!.seq
+          persisted = persisted.concat(log.events)
+          const batch = log.events.map(conversationEvent)
+          setEvents(previous => mergeRunEvents(previous, batch))
+        }
+        if (log.events.length < pageSize) break
+      }
+      if (latest !== null) {
+        setRunLog(latest)
+        onRunLogLoaded?.({ ...latest, events: persisted })
+      }
+    }
+
+    async function loadSnapshot(): Promise<void> {
+      try {
+        const d = await client.get<TicketDetail>(detailPath)
+        if (!active) return
+        setDetail(d)
+        onArtifactsLoaded?.(d.artifacts ?? [])
+      } catch (error) {
+        if (active) setActionError(error instanceof Error ? error.message : String(error))
+      }
+    }
+
+    const refresh = (): Promise<void> => {
+      inFlight ??= Promise.all([loadSnapshot(), loadRunLog()]).then(() => undefined).finally(() => { inFlight = undefined })
+      return inFlight
+    }
+    refreshSnapshot.current = refresh
     setDetail(null)
     setRunLog(null)
     setEvents([])
     setActionError(null)
-    void loadSnapshot()
+    void refresh()
 
     const unsubscribe = client.subscribeTicketEvents(ticketId, (evt) => {
-      setEvents((prev) => (prev.some((e) => e.seq === evt.seq) ? prev : [...prev, conversationEvent(evt)]))
+      if (!active) return
+      const event = conversationEvent(evt)
+      setEvents(previous => previous.some(item => item.seq === evt.seq) ? previous : mergeRunEvents(previous, [event]))
       if (evt.kind === 'run-finished' || evt.kind === 'run-cancelled' || evt.kind === 'run-failed') {
-        void loadSnapshot()
+        void refresh()
         onTicketMutated?.()
       }
     })
-    const timer = setInterval(() => {
-      void loadSnapshot()
-    }, 3500)
+    const timer = setInterval(() => { void refresh() }, 3500)
     return () => {
+      active = false
+      refreshSnapshot.current = null
       unsubscribe()
       clearInterval(timer)
     }
-  }, [client, ticketId, loadSnapshot, onTicketMutated])
+  }, [client, ticketId, onRunLogLoaded, onArtifactsLoaded, onTicketMutated])
 
   const { timeline, contextUsage } = useMemo(() => {
     const items: TimelineItem[] = []
@@ -408,7 +451,7 @@ export function ConversationView({
         await client.request('POST', `/api/v1/tickets/${encodeURIComponent(ticketId)}/input`, { text })
       }
       setReplyText('')
-      await loadSnapshot()
+      await refreshSnapshot.current?.()
       onTicketMutated?.()
     } catch (error) {
       setActionError(error instanceof Error ? error.message : String(error))
@@ -430,7 +473,7 @@ export function ConversationView({
       )
       setDropModalOpen(false)
       setDropAck(false)
-      await loadSnapshot()
+      await refreshSnapshot.current?.()
       onTicketMutated?.()
     } catch (error) {
       setActionError(error instanceof Error ? error.message : String(error))
@@ -447,7 +490,7 @@ export function ConversationView({
       await client.post(`/api/v1/tickets/${encodeURIComponent(ticketId)}/stop`, {
         reason: zh ? '用户在工作台手动停止' : 'Stopped by user from workbench',
       })
-      await loadSnapshot()
+      await refreshSnapshot.current?.()
       onTicketMutated?.()
     } catch (error) {
       setActionError(error instanceof Error ? error.message : String(error))
