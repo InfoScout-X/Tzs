@@ -30,6 +30,7 @@ function fixture() {
   let status: LoadedExternalPluginRecord | undefined
   let failure = false
   let startsClient = false
+  let onCatalogChanged: (() => void) | undefined
   const createExternal = (id: string, host = true) => {
     const dir = join(stateDir, 'plugins', id.replaceAll('/', '_'))
     mkdirSync(dir, { recursive: true })
@@ -62,9 +63,15 @@ function fixture() {
         enabled = false
         return summary()
       },
-      async setExternalWorkBuddyActive(next) {
+      async reconcileExternalProviders() {
+        const next = status?.hostLoaded === true
+        if (shadowed === next) return
         shadowed = next
         calls.push('shadow:' + String(next))
+      },
+      onCatalogChanged(fn) {
+        onCatalogChanged = fn
+        return () => { onCatalogChanged = undefined }
       },
     },
     pluginHost: {
@@ -101,6 +108,7 @@ function fixture() {
     startClient: () => { startsClient = true },
     expireClient: () => {
       if (status !== undefined) status = live(status.rootDir, 'failed', false)
+      onCatalogChanged?.()
     },
   }
 }
@@ -125,11 +133,11 @@ it('excludes external entries with reserved plugin IDs before loading or registr
   expect(workbench.listPlugins().filter(item => item.id === bundled)).toHaveLength(1)
 })
 
-it('hands off WorkBuddy before external load, serializes bundled toggles, and restores only after unload', async () => {
+it('hands off WorkBuddy only after external load, serializes bundled toggles, and restores only after unload', async () => {
   const { workbench, createExternal, calls, summary } = fixture()
   createExternal(external)
   await Promise.all([workbench.bootstrapEnabledExternalPlugins(), workbench.togglePlugin(bundled, false)])
-  expect(calls).toEqual(['shadow:true', 'external:load', 'toggle:llm-workbuddy:false'])
+  expect(calls).toEqual(['external:load', 'shadow:true', 'toggle:llm-workbuddy:false'])
   expect(summary().state).toBe('disabled')
   await expect(workbench.togglePlugin(external, false)).resolves.toMatchObject({ enabled: false, hostLoaded: false })
   expect(calls.slice(-2)).toEqual(['external:unload', 'shadow:false'])
@@ -144,7 +152,7 @@ it('does not replace bundled WorkBuddy because a client-only entry exists or an 
   const root = createExternal(external)
   fail()
   await expect(workbench.registerLocalPlugin(root)).rejects.toThrow('Synthetic startup failure')
-  expect(calls).toEqual(['shadow:true', 'external:load', 'shadow:false'])
+  expect(calls).toEqual(['external:load'])
   expect(summary().state).toBe('active')
 })
 
@@ -160,7 +168,7 @@ it('restores the bundled route on explicit client mount rollback or Compat clien
   expect(summary().state).toBe('active')
   await workbench.togglePlugin(external, true)
   expireClient()
-  await vi.advanceTimersByTimeAsync(30_100)
-  expect(calls.slice(-2)).toEqual(['external:load', 'shadow:false'])
+  await vi.advanceTimersByTimeAsync(0)
+  expect(calls.slice(-2)).toEqual(['shadow:true', 'shadow:false'])
   expect(summary().state).toBe('active')
 })

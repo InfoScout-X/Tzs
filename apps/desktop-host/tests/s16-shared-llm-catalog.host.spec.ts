@@ -24,6 +24,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { AgentRunStore, ReactLoopWorkerAdapter } from '@tzs/worker-runtime'
 import { DirectChatService } from '../src/direct-chat.ts'
 import { DesktopPluginHost } from '../src/plugin-host.ts'
+import { startDesktopLlmRuntime } from '../src/llm-runtime.ts'
+import { createDesktopWorkbench } from '../src/workbench.ts'
 
 const cleanups: Array<() => Promise<void> | void> = []
 
@@ -34,16 +36,16 @@ afterEach(async () => {
 const PROVIDER = 'shared-probe'
 
 /** A host entry that registers one adapter — the same call an external DSH plugin makes. */
-function catalogPlugin(dir: string): string {
-  const path = join(dir, 'catalog-plugin')
+function catalogPlugin(dir: string, provider = PROVIDER, name = 'catalog-plugin'): string {
+  const path = join(dir, name)
   mkdirSync(path)
   writeFileSync(join(path, 'package.json'), JSON.stringify({
-    name: 'catalog-plugin', version: '1.0.0', type: 'module', main: './index.js',
+    name, version: '1.0.0', type: 'module', main: './index.js',
   }))
   writeFileSync(join(path, 'index.js'), `
-export const name = 'catalog-plugin'
+export const name = '${name}'
 export const inject = ['llm']
-const MODELS = [{ provider: '${PROVIDER}', id: '${PROVIDER}-alpha', name: 'Shared Probe Alpha' }]
+const MODELS = [{ provider: '${provider}', id: '${provider}-alpha', name: 'Shared Probe Alpha' }]
 const adapter = {
   providerInfo: (provider) => ({ id: provider, name: 'Shared Probe' }),
   providerRetryPolicy: () => undefined,
@@ -65,7 +67,7 @@ const adapter = {
   complete: async () => { throw new Error('fixture cannot complete') },
 }
 export function apply(ctx) {
-  const release = ctx.llm.registerAdapter(['${PROVIDER}'], adapter)
+  const release = ctx.llm.registerAdapter(['${provider}'], adapter)
   ctx.effect(() => release)
 }
 `)
@@ -103,6 +105,50 @@ describe('S16 D5: external plugin adapters reach the management API catalog', ()
     expect(port.listProviders().map(entry => entry.id)).not.toContain(PROVIDER)
     expect(port.listModels({ includeHidden: true }).filter(model => model.provider === PROVIDER)).toEqual([])
   }, 60_000)
+  it('shadows bundled WorkBuddy and OFM by live provider registration and restores user preferences', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tzs-model-shadow-'))
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+    const store = new AgentRunStore(join(dir, 'agent-runs.sqlite'))
+    cleanups.push(() => store.close())
+    const runtime = await startDesktopLlmRuntime({ stateDir: dir, runStore: store, byokAdapters: [] })
+    cleanups.push(() => runtime.dispose())
+    const host = new DesktopPluginHost(dir, runtime.llm)
+    cleanups.push(() => host.dispose())
+    const bench = createDesktopWorkbench({ stateDir: dir, runStore: store, pluginHost: host, modelPlugins: runtime.modelPlugins })
+    cleanups.push(() => bench.closePluginLifecycle())
+    const notifications: number[] = []
+    const stopNotifications = runtime.ctx.on('llm/adapters-updated', () => { notifications.push(1) })
+    cleanups.push(() => { stopNotifications() })
+    const providers = [
+      { name: 'external-workbuddy-fixture', provider: 'workbuddy', bundled: 'llm-workbuddy' },
+      { name: 'external-ofm-fixture', provider: 'our-free-model', bundled: 'llm-our-free-model' },
+    ]
+    const state = (id: string): string | undefined => bench.listPlugins().find(plugin => plugin.id === id)?.state
+    for (const { name, provider, bundled } of providers) {
+      expect(state(bundled)).toBe('active')
+      const before = notifications.length
+      expect(await bench.registerLocalPlugin(catalogPlugin(dir, provider, name))).toMatchObject({ hostLoaded: true })
+      expect(notifications.length).toBeGreaterThan(before)
+      expect(state(bundled)).toBe('external-active')
+      expect(runtime.llm.getProvider(provider)).toBeUndefined()
+      expect(runtime.port.listModels({ provider }).map(model => model.id)).toEqual([provider + '-alpha'])
+    }
+    runtime.port.setDefaultModel?.({ provider: 'workbuddy', modelId: 'workbuddy-alpha' })
+    expect(runtime.port.getDefaultModel?.()).toMatchObject({ provider: 'workbuddy', modelId: 'workbuddy-alpha' })
+    expect(runtime.port.getSuperAgentDefaultModel?.()).toEqual({ model: null, source: 'unset' })
+    await bench.togglePlugin('llm-our-free-model', false)
+    await bench.togglePlugin(providers[1]!.name, false)
+    expect(state('llm-our-free-model')).toBe('disabled')
+    expect(runtime.port.listModels({ provider: 'our-free-model' })).toEqual([])
+    // The loader can unwind its own client-mount deadline independently of a workbench call.
+    await host.unload(providers[0]!.name)
+    await expect.poll(() => state('llm-workbuddy')).toBe('active')
+    expect(runtime.llm.getProvider('workbuddy')).toBeDefined()
+    await bench.togglePlugin('llm-workbuddy', false)
+    expect(runtime.port.listModels()).toEqual([])
+    expect(runtime.port.getDefaultModel?.()).toBeUndefined()
+    expect(store.getDefaultLlmConfig()).toMatchObject({ provider: 'workbuddy', modelId: 'workbuddy-alpha' })
+  }, 60_000)
   it('selects and streams from a plugin-owned model without registering a self-referencing route', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'tzs-s16-shared-turn-'))
     cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
@@ -128,6 +174,7 @@ describe('S16 D5: external plugin adapters reach the management API catalog', ()
       spillDirectory,
       activeSessions: () => directChat.countActiveSessions(),
       directChat: directChat.port,
+      llm: createLlmManagementPort(llm),
       listen: { port: 0, fallbackHandler: (req, res, admit) => plugins.handleRpc(req, res, admit) },
       configureRuntime: async () => { await plugins.start(directChat); return {} },
     })
@@ -142,15 +189,30 @@ describe('S16 D5: external plugin adapters reach the management API catalog', ()
       'x-tzs-request': '1',
       'content-type': 'application/json',
     }
-    const rpc = async (method: string, request: object): Promise<unknown> => {
+    const rpc = async (method: string, request?: object): Promise<unknown> => {
       const response = await fetch(host.ready.origin + '/api/' + method, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ type: 'client-request', rpcId: method, method, payload: { args: { request } } }),
+        body: JSON.stringify({ type: 'client-request', rpcId: method, method, payload: { args: request === undefined ? {} : { request } } }),
       })
       expect(response.status).toBe(200)
       return await response.json()
     }
+
+    const checkCatalog = async (expected: string[]) => {
+      const rpcCatalog = await rpc('session/modelCatalog') as {
+        result: { ok: boolean; value: { groups: { id: string; models: { id: string }[] }[] } }
+      }
+      expect(rpcCatalog.result.ok).toBe(true)
+      const rpcKeys = rpcCatalog.result.value.groups
+        .flatMap(group => group.models.map(item => group.id + '/' + item.id)).sort()
+      const rest = await fetch(host.ready.origin + '/api/v1/llm/models', { headers })
+      expect(rest.status).toBe(200)
+      const body = await rest.json() as { items: { provider: string; id: string }[] }
+      expect(body.items.map(item => item.provider + '/' + item.id).sort()).toEqual(rpcKeys)
+      expect(rpcKeys).toEqual(expected)
+    }
+    await checkCatalog([PROVIDER + '/' + model])
 
     const { sessionId } = await directChat.port.createSession({ workspaceDir: workspace })
     expect(await rpc('session/selectModel', { sessionId, provider: PROVIDER, model })).toMatchObject({
@@ -171,6 +233,7 @@ describe('S16 D5: external plugin adapters reach the management API catalog', ()
       result: { ok: false, error: { code: 'session/model-unavailable' } },
     })
     expect(llm.listModels({ provider: PROVIDER })).toEqual([])
+    await checkCatalog([])
   }, 60_000)
 
   it('runs a Worker bound to an external model without wrapping the shared route', async () => {

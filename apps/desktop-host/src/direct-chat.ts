@@ -1686,6 +1686,14 @@ export class DirectChatService {
     try { this.persistSessions() } catch { runtime.logger.warn('Direct Chat recovered fork index could not be finalized') }
   }
 
+  /** A chat drafted before plugins are ready binds once, at its first model turn. */
+  private bindFirstDirectModel(live: LiveDirectSession, llm: CodingAgentLlmPort): void {
+    if (live.record.provider !== '' || live.record.modelId !== '') return
+    const model = resolvePreferredModel(llm)
+    if (model === undefined) return
+    this.applySessionPatch(live, { provider: model.provider, modelId: model.model.id })
+  }
+
   private async resolveBoundModel(
     llm: CodingAgentLlmPort, provider: string, modelId: string,
   ): Promise<ReturnType<typeof resolvePreferredModel>> {
@@ -1712,8 +1720,9 @@ export class DirectChatService {
       await runtime.sessionPersistence.flush()
       return { accepted: true }
     }
-    const { provider, modelId } = live.record
     const llm = this.options.llm
+    if (llm !== undefined) this.bindFirstDirectModel(live, llm)
+    const { provider, modelId } = live.record
     const selected = llm === undefined ? undefined : await this.resolveBoundModel(llm, provider, modelId)
     scopedSignal.throwIfAborted()
     if (llm !== undefined && selected === undefined) {
@@ -1892,15 +1901,19 @@ export class DirectChatService {
     const saved = this.options.runStore.getDefaultLlmConfig()
     const preferred = source === undefined || saved !== undefined ? undefined : resolvePreferredModel(source)
     const defaults = {
-      provider: preferred?.provider ?? saved?.provider ?? 'workbuddy',
-      model: preferred?.model.id ?? saved?.modelId ?? 'hy4-preview',
+      provider: preferred?.provider ?? saved?.provider ?? '',
+      model: preferred?.model.id ?? saved?.modelId ?? '',
       ...(saved?.reasoningEffort === undefined ? {} : { reasoningEffort: saved.reasoningEffort }),
     }
-    if (source instanceof LlmService) return buildModelCatalogForRegistry(source, defaults)
-
-    const runtime = await this.ensureCordisContext()
-    for (const provider of source?.listProviders() ?? []) this.ensureProviderRegistered(runtime, provider.id)
-    return buildModelCatalogForRegistry(runtime.llm, defaults)
+    let registry = this.options.llmService ?? (source instanceof LlmService ? source : undefined)
+    if (registry === undefined) {
+      const runtime = await this.ensureCordisContext()
+      for (const provider of source?.listProviders() ?? []) this.ensureProviderRegistered(runtime, provider.id)
+      registry = runtime.llm
+    }
+    const catalog = await buildModelCatalogForRegistry(registry, defaults, { registrySnapshot: this.options.llmService !== undefined || source instanceof LlmService })
+    // Keep the existing ModelCatalog wire shape; an empty selection is explicitly unset.
+    return catalog.groups.length === 0 ? { ...catalog, default: { provider: '', model: '' } } : catalog
   }
 
   initializeRpcDefaultModel(): void {
@@ -1909,7 +1922,7 @@ export class DirectChatService {
     if (runStore.getDefaultLlmConfig() !== undefined) return
     const selected = llm === undefined ? undefined : resolvePreferredModel(llm)
     if (selected === undefined) {
-      throw new RemoteError('session/provider-models-unavailable', 'No preferred model is available', { provider: 'workbuddy' })
+      throw new RemoteError('session/provider-models-unavailable', 'No preferred model is available', { provider: '' })
     }
     const reasoningEffort = selected.model.reasoning.supported ? selected.model.reasoning.defaultEffort : undefined
     runStore.setDefaultLlmConfig({
@@ -2264,8 +2277,8 @@ export class DirectChatService {
     const resolvedSelection = this.options.llm === undefined || input.provider !== undefined || defaultConfig !== undefined
       ? undefined : resolvePreferredModel(this.options.llm)
 
-    const provider = input.provider ?? resolvedSelection?.provider ?? defaultConfig?.provider ?? 'workbuddy'
-    const modelId = input.modelId ?? resolvedSelection?.model.id ?? defaultConfig?.modelId ?? 'hy4-preview'
+    const provider = input.provider ?? resolvedSelection?.provider ?? defaultConfig?.provider ?? ''
+    const modelId = input.modelId ?? resolvedSelection?.model.id ?? defaultConfig?.modelId ?? ''
     const now = new Date().toISOString()
     sessionId ??= `dc-${randomUUID()}`
 
@@ -3264,6 +3277,7 @@ export class DirectChatService {
 
       const runtimeCtx = await this.ensureCordisContext()
       this.syncProviders(runtimeCtx)
+      this.bindFirstDirectModel(live, this.options.llm)
       const selection = await this.resolveBoundModel(this.options.llm, rec.provider, rec.modelId)
       abortController.signal.throwIfAborted()
       if (selection === undefined) {

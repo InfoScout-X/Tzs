@@ -7,6 +7,7 @@ import type { LlmModelInfo } from '@tzs/llm'
 import type { Context } from '@tzs/cordis'
 import type {
   ModelCatalog,
+  ModelCatalogModel,
   ModelReasoning,
   ModelSelection,
 } from './types.ts'
@@ -23,13 +24,41 @@ export function buildModelCatalog(
  * Build the browser model catalog without requiring a Session.
  * @param llm - Live LLM registry used by the model-call owner.
  * @param defaultSelection - deployment default used before a Session selects a model.
+ * @param options - Desktop can use the same visible snapshot as its REST catalog.
  * @returns successful non-empty provider groups and isolated provider failures.
  */
 export async function buildModelCatalogForRegistry(
   llm: Context['llm'],
   defaultSelection: ModelSelection,
+  options?: { readonly registrySnapshot?: boolean },
 ): Promise<ModelCatalog> {
   const providers = llm.listProviders()
+  if (options?.registrySnapshot === true) {
+    const byProvider = new Map<string, ModelCatalogModel[]>()
+    for (const model of llm.listModels()) {
+      const published = model.origin === 'external' ? llm.getPublishedModelInfo(model.provider, model.id) : undefined
+      const reasoning: ModelReasoning | undefined = published?.reasoning
+        ?? (model.reasoning.supported && model.reasoning.efforts.length > 0 ? {
+          efforts: model.reasoning.efforts.map(effort => ({ id: effort, name: effort })),
+          defaultEffort: model.reasoning.defaultEffort,
+        } : undefined)
+      const entry: ModelCatalogModel = {
+        id: model.id,
+        name: published?.name ?? (model.displayName || model.id),
+        ...(published?.description === undefined ? {} : { description: published.description }),
+        ...(published?.badge === undefined ? {} : { badge: published.badge }),
+        ...(reasoning === undefined ? {} : { reasoning }),
+      }
+      const group = byProvider.get(model.provider)
+      if (group === undefined) byProvider.set(model.provider, [entry])
+      else group.push(entry)
+    }
+    const groups = providers.flatMap(provider => {
+      const models = byProvider.get(provider.id)
+      return models === undefined ? [] : [{ id: provider.id, name: provider.name, models }]
+    })
+    return { default: { ...defaultSelection }, routableProviders: groups.map(group => group.id), groups, failures: [] }
+  }
   const catalog = await Promise.all(providers.map(async (provider) => {
     try {
       const models = await llm.listModels(provider.id)

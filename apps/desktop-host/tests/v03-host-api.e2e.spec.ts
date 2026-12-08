@@ -624,8 +624,10 @@ it.each([
     await json(await restarted.call('/plugins/toggle', 'POST', { id: bundled.id, enabled: false }))
   }
   expect((await json(await restarted.call('/llm/models')))['items']).toEqual([])
+  expect(await json(await restarted.call('/llm/defaults'))).toMatchObject({ defaults: null })
   expect(await json(await restarted.call('/plugins/toggle', 'POST', { id, enabled: true })))
     .toMatchObject({ installed: true, enabled: true })
   expect((await json(await restarted.call(modelPath)))['items'])
     .toEqual(expect.arrayContaining([expect.objectContaining({ id: 'model-plugin-fixture' })]))
+  expect(await json(await restarted.call('/llm/defaults'))).toMatchObject({ defaults: selection })
 }, 60_000)

@@ -168,6 +168,7 @@ describe('SuperAgent default and ticket model snapshots', () => {
         ticketId: 'ticket-b',
         workspaceDir: 'C:\\ws',
         boundAt: '2026-12-05T03:04:07.000Z',
+        override: { provider: 'other', modelId: 'must-not-rebind' },
         resolveExact,
       })
       expect(repeated.snapshot).toEqual(created.snapshot)
@@ -198,6 +199,27 @@ describe('SuperAgent default and ticket model snapshots', () => {
     } finally {
       store.close()
     }
+  })
+
+  it('keeps a fresh SuperAgent default unset, independent of future Direct Chat selections', () => {
+    const dir = makeTempDir('tzs-a05-unset-')
+    const store = new AgentRunStore(join(dir, 'agent-runs.sqlite'))
+    try {
+      store.initializeSuperAgentDefaultLlmConfig()
+      expect(store.getSuperAgentDefaultLlmConfig()).toBeUndefined()
+      const direct = store.setDefaultLlmConfig({ provider: 'direct', modelId: 'direct-only' })
+      expect(store.ensureSuperAgentDefaultLlmConfig(direct)).toBeUndefined()
+      const input = { workspaceDir: 'C:\\ws', resolveExact: (selection: { provider: string; modelId: string }) => selection }
+      const empty = bindSuperAgentTicketModel(store, { ...input, ticketId: 'empty', legacyDefault: direct })
+      expect(empty).toMatchObject({ available: false, snapshot: { provider: '', modelId: '', source: 'system_fallback' } })
+      const dynamic = bindSuperAgentTicketModel(store, {
+        ...input, ticketId: 'dynamic', legacyDefault: direct,
+        systemDefault: { provider: 'plugin', modelId: 'supplied-at-runtime' },
+      })
+      expect(dynamic).toMatchObject({ available: true, snapshot: {
+        provider: 'plugin', modelId: 'supplied-at-runtime', source: 'system_fallback',
+      } })
+    } finally { store.close() }
   })
 
   it('flags an unavailable default instead of substituting another model', () => {

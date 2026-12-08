@@ -8,8 +8,8 @@ import type { ByokProviderAdapter } from '@tzs/llm-providers'
 import { createProviderAdapters as createByok, parseProviderSettings as parseByok, providerPlugin as byok } from '@tzs/llm-provider-byok'
 import { createProviderAdapters as createLmStudio, parseProviderSettings as parseLmStudio, providerPlugin as lmStudio } from '@tzs/llm-provider-lm-studio'
 import { createProviderAdapters as createOllama, parseProviderSettings as parseOllama, providerPlugin as ollama } from '@tzs/llm-provider-ollama'
-import { providerPlugin as workbuddy } from '@tzs/llm-workbuddy'
-import { providerPlugin as freeModel } from '@tzs/llm-our-free-model'
+import { providerPlugin as workbuddy, WORKBUDDY_PROVIDER_CN, WORKBUDDY_PROVIDER_GLOBAL } from '@tzs/llm-workbuddy'
+import { ALL_OUR_FREE_MODEL_ROUTES, providerPlugin as freeModel } from '@tzs/llm-our-free-model'
 import type { AgentRunStore } from '@tzs/worker-runtime'
 import type { ByokRuntime } from './byok-runtime.ts'
 
@@ -31,6 +31,7 @@ interface OfficialPlugin {
   readonly activate: () => Promise<() => void | Promise<void>>
   readonly prepare?: (settings?: unknown) => Promise<readonly ByokProviderAdapter[]>
   readonly defaultBaseUrl?: string
+  readonly providers?: readonly string[]
 }
 
 interface LivePlugin {
@@ -76,7 +77,8 @@ export async function createOfficialModelPlugins(options: {
   const failures = new Set<string>()
   const saved = options.store?.getSetting<Record<string, PluginPreference>>(STORE_KEY)
   const enabled = new Map(Object.entries(saved !== null && typeof saved === 'object' ? saved : {}))
-  let externalWorkBuddy = false
+  let externalProviders = new Set<string>()
+  const knownProviders = new Map<string, readonly string[]>()
   let closed = false
   let queue: Promise<void> = Promise.resolve()
 
@@ -156,15 +158,22 @@ export async function createOfficialModelPlugins(options: {
     ...(options.skipProtocolPlugins ? [] : [
       protocol(ollama, createOllama), protocol(lmStudio, createLmStudio), protocol(byok, createByok),
     ]),
-    { id: workbuddy.settingsNs, name: 'WorkBuddy', version: '', description: '', activate: cordis(wb.plugin) },
-    { id: freeModel.settingsNs, name: 'Our Free Model', version: '', description: '', activate: cordis(ofm.plugin) },
+    {
+      id: workbuddy.settingsNs, name: 'WorkBuddy', version: '', description: '',
+      activate: cordis(wb.plugin), providers: [WORKBUDDY_PROVIDER_CN, WORKBUDDY_PROVIDER_GLOBAL],
+    },
+    {
+      id: freeModel.settingsNs, name: 'Our Free Model', version: '', description: '',
+      activate: cordis(ofm.plugin), providers: ALL_OUR_FREE_MODEL_ROUTES,
+    },
   ].flatMap<OfficialPlugin>(plugin => {
     let manifest: ManifestInfo | undefined
     try { manifest = readManifest(plugin.id) } catch { /* invalid distribution manifest */ }
     return manifest === undefined ? [] : [{ ...plugin, ...manifest }]
   })
 
-  const shadowed = (id: string) => id === workbuddy.settingsNs && externalWorkBuddy
+  const shadowed = (id: string) => knownProviders.get(id)?.some(provider => externalProviders.has(provider)) === true
+  for (const plugin of definitions) knownProviders.set(plugin.id, plugin.providers ?? [plugin.id])
   const wanted = (id: string) => enabled.get(id) !== false && enabled.get(id) !== 'uninstalled' && !shadowed(id)
   const summary = (plugin: OfficialPlugin): PluginSummaryView => ({
     id: plugin.id, name: plugin.name, version: plugin.version, description: plugin.description,
@@ -186,9 +195,14 @@ export async function createOfficialModelPlugins(options: {
   async function enable(plugin: OfficialPlugin): Promise<void> {
     if (active.has(plugin.id) || shadowed(plugin.id)) return
     try {
-      const running = plugin.prepare === undefined
+      const adapters = await plugin.prepare?.()
+      if (adapters !== undefined) {
+        knownProviders.set(plugin.id, adapters.map(adapter => adapter.id))
+        if (shadowed(plugin.id)) return
+      }
+      const running = adapters === undefined
         ? { dispose: await plugin.activate() }
-        : mountAdapters(plugin, await plugin.prepare())
+        : mountAdapters(plugin, adapters)
       active.set(plugin.id, running)
       failures.delete(plugin.id)
     } catch {
@@ -213,9 +227,6 @@ export async function createOfficialModelPlugins(options: {
       if (closed) throw new ApiError('provider-unavailable', 'Model plugins are shut down')
       const plugin = definitions.find(item => item.id === id)
       if (plugin === undefined) throw new ApiError('not-found', 'Model plugin not found')
-      if (next && shadowed(id)) {
-        throw new ApiError('conflict', 'Disable the external WorkBuddy plugin before enabling the bundled provider')
-      }
       if (next) await enable(plugin)
       else {
         await disable(plugin)
@@ -235,23 +246,32 @@ export async function createOfficialModelPlugins(options: {
       options.store?.setSetting(STORE_KEY, Object.fromEntries(enabled))
       return summary(plugin)
     }),
-    setExternalWorkBuddyActive: (next: boolean) => serialized(async () => {
-      if (closed || externalWorkBuddy === next) return
-      const plugin = definitions.find(item => item.id === workbuddy.settingsNs)
-      if (plugin === undefined) return
-      if (next) await disable(plugin)
-      externalWorkBuddy = next
-      if (!next && wanted(plugin.id)) await enable(plugin)
+    onCatalogChanged: (callback: () => void) => ctx.llm.onCatalogChanged(callback),
+    reconcileExternalProviders: () => serialized(async () => {
+      if (closed) return
+      const previous = externalProviders
+      externalProviders = new Set(ctx.llm.listExternalAdapterProviders())
+      for (const plugin of definitions) {
+        const wasShadowed = knownProviders.get(plugin.id)?.some(provider => previous.has(provider)) === true
+        if (shadowed(plugin.id)) await disable(plugin)
+        else if (wasShadowed && wanted(plugin.id)) {
+          // A reinstall can fail independently; don't roll back the user's successful external action.
+          try { await enable(plugin) } catch { /* reflected in the bundled row */ }
+        }
+      }
     }),
     reconfigure: (ns: string, settings?: unknown) => serialized(async () => {
       if (closed) return
       const plugin = definitions.find(item => item.id === ns)
-      if (plugin?.prepare === undefined || !wanted(ns)) return
+      if (plugin?.prepare === undefined || enabled.get(ns) === false || enabled.get(ns) === 'uninstalled') return
       let prepared: readonly ByokProviderAdapter[]
       try { prepared = await plugin.prepare(settings) } catch {
         throw new ApiError('invalid-params', 'Model plugin settings are invalid', { plugin: ns })
       }
       const previous = active.get(ns)
+      const previousProviders = knownProviders.get(ns) ?? []
+      knownProviders.set(ns, prepared.map(adapter => adapter.id))
+      if (shadowed(ns)) { await disable(plugin); return }
       // Protocol mounts dispose synchronously; there is no async gap or extra request
       // between the removal of the old catalog and the registration of the new one.
       try {
@@ -259,6 +279,7 @@ export async function createOfficialModelPlugins(options: {
         active.set(ns, mountAdapters(plugin, prepared))
         failures.delete(ns)
       } catch {
+        knownProviders.set(ns, previousProviders)
         if (previous?.adapters !== undefined) active.set(ns, mountAdapters(plugin, previous.adapters))
         else active.delete(ns)
         throw new ApiError('conflict', 'Model provider identifier is already in use', { plugin: ns })

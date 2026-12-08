@@ -156,7 +156,10 @@ interface AdapterRegistration {
    * `registerAdapter` resolves each model once and stores the result here.
    * Wrapped in a holder because the registration itself is immutable.
    */
-  readonly models: { current: readonly ModelDescriptor[] }
+  readonly models: {
+    current: readonly ModelDescriptor[]
+    picker: ReadonlyMap<string, LlmResolvedModelInfo>
+  }
 }
 
 interface PreparedDispatch {
@@ -466,6 +469,7 @@ export class LlmRegistry {
  */
 export class LlmService extends TypertRemoteService {
   private readonly registry: LlmRegistry
+  private readonly registryContext: Context
   /**
    * Route owners per provider, in registration order.
    *
@@ -485,12 +489,13 @@ export class LlmService extends TypertRemoteService {
 
   constructor(ctx: Context) {
     super(ctx, 'llm')
+    this.registryContext = ctx
     this.registry = new LlmRegistry({
       onAdaptersUpdated: () => {
         this.emitAdaptersUpdated()
       },
       onModelsUpdated: (models, providerId) => {
-        this.ctx.emit('llm/models-updated', models, providerId)
+        this.registryContext.emit('llm/models-updated', models, providerId)
       },
     })
     this.ctx.effect(() => () => {
@@ -524,7 +529,7 @@ export class LlmService extends TypertRemoteService {
     }
     const providers = this.listProviders()
     const args: unknown[] = ['llm/adapters-updated', providers]
-    for (const listener of this.ctx.events.dispatch('emit', args) as Array<(...callbackArgs: unknown[]) => unknown>) {
+    for (const listener of this.registryContext.events.dispatch('emit', args) as Array<(...callbackArgs: unknown[]) => unknown>) {
       try {
         const returned = listener(...args)
         if (returned != null && typeof (returned as PromiseLike<unknown>).then === 'function') {
@@ -655,6 +660,44 @@ export class LlmService extends TypertRemoteService {
 
   // ── DSH LlmRuntime adapter & directory API ──
 
+  /** IDs live external adapters claimed, not merely names found in a manifest. */
+  listExternalAdapterProviders(): readonly string[] {
+    return Array.from(this.adapters).flatMap(([id, rows]) => rows.some(row => !row.canonical) ? [id] : [])
+  }
+
+  /** Read the already published picker metadata; catalog RPCs never execute adapter code. */
+  getPublishedModelInfo(provider: string, model: string): LlmResolvedModelInfo | undefined {
+    for (const owner of this.owners(provider)) {
+      if (owner.canonical) continue
+      const info = owner.models.picker.get(model)
+      if (info !== undefined) return info
+    }
+    return undefined
+  }
+
+  /** Subscribe on the registry owner even when callers resolve it from another Cordis tree. */
+  onCatalogChanged(callback: () => void): () => void {
+    const offAdapters = this.registryContext.on('llm/adapters-updated', callback)
+    const offModels = this.registryContext.on('llm/models-updated', callback)
+    return () => { offAdapters(); offModels() }
+  }
+
+  /** An explicit account or settings operation changed advertised capability. */
+  notifyCatalogChanged(): void {
+    this.emitAdaptersUpdated()
+  }
+
+  /** Bridge live catalog notifications to the separate desktop model consumers' tree. */
+  forwardCatalogEvents(target: Context): () => void {
+    const offAdapters = this.registryContext.on('llm/adapters-updated', providers => {
+      target.emit('llm/adapters-updated', providers)
+    })
+    const offModels = this.registryContext.on('llm/models-updated', (models, provider) => {
+      target.emit('llm/models-updated', models, provider)
+    })
+    return () => { offAdapters(); offModels() }
+  }
+
   /** Register a DSH {@link LlmAdapter} for the given provider routes. */
   registerAdapter(providers: string[], adapter: LlmAdapter): AdapterRegistrationHandle {
     return this.registerRoutes(providers, adapter, false)
@@ -709,7 +752,7 @@ export class LlmService extends TypertRemoteService {
         provider: { id: info.id, name: info.name },
         retryPolicy,
         canonical,
-        models: { current: [] },
+        models: { current: [], picker: new Map() },
       })
     }
     return registrations
@@ -781,10 +824,12 @@ export class LlmService extends TypertRemoteService {
       const infos = await registration.adapter.listModels(provider)
       const origin = registration.canonical ? 'canonical' as const : 'external' as const
       const models: ModelDescriptor[] = []
+      const picker = new Map<string, LlmResolvedModelInfo>()
       for (const info of infos) {
         try {
           const resolved = await this.resolveModelInfoFor(registration, info.id)
           models.push(projectAdapterModel(provider, info, resolved, origin))
+          picker.set(info.id, { ...resolved, ...info })
         } catch (error) {
           this.ctx.logger.warn(`llm: adapter provider "${provider}" model "${info.id}" could not be described`)
           this.ctx.logger.warn(error)
@@ -793,7 +838,8 @@ export class LlmService extends TypertRemoteService {
       // The route may have been replaced or released while we awaited.
       if (!this.owns(registration)) return
       registration.models.current = models
-      this.ctx.emit('llm/models-updated', this.listModels({ includeHidden: true }), provider)
+      registration.models.picker = picker
+      this.registryContext.emit('llm/models-updated', this.listModels({ includeHidden: true }), provider)
     } catch (error) {
       this.ctx.logger.warn(`llm: adapter provider "${provider}" could not list its models`)
       this.ctx.logger.warn(error)

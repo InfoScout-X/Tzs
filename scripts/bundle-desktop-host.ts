@@ -132,9 +132,9 @@ export async function bundleDesktopHost(): Promise<string> {
     target: 'node24',
     sourcemap: false,
     minify: false,
-    // Keep Node.js built-ins and native platform koffi binary loaders external.
+    // Koffi locates its native binary relative to its own entry file. Do not inline its loader.
     packages: 'bundle',
-    external: ['node:*', '@koromix/koffi-*'],
+    external: ['node:*', 'koffi', '@koromix/koffi-*'],
     banner: {
       js: [
         "import { createRequire as __tzsCreateRequire } from 'node:module';",
@@ -166,6 +166,7 @@ export async function bundleDesktopHost(): Promise<string> {
   ).sort()) {
     copyRuntimePackage(dependency, baseManifest, runtimeModules)
   }
+  copyRuntimePackage('koffi', resolve(REPO_ROOT, 'packages/fs/fs-local/package.json'), runtimeModules)
   copyRuntimePackage('sharp', resolve(REPO_ROOT, 'packages/execution/attachment-local/package.json'), runtimeModules)
   // `mods/tzs-taint-guard` imports this by value, so it has to exist on disk next to the runtime
   // bundle; the recursive copy also brings its own `@tzs/*` dependencies.

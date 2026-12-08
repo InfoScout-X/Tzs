@@ -241,7 +241,7 @@ describe('Packaged Electron Host standalone smoke', () => {
       readonly defaults: { readonly provider: string; readonly modelId: string } | null
     }
     expect(defaultsJson.defaults).not.toBeNull()
-    expect(defaultsJson.defaults?.provider.startsWith('workbuddy')).toBe(true)
+    expect(modelsJson.items).toContainEqual(expect.objectContaining({ provider: defaultsJson.defaults?.provider, id: defaultsJson.defaults?.modelId }))
 
     const packagedModules = join(dirname(BUNDLED_HOST), 'node_modules')
     const isolatedModules = join(isolatedDir, 'node_modules')
@@ -305,7 +305,7 @@ describe('Packaged Electron Host standalone smoke', () => {
     expect(createHash('sha256').update(Buffer.from(encoded, 'base64')).digest('hex')).toBe(digest)
     expect(created.status).toBe(201)
     expect(upload.status).toBe(200)
-    expect(uploadResult).toMatchObject({ ok: true, value: {
+    expect(uploadResult, JSON.stringify(uploadResult)).toMatchObject({ ok: true, value: {
       receiptId: expect.stringMatching(/^[0-9a-f-]{36}$/u), image: { name: 'packaged.png', width: 128, height: 128 },
     } })
     // Booting a 6 MiB bundle, then fetching the full client graph plus every batch, takes ~24 s on a

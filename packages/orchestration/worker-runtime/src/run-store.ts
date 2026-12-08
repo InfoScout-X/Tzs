@@ -131,6 +131,7 @@ interface RunEventRow {
 const DEFAULT_MAX_STEPS = 48
 const SETTING_KEY_DEFAULT_LLM = 'default_llm'
 const SETTING_KEY_SUPERAGENT_DEFAULT_LLM = 'superagent_default_llm'
+const SETTING_KEY_SUPERAGENT_MIGRATION_DONE = 'superagent_default_migration_done'
 const SETTING_KEY_TICKET_MODEL_SNAPSHOT_PREFIX = 'ticket_model_snapshot/'
 const MODEL_BINDING_SOURCES: ReadonlySet<string> = new Set<ModelBindingSource>([
   'ticket_override',
@@ -517,9 +518,19 @@ export class AgentRunStore {
     if (existing !== undefined) {
       return { config: existing, source: 'superagent_default', migrated: false }
     }
-    if (legacyDefault === undefined) return undefined
+    if (legacyDefault === undefined || this.getSetting<boolean>(SETTING_KEY_SUPERAGENT_MIGRATION_DONE) === true) return undefined
     const config = this.setSuperAgentDefaultLlmConfig({ ...legacyDefault, migratedFrom: 'direct_chat_default' })
+    this.setSetting(SETTING_KEY_SUPERAGENT_MIGRATION_DONE, true)
     return { config, source: 'legacy_default', migrated: true }
+  }
+
+  /** Seal the one-time migration at startup, even on an installation with no saved model. */
+  initializeSuperAgentDefaultLlmConfig(): void {
+    if (this.getSetting<boolean>(SETTING_KEY_SUPERAGENT_MIGRATION_DONE) === true) return
+    this.ensureSuperAgentDefaultLlmConfig(this.getDefaultLlmConfig())
+    if (this.getSetting<boolean>(SETTING_KEY_SUPERAGENT_MIGRATION_DONE) !== true) {
+      this.setSetting(SETTING_KEY_SUPERAGENT_MIGRATION_DONE, true)
+    }
   }
 
   /** Persist the immutable model snapshot written when a ticket is created. */

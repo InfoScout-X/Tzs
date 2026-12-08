@@ -59,6 +59,7 @@ import {
   buildSanitizedChildEnv,
   inspectWorkspaceGit,
   resolveExactModel,
+  resolvePreferredModel,
   type BackgroundResourcePort,
 } from '@tzs/worker-runtime'
 import { startDesktopLlmRuntime, type DesktopLlmRuntime } from './llm-runtime.ts'
@@ -513,6 +514,8 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
     const memoryPath = join(args.memoryDir, 'ame.sqlite')
     memory = new AmeMemoryStore(memoryPath)
     runStore = new AgentRunStore(join(args.stateDir, 'agent-runs.sqlite'))
+    // Finish the legacy migration before a live Direct Chat can change its own setting.
+    runStore.initializeSuperAgentDefaultLlmConfig()
     const modelSettings = createModelPluginSettings(args.stateDir)
     try {
       llmRuntime = await startDesktopLlmRuntime({
@@ -589,12 +592,14 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
                 : { reasoningEffort: input.reasoningEffort as CanonicalEffort }),
             }
           : undefined
-        const legacyDefault = activeRunStore.getDefaultLlmConfig()
+        const preferred = activeLlm === undefined ? undefined : resolvePreferredModel(activeLlm.llm)
         const bound = bindSuperAgentTicketModel(activeRunStore, {
           ticketId: input.ticketId,
           workspaceDir: input.workspaceDir,
           ...(explicit === undefined ? {} : { override: explicit }),
-          ...(legacyDefault === undefined ? {} : { legacyDefault }),
+          ...(preferred === undefined ? {} : {
+            systemDefault: { provider: preferred.provider, modelId: preferred.model.id },
+          }),
           ...(input.maxSteps === undefined ? {} : { maxSteps: input.maxSteps }),
           resolveExact: (selection) => {
             const exact = activeLlm === undefined ? undefined : resolveExactModel(activeLlm.llm, selection)

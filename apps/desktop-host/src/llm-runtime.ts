@@ -16,8 +16,8 @@ import LocalCredentialProvider from '@tzs/credentials-local'
 import { resolveOsSealBackend } from '@tzs/credentials-os-seal'
 import { LlmService, type CanonicalEffort } from '@tzs/llm'
 import type { ByokProviderAdapter } from '@tzs/llm-providers'
-import { CHANNEL_PACK_PROVIDERS, type ChannelPackAccountPool, type ChannelPackProviderId } from '@tzs/llm-our-free-model'
-import type { WorkBuddyAccountPool } from '@tzs/llm-workbuddy'
+import { ALL_OUR_FREE_MODEL_ROUTES, CHANNEL_PACK_PROVIDERS, type ChannelPackAccountPool, type ChannelPackProviderId } from '@tzs/llm-our-free-model'
+import { WORKBUDDY_PROVIDER_CN, WORKBUDDY_PROVIDER_GLOBAL, type WorkBuddyAccountPool } from '@tzs/llm-workbuddy'
 import { resolvePreferredModel, type AgentRunStore } from '@tzs/worker-runtime'
 import { ATTACHMENT_PATH_PREFIX } from './attachment-read.ts'
 import { mountByokRuntime, type ByokRuntime } from './byok-runtime.ts'
@@ -79,7 +79,7 @@ export interface DesktopLlmRuntime {
   readonly channelPackPool: ChannelPackAccountPool
   readonly byok: ByokRuntime
   readonly modelPlugins: Pick<Awaited<ReturnType<typeof createOfficialModelPlugins>>,
-    'list' | 'setEnabled' | 'remove' | 'setExternalWorkBuddyActive' | 'reconfigure'>
+    'list' | 'setEnabled' | 'remove' | 'reconcileExternalProviders' | 'onCatalogChanged' | 'reconfigure'>
   /** Dispose the Cordis tree and every provider adapter cleanly (idempotent). */
   dispose(): Promise<void>
 }
@@ -156,6 +156,8 @@ export async function startDesktopLlmRuntime(
   const resolveEffectiveDefault = (): LlmDefaultSelection | undefined => {
     const saved = options.runStore?.getDefaultLlmConfig()
     if (saved !== undefined) {
+      // Keep explicit preference metadata separate from routability. An empty catalog has no effective default.
+      if (llm.listModels().length === 0) return undefined
       return {
         provider: saved.provider,
         modelId: saved.modelId,
@@ -169,6 +171,13 @@ export async function startDesktopLlmRuntime(
       modelId: preferred.model.id,
     }
   }
+
+  const refreshAccountCatalog = async (providers: readonly string[]): Promise<void> => {
+    const live = new Set(llm.listProviders().map(provider => provider.id))
+    await Promise.allSettled(providers.filter(provider => live.has(provider)).map(provider => llm.refreshModels(provider)))
+    llm.notifyCatalogChanged()
+  }
+  const workbuddyRoutes = [WORKBUDDY_PROVIDER_CN, WORKBUDDY_PROVIDER_GLOBAL]
 
   let disposed = false
   return {
@@ -190,8 +199,7 @@ export async function startDesktopLlmRuntime(
         }
         if (res.status === 'authenticated') {
           // Refresh live /v3/config catalogs immediately so newly available models (e.g. hy4flash) appear.
-          await llm.refreshModels('workbuddy').catch(() => {})
-          await llm.refreshModels('workbuddy-global').catch(() => {})
+          await refreshAccountCatalog(workbuddyRoutes)
           return {
             done: true,
             status: 'authenticated',
@@ -220,6 +228,7 @@ export async function startDesktopLlmRuntime(
           ...(input.nickname === undefined ? {} : { nickname: input.nickname }),
           credential: input.credential,
         })
+        await refreshAccountCatalog(ALL_OUR_FREE_MODEL_ROUTES)
         return {
           id: entry.id,
           provider: entry.provider,
@@ -236,13 +245,12 @@ export async function startDesktopLlmRuntime(
             { field: 'provider' },
           )
         }
-        return await channelPackPool.removeAccount(accountId, provider as ChannelPackProviderId)
+        const removed = await channelPackPool.removeAccount(accountId, provider as ChannelPackProviderId)
+        if (removed) await refreshAccountCatalog(ALL_OUR_FREE_MODEL_ROUTES)
+        return removed
       },
       probePools: async () => {
-        await Promise.allSettled([
-          llm.refreshModels('workbuddy'),
-          llm.refreshModels('workbuddy-global'),
-        ])
+        await refreshAccountCatalog([...workbuddyRoutes, ...ALL_OUR_FREE_MODEL_ROUTES])
         const raw = llm.listPoolStatuses()
         const resolvedEntries = await Promise.all(
           Object.entries(raw).map(async ([key, val]) => [key, await Promise.resolve(val)] as const),
@@ -374,10 +382,7 @@ export async function startDesktopLlmRuntime(
           }
         }
 
-        await Promise.allSettled([
-          llm.refreshModels('workbuddy'),
-          llm.refreshModels('workbuddy-global'),
-        ])
+        await refreshAccountCatalog([...workbuddyRoutes, ...ALL_OUR_FREE_MODEL_ROUTES])
         const raw = llm.listPoolStatuses()
         const resolvedEntries = await Promise.all(
           Object.entries(raw).map(async ([key, val]) => [key, await Promise.resolve(val)] as const),
@@ -415,10 +420,7 @@ export async function startDesktopLlmRuntime(
             source: saved.migratedFrom === 'direct_chat_default' ? 'legacy_default' : 'superagent_default',
           }
         }
-        // Before the first SuperAgent ticket the shared default is only a migration candidate;
-        // the GET stays read-only and labels it so the UI can explain the provenance.
-        const legacy = resolveEffectiveDefault()
-        return { model: legacy ?? null, source: legacy === undefined ? 'unset' : 'legacy_default' }
+        return { model: null, source: 'unset' }
       },
       setSuperAgentDefaultModel: (input): SuperAgentDefaultModelView => {
         const store = options.runStore
