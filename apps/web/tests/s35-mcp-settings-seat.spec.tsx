@@ -99,10 +99,23 @@ it.each([
     }
 
     await render(createElement(Plugins))
-    const listCard = element.querySelector('[data-plugin-item="mcp-servers"]')
-    expect(listCard?.textContent).toContain(summary)
-    expect(listCard?.querySelectorAll('button')).toHaveLength(1)
-    expect(listCard?.querySelector('section, form, input, ul')).toBeNull()
+    const listCard = () => element.querySelector('[data-plugin-item="mcp-servers"]')
+    expect(listCard()?.textContent).toContain(summary)
+    expect(listCard()?.querySelectorAll('button')).toHaveLength(1)
+    expect(listCard()?.querySelector('section, form, input, ul')).toBeNull()
+
+    const search = input('desktopFind')
+    for (const query of [' MCP ', lang === 'en' ? 'skills &' : '技能与', 'mcp-servers']) {
+      await fill(search, query)
+      expect(listCard()?.textContent).toContain(summary)
+      expect(element.textContent).not.toContain('desktopFindEmpty')
+    }
+    await fill(search, 'no-matching-plugin')
+    expect(listCard()).toBeNull()
+    expect(element.textContent).toContain('desktopFindEmpty')
+    await fill(search, '')
+    expect(listCard()?.textContent).toContain(summary)
+    expect(element.textContent).not.toContain('desktopFindEmpty')
     expect(fetch).not.toHaveBeenCalled()
 
     await click(title)
