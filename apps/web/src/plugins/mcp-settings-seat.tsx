@@ -1,16 +1,8 @@
 // 复用形态: F2 | 来源: apps/web/src/plugins/superagent-seat.tsx:19
-/**
- * MCP connector settings card for the desktop shell's Plugins page.
- *
- * The release shell renders the bundle's own `plugins.item` slot, not the legacy
- * `AppShell` view; this seat puts the same `McpServersPanel` there so the
- * configuration → connect → tools → call → disconnect path is reachable in the
- * shipped window.
- */
+/** MCP summary and detail for the desktop shell's Plugins page. */
 
 import type { Context } from '@tzs/cordis'
-// Type-only: merges the Plugins page's `plugins.item` slot into this context.
-import type {} from '@tzs/client-ui-plugin-manager/client'
+import type { PluginConfigViewProps } from '@tzs/client-ui-plugin-manager/client'
 import { TzsHostClient, type HostConnection } from '../api/host-client.ts'
 import { McpServersPanel } from '../views/McpServersPanel.tsx'
 
@@ -22,7 +14,10 @@ export function mountMcpSettingsSeat(ctx: Context, connection: HostConnection): 
     id: 'mcp-servers',
     order: 60,
     label: () => (locale() === 'zh-Hans' ? '技能与 MCP / MCP 连接' : 'Skills & MCP / MCP connections'),
-  }, function McpSettingsCard() {
+  }, function McpSettingsCard({ view }: PluginConfigViewProps) {
+    if (view === 'summary') {
+      return locale() === 'zh-Hans' ? '管理 MCP 服务器与连接。' : 'Manage MCP servers and connections.'
+    }
     return <McpServersPanel client={client} locale={locale()} />
   }))
 }

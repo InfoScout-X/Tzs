@@ -20,6 +20,8 @@ import { PERMISSION_ACCESS_NS } from './locales.ts'
 import {
   AUTO_REVIEW_PRESET as AUTO_REVIEW,
   displayPermissionPreset,
+  permissionPresentationId,
+  permissionRisk,
   FULL_ACCESS_PRESET as FULL_ACCESS,
 } from './presentation.ts'
 import css from './PermissionSelect.module.css'
@@ -43,9 +45,10 @@ function permissionLabel(
   value: string,
   name: string,
   t: PermissionSelectProps['t'],
+  direct = false,
 ): string {
-  if (value === AUTO_REVIEW) return t('auto.label')
-  return displayPermissionPreset(value, name, key => t(key))
+  if (value === AUTO_REVIEW || (direct && value === 'auto-review')) return t('auto.label')
+  return displayPermissionPreset(value, name, key => t(key), direct)
 }
 
 function optionBadge(value: string, t: PermissionSelectProps['t']): string | undefined {
@@ -82,21 +85,23 @@ export function PermissionSelect({
 }: PermissionSelectProps) {
   const selection = useProjection('permissions')
   const catalog = usePermissionCatalog(state => state.value)
+  const direct = selection?.options !== undefined
+  const options = selection?.options ?? catalog?.options
   const [pick, setPick] = useState<string | null>(null)
   const [open, setOpen] = useState(false)
   const [confirmation, setConfirmation] = useState<string | null>(null)
   const [acknowledged, setAcknowledged] = useState(false)
 
   useEffect(() => {
-    if (!locked && selection !== undefined && catalog !== null
-      && (confirmation === null || catalog.options.some(option => option.value === confirmation))) return
+    if (!locked && selection !== undefined && options !== undefined
+      && (confirmation === null || options.some(option => option.value === confirmation))) return
     setOpen(false)
     setAcknowledged(false)
     setConfirmation(null)
-  }, [catalog, confirmation, locked, selection])
+  }, [options, confirmation, locked, selection])
 
   if (selection === undefined) return null
-  if (catalog === null) {
+  if (options === undefined) {
     const current = permissionLabel(selection.currentValue, selection.currentValue, t)
     return <button type="button" className={css.trigger} disabled={locked}
       aria-label={t('catalog.retry', { name: current })}
@@ -107,17 +112,17 @@ export function PermissionSelect({
     </button>
   }
 
-  const currentValue = pick !== null && catalog.options.some(option => option.value === pick)
+  const currentValue = pick !== null && options.some(option => option.value === pick)
     ? pick : selection.currentValue
-  const current = catalog.options.find(option => option.value === currentValue)
+  const current = options.find(option => option.value === currentValue)
   const currentLabel = current === undefined
-    ? permissionLabel(currentValue, currentValue, t)
-    : permissionLabel(current.value, current.name, t)
+    ? permissionLabel(currentValue, currentValue, t, direct)
+    : permissionLabel(current.value, current.name, t, direct)
   const busy = pick !== null || confirmation !== null
 
-  const items: MenuEntry[] = catalog.options.map((option) => {
-    const icon = permissionGlyph(option.value, 'menu')
-    const label = permissionLabel(option.value, option.name, t)
+  const items: MenuEntry[] = options.map((option) => {
+    const icon = permissionGlyph(permissionPresentationId(option.value, direct), 'menu')
+    const label = permissionLabel(option.value, option.name, t, direct)
     const badge = optionBadge(option.value, t)
     return {
       id: option.value,
@@ -143,7 +148,7 @@ export function PermissionSelect({
   const choose = (id: string): void => {
     setOpen(false)
     if (id === selection.currentValue) return
-    if (id === FULL_ACCESS || id === AUTO_REVIEW) {
+    if (permissionRisk(id, direct) !== undefined) {
       setAcknowledged(false)
       setConfirmation(id)
       return
@@ -161,16 +166,18 @@ export function PermissionSelect({
     submit(id)
   }
 
-  const confirmationTitle = confirmation === AUTO_REVIEW
+  const risk = confirmation === null ? undefined : permissionRisk(confirmation, direct)
+  const autoConfirmation = risk === 'direct-auto' || risk === 'auto'
+  const confirmationTitle = autoConfirmation
     ? t('auto.confirm.title')
     : t('confirm.title')
-  const confirmationDescription = confirmation === AUTO_REVIEW
-    ? t('auto.confirm.description')
+  const confirmationDescription = autoConfirmation
+    ? t(risk === 'direct-auto' ? 'direct.auto.description' : 'auto.confirm.description')
     : t('confirm.description')
-  const confirmationAcknowledge = confirmation === AUTO_REVIEW
+  const confirmationAcknowledge = autoConfirmation
     ? t('auto.confirm.acknowledge')
     : t('confirm.acknowledge')
-  const confirmationEnable = confirmation === AUTO_REVIEW
+  const confirmationEnable = autoConfirmation
     ? t('auto.confirm.enable')
     : t('confirm.enable')
 
@@ -189,12 +196,13 @@ export function PermissionSelect({
             type="button"
             className={css.trigger}
             aria-label={t('mode', { name: currentLabel })}
-            title={current === undefined ? undefined : optionDescription(current, t)}
+            title={direct && currentValue === 'auto-review' ? t('direct.auto.description')
+              : current === undefined ? undefined : optionDescription(current, t)}
             disabled={locked || busy}
             onClick={() => { setOpen(!open) }}
           >
-            {permissionGlyph(currentValue, 'trigger') !== undefined && (
-              <span className={css.triggerIcon} aria-hidden>{permissionGlyph(currentValue, 'trigger')}</span>
+            {permissionGlyph(permissionPresentationId(currentValue, direct), 'trigger') !== undefined && (
+              <span className={css.triggerIcon} aria-hidden>{permissionGlyph(permissionPresentationId(currentValue, direct), 'trigger')}</span>
             )}
             <span className={css.triggerLabel}>{currentLabel}</span>
             <span className={clsx(css.chevron, open && css.chevronOpen)} aria-hidden>

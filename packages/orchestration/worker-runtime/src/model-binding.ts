@@ -11,6 +11,7 @@
  * @module @tzs/worker-runtime/model-binding
  */
 
+import type { WorkerPermissionPreset } from './preset.ts'
 import type { CanonicalEffort } from '@tzs/llm'
 
 /** Where a ticket's bound model came from (`§6.2 modelBinding.source`). */
@@ -51,6 +52,7 @@ export interface TicketModelBindingView {
   readonly modelId: string
   readonly reasoningEffort?: CanonicalEffort
   readonly maxSteps: number
+  readonly permissionPreset?: WorkerPermissionPreset
 }
 
 /** Run-store surface {@link bindSuperAgentTicketModel} needs. */
@@ -65,6 +67,7 @@ export interface TicketModelBindingStore {
     readonly modelId: string
     readonly reasoningEffort?: CanonicalEffort
     readonly maxSteps?: number
+    readonly permissionPreset?: WorkerPermissionPreset
   }): TicketModelBindingView
   ensureSuperAgentDefaultLlmConfig(legacyDefault?: ModelSelection): {
     readonly config: SuperAgentModelDefault
@@ -87,6 +90,7 @@ export interface BindSuperAgentTicketModelInput {
   /** First usable model from the live shared registry, if there is one. */
   readonly systemDefault?: ModelSelection
   readonly maxSteps?: number
+  readonly permissionPreset?: WorkerPermissionPreset
   readonly boundAt?: string
   /** Exact resolver: returns the normalized selection, or `undefined` when unavailable. */
   readonly resolveExact: (selection: ModelSelection) => ModelSelection | undefined
@@ -146,6 +150,7 @@ export function bindSuperAgentTicketModel(
     modelId: snapshot.modelId,
     ...(snapshot.reasoningEffort === undefined ? {} : { reasoningEffort: snapshot.reasoningEffort }),
     ...(input.maxSteps === undefined ? {} : { maxSteps: input.maxSteps }),
+    ...(input.permissionPreset === undefined ? {} : { permissionPreset: input.permissionPreset }),
   })
   store.setTicketModelSnapshot(input.ticketId, snapshot)
   return { ticket, snapshot, available: exact !== undefined }

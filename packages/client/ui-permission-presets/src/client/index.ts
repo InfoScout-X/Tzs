@@ -44,7 +44,7 @@ import {
   accessEn, accessJa, accessEs, accessFr, accessDe, accessRu, accessPt, accessZh, en, ja, es, fr, de, ru, pt, PERMISSION_ACCESS_NS, zh,
 } from './locales.ts'
 import {
-  AUTO_REVIEW_PRESET, displayPermissionPreset, FULL_ACCESS_PRESET,
+  AUTO_REVIEW_PRESET, displayPermissionPreset, permissionRisk,
 } from './presentation.ts'
 import { PermissionPresetSettingsController } from './settings-store.ts'
 
@@ -76,33 +76,38 @@ function selectionOf(session: SessionFace | undefined): PermissionSelection | un
 
 /** Join the process catalog with one Session's current value. */
 function optionsOf(
-  catalog: PermissionCatalog,
-  currentValue: string,
+  options: PermissionCatalog['options'],
+  selection: PermissionSelection,
   t: TranslateNS<typeof PERMISSION_ACCESS_NS>,
 ): SelectOption[] {
-  return catalog.options
-    .map(option => ({
+  const direct = selection.options !== undefined
+  return options.map(option => {
+    const risk = permissionRisk(option.value, direct)
+    const directAuto = risk === 'direct-auto'
+    const autoConfirmation = directAuto || risk === 'auto'
+    return {
       id: option.value,
-      label: option.value === AUTO_REVIEW_PRESET
+      label: autoConfirmation
         ? t('auto.label')
-        : displayPermissionPreset(option.value, option.name, t),
+        : displayPermissionPreset(option.value, option.name, t, direct),
       ...(option.value === AUTO_REVIEW_PRESET ? { badge: t('auto.badge') } : {}),
-      ...(option.value === AUTO_REVIEW_PRESET
-        ? { detail: t('auto.description') }
+      ...(directAuto || option.value === AUTO_REVIEW_PRESET
+        ? { detail: t(directAuto ? 'direct.auto.description' : 'auto.description') }
         : option.description !== undefined ? { detail: option.description } : {}),
-      ...(option.value === currentValue ? { active: true } : {}),
-      ...(option.value === FULL_ACCESS_PRESET || option.value === AUTO_REVIEW_PRESET
+      ...(option.value === selection.currentValue ? { active: true } : {}),
+      ...(risk !== undefined
         ? {
           confirmation: {
-            title: t(option.value === AUTO_REVIEW_PRESET ? 'auto.confirm.title' : 'confirm.title'),
-            description: t(option.value === AUTO_REVIEW_PRESET ? 'auto.confirm.description' : 'confirm.description'),
-            acknowledgeLabel: t(option.value === AUTO_REVIEW_PRESET ? 'auto.confirm.acknowledge' : 'confirm.acknowledge'),
+            title: t(autoConfirmation ? 'auto.confirm.title' : 'confirm.title'),
+            description: t(directAuto ? 'direct.auto.description' : autoConfirmation ? 'auto.confirm.description' : 'confirm.description'),
+            acknowledgeLabel: t(autoConfirmation ? 'auto.confirm.acknowledge' : 'confirm.acknowledge'),
             cancelLabel: t('confirm.cancel'),
-            confirmLabel: t(option.value === AUTO_REVIEW_PRESET ? 'auto.confirm.enable' : 'confirm.enable'),
+            confirmLabel: t(autoConfirmation ? 'auto.confirm.enable' : 'confirm.enable'),
           },
         }
         : {}),
-    }))
+    }
+  })
 }
 
 /**
@@ -195,7 +200,7 @@ export function apply(ctx: ClientContext): void {
       options: async (session) => {
         const selection = selectionOf(sessionFor(session))
         if (selection === undefined) throw new Error('permission presets are not available on this host')
-        return optionsOf(await catalog.load(), selection.currentValue, t)
+        return optionsOf(selection.options ?? (await catalog.load()).options, selection, t)
       },
       onSelect: (option, session) => submit(session.sessionId, option.id).then(() => undefined),
     },

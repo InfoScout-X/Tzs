@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -101,6 +101,37 @@ describe('CodingToolExecutor filesystem, search, git, and shell tools', () => {
     })
     await expect(executor.preflightWorkspacePath('read_file', { path: 'fixture.txt' })).resolves.toEqual({
       reason: expected, info: { name: 'SpillStore', code: 'spill/unavailable' },
+    })
+  })
+
+  it('enforces ticket presets before side effects and never grants approvals', async () => {
+    const workspace = makeTempDir('tzs-tools-permission-')
+    const readOnly = new CodingToolExecutor(workspace, { permissionPreset: 'read-only' })
+    const write = { path: 'fixture.txt', content: 'fixture' }
+    for (const tool of ['write_file', 'edit_file', 'run_command', 'git_status_diff']) {
+      await expect(readOnly.execute(tool, write)).resolves.toMatchObject({
+        status: 'denied', errorCode: 'WORKER_READ_ONLY', policyId: 'worker-permission-preset',
+      })
+    }
+    expect(existsSync(join(workspace, write.path))).toBe(false)
+
+    const workspaceWrite = new CodingToolExecutor(workspace, { permissionPreset: 'workspace-write' })
+    await expect(workspaceWrite.execute('write_file', write, {
+      approvalRequiredTools: new Set(['write_file']),
+    })).resolves.toMatchObject({ status: 'denied', errorCode: 'WORKER_APPROVAL_REQUIRED' })
+    expect(existsSync(join(workspace, write.path))).toBe(false)
+    await expect(workspaceWrite.execute('run_command', { command: 'echo fixture' })).resolves.toMatchObject({
+      status: 'denied', errorCode: 'WORKER_APPROVAL_REQUIRED',
+    })
+    await expect(workspaceWrite.execute('git_status_diff', {})).resolves.toMatchObject({
+      status: 'denied', errorCode: 'WORKER_APPROVAL_REQUIRED',
+    })
+    await expect(workspaceWrite.execute('write_file', { ...write, path: '../outside.txt' })).resolves.toMatchObject({
+      status: 'denied', errorCode: 'SANDBOX_PATH_DENIED',
+    })
+    await expect(workspaceWrite.execute('write_file', write)).resolves.toMatchObject({ status: 'succeeded' })
+    await expect(readOnly.execute('read_file', { path: write.path })).resolves.toMatchObject({
+      status: 'succeeded', output: expect.stringContaining('fixture'),
     })
   })
 

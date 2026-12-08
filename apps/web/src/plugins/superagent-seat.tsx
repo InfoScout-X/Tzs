@@ -2,7 +2,11 @@
 import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from 'react'
 import type { Context } from '@tzs/cordis'
 import type { DeliveryContract } from '@tzs/contracts'
-import { Button, IconChevronDownOutlineRegular, IconFolderOpenOutlineRegular, IconLayersOutlineRegular, Input, Menu, Tag } from '@tzs/client-ui-primitives'
+import {
+  Button, IconChevronDownOutlineRegular, IconFolderOpenOutlineRegular, IconLayersOutlineRegular, Input, Menu, Modal,
+  PermissionIconAutoReviewRegular, PermissionIconFullAccessRegular, PermissionIconReadOnlyRegular,
+  PermissionIconWorkspaceWriteRegular, Tag,
+} from '@tzs/client-ui-primitives'
 import type { MainPanelId } from '../../../../packages/client/ui-layout/src/client/index.ts'
 import type {} from '../../../../packages/client/ui-sidebar/src/client/contract/slots.ts'
 import type {} from '../../../../packages/client/ui-settings-models/src/client/slot-contract.ts'
@@ -10,8 +14,16 @@ import type { ModelSelection } from '../../../../packages/api/session-controller
 import type { ModelCatalogDirectory } from '../../../../packages/client/ui-model-selection/src/client/catalog.ts'
 import { bindingOf, hasModel, selectionOf, SuperAgentModelPicker, useSharedModelCatalog } from '../views/SuperAgentModelPicker.tsx'
 import {
-  TzsHostClient, type AgentMode, type HostConnection, type LlmDefaultSelection, type TicketSummary, type UserPreferences, type WorkspaceRecord,
+  TzsHostClient, type AgentMode, type HostConnection, type LlmDefaultSelection, type PermissionPreset, type TicketSummary, type UserPreferences, type WorkspaceRecord,
 } from '../api/host-client.ts'
+
+const TICKET_PERMISSIONS = {
+  'read-only': { en: 'Read Only', zh: '仅可查看', Icon: PermissionIconReadOnlyRegular },
+  'workspace-write': { en: 'Workspace Write', zh: '可在工作区内修改', Icon: PermissionIconWorkspaceWriteRegular },
+  'auto-review': { en: 'Auto review', zh: '自动审查', Icon: PermissionIconAutoReviewRegular },
+  'full-access': { en: 'Full access', zh: '完全权限', Icon: PermissionIconFullAccessRegular },
+} as const
+type TicketPermission = Extract<PermissionPreset, 'read-only' | 'workspace-write'>
 
 const PANEL = 'tzs.superagent' as MainPanelId
 const TicketConversation = lazy(async () => ({ default: (await import('../views/ConversationView.tsx')).ConversationView }))
@@ -194,6 +206,9 @@ export function mountSuperAgentSeat(ctx: Context, connection: HostConnection): v
     const [tickets, setTickets] = useState<readonly TicketSummary[]>([])
     const [workspaces, setWorkspaces] = useState<readonly WorkspaceRecord[]>([])
     const [workspace, setWorkspace] = useState('')
+    const [permissionPreset, setPermissionPreset] = useState<TicketPermission>('workspace-write')
+    const [permissionMenuOpen, setPermissionMenuOpen] = useState(false)
+    const [showFullAccessRisk, setShowFullAccessRisk] = useState(false)
     const [workspaceMenu, setWorkspaceMenu] = useState(false)
     const [text, setText] = useState('')
     const [artifactPath, setArtifactPath] = useState('')
@@ -266,7 +281,7 @@ export function mountSuperAgentSeat(ctx: Context, connection: HostConnection): v
     }
 
     const submit = async (): Promise<void> => {
-      if (busy || picking || !workspace || !text.trim()) return
+      if (busy || picking || showFullAccessRisk || !workspace || !text.trim()) return
       setSubmitError(undefined)
       if (override !== null && !hasModel(catalog, override)) {
         setSubmitError(zh ? '所选模型不可用，请重新选择。' : 'Selected model unavailable. Choose another model.')
@@ -285,11 +300,12 @@ export function mountSuperAgentSeat(ctx: Context, connection: HostConnection): v
       setBusy(true)
       try {
         const result = await client.post<{ readonly ticketId: string }>('/api/v1/tasks', {
-          text: text.trim(), workspaceDir: workspace,
+          text: text.trim(), workspaceDir: workspace, permissionPreset,
           ...(override === null ? {} : bindingOf(override)),
           ...(deliveryContract === undefined ? {} : { deliveryContract }),
         })
         setText('')
+        setPermissionPreset('workspace-write')
         setOverride(null)
         setArtifactPath('')
         setExpectedText('')
@@ -304,6 +320,9 @@ export function mountSuperAgentSeat(ctx: Context, connection: HostConnection): v
 
     const workspaceLabel = zh ? '工作区' : 'Workspace'
     const currentWorkspace = workspaces.find(item => item.path === workspace)
+    const permissionLocale = zh ? 'zh' : 'en'
+    const currentPermissionLabel = TICKET_PERMISSIONS[permissionPreset][permissionLocale]
+    const CurrentPermissionIcon = TICKET_PERMISSIONS[permissionPreset].Icon
     return <section aria-label="SuperAgent" className="tzs-superagent">
       <header className="tzs-superagent-header">
         <h1>SuperAgent</h1>
@@ -371,10 +390,41 @@ export function mountSuperAgentSeat(ctx: Context, connection: HostConnection): v
               follow={{ active: override === null, label: zh ? '跟随 SuperAgent 默认模型' : 'Follow SuperAgent default',
                 onSelect: () => setOverride(null) }}
               onSelect={setOverride} reload={reloadCatalog} refresh={refreshCatalog} />
-            <Button className="tzs-superagent-submit" variant="primary" type="submit" disabled={busy || picking || !workspace || !text.trim()}>
+            <Menu open={permissionMenuOpen} portal side="top" selectedId={permissionPreset}
+              items={Object.entries(TICKET_PERMISSIONS).map(([id, option]) => ({
+                id,
+                label: option[permissionLocale] + (id === 'auto-review' || id === 'full-access'
+                  ? (zh ? '（SuperAgent 暂不支持）' : ' (not available for SuperAgent)') : ''),
+                icon: <option.Icon aria-hidden="true" />,
+                disabled: id === 'auto-review',
+              }))}
+              onSelect={id => {
+                setPermissionMenuOpen(false)
+                if (busy) return
+                if (id === 'full-access') setShowFullAccessRisk(true)
+                else if (id === 'read-only' || id === 'workspace-write') setPermissionPreset(id)
+              }}
+              onClose={() => setPermissionMenuOpen(false)}
+              anchor={<Button variant="outline" aria-haspopup="menu" aria-expanded={permissionMenuOpen}
+                aria-label={zh ? '本工单权限：' + currentPermissionLabel : 'Ticket access mode: ' + currentPermissionLabel}
+                data-testid="superagent-ticket-permission" disabled={busy || showFullAccessRisk}
+                icon={<CurrentPermissionIcon aria-hidden="true" />}
+                onClick={() => setPermissionMenuOpen(open => !open)}>
+                {currentPermissionLabel}<IconChevronDownOutlineRegular size={14} aria-hidden="true" />
+              </Button>} />
+            <Button className="tzs-superagent-submit" variant="primary" type="submit" disabled={busy || picking || showFullAccessRisk || !workspace || !text.trim()}>
               {busy ? (zh ? '正在提交…' : 'Submitting…') : (zh ? '提交工单' : 'Submit ticket')}
             </Button>
           </div>
+          <Modal open={showFullAccessRisk} tone="warning"
+            title={zh ? '完全权限不可用' : 'Full access is unavailable'}
+            closeLabel={zh ? '关闭' : 'Close'}
+            onClose={() => setShowFullAccessRisk(false)}
+            footer={<Button variant="outline" onClick={() => setShowFullAccessRisk(false)}>{zh ? '取消' : 'Cancel'}</Button>}>
+            <p>{zh
+              ? '完全权限会减少确认步骤，让代理直接运行更多操作。当前 SuperAgent 不支持此模式，本工单的权限未更改。'
+              : 'Full access reduces confirmation steps and lets the agent perform more actions directly. SuperAgent does not support this mode, and your ticket permissions have not changed.'}</p>
+          </Modal>
           {submitError !== undefined && <p className="tzs-superagent-error" role="alert">{submitError}</p>}
         </form>}
     </section>

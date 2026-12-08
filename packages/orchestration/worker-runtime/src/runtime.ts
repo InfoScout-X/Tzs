@@ -102,6 +102,8 @@ export interface LaunchTurnContext {
   readonly inputs: readonly WorkerInputItem[]
   /** Physically trimmed tool names exposed to this worker (`06 §2`, `§9.1.2`). */
   readonly toolSurface: readonly string[]
+  /** Tools that require approval and must not execute unattended. */
+  readonly approvalRequiredTools?: readonly string[]
   /** Recovery continuation note when this attempt restarts after a crash (`§9.1.4`). */
   readonly recoveryNote?: string
   /** Optional progress tick for the Watchdog's `no_progress` measurement. */
@@ -814,6 +816,7 @@ export class WorkerRuntime implements Executor {
           ...(deliveryContract === undefined ? {} : { deliveryContract }),
           inputs,
           toolSurface: surface.tools,
+          approvalRequiredTools: surface.askRequired,
           ...(recoveryNote === undefined ? {} : { recoveryNote }),
           onActivity: () => {
             this.processes?.touch(assignment.id, this.now())

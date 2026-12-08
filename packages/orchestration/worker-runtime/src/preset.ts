@@ -16,6 +16,9 @@ import {
   type ToolSurface,
 } from '@tzs/core'
 
+/** Supported ticket-scoped permission presets. Neither can widen the existing tool surface. */
+export type WorkerPermissionPreset = 'read-only' | 'workspace-write'
+
 /** Tools physically prohibited on every worker session surface (`06 §2`, `06 §4`). */
 export const WORKER_FORBIDDEN_TOOLS = [
   'ask_user',

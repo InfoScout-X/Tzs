@@ -1,10 +1,11 @@
-// reuse-exempt: production settings-seat wiring regression with a local slot double
+// reuse-exempt: production settings-seat wiring regression through the plugin manager page
 // @vitest-environment jsdom
-import { act, createElement, type ReactElement } from 'react'
+import { act, createElement, useState, type ComponentType, type ReactElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Context } from '@tzs/cordis'
+import type { PluginConfigViewProps } from '@tzs/client-ui-plugin-manager/client'
+import { PluginManagerPage, type PluginManagerPageProps } from '../../../packages/client/ui-plugin-manager/src/client/PluginManagerPage.tsx'
 import type { TzsHostClient } from '../src/api/host-client.ts'
 import { mountMcpSettingsSeat } from '../src/plugins/mcp-settings-seat.tsx'
 import { filterMcpPresets, loadMcpPresets, McpPresetCatalog, McpServersPanel } from '../src/views/McpServersPanel.tsx'
@@ -45,28 +46,77 @@ const fill = async (field: HTMLInputElement, value: string) => await act(async (
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(field, value)
   field.dispatchEvent(new Event('input', { bubbles: true }))
 })
-it('registers the MCP connector card on the shipped Plugins page', () => {
-  const seats = new Map<string, { readonly label?: () => string; readonly view: () => ReactElement }>()
+it.each([
+  ['en', 'Skills & MCP / MCP connections', 'Manage MCP servers and connections.', 'Configured MCP connections', '+ Add server', 'Bundled preset catalog (0)'],
+  ['zh-Hans', '技能与 MCP / MCP 连接', '管理 MCP 服务器与连接。', '已配置的 MCP 连接', '＋ 新增服务器', '随包预设目录（0）'],
+])('shows one MCP panel only on the Plugins detail page (%s)', async (lang, title, summary, heading, addServer, catalog) => {
+  const seats = new Map<string, { label: () => string; view: ComponentType<PluginConfigViewProps> }>()
   const ctx = {
     slots: {
       inject: (_name: string, register: () => void) => register(),
       register: (
-        options: { readonly id?: string; readonly label?: () => string },
-        view: () => ReactElement,
-      ) => { seats.set(options.id ?? '', { label: options.label, view }) },
+        options: { name: string; id: string; label: () => string },
+        view: ComponentType<PluginConfigViewProps>,
+      ) => {
+        expect(options.name).toBe('plugins.item')
+        seats.set(options.id, { label: options.label, view })
+      },
     },
   } as unknown as Context
+  const fetch = vi.fn(async (_url: string) => new Response('{"items":[]}'))
+  vi.stubGlobal('fetch', fetch)
   const previousLang = document.documentElement.lang
-  document.documentElement.lang = 'en'
+  document.documentElement.lang = lang
   try {
-    mountMcpSettingsSeat(ctx, { origin: 'http://127.0.0.1:1', token: 'isolated-test' })
+    const origin = 'http://127.0.0.1:1'
+    mountMcpSettingsSeat(ctx, { origin, token: 'isolated-test' })
     const card = seats.get('mcp-servers')
     if (card === undefined) throw new Error('missing MCP settings card')
-    expect(card.label?.()).toBe('Skills & MCP / MCP connections')
-    const html = renderToStaticMarkup(createElement(card.view))
-    expect(html).toContain('Configured MCP connections')
-    expect(html).toContain('Catalog presets start unconfigured and disconnected.')
-    expect(html).toContain('Bundled preset catalog (0)')
+    const { label, view: CardView } = card
+
+    function Plugins() {
+      const [view, setView] = useState<Parameters<PluginManagerPageProps['actions']['setView']>[0]>({ kind: 'list' })
+      const props = {
+        t: (key: string) => key,
+        ensure: () => {},
+        useConfigurations: () => undefined,
+        usePluginManager: () => ({
+          status: 'ready', packages: [], busy: [], notice: null, highlight: null, update: null, confirm: null,
+          install: { open: false, phase: 'idle', spec: '', inputError: null, registry: { kind: 'custom' } },
+        }),
+        useConfigLedger: () => ({ items: [{ id: 'mcp-servers', label: label() }], rows: new Set(), bundles: new Set() }),
+        useStore: (select: (state: { view: typeof view; tab: string }) => unknown) => select({ view, tab: 'installed' }),
+        actions: { setView },
+        usePluginTabs: () => [],
+        useBundleDetails: () => ({}),
+        useLocale: () => lang,
+        useClientSync: () => ({ syncing: false, failures: [] }),
+        desktopExternalCatalog: true,
+        renderSlot: (name: string, props: PluginConfigViewProps, options?: { only: string }) =>
+          name === 'plugins.item' && options?.only === 'mcp-servers' ? createElement(CardView, props) : null,
+      } as unknown as PluginManagerPageProps
+      return createElement(PluginManagerPage, props)
+    }
+
+    await render(createElement(Plugins))
+    const listCard = element.querySelector('[data-plugin-item="mcp-servers"]')
+    expect(listCard?.textContent).toContain(summary)
+    expect(listCard?.querySelectorAll('button')).toHaveLength(1)
+    expect(listCard?.querySelector('section, form, input, ul')).toBeNull()
+    expect(fetch).not.toHaveBeenCalled()
+
+    await click(title)
+    const detail = element.querySelector('[data-plugin-item-detail="mcp-servers"]')
+    expect(detail?.querySelector('p')?.textContent).toBe(summary)
+    expect(detail?.querySelector('p section, p form, p input, p button, p ul')).toBeNull()
+    expect(element.textContent?.split(heading)).toHaveLength(2)
+    expect(element.textContent?.split(catalog)).toHaveLength(2)
+    expect([...element.querySelectorAll('button')].filter(node => node.textContent === addServer)).toHaveLength(1)
+    expect(detail?.querySelector('[data-plugin-config]')?.contains(button(addServer))).toBe(true)
+    expect(fetch.mock.calls.map(([url]) => url).sort()).toEqual([
+      origin + '/api/v1/mcp',
+      origin + '/api/v1/mcp/servers',
+    ])
   } finally {
     document.documentElement.lang = previousLang
   }

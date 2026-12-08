@@ -118,6 +118,7 @@ import LocalSubprocessRuntime from '@tzs/subprocess-local'
 import * as toolLsp from '@tzs/tool-lsp'
 import WorkingDirectoryService from '@tzs/working-directory'
 import { redactSecrets, redactUnknown } from '@tzs/outbound-guard'
+import { permissionSelectionSchema, type PermissionSelection } from '@tzs/permission-presets'
 import { resolveSessionOwnerKind, SessionId, SessionStore, type SessionEvent } from '@tzs/session'
 import * as sessionPersistenceSqlite from '@tzs/session-persistence-sqlite'
 import { SessionProjectionRegistry } from '@tzs/session-projection'
@@ -671,6 +672,17 @@ function deriveAutoTitle(prompt: string): string {
     .trim()
   if (cleaned.length === 0) return 'Direct Chat'
   return cleaned.length > 48 ? `${cleaned.slice(0, 47).trimEnd()}…` : cleaned
+}
+
+const DIRECT_PERMISSION_OPTIONS = (['read-only', 'workspace-write', 'auto-review', 'full-access'] as const)
+  .map(value => ({ value, name: value }))
+
+function directPermissionPreset(value: string): PermissionPreset | undefined {
+  return DIRECT_PERMISSION_OPTIONS.find(option => option.value === value)?.value
+}
+
+function directPermissionSelection(currentValue: PermissionPreset) {
+  return { currentValue, options: DIRECT_PERMISSION_OPTIONS }
 }
 
 function isWriteTool(toolName: string): boolean {
@@ -1330,9 +1342,14 @@ export class DirectChatService {
     const address = { kind: 'session', sessionId: request.sessionId } as const
     try {
       const scope = await this.rpcHistoryScope(address, signal)
-      return await scope.controller.projections(request, scope.signal, header => {
+      const baseline = await scope.controller.projections(request, scope.signal, header => {
         if (resolveSessionOwnerKind(header) !== 'direct' || header.origin === 'subagent') rejectNotFound(address)
       })
+      const permissions = directPermissionSelection(scope.owner.record.permissionPreset)
+      if (baseline === null) {
+        return scope.empty ? { kind: 'sequenced', asOfSeq: -1, values: { permissions } } : null
+      }
+      return { ...baseline, values: Object.assign({}, baseline.values, { permissions }) }
     } catch (error) {
       if (error instanceof RemoteError && error.code === 'session/not-found') return null
       throw error
@@ -1820,21 +1837,35 @@ export class DirectChatService {
           cwd: owner.record.workspaceDir, ownerKind: 'direct', createdAt: Date.parse(owner.record.createdAt),
         } })
       : undefined
+    const empty = blank === undefined ? undefined : {
+      header: blank.header,
+      projections: runtime.sessionProjections.snapshot(blank),
+    }
     const web = this.webController ??= new WebController(runtime, scope.controller, observation => {
       const id = observation.header.id
       observation[Symbol.dispose]()
       const live = this.sessions.get(id)
       if (live !== undefined) void this.activateRpcSession(runtime, live)
     })
-    yield* web.follow(request, scope.signal, {
-      ...(blank === undefined ? {} : {
-        empty: { header: blank.header, projections: runtime.sessionProjections.snapshot(blank) },
+    const frames = web.follow(request, scope.signal, {
+      ...(empty === undefined ? {} : {
+        empty,
         activateEmpty: () => { void this.activateRpcSession(runtime, owner) },
       }),
       validateHeader: header => {
         if (resolveSessionOwnerKind(header) !== 'direct') rejectNotFound(address)
       },
     })
+    for await (const frame of frames) {
+      if (address.kind !== 'session' || frame.type !== 'snapshot') {
+        yield frame
+        continue
+      }
+      yield { ...frame, projections: {
+        ...frame.projections,
+        values: Object.assign({}, frame.projections.values, { permissions: directPermissionSelection(owner.record.permissionPreset) }),
+      } }
+    }
   }
 
   private async activateRpcSession(runtime: Context, live: LiveDirectSession): Promise<void> {
@@ -2238,6 +2269,9 @@ export class DirectChatService {
       )
     }
 
+    if (input.permissionPreset !== undefined && directPermissionPreset(input.permissionPreset) === undefined) {
+      throw new ApiError('invalid-params', 'Unknown Direct Chat permission preset', { field: 'permissionPreset' })
+    }
     const { sessionId: namedId, agentPreset, workspaceId } = request ?? {}
     let sessionId: string | undefined = namedId
     if (namedId !== undefined) {
@@ -2343,7 +2377,20 @@ export class DirectChatService {
     const live = this.requireLiveSession(sessionId)
     return this.withTitleMutation(live, async () => {
       await this.recoverNativeTitle(live)
-      this.applySessionPatch(live, patch)
+      const { permissionPreset } = patch
+      if (permissionPreset !== undefined && directPermissionPreset(permissionPreset) === undefined) {
+        throw new ApiError('invalid-params', 'Unknown Direct Chat permission preset', { field: 'permissionPreset' })
+      }
+      if (permissionPreset === undefined || permissionPreset === live.record.permissionPreset) {
+        this.applySessionPatch(live, patch)
+      } else {
+        const address = { kind: 'session', sessionId: SessionId(sessionId) } as const
+        const scope = await this.rpcHistoryScope(address, live.historyLifetime.signal)
+        const { session } = await this.resolveOwnedRpcAgent(scope)
+        this.applySessionPatch(live, patch)
+        session.append('permission/preset', { preset: permissionPreset })
+        await scope.runtime.sessionPersistence.flush()
+      }
       return this.toDetail(live)
     })
   }
@@ -3009,9 +3056,10 @@ export class DirectChatService {
     }
 
     if (cmd === '/permission' && arg.length > 0) {
-      if (arg === 'read-only' || arg === 'workspace-write' || arg === 'auto-review' || arg === 'full-access') {
-        await this.updateSession(live.record.sessionId, { permissionPreset: arg })
-        const msg = `Permission preset updated to ${arg}.`
+      const permissionPreset = directPermissionPreset(arg)
+      if (permissionPreset !== undefined) {
+        await this.updateSession(live.record.sessionId, { permissionPreset })
+        const msg = `Permission preset updated to ${permissionPreset}.`
         this.appendEvent(live, 'system-notice', 0, { command: '/permission', text: msg })
         return msg
       }
@@ -3919,6 +3967,18 @@ export class DirectChatService {
         }
         await ctx.plugin(SessionStore)
         await ctx.plugin(SessionProjectionRegistry)
+        await ctx.sessionProjections.register({
+          key: 'permissions',
+          stateVersion: 1,
+          stateSchema: permissionSelectionSchema,
+          init: () => directPermissionSelection('workspace-write'),
+          apply: (state, event) => {
+            if (event.type !== 'permission/preset') return state
+            const preset = directPermissionPreset(event.data.preset)
+            return preset === undefined || preset === state.currentValue ? state : directPermissionSelection(preset)
+          },
+          wire: { viewSchema: permissionSelectionSchema, view: state => state },
+        })
         await ctx.plugin(sessionPersistenceSqlite, {
           root: this.sessionsDir,
           compression: 'none',
@@ -3958,6 +4018,18 @@ export class DirectChatService {
               '- `/' + command.name + '` — ' + command.description,
             )].join('\n'),
           }),
+        })
+        ctx.commands.register({
+          name: 'permission',
+          description: 'Switch the permission preset',
+          input: { hint: '<preset>' },
+          handler: async ({ agent, rawInput, signal }) => {
+            signal.throwIfAborted()
+            const preset = directPermissionPreset(rawInput.trim())
+            if (preset === undefined) return { kind: 'error', text: 'Unknown Direct Chat permission preset' }
+            await this.updateSession(agent.session.id, { permissionPreset: preset })
+            return { kind: 'success', text: `preset ${preset}` }
+          },
         })
         for (const { name, description, hint } of [
           { name: 'goal', description: 'Show or update this session goal', hint: 'Objective or action' },
@@ -4125,6 +4197,11 @@ export class DirectChatService {
       throw error
     }
     live.handle = handle
+    // Reconcile legacy records that predate the Session permission projection.
+    const permissions = runtimeCtx.sessionProjections.snapshot(handle.agent.session).values['permissions'] as PermissionSelection | undefined
+    if (permissions?.currentValue !== live.record.permissionPreset) {
+      handle.agent.session.append('permission/preset', { preset: live.record.permissionPreset })
+    }
     // Fired once per opened handle, on that agent's own context: the mod reads
     // this session's stored level, registers its named section against the real
     // `SystemPrompt`, and from then on receives this session's tool batches.
@@ -4155,6 +4232,7 @@ export class DirectChatService {
       for (const rec of raw) {
         if (typeof rec?.sessionId !== 'string') continue
         rec.turnState = 'idle'
+        rec.permissionPreset = directPermissionPreset(rec.permissionPreset) ?? 'read-only'
         if (rec.pendingNativeFork !== undefined) this.pendingForks.set(rec.sessionId, rec)
         else this.sessions.set(rec.sessionId, this.createLiveEntry(rec))
       }

@@ -91,6 +91,39 @@ function createScriptedProvider(
   }
 }
 
+it('migrates v2 ticket config and keeps the first permission binding across reopening', () => {
+  const directory = makeTempDir('tzs-permission-store-')
+  const dbPath = join(directory, 'agent-runs.sqlite')
+  const config = { workspaceDir: directory, provider: 'fixture', modelId: 'fixture' }
+  const v2 = new AgentRunStore(dbPath)
+  try {
+    v2.setTicketConfig({ ...config, ticketId: 'legacy' })
+    v2.db.exec('ALTER TABLE ticket_execution_config DROP COLUMN permission_preset; PRAGMA user_version = 2')
+  } finally {
+    v2.close()
+  }
+
+  const upgraded = new AgentRunStore(dbPath)
+  try {
+    expect(upgraded.getTicketConfig('legacy')).toMatchObject(config)
+    expect(upgraded.getTicketConfig('legacy')).not.toHaveProperty('permissionPreset')
+    expect(upgraded.setTicketConfig({ ...config, ticketId: 'legacy', permissionPreset: 'read-only' }))
+      .not.toHaveProperty('permissionPreset')
+    upgraded.setTicketConfig({ ...config, ticketId: 'new', permissionPreset: 'read-only' })
+  } finally {
+    upgraded.close()
+  }
+  const reopened = new AgentRunStore(dbPath)
+  try {
+    expect(reopened.getTicketConfig('new')?.permissionPreset).toBe('read-only')
+    expect(reopened.setTicketConfig({ ...config, ticketId: 'new', permissionPreset: 'workspace-write' })
+      .permissionPreset).toBe('read-only')
+    expect(reopened.listTicketConfigs().find(row => row.ticketId === 'new')?.permissionPreset).toBe('read-only')
+  } finally {
+    reopened.close()
+  }
+})
+
 afterEach(() => {
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
