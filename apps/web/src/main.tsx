@@ -9,10 +9,10 @@ import '@tzs/client-ui-theme/styles/corner-shape.css'
 import '@tzs/client-ui-theme/styles/shiki.css'
 import './styles/app-frame.css'
 import { Context } from '@tzs/cordis'
-import type { ClientModuleLoader } from '@tzs/client-modules/client'
 import { TzsLocaleService, TzsSlotService, prepareDesktopClientModules } from '@tzs/client-web'
 import { bootClient } from '@tzs/client-web/src/boot-client.ts'
 import { mountClient } from '@tzs/client-web/src/mount.ts'
+import { captureDeferredGesture } from './deferred-client-gesture.ts'
 import { installHostTransport } from './api/host-transport.ts'
 import { mountWave2Seats } from './plugins/wave2-seats.tsx'
 import { mountDirectInteractions } from './plugins/direct-interactions.tsx'
@@ -48,32 +48,6 @@ function renderFailure(container: HTMLElement, error: unknown): void {
 }
 
 /**
- * Release the rows the first screen did not need, on the first gesture.
- *
- * Deferred rows are created behind the first screen: nothing they own renders
- * until a slot or a route asks for it. Releasing at idle instead of on a gesture
- * would pull them back before the user does anything, which is why the release
- * waits for `pointerdown`/`keydown` — every deferred entry is reached through one
- * of those, so a gesture always precedes its first use. `focusin` is deliberately
- * absent: the window emits it on its own when it gains focus at startup.
- * @param ctx - the page Context, used for the logger.
- * @param modules - the module system whose entries hold the deferred tier.
- */
-function scheduleDeferredRelease(ctx: Context, modules: ClientModuleLoader): void {
-  const release = (): void => {
-    for (const type of ['pointerdown', 'keydown'] as const) {
-      globalThis.removeEventListener(type, release, true)
-    }
-    void modules.entries.releaseDeferred().catch((error: unknown) => {
-      ctx.logger.warn('deferred client entries failed: %s', error instanceof Error ? error.message : String(error))
-    })
-  }
-  for (const type of ['pointerdown', 'keydown'] as const) {
-    globalThis.addEventListener(type, release, { capture: true, once: true, passive: true })
-  }
-}
-
-/**
  * Two compositions share this page.
  *
  * With a Host boot graph the page is only a kernel: `bootClient` activates every
@@ -86,6 +60,7 @@ function scheduleDeferredRelease(ctx: Context, modules: ClientModuleLoader): voi
  * so the page keeps the self-contained shell and owns both services itself.
  */
 async function boot(container: HTMLElement): Promise<void> {
+  const deferred = captureDeferredGesture(globalThis)
   try {
     // The kernel composition boots `client-connection` from a graph row, and that
     // plugin reads `__DSH_TRANSPORT__` once inside `bootClient`. Without it every
@@ -104,11 +79,12 @@ async function boot(container: HTMLElement): Promise<void> {
       mountAutomationsSeat(ctx, connection)
       mountDesktopSettingsSeats(ctx, connection)
       await mountClient(ctx, container)
-      // The Host leaves every row outside the first screen's closure out of the initial
-      // batches; releasing them here (and again on the first gesture, so a slow import
-      // does not lose the race with a click) keeps the first screen inside §12.4's
-      // budget without deferring a feature past its first use.
-      scheduleDeferredRelease(ctx, prepared.modules)
+      // Wait for the mounted shell and the first gesture, in either order.
+      deferred.ready(() => {
+        void prepared.modules.entries.releaseDeferred().catch((error: unknown) => {
+          ctx.logger.warn('deferred client entries failed: %s', error instanceof Error ? error.message : String(error))
+        })
+      })
       // Spec `:706`: external client plugins mount once their services are ready, then
       // report through `POST /api/v1/plugins/client-status`. AppShell does this for the
       // self-contained composition; the kernel renders the bundle's own seat instead.
@@ -122,9 +98,11 @@ async function boot(container: HTMLElement): Promise<void> {
       return
     }
   } catch (error) {
+    deferred.dispose()
     renderFailure(container, error)
     return
   }
+  deferred.dispose()
   ctx.plugin(TzsSlotService)
   ctx.plugin(TzsLocaleService)
   ctx.plugin(TzsBrandPlugin)
