@@ -157,6 +157,7 @@ async function feedBorrowedZstd(decoder: ReturnType<typeof createZstdDecompress>
         else reject(error)
       })
     })
+    if (decoder.destroyed) return
   }
   decoder.end()
 }
