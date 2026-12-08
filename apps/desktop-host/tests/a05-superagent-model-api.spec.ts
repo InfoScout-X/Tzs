@@ -146,6 +146,7 @@ describe('POST /api/v1/tasks binds the SuperAgent model at creation', () => {
             ...(input.provider === undefined || input.modelId === undefined
               ? {}
               : { override: { provider: input.provider, modelId: input.modelId } }),
+            ...(input.permissionPreset === undefined ? {} : { permissionPreset: input.permissionPreset }),
             ...(legacyDefault === undefined ? {} : { legacyDefault }),
             resolveExact: (selection) => {
               const exact = resolveExactModel(registry, selection)
@@ -214,6 +215,7 @@ describe('POST /api/v1/tasks binds the SuperAgent model at creation', () => {
       }
 
       const defaultTicket = await create({})
+      expect(defaultTicket.execution).toHaveProperty('permissionPreset', 'workspace-write')
       expect(defaultTicket.execution).toMatchObject({ provider: 'workbuddy', modelId: 'superagent-b' })
       const defaultSnapshot = runStore.getTicketModelSnapshot(defaultTicket.ticketId)
       expect(defaultSnapshot).toMatchObject({ modelId: 'superagent-b', source: 'superagent_default' })
@@ -239,7 +241,34 @@ describe('POST /api/v1/tasks binds the SuperAgent model at creation', () => {
       })
       expect(Number.isNaN(Date.parse(firstBody.execution?.modelSnapshot?.boundAt ?? ''))).toBe(false)
 
-      const overrideTicket = await create({ provider: 'workbuddy', modelId: 'ticket-c' })
+      const identity = { thread: 'permission-immutability', externalId: 'permission-task' }
+      const overrideTicket = await create({
+        ...identity, permissionPreset: 'read-only', provider: 'workbuddy', modelId: 'ticket-c',
+      })
+      expect(overrideTicket.execution).toHaveProperty('permissionPreset', 'read-only')
+      const repeated = await create({ ...identity, permissionPreset: 'workspace-write' })
+      expect(repeated.ticketId).toBe(overrideTicket.ticketId)
+      expect(repeated.execution).toHaveProperty('permissionPreset', 'read-only')
+
+      const configsBeforeRejection = runStore.listTicketConfigs().length
+      for (const preset of [null, false, 3, {}, 'unknown', ' read-only', 'auto-review', 'full-access']) {
+        const response = await call(origin, token, '/api/v1/tasks', {
+          method: 'POST',
+          body: JSON.stringify({ text: 'Inspect.', workspaceDir: workspace, permissionPreset: preset }),
+        })
+        expect(response.status).toBe(400)
+        expect(await response.json()).toMatchObject({
+          error: {
+            code: 'invalid-params',
+            details: {
+              field: 'permissionPreset',
+              ...(preset === 'auto-review' || preset === 'full-access'
+                ? { reason: 'unsupported-worker-permission-preset' } : {}),
+            },
+          },
+        })
+      }
+      expect(runStore.listTicketConfigs().length).toBe(configsBeforeRejection)
       expect(overrideTicket.execution.modelId).toBe('ticket-c')
       expect(runStore.getTicketModelSnapshot(overrideTicket.ticketId))
         .toMatchObject({ modelId: 'ticket-c', source: 'ticket_override' })
@@ -248,6 +277,7 @@ describe('POST /api/v1/tasks binds the SuperAgent model at creation', () => {
       expect(runLog.status).toBe(200)
       const logBody = (await runLog.json()) as { readonly config?: { readonly modelId: string } }
       expect(logBody.config?.modelId).toBe('superagent-b')
+      expect(logBody.config).toHaveProperty('permissionPreset', 'workspace-write')
 
       // Direct Chat moves to C: the next ticket still binds the SuperAgent default B.
       runStore.setDefaultLlmConfig({ provider: 'workbuddy', modelId: 'ticket-c' })

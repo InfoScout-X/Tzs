@@ -4,6 +4,7 @@
  * @module @tzs/worker-runtime/tools/registry
  */
 
+import type { WorkerPermissionPreset } from '../preset.ts'
 import { dirname } from 'node:path'
 import type { ToolReceipt } from '@tzs/contracts'
 import type { LlmToolDefinition } from '@tzs/llm'
@@ -59,12 +60,15 @@ export interface CodingToolExecuteOptions {
   readonly signal?: AbortSignal
   /** Physical allowlist produced by `buildWorkerToolSurface()`. */
   readonly allowedTools?: ReadonlySet<string>
+  /** Tools requiring approval by an existing permission layer. Workers cannot approve them. */
+  readonly approvalRequiredTools?: ReadonlySet<string>
   readonly onCommandOutput?: (stream: 'stdout' | 'stderr', text: string) => void
 }
 
 /** Options accepted by {@link CodingToolExecutor}. */
 export interface CodingToolExecutorOptions {
   readonly extraToolchainDirs?: readonly string[]
+  readonly permissionPreset?: WorkerPermissionPreset
   /** Permit a read-only lookup of spill locators bound to the current session. */
   readonly resolveSpillReadPath?: (locator: string) => Promise<string | undefined> | undefined
 }
@@ -92,11 +96,13 @@ function parseToolArguments(rawArgs: string | Readonly<Record<string, unknown>>)
  */
 export class CodingToolExecutor {
   readonly guard: WorkspaceGuard
+  private readonly permissionPreset: WorkerPermissionPreset | undefined
   private readonly extraToolchainDirs: readonly string[] | undefined
   private readonly resolveSpillReadPath: CodingToolExecutorOptions['resolveSpillReadPath']
 
   constructor(workspaceRoot: string, options: CodingToolExecutorOptions = {}) {
     this.guard = new WorkspaceGuard(workspaceRoot)
+    this.permissionPreset = options.permissionPreset
     this.extraToolchainDirs = options.extraToolchainDirs
     this.resolveSpillReadPath = options.resolveSpillReadPath
   }
@@ -175,6 +181,23 @@ export class CodingToolExecutor {
         errorCode: 'TOOL_SURFACE_DENIED',
         policyId: 'worker-tool-surface',
         ruleId: 'allowed-tools',
+      }
+    }
+
+    const readOnlyDenied = this.permissionPreset === 'read-only'
+      && toolName !== 'read_file' && toolName !== 'list_dir' && toolName !== 'search_text'
+    // A CWD check does not confine shell commands or Git's repository-configured helpers.
+    const approvalRequired = options.approvalRequiredTools?.has(toolName) === true
+      || (this.permissionPreset === 'workspace-write' && (toolName === 'run_command' || toolName === 'git_status_diff'))
+    if (readOnlyDenied || approvalRequired) {
+      const error = readOnlyDenied
+        ? 'SuperAgent read-only allows only built-in file inspection.'
+        : 'This tool requires approval, which is unavailable for unattended SuperAgent workers.'
+      return {
+        ok: false, toolName, output: `Error: ${error}`, durationMs: 0, error, status: 'denied',
+        errorCode: readOnlyDenied ? 'WORKER_READ_ONLY' : 'WORKER_APPROVAL_REQUIRED',
+        policyId: readOnlyDenied ? 'worker-permission-preset' : 'worker-approval',
+        ruleId: readOnlyDenied ? 'read-only' : 'approval-required',
       }
     }
 

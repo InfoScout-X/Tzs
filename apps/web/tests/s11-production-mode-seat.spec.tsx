@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest'
 import type { Context } from '@tzs/cordis'
 import { LayoutController, type PanelActions } from '../../../packages/client/ui-layout/src/client/service.ts'
 import { PermissionSelect, type PermissionSelectProps } from '../../../packages/client/ui-permission-presets/src/client/PermissionSelect.tsx'
+import { permissionRisk } from '../../../packages/client/ui-permission-presets/src/client/presentation.ts'
 import { TzsHostClient } from '../src/api/host-client.ts'
 import { mountSuperAgentSeat } from '../src/plugins/superagent-seat.tsx'
 
@@ -105,4 +106,29 @@ it('keeps the current-session permission control visible while its catalog is un
   const html = renderToStaticMarkup(createElement(PermissionSelect, props))
   expect(html).toContain('catalog.retry: preset.workspaceWrite')
   expect(html).not.toContain('preset.fullAccess')
+})
+
+it('renders the Direct Chat projection without the generic catalog and confirms each risky built-in', () => {
+  const props = {
+    locked: false,
+    useProjection: () => ({ currentValue: 'full-access', options: [{ value: 'full-access', name: 'full-access' }] }),
+    usePermissionCatalog: (select: (state: { value: null }) => unknown) => select({ value: null }),
+    t: (key: string, values?: { name: string }) => values === undefined ? key : key + ': ' + values.name,
+    loadCatalog: vi.fn(),
+    select: vi.fn(),
+  } as unknown as PermissionSelectProps
+  vi.stubGlobal('document', { activeElement: null })
+  try {
+    const html = renderToStaticMarkup(createElement(PermissionSelect, props))
+    expect(html).toContain('mode: preset.fullAccess')
+    expect(html).not.toContain('catalog.retry')
+  } finally {
+    vi.unstubAllGlobals()
+  }
+  expect(permissionRisk('full-access', true)).toBe('full')
+  expect(permissionRisk('danger-full-access', false)).toBe('full')
+  expect(permissionRisk('auto-review', true)).toBe('direct-auto')
+  expect(permissionRisk('auto', false)).toBe('auto')
+  expect(permissionRisk('full-access', false)).toBeUndefined()
+  expect(permissionRisk('workspace-write', true)).toBeUndefined()
 })

@@ -12,6 +12,7 @@ import { chmodSync, mkdirSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import type { WorkerPermissionPreset } from './preset.ts'
 import type { CanonicalEffort } from '@tzs/llm'
 import { redactUnknown } from '@tzs/outbound-guard'
 import type {
@@ -23,7 +24,7 @@ import type {
 
 /** Current schema version of `agent-runs.sqlite`. */
 // Version 1 databases predate workspace_registry. Reapply the idempotent DDL on upgrade.
-export const AGENT_RUNS_SCHEMA_VERSION = 2
+export const AGENT_RUNS_SCHEMA_VERSION = 3
 const WORKSPACE_IDENTITY_KEY_PREFIX = 'workspace.identity/'
 
 /** Event categories emitted during a Coding Agent run. */
@@ -54,6 +55,7 @@ export interface TicketExecutionConfig {
   readonly modelId: string
   readonly reasoningEffort?: CanonicalEffort
   readonly maxSteps: number
+  readonly permissionPreset?: WorkerPermissionPreset
   readonly createdAt: string
   readonly updatedAt: string
 }
@@ -66,6 +68,7 @@ export interface SetTicketExecutionConfigInput {
   readonly modelId: string
   readonly reasoningEffort?: CanonicalEffort
   readonly maxSteps?: number
+  readonly permissionPreset?: WorkerPermissionPreset
 }
 
 /** Default LLM route/model preference persisted in `runtime_setting`. */
@@ -114,6 +117,7 @@ interface TicketConfigRow {
   readonly model_id: string
   readonly reasoning_effort: string | null
   readonly max_steps: number
+  readonly permission_preset: WorkerPermissionPreset | null
   readonly created_at: string
   readonly updated_at: string
 }
@@ -204,6 +208,11 @@ export class AgentRunStore {
           for (const stmt of AGENT_RUNS_DDL) {
             this.db.exec(stmt)
           }
+          const configColumns = this.db.prepare('PRAGMA table_info(ticket_execution_config)').all()
+          if (!configColumns.some(column => column['name'] === 'permission_preset')) {
+            this.db.exec(`ALTER TABLE ticket_execution_config ADD COLUMN permission_preset TEXT
+              CHECK (permission_preset IN ('read-only', 'workspace-write'))`)
+          }
           this.db.exec(`PRAGMA user_version = ${String(AGENT_RUNS_SCHEMA_VERSION)}`)
           this.db.exec('COMMIT')
         } catch (error) {
@@ -223,11 +232,12 @@ export class AgentRunStore {
     const maxSteps = Math.max(1, Math.min(100, Math.floor(input.maxSteps ?? DEFAULT_MAX_STEPS)))
     const existing = this.getTicketConfig(input.ticketId)
     const createdAt = existing?.createdAt ?? nowIso
+    const permissionPreset = existing === undefined ? input.permissionPreset : existing.permissionPreset
     this.db
       .prepare(
         `INSERT INTO ticket_execution_config
-           (ticket_id, workspace_dir, provider, model_id, reasoning_effort, max_steps, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           (ticket_id, workspace_dir, provider, model_id, reasoning_effort, max_steps, permission_preset, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(ticket_id) DO UPDATE SET
            workspace_dir = excluded.workspace_dir,
            provider = excluded.provider,
@@ -243,6 +253,7 @@ export class AgentRunStore {
         input.modelId,
         input.reasoningEffort ?? null,
         maxSteps,
+        permissionPreset ?? null,
         createdAt,
         nowIso,
       )
@@ -253,6 +264,7 @@ export class AgentRunStore {
       modelId: input.modelId,
       ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }),
       maxSteps,
+      ...(permissionPreset === undefined ? {} : { permissionPreset }),
       createdAt,
       updatedAt: nowIso,
     }
@@ -262,7 +274,7 @@ export class AgentRunStore {
   getTicketConfig(ticketId: string): TicketExecutionConfig | undefined {
     const row = this.db
       .prepare(
-        `SELECT ticket_id, workspace_dir, provider, model_id, reasoning_effort, max_steps, created_at, updated_at
+        `SELECT ticket_id, workspace_dir, provider, model_id, reasoning_effort, max_steps, permission_preset, created_at, updated_at
            FROM ticket_execution_config
           WHERE ticket_id = ?`,
       )
@@ -275,6 +287,7 @@ export class AgentRunStore {
       modelId: row.model_id,
       ...(row.reasoning_effort === null ? {} : { reasoningEffort: row.reasoning_effort as CanonicalEffort }),
       maxSteps: Number(row.max_steps),
+      ...(row.permission_preset === null ? {} : { permissionPreset: row.permission_preset }),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     }
@@ -284,7 +297,7 @@ export class AgentRunStore {
   listTicketConfigs(): TicketExecutionConfig[] {
     const rows = this.db
       .prepare(
-        `SELECT ticket_id, workspace_dir, provider, model_id, reasoning_effort, max_steps, created_at, updated_at
+        `SELECT ticket_id, workspace_dir, provider, model_id, reasoning_effort, max_steps, permission_preset, created_at, updated_at
            FROM ticket_execution_config
           ORDER BY updated_at DESC`,
       )
@@ -296,6 +309,7 @@ export class AgentRunStore {
       modelId: row.model_id,
       ...(row.reasoning_effort === null ? {} : { reasoningEffort: row.reasoning_effort as CanonicalEffort }),
       maxSteps: Number(row.max_steps),
+      ...(row.permission_preset === null ? {} : { permissionPreset: row.permission_preset }),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     }))

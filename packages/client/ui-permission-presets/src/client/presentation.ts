@@ -6,6 +6,19 @@ export const FULL_ACCESS_PRESET = 'danger-full-access'
 /** Machine value of the experimental current-session review preset. */
 export const AUTO_REVIEW_PRESET = 'auto'
 
+/** Direct Chat has its own persisted full-access ID; DSH IDs stay untouched. */
+export function permissionPresentationId(value: string, direct: boolean): string {
+  return direct && value === 'full-access' ? FULL_ACCESS_PRESET : value
+}
+
+/** Both picker surfaces must explicitly confirm these changes. */
+export function permissionRisk(value: string, direct: boolean): 'full' | 'auto' | 'direct-auto' | undefined {
+  if (permissionPresentationId(value, direct) === FULL_ACCESS_PRESET) return 'full'
+  if (value === AUTO_REVIEW_PRESET) return 'auto'
+  if (direct && value === 'auto-review') return 'direct-auto'
+  return undefined
+}
+
 /** Locale dictionary key for a built-in permission preset label. */
 export type PermissionPresetLabelKey =
   | 'preset.readOnly'
@@ -45,8 +58,9 @@ export function displayPermissionPreset(
   value: string,
   name: string,
   t?: (key: PermissionPresetLabelKey) => string,
+  direct = false,
 ): string {
-  const key = PRESET_LABEL_KEYS.get(value)
+  const key = PRESET_LABEL_KEYS.get(permissionPresentationId(value, direct))
   if (key !== undefined && (name === value || name === DEFAULT_PRESET_LABELS[key])) {
     return t?.(key) ?? DEFAULT_PRESET_LABELS[key]
   }

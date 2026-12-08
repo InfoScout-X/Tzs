@@ -601,6 +601,7 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
             systemDefault: { provider: preferred.provider, modelId: preferred.model.id },
           }),
           ...(input.maxSteps === undefined ? {} : { maxSteps: input.maxSteps }),
+          ...(input.permissionPreset === undefined ? {} : { permissionPreset: input.permissionPreset }),
           resolveExact: (selection) => {
             const exact = activeLlm === undefined ? undefined : resolveExactModel(activeLlm.llm, selection)
             return exact === undefined ? undefined : { provider: exact.provider, modelId: exact.model.id }
@@ -631,7 +632,7 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
         const config = activeRunStore.getTicketConfig(ticketId)
         const events = activeRunStore.listEvents(ticketId, options)
         let git: Readonly<Record<string, unknown>> | undefined
-        if (config !== undefined) {
+        if (config !== undefined && config.permissionPreset === undefined) {
           try {
             const snap = await inspectWorkspaceGit(new WorkspaceGuard(config.workspaceDir))
             git = {
@@ -655,6 +656,7 @@ export async function main(argv: readonly string[], wiring: DesktopHostWiring = 
                   modelId: config.modelId,
                   ...(config.reasoningEffort === undefined ? {} : { reasoningEffort: config.reasoningEffort }),
                   maxSteps: config.maxSteps,
+                  ...(config.permissionPreset === undefined ? {} : { permissionPreset: config.permissionPreset }),
                 },
               }),
           events,

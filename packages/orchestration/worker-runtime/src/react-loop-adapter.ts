@@ -118,6 +118,7 @@ interface ActiveTurnState {
   readonly sessionId: string
   readonly workspaceRoot: string
   readonly allowedTools: ReadonlySet<string>
+  readonly approvalRequiredTools: ReadonlySet<string>
   readonly maxSteps: number
   readonly abortController: AbortController
   readonly toolExecutor: CodingToolExecutor
@@ -402,6 +403,7 @@ export class ReactLoopWorkerAdapter implements WorkerSessionAdapter {
 
     const allowedTools: string[] = ctx.toolSurface.filter(name => !isWorkerToolForbidden(name))
     const allowedSet = new Set<string>(allowedTools)
+    const permissionPreset = ticketConfig?.permissionPreset
     const effectiveMaxSteps = Math.max(1, ticketConfig?.maxSteps ?? this.defaultMaxSteps)
 
     const turnState: ActiveTurnState = {
@@ -410,11 +412,13 @@ export class ReactLoopWorkerAdapter implements WorkerSessionAdapter {
       sessionId: ctx.sessionId,
       workspaceRoot,
       allowedTools: allowedSet,
+      approvalRequiredTools: new Set(ctx.approvalRequiredTools),
       maxSteps: effectiveMaxSteps,
       abortController: new AbortController(),
       toolExecutor: new CodingToolExecutor(
         workspaceRoot,
         {
+          ...(permissionPreset === undefined ? {} : { permissionPreset }),
           ...(this.options.extraToolchainDirs === undefined ? {} : { extraToolchainDirs: this.options.extraToolchainDirs }),
           resolveSpillReadPath: path => runtimeCtx.get('spillStore')?.resolveReadPath?.({ sessionId: SessionId(ctx.sessionId) }, path),
         },
@@ -512,6 +516,14 @@ export class ReactLoopWorkerAdapter implements WorkerSessionAdapter {
             return {
               code: 'WORKER_TOOL_NOT_ALLOWED',
               reason: `Tool "${exec.name}" is not in the worker assignment allowlist`,
+            }
+          }
+          if (!CODING_TOOL_DEFINITIONS.some(def => def.name === exec.name)) {
+            if (turnState.approvalRequiredTools.has(exec.name)) {
+              return { code: 'WORKER_APPROVAL_REQUIRED', reason: 'Tool approval is unavailable for unattended workers' }
+            }
+            if (permissionPreset !== undefined) {
+              return { code: 'WORKER_TOOL_NOT_ALLOWED', reason: 'This preset permits only built-in filesystem tools' }
             }
           }
           return undefined
@@ -1005,6 +1017,7 @@ export class ReactLoopWorkerAdapter implements WorkerSessionAdapter {
         const result = await turnState.toolExecutor.execute(toolDef.name, rawArgs, {
           signal: combinedSignal,
           allowedTools: turnState.allowedTools,
+          approvalRequiredTools: turnState.approvalRequiredTools,
           onCommandOutput: (chunk) => {
             this.options.runStore?.appendEvent({
               ticketId: turnState.ticketId,

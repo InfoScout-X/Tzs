@@ -34,10 +34,12 @@ export interface PermissionCatalog {
   defaultPreset: string
 }
 
-/** Whole `permissions` Session projection: current durable selection only. */
+/** Whole `permissions` Session projection. */
 export interface PermissionSelection {
   /** The effective current value: a configured preset key, `auto`, or `custom`. */
   currentValue: string
+  /** Available presets when this Session does not use the process catalog. */
+  options?: PresetOption[]
 }
 
 /**
@@ -68,7 +70,7 @@ declare module '@tzs/session-projection/types' {
     /**
      * The session's current permission, folded from the three whole-value
      * knob events (`permission/preset`, `sandbox/mode`, `approval/policy`)
-     * over the composition defaults. Selectable options come from the
+     * over the composition defaults. Selectable options normally come from the
      * process-level catalog Remote. Key absence means no permission service
      * is composed — clients hide the control.
      */

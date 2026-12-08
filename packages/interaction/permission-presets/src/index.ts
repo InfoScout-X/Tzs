@@ -112,6 +112,14 @@ interface PermissionProjectionState extends KnobState {
   seeded: boolean
 }
 
+/** Wire schema shared by Hosts projecting their session's permission selection. */
+export const permissionSelectionSchema = zod.object({
+  currentValue: zod.string().min(1),
+  options: zod.array(zod.object({
+    value: zod.string().min(1), name: zod.string(), description: zod.string().optional(),
+  })).optional(),
+}) as zod.ZodType<PermissionSelection>
+
 const permissionStateSchema: zod.ZodType<PermissionProjectionState> = zod.object({
   preset: zod.string().nullable(),
   sandbox: zod.union([
@@ -253,16 +261,13 @@ export class PermissionPresetService extends TypertRemoteService {
     ctx.on('agent/created', ({ agent }) => {
       this.pinInitialPermission(agent.session)
     }, { prepend: true })
-    const selectionSchema = zod.object({
-      currentValue: zod.string().min(1),
-    }) as zod.ZodType<PermissionSelection>
     this.permissionProjectionHandle = await ctx.sessionProjections.register({
       key: 'permissions',
       stateVersion: 2,
       stateSchema: permissionStateSchema,
       init: () => ({ ...EMPTY_KNOBS, seeded: false }),
       apply: applyPermissionEvent,
-      wire: { viewSchema: selectionSchema, view: state => ({ currentValue: this.derive(state) }) },
+      wire: { viewSchema: permissionSelectionSchema, view: state => ({ currentValue: this.derive(state) }) },
     })
     for (const agent of ctx.agents.list()) {
       this.pinInitialPermission(agent.session)

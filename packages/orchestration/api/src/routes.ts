@@ -436,6 +436,8 @@ export interface TicketRunEventView {
   readonly at: string
 }
 
+type WorkerPermissionPreset = Extract<PermissionPreset, 'read-only' | 'workspace-write'>
+
 /** Per-ticket workspace & model binding returned by `POST /tasks` and `GET /tickets/{id}/run-log`. */
 export interface TicketExecutionBindingView {
   readonly ticketId: string
@@ -444,6 +446,7 @@ export interface TicketExecutionBindingView {
   readonly modelId: string
   readonly reasoningEffort?: string
   readonly maxSteps: number
+  readonly permissionPreset?: WorkerPermissionPreset
 }
 
 /** Optional task workspace binding, run-log, and SSE streaming port. */
@@ -462,6 +465,7 @@ export interface TaskRuntimePort {
     readonly modelId?: string
     readonly reasoningEffort?: string
     readonly maxSteps?: number
+    readonly permissionPreset?: WorkerPermissionPreset
   }): TicketExecutionBindingView
   /** Read the immutable model snapshot bound when `ticketId` was created, if one exists. */
   getTicketModelSnapshot?(ticketId: string): TicketModelSnapshotView | undefined
@@ -2054,6 +2058,15 @@ export class Api {
     if (text.length === 0) {
       throw new ApiError('invalid-params', 'text must be a non-empty string', { field: 'text' })
     }
+    const permissionPreset = obj['permissionPreset'] === undefined ? 'workspace-write' : obj['permissionPreset']
+    if (permissionPreset === 'auto-review' || permissionPreset === 'full-access') {
+      throw new ApiError('invalid-params', 'This permission preset is not supported by SuperAgent workers', {
+        field: 'permissionPreset', reason: 'unsupported-worker-permission-preset',
+      })
+    }
+    if (permissionPreset !== 'read-only' && permissionPreset !== 'workspace-write') {
+      throw new ApiError('invalid-params', 'Invalid permissionPreset', { field: 'permissionPreset' })
+    }
     const workspaceDirRaw = typeof obj['workspaceDir'] === 'string' ? obj['workspaceDir'].trim() : ''
     if (workspaceDirRaw.length === 0) {
       throw new ApiError('invalid-params', 'workspaceDir must be a non-empty directory path', {
@@ -2128,6 +2141,7 @@ export class Api {
       execution = taskRuntime.bindTicketExecution({
         ticketId: result.ticketId,
         workspaceDir: canonicalWorkspace,
+        permissionPreset,
         ...(provider === undefined ? {} : { provider }),
         ...(modelId === undefined ? {} : { modelId }),
         ...(reasoningEffort === undefined ? {} : { reasoningEffort }),

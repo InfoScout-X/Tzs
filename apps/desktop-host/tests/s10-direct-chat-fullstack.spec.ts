@@ -601,6 +601,68 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
     expect(harness.requests).toHaveLength(0)
   })
 
+  it('projects Direct Chat permission changes without a model from PATCH and slash commands across restart', async () => {
+    const harness = await makeHarness(async function* () {
+      yield { type: 'finish', finishReason: 'stop' }
+    }, false, { models: () => [] })
+    cleanups.push(harness.cleanup)
+    const created = await harness.directChat.port.createSession({
+      workspaceDir: harness.workspaceDir, permissionPreset: 'read-only',
+    })
+    expect(created).toMatchObject({ provider: '', modelId: '' })
+    const { sessionId } = created
+    const request = { sessionId: SessionId(sessionId) }
+    const controller = new AbortController()
+    const stream = harness.directChat.observeRpcProjections(request, controller.signal)[Symbol.asyncIterator]()
+    const projection = () => harness.directChat.rpcProjections(request, controller.signal)
+    const path = `/api/v1/sessions/${sessionId}`
+    try {
+      await expect(stream.next()).resolves.toMatchObject({ value: { type: 'ready' } })
+      await expect(projection()).resolves.toMatchObject({
+        kind: 'sequenced', asOfSeq: -1, values: { permissions: {
+          currentValue: 'read-only',
+          options: ['read-only', 'workspace-write', 'auto-review', 'full-access'].map(value => ({ value })),
+        } },
+      })
+      const patch = await apiJson<DirectSessionDetailView>(harness, 'PATCH', path, { permissionPreset: 'auto-review' })
+      expect(patch.status).toBe(200)
+      expect(patch.data.permissionPreset).toBe('auto-review')
+      // Opening the native log may first publish a legacy-index backfill.
+      for (const currentValue of ['read-only', 'auto-review']) {
+        await expect(stream.next()).resolves.toMatchObject({
+          value: { type: 'projection', changes: [{ key: 'permissions', val: { currentValue } }] },
+        })
+      }
+      const agent = await harness.directChat.resolveRpcAgent(request.sessionId)
+      expect(await harness.directChat.rpcCommandList(agent)).toEqual(expect.arrayContaining([
+        expect.objectContaining({ name: 'permission' }),
+      ]))
+      const exec = (line: string) => harness.directChat.rpcCommandExecute(agent, line, [], controller.signal)
+      await expect(exec('/permission full-access')).resolves.toMatchObject({ result: { kind: 'success' } })
+      await expect(stream.next()).resolves.toMatchObject({
+        value: { type: 'projection', changes: [{ key: 'permissions', val: { currentValue: 'full-access' } }] },
+      })
+      await expect(exec('/permission unknown')).resolves.toMatchObject({ result: { kind: 'error' } })
+      expect((await apiJson(harness, 'PATCH', path, { permissionPreset: 'unknown' })).status).toBe(400)
+      await expect(projection()).resolves.toMatchObject({ values: { permissions: { currentValue: 'full-access' } } })
+    } finally {
+      controller.abort()
+      await stream.return?.()
+    }
+    await harness.directChat.dispose()
+    const restarted = new DirectChatService({
+      stateDir: harness.stateDir, spillDir: join(harness.tmpDir, 'spill'), runStore: harness.runStore,
+    })
+    try {
+      await expect(restarted.rpcProjections(request, new AbortController().signal)).resolves.toMatchObject({
+        values: { permissions: { currentValue: 'full-access' } },
+      })
+      expect(harness.requests).toHaveLength(0)
+    } finally {
+      await restarted.dispose()
+    }
+  })
+
   it('serves exact Direct Chat history and Session v4 event notifications on the desktop transport', async () => {
     const harness = await makeHarness(async function* () {
       yield { type: 'text-delta', text: 'history answer' }
@@ -615,7 +677,9 @@ describe('Slice S10 Direct Chat Fullstack, Attachments, Approvals, ask_user, and
     expect((await page('events', { address })).data).toMatchObject({
       result: { ok: true, value: { cursor: -1, records: [], hasMore: false } },
     })
-    expect((await page('projections', { sessionId })).data).toMatchObject({ result: { ok: true, value: null } })
+    expect((await page('projections', { sessionId })).data).toMatchObject({
+      result: { ok: true, value: { kind: 'sequenced', asOfSeq: -1, values: { permissions: { currentValue: 'workspace-write' } } } },
+    })
     const blankState = { cursor: -1, active: false, running: false, queue: null, pendingInput: [] }
     expect((await page('state', { sessionId })).data).toMatchObject({ result: { ok: true, value: blankState } })
     expect((await page('wait', { sessionId })).data).toMatchObject({

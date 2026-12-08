@@ -385,7 +385,10 @@ export class CodingAgentSessionAdapter implements WorkerSessionAdapter {
       return { report: 'failed', summary: reason }
     }
 
+    const permissionPreset = ticketConfig?.permissionPreset
+    const approvalRequiredTools = new Set(context.approvalRequiredTools)
     const toolExecutor = new CodingToolExecutor(workspaceDir, {
+      ...(permissionPreset === undefined ? {} : { permissionPreset }),
       ...(this.extraToolchainDirs === undefined ? {} : { extraToolchainDirs: this.extraToolchainDirs }),
     })
     try {
@@ -521,7 +524,7 @@ export class CodingAgentSessionAdapter implements WorkerSessionAdapter {
 
         // No tool calls -> model has finished its work.
         if (turnResult.toolCalls.length === 0) {
-          const gitSnapshot = await inspectWorkspaceGit(toolExecutor.guard)
+          const gitSnapshot = permissionPreset === undefined ? await inspectWorkspaceGit(toolExecutor.guard) : undefined
           const finalSummary = toSummary(lastAssistantText)
           this.captureMemoryEpisode(context, workspaceDir, finalSummary, 'completed', executedSteps)
           this.runStore.appendEvent({
@@ -534,7 +537,7 @@ export class CodingAgentSessionAdapter implements WorkerSessionAdapter {
               summary: finalSummary,
               steps: executedSteps,
               usage: { totalPromptTokens, totalOutputTokens },
-              git: gitSnapshot,
+              ...(gitSnapshot === undefined ? {} : { git: gitSnapshot }),
             },
           })
           return {
@@ -574,6 +577,7 @@ export class CodingAgentSessionAdapter implements WorkerSessionAdapter {
           const toolResult = await toolExecutor.execute(call.name, call.arguments, {
             signal: abortController.signal,
             allowedTools,
+            approvalRequiredTools,
             onCommandOutput: (stream, text) => {
               if (text.length === 0) return
               this.runStore.appendEvent({
@@ -626,7 +630,7 @@ export class CodingAgentSessionAdapter implements WorkerSessionAdapter {
       }
 
       // Step limit reached: hand back cleanly for operator decision to continue or accept.
-      const gitSnapshot = await inspectWorkspaceGit(toolExecutor.guard)
+      const gitSnapshot = permissionPreset === undefined ? await inspectWorkspaceGit(toolExecutor.guard) : undefined
       const limitSummary = toSummary(
         lastAssistantText || `Reached maximum step limit (${String(maxSteps)}) without final completion.`,
       )
@@ -641,7 +645,7 @@ export class CodingAgentSessionAdapter implements WorkerSessionAdapter {
           summary: limitSummary,
           steps: executedSteps,
           usage: { totalPromptTokens, totalOutputTokens },
-          git: gitSnapshot,
+          ...(gitSnapshot === undefined ? {} : { git: gitSnapshot }),
         },
       })
       return {
