@@ -7,7 +7,7 @@ import {
 import { TzsError } from '@tzs/error'
 import { scanSessionLog } from './log.ts'
 import { readSessionMetadata } from './metadata.ts'
-import { collectToolResult, draftMessage, finishMessage, projectSessionRow, type MessageDraft } from './projection.ts'
+import { collectToolResult, draftMessage, finishMessage, finishSingleTextIfFits, projectSessionRow, type MessageDraft } from './projection.ts'
 import { isSequence, jsonBytes, type boundedString } from './values.ts'
 
 export const VERSION = '0.0.0'
@@ -92,7 +92,7 @@ export async function readSessionPage(
     invalidParams('cursor', 'Invalid session page cursor.')
   }
 
-  const drafts: { draft: MessageDraft; ready?: { message: PagedSessionMessage; bytes: number } }[] = []
+  const drafts: ({ draft: MessageDraft } | { ready: { message: PagedSessionMessage; bytes: number } })[] = []
   const wanted = new Set<string>()
   const results = new Map<string, ReturnType<typeof boundedString>>()
   // Reserve the largest cursor in both paths. Before any tool yields a result
@@ -100,6 +100,10 @@ export async function readSessionPage(
   const envelopeBytes = jsonBytes({ kind: 'full', items: [], nextCursor: String(Number.MAX_SAFE_INTEGER) })
   const byteLimit = options.responseByteLimit ?? PAGED_SESSION_BUDGET.maxResponseBytes
   let readyBytes = envelopeBytes
+  const fits = (bytes: number) => {
+    readyBytes += bytes + Number(drafts.length > 0)
+    return readyBytes <= byteLimit
+  }
   let more = false
   const targets = options.seqs?.filter(seq => seq > after)
   const start = targets === undefined
@@ -110,14 +114,17 @@ export async function readSessionPage(
     if (row !== undefined && row.entry.seq > after && (selection === undefined || selection.has(row.entry.seq))) {
       if (drafts.length === limit) more = true
       else if (!more) {
-        const draft = draftMessage(row, wanted)
-        if (wanted.size === 0) {
-          const message = finishMessage(draft, results, byteLimit - envelopeBytes)
-          const bytes = jsonBytes(message)
-          readyBytes += bytes + Number(drafts.length > 0)
-          if (readyBytes > byteLimit) more = true
-          else drafts.push({ draft, ready: { message, bytes } })
-        } else drafts.push({ draft })
+        const single = wanted.size === 0 ? finishSingleTextIfFits(row, byteLimit - envelopeBytes, fits) : undefined
+        if (single === false) more = true
+        else if (single !== undefined) drafts.push({ ready: single })
+        else {
+          const draft = draftMessage(row, wanted)
+          if (wanted.size === 0) {
+            const ready = finishMessage(draft, results, byteLimit - envelopeBytes)
+            if (fits(ready.bytes)) drafts.push({ ready })
+            else more = true
+          } else drafts.push({ draft })
+        }
       }
     }
     if ((more || (row !== undefined && row.entry.seq >= last)) && wanted.size === results.size) return false
@@ -125,14 +132,14 @@ export async function readSessionPage(
 
   const items: PagedSessionMessage[] = []
   let bytes = envelopeBytes
-  for (const { draft, ready } of drafts) {
-    const message = ready?.message ?? finishMessage(draft, results, byteLimit - envelopeBytes)
-    bytes += (ready?.bytes ?? jsonBytes(message)) + Number(items.length > 0)
+  for (const entry of drafts) {
+    const finished = 'ready' in entry ? entry.ready : finishMessage(entry.draft, results, byteLimit - envelopeBytes)
+    bytes += finished.bytes + Number(items.length > 0)
     if (bytes > byteLimit) {
       more = true
       break
     }
-    items.push(message)
+    items.push(finished.message)
   }
   return { kind: 'full', items, nextCursor: more && items.length > 0 ? String(items.at(-1)!.seq) : null }
 }

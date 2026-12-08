@@ -13,12 +13,22 @@ export function isSequence(value: unknown): value is number {
 }
 
 export function jsonBytes(value: unknown): number {
-  return Buffer.byteLength(JSON.stringify(value), 'utf8')
+  return typeof value === 'string' ? jsonStringBytes(value) : Buffer.byteLength(JSON.stringify(value), 'utf8')
 }
+
+// Writes and copies are synchronous. Sized to the largest bounded presentation
+// field; an unusually large external caller can still detach losslessly.
+let detachScratch: Buffer | undefined
+const maxScratchBytes = Math.max(PAGED_SESSION_BUDGET.maxTextBytes, PAGED_SESSION_BUDGET.maxToolFieldBytes) * 2
 
 /** Copy the code units to independent backing storage, even for a V8 slice. */
 export function detachSlicedString(value: string): string {
-  return Buffer.from(value, 'utf16le').toString('utf16le')
+  if (value.length === 0) return value
+  const encoding = /[^\x00-\xff]/u.test(value) ? 'utf16le' : 'latin1'
+  const bytes = value.length * (encoding === 'latin1' ? 1 : 2)
+  if (bytes > maxScratchBytes) return Buffer.from(value, encoding).toString(encoding)
+  const scratch = detachScratch ??= Buffer.allocUnsafe(maxScratchBytes)
+  return scratch.toString(encoding, 0, scratch.write(value, 0, bytes, encoding))
 }
 
 export function copyPreview(value: string): string {
@@ -31,13 +41,22 @@ function safeEnd(value: string, end: number): number {
   return left >= 0xd800 && left <= 0xdbff && right >= 0xdc00 && right <= 0xdfff ? end - 1 : end
 }
 
-/** Find the largest safe prefix by serialized UTF-8 size, including JSON escapes. */
-export function boundedString(value: string, bytes: number, alreadyDetached = false): { value: string; truncated: boolean } {
-  const copy = (text: string) => alreadyDetached ? text : detachSlicedString(text)
-  if (value.length <= bytes - 2 && jsonBytes(value) <= bytes) return { value: copy(value), truncated: false }
-  let remaining = Number.isNaN(bytes) ? 0 : Math.max(0, bytes - 2)
+/** Exact serialized UTF-8 bytes, including quotes and well-formed JSON escaping. */
+export function jsonStringBytes(value: string): number {
+  return measureQuotedString(value, Infinity).bytes
+}
+
+function measureQuotedString(value: string, limit: number): { end: number; bytes: number } {
+  const capacity = Number.isNaN(limit) ? 0 : Math.max(0, limit - 2)
+  // Native regex scanning is fast for ordinary ASCII journal text. Restrict the
+  // scan to the potential prefix; no unused suffix needs a length pass.
+  const stop = Math.min(value.length, Math.floor(capacity))
+  if (!/[^\x20-\x21\x23-\x5b\x5d-\x7e]/u.test(value.slice(0, stop))) {
+    return { end: stop, bytes: stop + 2 }
+  }
+  let bytes = 0
   let end = 0
-  while (end < value.length) {
+  while (end < stop) {
     const char = value.charCodeAt(end)
     let width = 1
     let cost: number
@@ -49,9 +68,18 @@ export function boundedString(value: string, bytes: number, alreadyDetached = fa
       if (char <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) { cost = 4; width = 2 }
       else cost = 6 // Well-formed JSON.stringify escapes an unpaired surrogate.
     } else cost = 3
-    if (remaining < cost) break
-    remaining -= cost
+    if (capacity - bytes < cost) break
+    bytes += cost
     end += width
   }
-  return { value: copy(value.slice(0, end)), truncated: end < value.length }
+  return { end, bytes: bytes + 2 }
+}
+
+/** Find the largest safe prefix by serialized UTF-8 size, including JSON escapes. */
+export function boundedString(value: string, limit: number, borrowed = false): {
+  value: string; truncated: boolean; bytes: number
+} {
+  const { end, bytes } = measureQuotedString(value, limit)
+  const text = value.slice(0, end)
+  return { value: borrowed ? text : detachSlicedString(text), truncated: end < value.length, bytes }
 }

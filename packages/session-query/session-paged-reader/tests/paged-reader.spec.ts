@@ -11,7 +11,8 @@ import { PAGED_SESSION_BUDGET, V03_ERROR_CODES, type PagedSessionMessage } from 
 import { TzsError } from '@tzs/error'
 import { acquireSessionIndexLock, detachSlicedString, readSessionIndex, readSessionMetadata, readSessionPage, shortenPagedSessionRecord, writeSessionMetadata } from '../src/index.ts'
 
-import { boundedString } from '../src/values.ts'
+import { boundedString, jsonStringBytes } from '../src/values.ts'
+import { draftMessage, finishMessage, finishSingleTextIfFits, projectSessionRow } from '../src/projection.ts'
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const fs = await importOriginal<typeof import('node:fs/promises')>()
@@ -494,6 +495,7 @@ it('matches JSON.stringify UTF-8 costs at every Unicode and control-character bo
   }
   for (const value of samples) {
     const width = Buffer.byteLength(JSON.stringify(value))
+    expect(jsonStringBytes(value)).toBe(width)
     for (let limit = 2; limit <= width + 1; limit += 1) {
       let expected = ''
       for (const codePoint of value) {
@@ -501,8 +503,42 @@ it('matches JSON.stringify UTF-8 costs at every Unicode and control-character bo
         if (Buffer.byteLength(JSON.stringify(candidate)) > limit) break
         expected = candidate
       }
-      expect(boundedString(value, limit)).toEqual({ value: expected, truncated: expected !== value })
-      expect(boundedString(value, limit, true)).toEqual({ value: expected, truncated: expected !== value })
+      expect(boundedString(value, limit)).toEqual({ value: expected, truncated: expected !== value, bytes: Buffer.byteLength(JSON.stringify(expected)) })
+      expect(boundedString(value, limit, true)).toEqual({ value: expected, truncated: expected !== value, bytes: Buffer.byteLength(JSON.stringify(expected)) })
     }
   }
+})
+
+it('measures mixed parts exactly and admits single-text messages without changing byte boundaries', () => {
+  const text = String.fromCharCode(0, 9, 34, 92, 0x7ff, 0x2028, 0xd800, 0xd83d, 0xde00, 0xdc03).repeat(300)
+  const rows = [
+    projectSessionRow(user(1, text), false),
+    projectSessionRow(assistant(2, [
+      { type: 'text', text }, { type: 'tool-call', id: 'lookup', name: 'look\\up', arguments: text },
+      { type: 'text', text: text.slice(13) }, { type: 'tool-call', name: 'look"down', arguments: '{}' },
+    ]), false),
+  ]
+  for (const row of rows) {
+    if (row === undefined) throw new Error('expected body row')
+    const wanted = new Set<string>()
+    const draft = draftMessage(row, wanted)
+    const results = new Map(Array.from(wanted, key => [key, boundedString(text, 1024)]))
+    for (const byteLimit of [0, 75, 130, 300, 1024, 1025, 4000, 65_536, 131_072]) {
+      const finish = finishMessage(draft, results, byteLimit)
+      expect(finish.bytes).toBe(Buffer.byteLength(JSON.stringify(finish.message)))
+      if (row.entry.kind === 'user/message') {
+        expect(finishSingleTextIfFits(row, byteLimit, () => false)).toBe(false)
+        expect(finishSingleTextIfFits(row, byteLimit, () => true)).toEqual(finish)
+      }
+    }
+  }
+})
+
+it('retains the same preview for canonical SQLite fields without holding the full body', () => {
+  const text = (String.fromCharCode(0, 0xd800) + '😀').repeat(100_000)
+  const event = user(1, text)
+  const full = Buffer.from(JSON.stringify(event))
+  const preview = shortenPagedSessionRecord(full, true)
+  expect(preview.byteLength).toBeLessThan(4096)
+  expect(projectSessionRow(JSON.parse(preview.toString()), false)?.entry).toEqual(projectSessionRow(event, false)?.entry)
 })

@@ -78,7 +78,7 @@ function releaseOwnedBlob(bytes: Uint8Array): void {
 
 /** Read one projected frame without allocating its full raw/decoded payload in JS. */
 export async function decodeProjectedFrame(codec: number, chunks: Iterable<Uint8Array>,
-  physicalBytes: number, count: number, projection: SessionReadProjection, signal?: AbortSignal): Promise<readonly string[]> {
+  physicalBytes: number, count: number, projection: SessionReadProjection, signal?: AbortSignal, borrowedChunks = false): Promise<readonly string[]> {
   const lines: string[] = []
   const maxLine = projection.maxLineBytes
   const maxDecoded = count * (maxLine + 1)
@@ -111,19 +111,28 @@ export async function decodeProjectedFrame(codec: number, chunks: Iterable<Uint8
   }
   if (codec === FRAME_CODEC_UTF8) {
     for (const chunk of chunks) {
-      try { consume(chunk, decoded + chunk.byteLength === physicalBytes) } finally { releaseOwnedBlob(chunk) }
+      try { consume(chunk, decoded + chunk.byteLength === physicalBytes) } finally {
+        if (!borrowedChunks) releaseOwnedBlob(chunk)
+      }
     }
     if (decoded !== physicalBytes) throw new RangeError('SQLite frame payload length changed')
   } else if (codec === FRAME_CODEC_ZSTD) {
-    const input = Readable.from(chunks, { objectMode: false })
     const decoder = createZstdDecompress({ chunkSize: 64 * 1024 })
-    input.on('error', error => decoder.destroy(error))
-    input.pipe(decoder)
+    const input = borrowedChunks ? undefined : Readable.from(chunks, { objectMode: false })
+    let feeding: Promise<void> | undefined
     try {
+      if (input === undefined) {
+        // Await the transform's per-write callback before reusing the backing buffer.
+        feeding = feedBorrowedZstd(decoder, chunks).catch((error: Error) => { decoder.destroy(error) })
+      } else {
+        input.on('error', error => decoder.destroy(error))
+        input.pipe(decoder)
+      }
       for await (const chunk of decoder) consume(chunk as Buffer)
     } finally {
-      input.destroy()
+      input?.destroy()
       decoder.destroy()
+      await feeding
     }
   } else {
     throw new RangeError('unknown SQLite frame codec ' + String(codec))
@@ -131,4 +140,23 @@ export async function decodeProjectedFrame(codec: number, chunks: Iterable<Uint8
   if (pending > 0 && carry !== undefined) push(carry.subarray(0, pending))
   if (lines.length !== count) throw new RangeError('SQLite frame does not match its physical line count')
   return lines
+}
+
+/** Feed borrowed Zstd input only after the transform no longer references it. */
+async function feedBorrowedZstd(decoder: ReturnType<typeof createZstdDecompress>, chunks: Iterable<Uint8Array>): Promise<void> {
+  for (const bytes of chunks) {
+    if (decoder.destroyed) return
+    await new Promise<void>((resolve, reject) => {
+      // A zlib Transform destroyed during a native write may emit 'close'
+      // without invoking that write's callback. Stop without reusing the view.
+      const closed = () => resolve()
+      decoder.once('close', closed)
+      decoder.write(bytes, error => {
+        decoder.off('close', closed)
+        if (error == null) resolve()
+        else reject(error)
+      })
+    })
+  }
+  decoder.end()
 }

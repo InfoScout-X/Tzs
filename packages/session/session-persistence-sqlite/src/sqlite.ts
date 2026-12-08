@@ -27,6 +27,7 @@ import { restoreReleasedV4Artifact } from '@tzs/session-format-v3-to-v4'
 import { sessionDir } from './paths.ts'
 import { decodeFrame, decodeProjectedFrame, encodeFrame } from './frame.ts'
 import type { EncodedFrame, FrameCompression } from './frame.ts'
+import { withFrameBlob } from './blob-stream.ts'
 
 /** Private Segment storage database schema version; incompatible versions are refused, never reset. */
 export const SCHEMA_VERSION = 1
@@ -65,11 +66,12 @@ const metadata = z.object({ header: z.string(), event_count: z.number().int().no
 const traceIdentity = z.object({ trace_uuid: z.string().transform(sessionIdentity) })
 const frameFields = { start_seq: z.number().int().nonnegative(), end_seq: z.number().int().positive(), codec: z.number().int() }
 const frameRow = z.object({ ...frameFields, payload: z.instanceof(Uint8Array) })
-const viewFrameRow = z.object({ ...frameFields, payloadSize: z.number().int().positive() })
+const viewFrameRow = z.object({ ...frameFields, rowid: z.number().int(), payloadSize: z.number().int().positive() })
 type StoredFrame = { codec: number; skip: number; take: number } & (
-  { bytes: Uint8Array } | { segment: SegmentId; start: number; count: number; payloadSize: number })
+  { bytes: Uint8Array } | { segment: SegmentId; start: number; count: number; payloadSize: number; rowId: number })
 const MiB = 1024 * 1024
-const VIEW_CACHE_LIMIT = 8 * MiB
+const VIEW_CACHE_LIMIT = 4 * MiB
+const VIEW_BLOB_THRESHOLD = 512 * 1024
 // Wide legacy frames use smaller SQL slices. Normal wide frames avoid repeated
 // native SQLite reconstruction of the same BLOB: one owned snapshot is detached.
 const VIEW_FULL_FRAME_LIMIT = 20 * MiB
@@ -748,7 +750,7 @@ export class SqliteStore {
       const frames: StoredFrame[] = []
       const stop = offset + Math.min(length, Math.max(0, meta.event_count - offset))
       const select = this.statement(db, projection === undefined ? `SELECT start_seq, end_seq, codec, payload FROM frames
-        WHERE segment_uuid = ? AND end_seq > ? AND start_seq < ? ORDER BY start_seq` : `SELECT start_seq, end_seq, codec, length(payload) AS payloadSize FROM frames
+        WHERE segment_uuid = ? AND end_seq > ? AND start_seq < ? ORDER BY start_seq` : `SELECT rowid, start_seq, end_seq, codec, length(payload) AS payloadSize FROM frames
         WHERE segment_uuid = ? AND end_seq > ? AND start_seq < ? ORDER BY start_seq`)
       for (const { segment, end } of ranges.reverse()) {
         const start = Math.max(0, offset - segment.base_seq), finish = Math.min(end, stop - segment.base_seq)
@@ -762,7 +764,7 @@ export class SqliteStore {
           const slice = { codec: frame.data.codec, skip: expected - frame.data.start_seq, take: until - expected }
           frames.push('payload' in frame.data ? { ...slice, bytes: frame.data.payload } : {
             ...slice, segment: segment.segment_uuid, start: frame.data.start_seq,
-            count: frame.data.end_seq - frame.data.start_seq, payloadSize: frame.data.payloadSize,
+            count: frame.data.end_seq - frame.data.start_seq, payloadSize: frame.data.payloadSize, rowId: frame.data.rowid,
           })
           expected = until
         }
@@ -826,10 +828,11 @@ export class SqliteStore {
       this.frameViews.set(key, previous)
       return previous.lines
     }
-    const statement = frame.payloadSize <= VIEW_FULL_FRAME_LIMIT
-      ? this.statement(db, 'SELECT payload AS part FROM frames WHERE segment_uuid = ? AND start_seq = ?')
-      : this.statement(db, 'SELECT substr(payload, ?, ?) AS part FROM frames WHERE segment_uuid = ? AND start_seq = ?')
-    function* bytes() {
+    const statements = (sql: string) => this.statement(db, sql)
+    function* sqlChunks() {
+      const statement = frame.payloadSize <= VIEW_FULL_FRAME_LIMIT
+        ? statements('SELECT payload AS part FROM frames WHERE segment_uuid = ? AND start_seq = ?')
+        : statements('SELECT substr(payload, ?, ?) AS part FROM frames WHERE segment_uuid = ? AND start_seq = ?')
       if (frame.payloadSize <= VIEW_FULL_FRAME_LIMIT) {
         const row = statement.get(frame.segment, frame.start)
         if (!(row?.['part'] instanceof Uint8Array) || row['part'].byteLength !== frame.payloadSize) throw new Error('SQLite frame payload changed')
@@ -845,10 +848,17 @@ export class SqliteStore {
         yield row['part']
       }
     }
-    const lines = await decodeProjectedFrame(frame.codec, bytes(), frame.payloadSize, frame.count, projection, signal)
-    if (frame.payloadSize > 512 * 1024) {
+    const streamed = frame.payloadSize > VIEW_BLOB_THRESHOLD
+      ? await withFrameBlob(db.location('main'), frame, BUSY_TIMEOUT_MS, chunks =>
+        decodeProjectedFrame(frame.codec, chunks, frame.payloadSize, frame.count, projection, signal, true), signal)
+      : undefined
+    const lines = streamed ?? await decodeProjectedFrame(frame.codec, sqlChunks(), frame.payloadSize, frame.count, projection, signal)
+    if (frame.payloadSize > VIEW_BLOB_THRESHOLD) {
       // Cache only bounded display encodings of wide frames, never raw payloads.
-      const cost = lines.reduce((total, line) => total + 2 * line.length + 64, 128)
+      // Count ASCII previews/body as one byte, but charge all non-ASCII as
+      // UTF-16 and leave room for per-line object and array-slot overhead.
+      const cost = lines.reduce((total, line) =>
+        total + (Buffer.byteLength(line, 'utf8') === line.length ? line.length : 2 * line.length) + 64, 128)
       if (cost <= VIEW_CACHE_LIMIT) {
         const replaced = this.frameViews.get(key)
         if (replaced !== undefined) {

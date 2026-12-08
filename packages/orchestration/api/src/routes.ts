@@ -54,7 +54,9 @@ import {
   writeFailure,
   writeJson,
   writeTimeout,
+  writeSerializedJson,
   type Principal,
+  type SerializedJson,
 } from './transport.ts'
 import type {
   AgentMode,
@@ -665,6 +667,7 @@ export interface ApiDeps {
 
 /** A route's answer, before it becomes HTTP. */
 interface Reply {
+  readonly serializedJson?: SerializedJson
   readonly status: number
   readonly body: unknown
   /** Extra response headers; `§6.1` bundle routes carry `ETag` here. */
@@ -1019,7 +1022,8 @@ export class Api {
     try {
       const reply = await Promise.race([workPromise, timeoutPromise])
       if (!timedOut && !response.headersSent && !response.writableEnded) {
-        writeJson(response, reply.status, reply.body, reply.headers ?? {})
+        if (reply.serializedJson === undefined) writeJson(response, reply.status, reply.body, reply.headers)
+        else writeSerializedJson(response, reply.status, reply.serializedJson, reply.headers)
       }
     } catch (error) {
       if (error instanceof RequestTimeoutError || timedOut) {

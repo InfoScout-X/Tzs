@@ -231,13 +231,40 @@ export function writeJson(
   headers: Readonly<Record<string, string>> = {},
 ): void {
   const payload = JSON.stringify(body)
+  writeSerializedJson(response, status, { chunks: [payload], bytes: Buffer.byteLength(payload, 'utf8') }, headers)
+}
+
+/** Validated JSON chunks, with their total wire byte count. */
+export interface SerializedJson {
+  readonly chunks: readonly string[]
+  readonly bytes: number
+}
+
+export function writeSerializedJson(
+  response: ServerResponse,
+  status: number,
+  payload: SerializedJson,
+  headers: Readonly<Record<string, string>> = {},
+): void {
+
   response.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
-    'content-length': String(Buffer.byteLength(payload, 'utf8')),
+    'content-length': String(payload.bytes),
     'cache-control': 'no-store',
     ...headers,
   })
-  response.end(payload)
+  if (payload.chunks.length === 1) {
+    response.end(payload.chunks[0])
+    return
+  }
+  // Keep independent small wire pieces instead of rebuilding the whole page.
+  response.cork()
+  try {
+    for (const chunk of payload.chunks) response.write(chunk)
+    response.end()
+  } finally {
+    response.uncork()
+  }
 }
 
 /**

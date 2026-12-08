@@ -210,10 +210,10 @@ const pageStringBytes = Math.max(PAGED_SESSION_BUDGET.maxTextBytes, PAGED_SESSIO
  * projection retains its original text and truncation flags. The scanner
  * checks the syntax of the untouched suffix before dropping it.
  */
-export function shortenPagedSessionRecord(bytes: Buffer): Buffer {
+export function shortenPagedSessionRecord(bytes: Buffer, previewOnly = false): Buffer {
   if (bytes.length > SESSION_LOG_LIMITS.line) throw new SessionLogLimitError('line')
   if (!isUtf8(bytes)) throw corruptLog()
-  return projectPageJson(bytes, pageStringBytes)
+  return projectPageJson(bytes, previewOnly ? PAGED_SESSION_BUDGET.previewChars * 6 + 16 : pageStringBytes)
 }
 
 // Only leaf fields whose presentation is already byte-bounded are eligible.

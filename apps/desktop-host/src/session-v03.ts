@@ -1,17 +1,17 @@
 // reuse-exempt: SQLite session journals are adapted to the read-only Wave 1 JSONL reader at the Host boundary.
 import { join } from 'node:path'
-import { ApiError, V03_ERROR_CODES, type RollbackOutcome } from '@tzs/contracts'
+import { ApiError, PAGED_SESSION_BUDGET, V03_ERROR_CODES, type RollbackOutcome } from '@tzs/contracts'
 import type { Context } from '@tzs/cordis'
 import type { SessionId } from '@tzs/session'
 import { readSessionMetadata, SESSION_LOG_LIMITS, SessionLogLimitError,
   shortenPagedSessionRecord, type SessionEventSource } from '@tzs/session-paged-reader'
 import { BlobStore, readTurns, resolveWorkspacePath, sessionLayout, type TurnCheckpointRecorder } from '@tzs/turn-checkpoint'
 
-const projection = {
+const projection = (previewOnly: boolean) => ({
   maxLineBytes: SESSION_LOG_LIMITS.line,
   lineLimitError: () => new SessionLogLimitError('line'),
   projectUtf8: (line: Uint8Array) => {
-    const text = shortenPagedSessionRecord(Buffer.from(line.buffer, line.byteOffset, line.byteLength)).toString('utf8')
+    const text = shortenPagedSessionRecord(Buffer.from(line.buffer, line.byteOffset, line.byteLength), previewOnly).toString('utf8')
     if (line.byteLength > SESSION_LOG_LIMITS.line - 32) {
       // Preserve the live limit after the Host adds its synthesized parentSeq.
       // Ordinary records need no extra parse or stringify.
@@ -24,6 +24,26 @@ const projection = {
     }
     return text
   },
+})
+
+// Stable projection identities prevent a preview read from serving a body view.
+const previewProjection = projection(true)
+const bodyProjection = projection(false)
+
+function bodyChars(event: { readonly data?: unknown }): number {
+  const object = (value: unknown) => typeof value === 'object' && value !== null
+    ? value as Record<string, unknown> : undefined
+  const data = object(event.data)
+  const content = object(data?.message)?.content ?? data?.content ?? data?.arguments
+  if (typeof content === 'string') return content.length
+  if (!Array.isArray(content)) return 0
+  let chars = 0
+  for (const value of content as unknown[]) {
+    const part = object(value)
+    if (typeof part?.text === 'string') chars += part.text.length
+    if (typeof part?.arguments === 'string') chars += part.arguments.length
+  }
+  return chars
 }
 
 export function sessionEventSource(
@@ -37,17 +57,22 @@ export function sessionEventSource(
     const end = snapshot.eventCount ?? Number.MAX_SAFE_INTEGER
     if (start >= end) return
     await using handle = await persistence.open(id, 'read', { signal })
+    const view = options?.previewOnly === true ? previewProjection : bodyProjection
+    let previousBodyChars = 0
     for (let offset = start; offset < end;) {
       signal.throwIfAborted()
       // Narrow the first body read: giant messages fill a 128 KiB page
       // after one row. Grow quickly when ordinary bodies fit together.
-      const batch = options?.previewOnly === false ? Math.min(16, Math.max(1, offset - start) * 2) : 16
+      const batch = view === previewProjection ? 16 : Math.min(
+        16, Math.max(1, offset - start) * 2,
+        Math.max(1, Math.floor(PAGED_SESSION_BUDGET.maxTextBytes / Math.max(1, previousBodyChars * 4))),
+      )
       const length = Math.min(batch, end - offset)
       let read
       try {
         read = handle.readProjected === undefined
           ? await handle.read(offset, length, { signal })
-          : await handle.readProjected(offset, length, projection, { signal })
+          : await handle.readProjected(offset, length, view, { signal })
       } catch (cause: unknown) {
         if (cause instanceof SessionLogLimitError ||
           (cause instanceof Error && cause.cause instanceof SessionLogLimitError)) {
@@ -66,6 +91,7 @@ export function sessionEventSource(
         }
         yield row
       }
+      if (view === bodyProjection) previousBodyChars = bodyChars(events.at(-1)!)
       offset += events.length
     }
   }
