@@ -162,6 +162,33 @@ describe('bounded SQLite paging view', () => {
           data: { content: [{ text: (String(offset) + ':content-xxxxxx').slice(0, 16) }], source: { kind: 'user' } },
         }])
       }
+      if (compression === 'none') {
+        let previewCalls = 0
+        const preview = {
+          ...projection,
+          cacheClass: 'preview' as const,
+          projectUtf8: (line: Uint8Array) => {
+            previewCalls += 1
+            return projection.projectUtf8(line)
+          },
+        }
+        const body = {
+          ...projection,
+          projectUtf8: (line: Uint8Array) => {
+            const row = JSON.parse(projection.projectUtf8(line)) as { data: { content: [{ text: string }] } }
+            row.data.content[0].text += ':body'
+            return JSON.stringify(row)
+          },
+        }
+        const initial = await reader.readProjected(0, 1, preview)
+        const projectedCount = previewCalls
+        expect(projectedCount).toBeGreaterThan(1)
+        expect((await reader.readProjected(0, 1, body)).events).toMatchObject([{
+          seq: 0, data: { content: [{ text: '0:content-xxxxxx:body' }] },
+        }])
+        expect(await reader.readProjected(0, 1, preview)).toEqual(initial)
+        expect(previewCalls).toBe(projectedCount)
+      }
       expect((await reader.read()).events).toEqual(events)
       expect((await reader.readProjected(count, 1, projection)).events).toHaveLength(0)
       const limited = { ...projection, maxLineBytes: 128 }

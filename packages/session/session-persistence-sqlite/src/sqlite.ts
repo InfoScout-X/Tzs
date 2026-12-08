@@ -70,7 +70,8 @@ const viewFrameRow = z.object({ ...frameFields, rowid: z.number().int(), payload
 type StoredFrame = { codec: number; skip: number; take: number } & (
   { bytes: Uint8Array } | { segment: SegmentId; start: number; count: number; payloadSize: number; rowId: number })
 const MiB = 1024 * 1024
-const VIEW_CACHE_LIMIT = 4 * MiB
+const VIEW_PREVIEW_CACHE_LIMIT = MiB / 2
+const VIEW_BODY_CACHE_LIMIT = 4 * MiB - VIEW_PREVIEW_CACHE_LIMIT
 const VIEW_BLOB_THRESHOLD = 512 * 1024
 // Wide legacy frames use smaller SQL slices. Normal wide frames avoid repeated
 // native SQLite reconstruction of the same BLOB: one owned snapshot is detached.
@@ -87,6 +88,10 @@ const segmentRow = z.union([
   z.object({ ...segmentFields, parent_segment_uuid: z.string().transform(segmentId),
     parent_end_seq: z.number().int().nonnegative(), base_seq: z.number().int().nonnegative() }),
 ])
+function newFrameViewCache(limit: number) {
+  return { limit, bytes: 0, views: new Map<string, { projection: SessionReadProjection; lines: readonly string[]; cost: number }>() }
+}
+
 type Metadata = z.infer<typeof metadata>
 type Segment = z.infer<typeof segmentRow>
 
@@ -150,8 +155,8 @@ export class SqliteStore {
   private readonly creating = new Set<SessionId>()
   private readonly directorySyncs = new Set<string>()
   private readonly statements = new Map<string, StatementSync>()
-  private readonly frameViews = new Map<string, { projection: SessionReadProjection; lines: readonly string[]; cost: number }>()
-  private frameViewBytes = 0
+  private readonly previewFrameViews = newFrameViewCache(VIEW_PREVIEW_CACHE_LIMIT)
+  private readonly bodyFrameViews = newFrameViewCache(VIEW_BODY_CACHE_LIMIT)
   private ready: Promise<DatabaseSync> | undefined
   private closing: Promise<void> | undefined
   private failure: Error | undefined
@@ -822,10 +827,12 @@ export class SqliteStore {
   private async projectFrame(db: DatabaseSync, frame: Exclude<StoredFrame, { bytes: Uint8Array }>,
     projection: SessionReadProjection, signal?: AbortSignal): Promise<readonly string[]> {
     const key = frame.segment + ':' + frame.start
-    const previous = this.frameViews.get(key)
+    // Independent budgets prevent a full page traversal from evicting all previews.
+    const cache = projection.cacheClass === 'preview' ? this.previewFrameViews : this.bodyFrameViews
+    const previous = cache.views.get(key)
     if (previous?.projection === projection) {
-      this.frameViews.delete(key)
-      this.frameViews.set(key, previous)
+      cache.views.delete(key)
+      cache.views.set(key, previous)
       return previous.lines
     }
     const statements = (sql: string) => this.statement(db, sql)
@@ -859,20 +866,20 @@ export class SqliteStore {
       // UTF-16 and leave room for per-line object and array-slot overhead.
       const cost = lines.reduce((total, line) =>
         total + (Buffer.byteLength(line, 'utf8') === line.length ? line.length : 2 * line.length) + 64, 128)
-      if (cost <= VIEW_CACHE_LIMIT) {
-        const replaced = this.frameViews.get(key)
+      if (cost <= cache.limit) {
+        const replaced = cache.views.get(key)
         if (replaced !== undefined) {
-          this.frameViewBytes -= replaced.cost
-          this.frameViews.delete(key)
+          cache.bytes -= replaced.cost
+          cache.views.delete(key)
         }
-        while (this.frameViewBytes + cost > VIEW_CACHE_LIMIT) {
-          const oldest = this.frameViews.entries().next().value
+        while (cache.bytes + cost > cache.limit) {
+          const oldest = cache.views.entries().next().value
           if (oldest === undefined) break
-          this.frameViewBytes -= oldest[1].cost
-          this.frameViews.delete(oldest[0])
+          cache.bytes -= oldest[1].cost
+          cache.views.delete(oldest[0])
         }
-        this.frameViews.set(key, { projection, lines, cost })
-        this.frameViewBytes += cost
+        cache.views.set(key, { projection, lines, cost })
+        cache.bytes += cost
       }
     }
     return lines

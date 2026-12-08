@@ -32,6 +32,8 @@ export interface SessionHandleReadResult {
 
 /** Bounded projection hook for Host history pages; normal persistence consumers use read(). */
 export interface SessionReadProjection {
+  /** A small preview may use a cache lane independent of full page reads. */
+  readonly cacheClass?: 'preview'
   readonly maxLineBytes: number
   readonly lineLimitError: () => Error
   readonly projectUtf8: (line: Uint8Array) => string

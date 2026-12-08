@@ -8,6 +8,7 @@ import { readSessionMetadata, SESSION_LOG_LIMITS, SessionLogLimitError,
 import { BlobStore, readTurns, resolveWorkspacePath, sessionLayout, type TurnCheckpointRecorder } from '@tzs/turn-checkpoint'
 
 const projection = (previewOnly: boolean) => ({
+  ...(previewOnly ? { cacheClass: 'preview' as const } : {}),
   maxLineBytes: SESSION_LOG_LIMITS.line,
   lineLimitError: () => new SessionLogLimitError('line'),
   projectUtf8: (line: Uint8Array) => {
