@@ -241,7 +241,7 @@ describe('Packaged Electron Host standalone smoke', () => {
       readonly defaults: { readonly provider: string; readonly modelId: string } | null
     }
     expect(defaultsJson.defaults).not.toBeNull()
-    expect(defaultsJson.defaults?.provider.startsWith('workbuddy')).toBe(true)
+    expect(modelsJson.items).toContainEqual(expect.objectContaining({ provider: defaultsJson.defaults?.provider, id: defaultsJson.defaults?.modelId }))
 
     const packagedModules = join(dirname(BUNDLED_HOST), 'node_modules')
     const isolatedModules = join(isolatedDir, 'node_modules')

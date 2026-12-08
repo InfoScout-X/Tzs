@@ -156,8 +156,8 @@ export async function startDesktopLlmRuntime(
   const resolveEffectiveDefault = (): LlmDefaultSelection | undefined => {
     const saved = options.runStore?.getDefaultLlmConfig()
     if (saved !== undefined) {
-      // Keep the saved preference dormant until its exact live route returns.
-      if (!llm.listModels({ provider: saved.provider }).some(model => model.id === saved.modelId)) return undefined
+      // Keep explicit preference metadata separate from routability. An empty catalog has no effective default.
+      if (llm.listModels().length === 0) return undefined
       return {
         provider: saved.provider,
         modelId: saved.modelId,
