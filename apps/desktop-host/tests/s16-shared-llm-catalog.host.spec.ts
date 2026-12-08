@@ -118,7 +118,7 @@ describe('S16 D5: external plugin adapters reach the management API catalog', ()
     cleanups.push(() => bench.closePluginLifecycle())
     const notifications: number[] = []
     const stopNotifications = runtime.ctx.on('llm/adapters-updated', () => { notifications.push(1) })
-    cleanups.push(stopNotifications)
+    cleanups.push(() => { stopNotifications() })
     const providers = [
       { name: 'external-workbuddy-fixture', provider: 'workbuddy', bundled: 'llm-workbuddy' },
       { name: 'external-ofm-fixture', provider: 'our-free-model', bundled: 'llm-our-free-model' },
