@@ -6,18 +6,24 @@ import { asRecord, boundedString, copyPreview, detachSlicedString, isSequence, j
 const maxProcessEntries = 12
 const maxProcessBytes = 65_536
 const { maxMessageBytes, maxTextBytes, maxToolFieldBytes } = PAGED_SESSION_BUDGET
+const toolPartOverhead = jsonBytes({ kind: 'tool', toolName: '' }) - 2
+const argsOverhead = 8 // ,"args":
+const resultOverhead = 10 // ,"result":
+const textPartOverhead = jsonBytes({ kind: 'text', text: '' }) - 2
 
 type TextPart = Extract<PagedSessionMessage['parts'][number], { kind: 'text' }>
 type ToolPart = Extract<PagedSessionMessage['parts'][number], { kind: 'tool' }>
+type TextDraft = TextPart & { readonly bytes: number }
 
 interface ToolDraft {
   readonly part: ToolPart
+  readonly bytes: number
   readonly callId?: string
 }
 
 export interface MessageDraft {
   readonly entry: PagedSessionIndexEntry
-  readonly parts: readonly (TextPart | ToolDraft)[]
+  readonly parts: readonly (TextDraft | ToolDraft)[]
   truncated: boolean
 }
 
@@ -100,6 +106,7 @@ function projectTool(name: unknown, args: unknown): {
   return {
     tool: {
       part: { kind: 'tool', toolName: label.value, ...(argument === undefined ? {} : { args: argument.value }) },
+      bytes: toolPartOverhead + label.bytes + (argument === undefined ? 0 : argsOverhead + argument.bytes),
     },
     truncated: label.truncated || argument?.truncated === true,
   }
@@ -138,13 +145,13 @@ export function collectToolResult(
 
 /** Collect at most one message budget of text and one bounded list of tool calls. */
 export function draftMessage(row: SessionRow, wanted: Set<string>): MessageDraft {
-  const parts: (TextPart | ToolDraft)[] = []
+  const parts: (TextDraft | ToolDraft)[] = []
   const draft = { entry: row.entry, parts, truncated: false }
   const body = row.body
   if (body.kind === 'tool/call' || body.kind === 'tool/result') {
     const { tool, truncated } = projectTool(body.name, body.kind === 'tool/call' ? body.args : undefined)
     const result = body.kind === 'tool/result' ? resultText(body.result) : undefined
-    parts.push(result === undefined ? tool : { part: { ...tool.part, result: result.value } })
+    parts.push(result === undefined ? tool : { part: { ...tool.part, result: result.value }, bytes: tool.bytes + resultOverhead + result.bytes })
     draft.truncated = truncated || result?.truncated === true
     return draft
   }
@@ -159,8 +166,8 @@ export function draftMessage(row: SessionRow, wanted: Set<string>): MessageDraft
         continue
       }
       const bounded = boundedString(part.text, Math.min(textBytes, maxTextBytes))
-      const piece = { kind: 'text' as const, text: bounded.value }
-      textBytes -= jsonBytes(piece) + 1
+      const piece = { kind: 'text' as const, text: bounded.value, bytes: bounded.bytes }
+      textBytes -= textPartOverhead + piece.bytes + 1
       parts.push(piece)
       draft.truncated ||= bounded.truncated
     } else if (part?.type === 'tool-call') {
@@ -179,11 +186,32 @@ export function draftMessage(row: SessionRow, wanted: Set<string>): MessageDraft
   return draft
 }
 
+/** Fast path: size a borrowed text prefix without retaining rejected lookahead. */
+export function finishSingleTextIfFits(row: SessionRow, byteLimit: number,
+  fits: (bytes: number) => boolean): { message: PagedSessionMessage; bytes: number } | false | undefined {
+  const body = row.body
+  if (body.kind !== 'user/message' && body.kind !== 'assistant/message') return undefined
+  if (body.content.length !== 1) return undefined
+  const part = asRecord(body.content[0])
+  if (part?.type !== 'text' || typeof part.text !== 'string') return undefined
+  const message = { ...row.entry, parts: [], truncated: false }
+  const headerBytes = jsonBytes(message)
+  const remaining = Math.min(maxMessageBytes, byteLimit) - headerBytes - textPartOverhead
+  if (remaining < 2) {
+    const bytes = headerBytes - 1
+    return fits(bytes) ? { message: { ...message, truncated: true }, bytes } : false
+  }
+  const borrowed = boundedString(part.text, Math.min(remaining, maxTextBytes), true)
+  const bytes = headerBytes + textPartOverhead + borrowed.bytes - Number(borrowed.truncated)
+  if (!fits(bytes)) return false
+  return { message: { ...message, parts: [{ kind: 'text', text: detachSlicedString(borrowed.value) }],
+    truncated: borrowed.truncated }, bytes }
+}
 /** Bound the process list first, then leave the remaining message budget to text. */
 export function finishMessage(
   draft: MessageDraft, results: ReadonlyMap<string, ReturnType<typeof boundedString>>,
   byteLimit: number = maxMessageBytes,
-): PagedSessionMessage {
+): { message: PagedSessionMessage; bytes: number } {
   let truncated = draft.truncated
   let processBytes = 2
   const tools = new Map<ToolDraft, ToolPart>()
@@ -191,7 +219,7 @@ export function finishMessage(
     if (!('part' in tool)) continue
     const result = tool.callId === undefined ? undefined : results.get(tool.callId)
     const part = result === undefined ? tool.part : { ...tool.part, result: result.value }
-    const bytes = jsonBytes(part) + Number(tools.size !== 0)
+    const bytes = tool.bytes + (result === undefined ? 0 : resultOverhead + result.bytes) + Number(tools.size !== 0)
     if (processBytes + bytes > maxProcessBytes) {
       truncated = true
       break
@@ -201,7 +229,10 @@ export function finishMessage(
     truncated ||= result?.truncated === true
   }
   const message = { ...draft.entry, parts: [], truncated: false }
-  let remaining = Math.min(maxMessageBytes, byteLimit) - jsonBytes(message) - (processBytes - 2)
+  // The empty array framing already appears in the header; only wire parts
+  // and their separators are added. The true flag is one byte shorter.
+  let bytes = jsonBytes(message) + processBytes - 2
+  let remaining = Math.min(maxMessageBytes, byteLimit) - bytes
   const parts: PagedSessionMessage['parts'][number][] = []
   let textCount = 0
   for (const part of draft.parts) {
@@ -210,16 +241,20 @@ export function finishMessage(
       if (tool !== undefined) parts.push(tool)
       continue
     }
-    const overhead = jsonBytes({ kind: 'text', text: '' }) - 2 + Number(tools.size + textCount !== 0)
+    const overhead = textPartOverhead + Number(tools.size + textCount !== 0)
     if (remaining < overhead + 2) {
       truncated = true
       continue
     }
-    const bounded = boundedString(part.text, Math.min(remaining - overhead, maxTextBytes))
+    const limit = Math.min(remaining - overhead, maxTextBytes)
+    const bounded = part.bytes <= limit ? { value: part.text, bytes: part.bytes, truncated: false }
+      : boundedString(part.text, limit, true)
     parts.push({ kind: 'text', text: bounded.value })
     textCount += 1
-    remaining -= overhead + jsonBytes(bounded.value)
+    const partBytes = overhead + bounded.bytes
+    remaining -= partBytes
+    bytes += partBytes
     truncated ||= bounded.truncated
   }
-  return { ...message, parts, truncated }
+  return { message: { ...message, parts, truncated }, bytes: bytes - Number(truncated) }
 }

@@ -7,17 +7,17 @@ import {
 import { TzsError } from '@tzs/error'
 import { scanSessionLog } from './log.ts'
 import { readSessionMetadata } from './metadata.ts'
-import { collectToolResult, draftMessage, finishMessage, projectSessionRow, type MessageDraft } from './projection.ts'
+import { collectToolResult, draftMessage, finishMessage, finishSingleTextIfFits, projectSessionRow, type MessageDraft } from './projection.ts'
 import { isSequence, jsonBytes, type boundedString } from './values.ts'
 
 export const VERSION = '0.0.0'
 
 export type { PagedSessionBudget, PagedSessionIndexEntry, PagedSessionMessage, PagedSessionPage } from '@tzs/contracts'
-export { SESSION_LOG_LIMITS, SessionLogLimitError } from './log.ts'
+export { SESSION_LOG_LIMITS, SessionLogLimitError, shortenPagedSessionRecord } from './log.ts'
 export { acquireSessionIndexLock, readSessionMetadata, writeSessionMetadata, type PagedSessionMetadata } from './metadata.ts'
 export { detachSlicedString } from './values.ts'
 
-export type SessionEventSource = (offset: number) => AsyncIterable<unknown>
+export type SessionEventSource = (offset: number, options?: { readonly previewOnly: boolean }) => AsyncIterable<unknown>
 
 export interface SessionIndexOptions {
   readonly includeInternal?: boolean
@@ -55,7 +55,7 @@ async function scan(
     return visit(event, row)
   }
   if (typeof source !== 'string') {
-    for await (const event of source(offset)) if (project(event) === false) break
+    for await (const event of source(offset, { previewOnly })) if (project(event) === false) break
     return
   }
   const metadata = options.metadataPath ?? source.replace(/(?:\.jsonl(?:\.zst[d]?)?)?$/u, '.meta.json')
@@ -92,9 +92,18 @@ export async function readSessionPage(
     invalidParams('cursor', 'Invalid session page cursor.')
   }
 
-  const drafts: MessageDraft[] = []
+  const drafts: ({ draft: MessageDraft } | { ready: { message: PagedSessionMessage; bytes: number } })[] = []
   const wanted = new Set<string>()
   const results = new Map<string, ReturnType<typeof boundedString>>()
+  // Reserve the largest cursor in both paths. Before any tool yields a result
+  // dependency, a finished text message has its exact immutable wire size.
+  const envelopeBytes = jsonBytes({ kind: 'full', items: [], nextCursor: String(Number.MAX_SAFE_INTEGER) })
+  const byteLimit = options.responseByteLimit ?? PAGED_SESSION_BUDGET.maxResponseBytes
+  let readyBytes = envelopeBytes
+  const fits = (bytes: number) => {
+    readyBytes += bytes + Number(drafts.length > 0)
+    return readyBytes <= byteLimit
+  }
   let more = false
   const targets = options.seqs?.filter(seq => seq > after)
   const start = targets === undefined
@@ -104,24 +113,33 @@ export async function readSessionPage(
     if (wanted.size !== 0) collectToolResult(event, wanted, results)
     if (row !== undefined && row.entry.seq > after && (selection === undefined || selection.has(row.entry.seq))) {
       if (drafts.length === limit) more = true
-      else drafts.push(draftMessage(row, wanted))
+      else if (!more) {
+        const single = wanted.size === 0 ? finishSingleTextIfFits(row, byteLimit - envelopeBytes, fits) : undefined
+        if (single === false) more = true
+        else if (single !== undefined) drafts.push({ ready: single })
+        else {
+          const draft = draftMessage(row, wanted)
+          if (wanted.size === 0) {
+            const ready = finishMessage(draft, results, byteLimit - envelopeBytes)
+            if (fits(ready.bytes)) drafts.push({ ready })
+            else more = true
+          } else drafts.push({ draft })
+        }
+      }
     }
     if ((more || (row !== undefined && row.entry.seq >= last)) && wanted.size === results.size) return false
   }, false, start)
 
   const items: PagedSessionMessage[] = []
-  // Reserve the largest possible sequence cursor so the final envelope is bounded too.
-  const envelopeBytes = jsonBytes({ kind: 'full', items, nextCursor: String(Number.MAX_SAFE_INTEGER) })
-  const byteLimit = options.responseByteLimit ?? PAGED_SESSION_BUDGET.maxResponseBytes
   let bytes = envelopeBytes
-  for (const draft of drafts) {
-    const message = finishMessage(draft, results, byteLimit - envelopeBytes)
-    bytes += jsonBytes(message) + Number(items.length > 0)
+  for (const entry of drafts) {
+    const finished = 'ready' in entry ? entry.ready : finishMessage(entry.draft, results, byteLimit - envelopeBytes)
+    bytes += finished.bytes + Number(items.length > 0)
     if (bytes > byteLimit) {
       more = true
       break
     }
-    items.push(message)
+    items.push(finished.message)
   }
   return { kind: 'full', items, nextCursor: more && items.length > 0 ? String(items.at(-1)!.seq) : null }
 }

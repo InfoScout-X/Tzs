@@ -147,6 +147,23 @@ describe('Wave 2 management routes', () => {
     expect(await corrupt.json()).toMatchObject({ error: { code: V03_ERROR_CODES.E32 } })
   })
 
+  it('writes exactly the checked UTF-8 page and rejects an over-budget item before sending it', async () => {
+    const text = '🌺漢' + String.fromCharCode(0, 34, 92, 0xd800, 0xdc01, 0xdc02)
+    const item = { seq: 3, kind: 'user/message', preview: text, parts: [{ kind: 'text', text }], truncated: false } as const
+    const page = { kind: 'full', items: [item, { ...item, seq: 5 }], nextCursor: '5' } as const
+    const expected = JSON.stringify(page)
+    services.history.page.mockResolvedValueOnce(page)
+    const actual = await call('sessions/session-1/pages')
+    expect(actual.status).toBe(200)
+    expect(Number(actual.headers.get('content-length'))).toBe(Buffer.byteLength(expected))
+    expect(await actual.text()).toBe(expected)
+
+    const huge = { ...item, parts: [{ kind: 'text' as const, text: 'x'.repeat(PAGED_SESSION_BUDGET.maxMessageBytes) }] }
+    services.history.page.mockResolvedValueOnce({ kind: 'full', items: [huge], nextCursor: null })
+    const refused = await call('sessions/session-1/pages')
+    expect(refused.status).toBe(429)
+    expect(await refused.json()).toMatchObject({ error: { code: 'budget-exceeded' } })
+  })
   it('maps doctor redaction errors and dispatches an authenticated kill', async () => {
     expect((await call('diagnostics/checks')).status).toBe(200)
     expect((await call('diagnostics/bundle', 'POST')).status).toBe(200)

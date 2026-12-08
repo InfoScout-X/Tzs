@@ -22,6 +22,7 @@ export type {
   SessionHandleFlushOptions,
   SessionHandleReadOptions,
   SessionHandleReadResult,
+  SessionReadProjection,
 } from './handle.ts'
 export {
   SessionAlreadyExistsError,

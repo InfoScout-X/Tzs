@@ -1,15 +1,56 @@
 // reuse-exempt: SQLite session journals are adapted to the read-only Wave 1 JSONL reader at the Host boundary.
 import { join } from 'node:path'
-import { ApiError, V03_ERROR_CODES, type RollbackOutcome } from '@tzs/contracts'
+import { ApiError, PAGED_SESSION_BUDGET, V03_ERROR_CODES, type RollbackOutcome } from '@tzs/contracts'
 import type { Context } from '@tzs/cordis'
 import type { SessionId } from '@tzs/session'
-import { readSessionMetadata, SESSION_LOG_LIMITS, type SessionEventSource } from '@tzs/session-paged-reader'
+import { readSessionMetadata, SESSION_LOG_LIMITS, SessionLogLimitError,
+  shortenPagedSessionRecord, type SessionEventSource } from '@tzs/session-paged-reader'
 import { BlobStore, readTurns, resolveWorkspacePath, sessionLayout, type TurnCheckpointRecorder } from '@tzs/turn-checkpoint'
+
+const projection = (previewOnly: boolean) => ({
+  ...(previewOnly ? { cacheClass: 'preview' as const } : {}),
+  maxLineBytes: SESSION_LOG_LIMITS.line,
+  lineLimitError: () => new SessionLogLimitError('line'),
+  projectUtf8: (line: Uint8Array) => {
+    const text = shortenPagedSessionRecord(Buffer.from(line.buffer, line.byteOffset, line.byteLength), previewOnly).toString('utf8')
+    if (line.byteLength > SESSION_LOG_LIMITS.line - 32) {
+      // Preserve the live limit after the Host adds its synthesized parentSeq.
+      // Ordinary records need no extra parse or stringify.
+      const row = JSON.parse(text) as { sourceEventSeqs?: unknown } | null
+      const seqs = row?.sourceEventSeqs
+      const last = Array.isArray(seqs) ? seqs.at(-1) : undefined
+      if (typeof last === 'number' && line.byteLength + JSON.stringify({ parentSeq: last }).length - 1 > SESSION_LOG_LIMITS.line) {
+        throw new SessionLogLimitError('line')
+      }
+    }
+    return text
+  },
+})
+
+// Stable projection identities prevent a preview read from serving a body view.
+const previewProjection = projection(true)
+const bodyProjection = projection(false)
+
+function bodyChars(event: { readonly data?: unknown }): number {
+  const object = (value: unknown) => typeof value === 'object' && value !== null
+    ? value as Record<string, unknown> : undefined
+  const data = object(event.data)
+  const content = object(data?.message)?.content ?? data?.content ?? data?.arguments
+  if (typeof content === 'string') return content.length
+  if (!Array.isArray(content)) return 0
+  let chars = 0
+  for (const value of content as unknown[]) {
+    const part = object(value)
+    if (typeof part?.text === 'string') chars += part.text.length
+    if (typeof part?.arguments === 'string') chars += part.arguments.length
+  }
+  return chars
+}
 
 export function sessionEventSource(
   persistence: Context['sessionPersistence'], stateDir: string, id: SessionId, signal: AbortSignal,
 ): SessionEventSource {
-  return async function* (start) {
+  return async function* (start, options) {
     const layout = sessionLayout(stateDir, id)
     await readSessionMetadata(join(layout.sessionDir, 'session.meta.json'))
     const snapshot = await persistence.stat(id, { signal })
@@ -17,19 +58,41 @@ export function sessionEventSource(
     const end = snapshot.eventCount ?? Number.MAX_SAFE_INTEGER
     if (start >= end) return
     await using handle = await persistence.open(id, 'read', { signal })
+    const view = options?.previewOnly === true ? previewProjection : bodyProjection
+    let previousBodyChars = 0
     for (let offset = start; offset < end;) {
       signal.throwIfAborted()
-      const { events } = await handle.read(offset, Math.min(16, end - offset), { signal })
+      // Narrow the first body read: giant messages fill a 128 KiB page
+      // after one row. Grow quickly when ordinary bodies fit together.
+      const batch = view === previewProjection ? 16 : Math.min(
+        16, Math.max(1, offset - start) * 2,
+        Math.max(1, Math.floor(PAGED_SESSION_BUDGET.maxTextBytes / Math.max(1, previousBodyChars * 4))),
+      )
+      const length = Math.min(batch, end - offset)
+      let read
+      try {
+        read = handle.readProjected === undefined
+          ? await handle.read(offset, length, { signal })
+          : await handle.readProjected(offset, length, view, { signal })
+      } catch (cause: unknown) {
+        if (cause instanceof SessionLogLimitError ||
+          (cause instanceof Error && cause.cause instanceof SessionLogLimitError)) {
+          throw new ApiError('budget-exceeded', 'Session record exceeds the bounded reader budget')
+        }
+        throw cause
+      }
+      const { events } = read
       if (events.length === 0) return
       for (const event of events) {
         signal.throwIfAborted()
         const parentSeq = event.sourceEventSeqs?.at(-1)
         const row = parentSeq === undefined ? event : { ...event, parentSeq }
-        if (Buffer.byteLength(JSON.stringify(row)) > SESSION_LOG_LIMITS.line) {
+        if (handle.readProjected === undefined && Buffer.byteLength(JSON.stringify(row)) > SESSION_LOG_LIMITS.line) {
           throw new ApiError('budget-exceeded', 'Session record exceeds the bounded reader budget')
         }
         yield row
       }
+      if (view === bodyProjection) previousBodyChars = bodyChars(events.at(-1)!)
       offset += events.length
     }
   }

@@ -4,7 +4,7 @@ import {
   type PagedSessionIndexEntry, type PagedSessionPage, type ProviderHealthState,
   type RollbackOutcome, type TurnCheckpointManifest,
 } from '@tzs/contracts'
-import type { Principal } from './transport.ts'
+import type { Principal, SerializedJson } from './transport.ts'
 
 export interface FailoverSettings {
   readonly autoFailoverEnabled: boolean
@@ -86,6 +86,7 @@ interface Request {
 }
 
 interface Reply {
+  readonly serializedJson?: SerializedJson
   readonly status: number
   readonly body: unknown
 }
@@ -172,6 +173,27 @@ function indexPage(entries: readonly PagedSessionIndexEntry[], after: number, li
   return { kind: 'index', items, nextCursor: null }
 }
 
+/** Serialize each item once, validating byte caps on the exact text sent. */
+function serializeBodyPage(page: Extract<PagedSessionPage, { kind: 'full' }>): SerializedJson {
+  const start = '{"kind":"full","items":['
+  const end = '],"nextCursor":' + JSON.stringify(page.nextCursor) + '}'
+  let bytes = Buffer.byteLength(start) + Buffer.byteLength(end)
+  const chunks = [start]
+  const tooLarge = () => new ApiError('budget-exceeded', 'Session page exceeds the response byte budget')
+  for (const [index, item] of page.items.entries()) {
+    const text = JSON.stringify(item)
+    const itemBytes = Buffer.byteLength(text)
+    bytes += itemBytes + Number(index !== 0)
+    if (itemBytes > PAGED_SESSION_BUDGET.maxMessageBytes || bytes > PAGED_SESSION_BUDGET.maxResponseBytes) {
+      throw tooLarge()
+    }
+    if (index !== 0) chunks.push(',')
+    chunks.push(text)
+  }
+  if (bytes > PAGED_SESSION_BUDGET.maxResponseBytes) throw tooLarge()
+  chunks.push(end)
+  return { chunks, bytes }
+}
 function memoryMutation(action: MemoryMutation['action'], body: Record<string, unknown>): MemoryMutation {
   const selected = scope(body['scope'])
   if (action === 'consolidate') return { action, scope: selected }
@@ -227,11 +249,7 @@ export async function routeV03(
       }
       if (third === 'pages' || third === 'full') {
         const page = await host.history.page(id, pageInput(query))
-        if (Buffer.byteLength(JSON.stringify(page)) > PAGED_SESSION_BUDGET.maxResponseBytes
-          || page.items.some(item => Buffer.byteLength(JSON.stringify(item)) > PAGED_SESSION_BUDGET.maxMessageBytes)) {
-          throw new ApiError('budget-exceeded', 'Session page exceeds the response byte budget')
-        }
-        return reply(page)
+        return { ...reply(page), serializedJson: serializeBodyPage(page) }
       }
       if (method === 'GET') return reply({ items: await host.checkpoints.list(id) })
       const body = object(await readBody())

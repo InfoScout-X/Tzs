@@ -1,9 +1,10 @@
 // 复用形态: F4 | 来源: dsh-synapse-main/session-bodies.js:226 (MIT)
 // sync-upstream: no
-import { Buffer } from 'node:buffer'
+import { Buffer, isUtf8 } from 'node:buffer'
 import { open, type FileHandle } from 'node:fs/promises'
 import { setImmediate } from 'node:timers/promises'
 import { constants, createZstdDecompress, zstdDecompressSync } from 'node:zlib'
+import { PAGED_SESSION_BUDGET } from '@tzs/contracts'
 import { TzsError } from '@tzs/error'
 import { asRecord } from './values.ts'
 
@@ -198,6 +199,99 @@ function indexJson(line: Buffer): Buffer {
       copied = cursor
     }
     quote = cursor
+  }
+  return spans.length === 0 ? line : Buffer.concat([...spans, line.subarray(copied)])
+}
+
+const pageStringBytes = Math.max(PAGED_SESSION_BUDGET.maxTextBytes, PAGED_SESSION_BUDGET.maxToolFieldBytes) + 16
+
+/** Bound a SQLite JSON.stringify-produced row before converting it into a JS string.
+ * The byte prefix still exceeds any displayed field limit, so normal page
+ * projection retains its original text and truncation flags. The scanner
+ * checks the syntax of the untouched suffix before dropping it.
+ */
+export function shortenPagedSessionRecord(bytes: Buffer, previewOnly = false): Buffer {
+  if (bytes.length > SESSION_LOG_LIMITS.line) throw new SessionLogLimitError('line')
+  if (!isUtf8(bytes)) throw corruptLog()
+  return projectPageJson(bytes, previewOnly ? PAGED_SESSION_BUDGET.previewChars * 6 + 16 : pageStringBytes)
+}
+
+// Only leaf fields whose presentation is already byte-bounded are eligible.
+const pageKeys = new Set(['type', 'data', 'message', 'content', 'text', 'arguments'])
+const pathsByEventType = new Map([
+  ['user/message', new Set(['data.content', 'data.content[].text', 'data.content[].arguments'])],
+  ['assistant/message', new Set(['data.message.content', 'data.message.content[].text', 'data.message.content[].arguments'])],
+  ['tool/call', new Set(['data.arguments'])],
+  ['tool/result', new Set(['data.message.content', 'data.message.content[].text'])],
+])
+const pageValuePaths = new Set([...pathsByEventType.values()].flatMap(paths => [...paths]))
+
+function jsonSpace(byte: number | undefined): boolean {
+  return byte === 32 || byte === 9 || byte === 10 || byte === 13
+}
+
+/** Clip display fields from canonical SQLite JSON without changing keys, IDs or metadata. */
+function projectPageJson(line: Buffer, stringBytes: number): Buffer {
+  if (line.length <= stringBytes) return line
+  const spans: Buffer[] = []
+  const containers: { path: string; array: boolean; key: string }[] = []
+  const candidates: { path: string; from: number; to: number }[] = []
+  let eventType = ''
+  for (let cursor = 0; cursor < line.length; cursor += 1) {
+    const byte = line[cursor]
+    const parent = containers.at(-1)
+    const path = parent === undefined ? '' : parent.array
+      ? parent.path + '[]' : (parent.path === '' ? '' : parent.path + '.') + parent.key
+    if (byte === 123 || byte === 91) {
+      if (containers.length === 32) return line
+      containers.push({ path, array: byte === 91, key: '' })
+      continue
+    }
+    if (byte === 125 || byte === 93) {
+      containers.pop()
+      continue
+    }
+    if (byte !== 34) continue
+    const start = cursor + 1
+    let end = start
+    let pastPrefix = false
+    for (cursor = start; cursor < line.length; cursor += 1) {
+      if (!pastPrefix && cursor - start >= stringBytes) {
+        pastPrefix = true
+        cursor = plainStringEnd(line, cursor)
+      }
+      const stringByte = line[cursor]!
+      if (stringByte === 34) break
+      if (stringByte < 32) return line
+      if (stringByte === 92) {
+        const escape = line[++cursor]
+        if (escape === 117) {
+          for (let digit = 0; digit < 4; digit += 1) if (!hex(line[++cursor] ?? 0)) return line
+        } else if (escape === undefined || !jsonEscapes.includes(escape)) return line
+      }
+      if (cursor - start < stringBytes) end = cursor + 1
+    }
+    if (cursor >= line.length) return line
+    let following = cursor + 1
+    while (jsonSpace(line[following])) following += 1
+    if (line[following] === 58 && parent !== undefined && !parent.array) {
+      const key = cursor - start <= 16 ? line.toString('ascii', start, cursor) : '?'
+      parent.key = pageKeys.has(key) ? key : '?'
+      continue
+    }
+    if (path === 'type' && cursor - start < 32) eventType = line.toString('ascii', start, cursor)
+    if (end !== cursor && pageValuePaths.has(path)) {
+      while (end > start && (line[end]! & 0xc0) === 0x80) end -= 1
+      candidates.push({ path, from: end, to: cursor })
+    }
+  }
+  const eligible = pathsByEventType.get(eventType)
+  if (eligible === undefined) return line
+  let copied = 0
+  for (const candidate of candidates) {
+    if (!eligible.has(candidate.path)) continue
+    spans.push(line.subarray(copied, candidate.from))
+    copied = candidate.to
   }
   return spans.length === 0 ? line : Buffer.concat([...spans, line.subarray(copied)])
 }
